@@ -775,14 +775,13 @@ dependencies are in.
 
 ## Left open
 
-- **The frames repo** `Deep-Cuts/picture-disc-frames` doesn't exist yet;
-  phase 7 creates it once the owner agrees to the name and to a second
-  public repo.
-- **A takedown contact address** for the frames README, and whether an
-  organisation or LLC should stand behind the project (the owner asked;
-  nothing here depends on it).
-- **The frames' licence wording** beyond "no rights claimed, the game
-  belongs to its publisher".
+- **Settled 2026-12-15 by the owner:** the frames repo
+  `Deep-Cuts/picture-disc-frames` may be created in phase 7 under that
+  name. Takedowns go through issues or the address on the Deep-Cuts
+  organization page (https://github.com/Deep-Cuts); the frames README links
+  there rather than spelling the address out. The frames carry no licence:
+  "We claim no rights in these frames; each game and its screens belong to
+  their publisher."
 - **Unlisted dumps,** and reading TOSEC's full C64 DATs, once phase 10
   knows how many of rime's C64 files a list names.
 - **Two agreeing contributors** as verification for dumps the owner lacks.
