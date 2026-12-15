@@ -296,10 +296,7 @@ def boot(args) -> dict:
     # A restored state must run to the same frame, or nothing found later can be made again.
     states = {"bytes": len(state) if state else 0, "repeats": None}
     if state and state_frame:
-        core.restore(state)
-        core.run(STATE_CHECK)
-        fr = core.frame
-        states["repeats"] = frames.take_id(fr.width, fr.height, frames.to_rgb(fr)) == state_frame
+        states["repeats"] = state_repeats(core, state, pressed, check_at) == state_frame
 
     core_sha256 = sha256(args.core)
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
@@ -328,6 +325,20 @@ def boot(args) -> dict:
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
+
+
+def state_repeats(core, state: bytes, pressed: dict[int, frozenset[str]], check_at: int) -> str:
+    """Restore the state saved after frame `check_at` and run STATE_CHECK frames on, holding
+    what the run held on each of them (a script's buttons, the walker's presses): the take
+    id of the frame it reaches, which must be the run's own at check_at + STATE_CHECK.
+    Run with nothing held, a press inside the window made the two differ though the
+    restore was fine (Thwaite and Nova with Start at frame 800, 2026-12-15)."""
+    from . import frames
+    core.restore(state)
+    for f in range(check_at + 1, check_at + STATE_CHECK + 1):
+        core.run(1, pressed.get(f, frozenset()))
+    fr = core.frame
+    return frames.take_id(fr.width, fr.height, frames.to_rgb(fr))
 
 
 def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:

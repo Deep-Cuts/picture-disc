@@ -279,8 +279,9 @@ The changes:
   `scripts/build-cores` leaves beside the `.so` (null for a core from
   anywhere else).
 - **Every run checks its save states.** The child saves a state halfway
-  through, and after the run restores it and runs 60 frames again: the
-  frame must match (`state.repeats` in the report). It held on all four
+  through, and after the run restores it and runs 60 frames again,
+  holding what the run held on each of them (a script's or the walker's
+  presses): the frame must match (`state.repeats` in the report). It held on all four
   test ROMs with gambatte and fceumm (measured). A capture that picks
   (phase 3) renders its picks by restoring the nearest state and running
   to them with the line's own buttons, and `state.repeats` says whether

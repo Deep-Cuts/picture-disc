@@ -5,6 +5,7 @@ files with PICTURE_DISC_CORES, or keep them in <work folder>/cores.
 """
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,12 +36,13 @@ class CaptureTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def capture(self, folder, seconds=12, at=(300, 600)):
+    def capture(self, folder, seconds=12, at=(300, 600), script=None):
         name, system, _ = GAMES[folder]
         core = core_for(system)
         if not core.is_file():
             self.skipTest(f"no {core.name} in {CORES}")
-        return run.capture(core, ROMS / folder / name, self.out / folder, seconds=seconds, at=list(at))
+        return run.capture(core, ROMS / folder / name, self.out / folder, seconds=seconds, at=list(at),
+                           script=script)
 
     def test_each_rom_boots_to_native_frames(self):
         for folder, (name, system, size) in GAMES.items():
@@ -75,6 +77,17 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(a["frames"][0]["take"], b["frames"][0]["take"])
         self.assertEqual(a["recipe_id"], b["recipe_id"])
         self.assertEqual(a["timeline"], b["timeline"])
+
+    def test_a_press_after_the_state_still_repeats(self):
+        # 25 s on the NES: the state is saved at frame 751, and Start at 800 falls inside the
+        # 60 frames the check runs again. The check must hold it too (2026-12-15: it didn't).
+        script = self.out / "start.json"
+        script.write_text(json.dumps({"inputs": [[800, "start", 6]]}))
+        for folder in ("thwaite", "nova"):
+            with self.subTest(folder):
+                r = self.capture(folder, seconds=25, at=(900,), script=script)
+                self.assertTrue(r["ok"], r)
+                self.assertTrue(r["state"]["repeats"])
 
     def test_title_screens_show(self):
         # Each game is on its title well before 10 s; a title has something on it.
