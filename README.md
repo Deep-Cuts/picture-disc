@@ -25,9 +25,24 @@ you choose, and `--walk` (C64) presses its own way past crack intros and
 menus, recording the presses in the recipe. It needs libretro cores in a
 folder you name with `--cores` or `PICTURE_DISC_CORES`:
 `scripts/build-cores` builds them at their pinned commits, and
-[docs/setup.md](docs/setup.md) says which core each system uses. Batch
-captures of a library by dump hash come next.
+[docs/setup.md](docs/setup.md) says which core each system uses.
 [docs/design.md](docs/design.md) is the plan.
+
+To capture a whole library folder:
+
+```
+./picture-disc lists update          # which dumps the public lists name (sha1s only)
+./picture-disc scan DIR              # what's there, listed or not, captured or missing
+./picture-disc batch DIR --jobs 4    # capture what's missing; stop and start it again any time
+./picture-disc cost                  # what the captures cost so far
+```
+
+Each dump is keyed by its sha1, so a copy is captured once and a capture is
+never done twice. A batch runs four captures at a time at idle priority and
+paces itself by the CPU each one took; a dump that fails is tried again a
+week later, then monthly. Everything goes into the work folder
+(`PICTURE_DISC_WORK`, by default `~/.local/share/picture-disc`): a report
+and the takes for each dump, and a line in `runs.tsv` for each attempt.
 
 ## What it does
 
