@@ -216,7 +216,7 @@ def _classify(e: Exception) -> dict:
 
 
 def boot(args) -> dict:
-    from . import frames, library, systems
+    from . import cores, frames, library, systems
     from .core import PIXEL_FORMATS, Core, CoreError, sha256
 
     cpu0 = time.process_time()
@@ -294,8 +294,10 @@ def boot(args) -> dict:
         fr = core.frame
         states["repeats"] = frames.take_id(fr.width, fr.height, frames.to_rgb(fr)) == state_frame
 
+    core_sha256 = sha256(args.core)
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
-              "core_version": core.version, "core_sha256": sha256(args.core),
+              "core_version": core.version, "core_sha256": core_sha256,
+              "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "script" if script else "walk" if walker else "boot",
               "policy_version": 1, "frames": total, "bios": None}
     if script:

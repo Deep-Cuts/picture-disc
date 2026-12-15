@@ -1,0 +1,74 @@
+# The cores Picture Disc runs, each pinned to one commit (docs/design.md
+# section 5; docs/setup.md says how to get or build them).
+#
+# No core ships, ever: scripts/build-cores clones each one at its commit and
+# builds it on the machine that captures. Whoever runs captures is
+# responsible for the cores, any system ROMs inside them and the games.
+#
+# A table per core, named by its file stem (<name>_libretro.so):
+#   systems       the system ids in picturedisc/systems.py it runs (or will)
+#   repo          where its source lives
+#   commit        the pinned commit; a recipe records it with the .so's sha256
+#   committed     that commit's day, to see at a glance how old a pin is
+#   licence       SPDX id, read from the licence file and the source headers
+#   licence_file  the licence's path in the repo; build-cores copies it beside the .so
+#   make          the build command, run in the repo's root
+#   output        the file the build leaves in the repo's root
+#   note          anything a person setting it up should know
+#
+# Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
+# never pinned here or built by build-cores. Bring your own copy, as
+# docs/setup.md says.
+
+[gambatte]
+systems = ["gb", "gbc"]
+repo = "https://github.com/libretro/gambatte-libretro"
+commit = "c29be25df4e65241cb91830f138e2ef93a4cbdbd"
+committed = "2026-12-15"
+licence = "GPL-2.0-only"
+licence_file = "COPYING"
+make = ["make", "-f", "Makefile.libretro"]
+output = "gambatte_libretro.so"
+
+[fceumm]
+systems = ["nes"]
+repo = "https://github.com/libretro/libretro-fceumm"
+commit = "fb919fb6fa881aaa6279b765d480220579e5c606"
+committed = "2026-11-22"
+licence = "GPL-2.0-or-later"
+licence_file = "Copying"
+make = ["make", "-f", "Makefile.libretro"]
+output = "fceumm_libretro.so"
+
+[vice_x64sc]
+systems = ["c64"]
+repo = "https://github.com/libretro/vice-libretro"
+commit = "cd72607de795d70fee50b77b8ada053c7847ef55"
+committed = "2026-12-14"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make", "EMUTYPE=x64sc"]
+output = "vice_x64sc_libretro.so"
+note = "Carries the C64's own KERNAL, BASIC and character ROMs inside the core."
+
+[fuse]
+systems = ["zx"]
+repo = "https://github.com/libretro/fuse-libretro"
+commit = "17dc5532aa29448a764a922a1b99f57d5e308dde"
+committed = "2026-12-02"
+licence = "GPL-3.0-only"
+licence_file = "LICENSE"
+make = ["make", "-f", "Makefile.libretro"]
+output = "fuse_libretro.so"
+note = "The libretro glue is GPL-3.0 (its README); the Fuse and libspectrum sources inside are GPL-2.0-or-later. Carries the Spectrum's own ROMs inside the core. For phase 9; no system uses it yet."
+
+[dosbox_pure]
+systems = ["dos"]
+repo = "https://codeberg.org/schelling/dosbox-pure"
+commit = "34362414999c5cf55e1481d93c3332d460df539d"
+committed = "2026-12-05"
+licence = "GPL-2.0-or-later"
+licence_file = "LICENSE"
+make = ["make"]
+output = "dosbox_pure_libretro.so"
+note = "Moved from GitHub to Codeberg in 2026-10; libretro's GitHub mirror and buildbot lag behind it. For phase 11; no system uses it yet."

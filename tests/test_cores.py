@@ -1,0 +1,121 @@
+"""The pinned cores (cores/cores.toml), the build records beside built cores, and,
+when cores built at their pins are there, the test ROMs' frames at those pins."""
+
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from picturedisc import cli, cores, run, systems
+
+ROMS = Path(__file__).resolve().parent / "roms"
+CORES = cli.cores_folder(None, cli.work_folder())
+
+# Take ids of the test ROMs under the pinned cores at frames AT, pressing as
+# SCRIPT does. The same on the owner's desktop (Arch, gcc 16) and in a clean
+# Debian container (gcc 14), though the two builds' .so files differ
+# (2026-12-15). A moved pin gives other ids only when the core's emulation
+# changed: look at the frames before updating them.
+PINNED_TAKES = {
+    "libbet/libbet.gb": ["a1564160c8367d0c", "0f20213a3bc74f5e", "e5856b767de67788", "ec383f50da7476fc", "ec383f50da7476fc"],
+    "ucity/ucity.gbc": ["f2d186eafe5b0a40", "55ee417f39a40cba", "fce7729501bbb092", "c031e43288e4eba6", "ea4ca50e092a043c"],
+    "thwaite/thwaite.nes": ["ee08422ed1f59892", "ee08422ed1f59892", "7b5f7d43cd73c0a3", "02cfd7fd636ec6e0", "d6ddde28bb757597"],
+    "nova/nova.nes": ["d6ee6bf875df716c", "d6ee6bf875df716c", "10902f1e1ed9eb23", "f5a996026f1266f7", "f5a996026f1266f7"],
+}
+AT = (60, 300, 900, 1200, 1400)
+SCRIPT = {"note": "Start through the title, then hold right and press A",
+          "inputs": [[600, "start", 6], [800, "start", 6], [1000, "start", 6],
+                     [1100, "right", 300], [1150, "a", 6], [1300, "a", 6]]}
+
+
+class PinsTest(unittest.TestCase):
+    def test_the_pins_parse(self):
+        pins = cores.pins()
+        for name, pin in pins.items():
+            with self.subTest(name):
+                self.assertRegex(pin["repo"], r"^https://")
+                self.assertRegex(pin["committed"], r"^\d{4}-\d\d-\d\d$")
+                self.assertRegex(pin["licence"], r"^GPL-[23]\.0-(only|or-later)$")
+                self.assertTrue(pin["licence_file"])
+
+    def test_every_system_runs_a_pinned_core(self):
+        pins = cores.pins()
+        for s in systems.SYSTEMS.values():
+            self.assertIn(s.core, pins, s.id)
+            self.assertIn(s.id, pins[s.core]["systems"])
+
+    def test_no_core_that_forbids_commercial_use(self):
+        for name in cores.pins():
+            for nc in ("snes9x", "genesis_plus_gx", "picodrive"):
+                self.assertNotIn(nc, name)
+
+    def test_a_bad_pin_is_refused(self):
+        good = ('[x]\nsystems = ["gb"]\nrepo = "https://example.org/x"\ncommit = "' + "a" * 40 + '"\n'
+                'committed = "2026-12-15"\nlicence = "GPL-2.0-only"\nlicence_file = "COPYING"\n'
+                'make = ["make"]\noutput = "x_libretro.so"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cores.toml"
+            path.write_text(good)
+            self.assertEqual(cores.pins(path)["x"]["commit"], "a" * 40)
+            for bad in (good.replace("a" * 40, "abc"), good.replace("x_libretro", "y_libretro"),
+                        good.replace('make = ["make"]', 'make = "make"'), good + 'ships = true\n',
+                        good.replace('licence_file = "COPYING"\n', "")):
+                path.write_text(bad)
+                with self.assertRaises(ValueError):
+                    cores.pins(path)
+
+
+class RecordTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.so = Path(self.tmp.name) / "gambatte_libretro.so"
+        self.so.write_bytes(b"not really a core")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_record(self, **rec):
+        cores.record_path(self.so).write_text(json.dumps(rec))
+
+    def test_the_commit_of_this_very_file(self):
+        self.assertEqual(cores.record_path(self.so).name, "gambatte_libretro.json")
+        self.write_record(commit="c" * 40, sha256=hashlib.sha256(b"not really a core").hexdigest())
+        self.assertEqual(cores.commit(self.so), "c" * 40)
+
+    def test_no_record_no_commit(self):
+        self.assertIsNone(cores.commit(self.so))
+        cores.record_path(self.so).write_text("{not json")
+        self.assertIsNone(cores.commit(self.so))
+
+    def test_a_record_of_another_build_is_ignored(self):
+        # A core replaced by hand (a RetroArch copy) keeps the old record beside it.
+        self.write_record(commit="c" * 40, sha256="0" * 64)
+        self.assertIsNone(cores.commit(self.so))
+
+
+class PinnedFramesTest(unittest.TestCase):
+    """The frames the pinned cores make. Skipped unless the cores folder holds
+    gambatte and fceumm built at their pins (`scripts/build-cores`)."""
+
+    def test_pinned_cores_make_the_pinned_frames(self):
+        pins = cores.pins()
+        for rom, takes in PINNED_TAKES.items():
+            system = systems.by_extension(rom)
+            core = cli.core_path(CORES, system)
+            with self.subTest(rom):
+                if not core.is_file() or cores.commit(core) != pins[system.core]["commit"]:
+                    self.skipTest(f"no {core.name} built at its pin in {CORES}")
+                with tempfile.TemporaryDirectory() as out:
+                    script = Path(out) / "script.json"
+                    script.write_text(json.dumps(SCRIPT))
+                    # 25 s: past frame 1400 at 59.7 frames a second
+                    r = run.capture(core, ROMS / rom, Path(out) / "frames", seconds=25, at=list(AT), script=script)
+                self.assertTrue(r["ok"], r)
+                self.assertEqual(r["recipe"]["core_commit"], pins[system.core]["commit"])
+                self.assertEqual([f["frame"] for f in r["frames"]], list(AT))
+                self.assertEqual([f["take"] for f in r["frames"]], takes)
+
+
+if __name__ == "__main__":
+    unittest.main()
