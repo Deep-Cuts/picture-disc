@@ -1,0 +1,105 @@
+# Setting up cores
+
+Picture Disc runs games through libretro cores, and it ships none. You build
+or fetch your own, and you are responsible for the cores you run, for any
+system ROMs built into them and for the games you capture. Run it on games
+you own.
+
+## Which core each system uses
+
+Each core is pinned to one commit in [`cores/cores.toml`](../cores/cores.toml),
+so a frame can be made again exactly: every capture's recipe records the
+core's commit and the sha256 of its `.so`.
+
+| System | Core | Commit | Licence | Source |
+|---|---|---|---|---|
+| GB, GBC (`gb`, `gbc`) | gambatte | `c29be25` (2026-12-15) | GPL-2.0-only | https://github.com/libretro/gambatte-libretro |
+| NES (`nes`) | fceumm | `fb919fb` (2026-11-22) | GPL-2.0-or-later | https://github.com/libretro/libretro-fceumm |
+| C64 (`c64`) | vice_x64sc | `cd72607` (2026-12-14) | GPL-2.0-or-later | https://github.com/libretro/vice-libretro |
+| ZX Spectrum, later (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
+| DOS, later (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
+
+`cores.toml` has the full commits, the build command for each and notes.
+Some cores carry a machine's own ROMs inside them: vice_x64sc holds the
+C64's KERNAL, BASIC and character ROMs, and fuse the Spectrum's. That is a
+matter between you and whoever holds those ROMs' rights.
+
+## Building them
+
+You need `git`, `make` and a C and C++ compiler (`gcc` and `g++`, or
+`build-essential` on Debian and Ubuntu). Then, from the repo:
+
+```
+scripts/build-cores
+```
+
+It fetches each core a system runs at its pinned commit (only that commit,
+no history), builds it with the core's own makefile, and leaves three files
+per core in the cores folder:
+
+- `<core>_libretro.so`, the core
+- `<core>_libretro.LICENSE`, its licence
+- `<core>_libretro.json`, the build record: repo, commit, licence, the
+  `.so`'s sha256, the compiler and the day
+
+The cores folder is `--out DIR`, else `PICTURE_DISC_CORES`, else `cores/`
+in the work folder (`PICTURE_DISC_WORK`, by default
+`~/.local/share/picture-disc`): the same folder `picture-disc capture`
+reads. Name cores to build only those, or the ones no system runs yet
+(`scripts/build-cores fuse dosbox_pure`). `--jobs N` sets `make -j`
+(default 4), and `--build DIR` keeps the source trees instead of removing
+them.
+
+A build is a heavy job. Give it idle priority on a machine you're using:
+on the owner's desktop that is `lowprio scripts/build-cores`. With four
+jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
+(measured 2026-12-15).
+
+To see what you have:
+
+```
+scripts/build-cores --check
+```
+
+It says, for each pinned core, whether the folder's copy was built at its
+pin, at another commit, or came from elsewhere, and fails when a core a
+system runs isn't at its pin.
+
+## Using cores from elsewhere
+
+`picture-disc capture --cores DIR` (or `PICTURE_DISC_CORES`) takes any
+folder of `<core>_libretro.so` files: RetroArch's own cores, libretro's
+nightly builds, a distribution's package. They work, with two catches:
+
+- With no build record beside it, a core's commit is unknown, and the
+  recipe says so (`core_commit` is null). Its sha256 and version string
+  (most cores put a short commit in it, as gambatte's
+  `v0.5.0-netlink c29be25`) are still recorded.
+- Another commit can give other frames. Frames meant for publishing, or for
+  checking someone else's, come from cores built at the pins.
+
+Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
+never pinned or built here, and no system uses them. If you add one for
+your own captures, bring your own copy.
+
+## Does the build matter?
+
+Not for the frames, as far as tested. On 2026-12-15 gambatte and fceumm
+were built at their pins twice: on the owner's desktop (Arch Linux, gcc 16)
+and in a clean `debian:trixie-slim` container (gcc 14). The `.so` files
+differ, but all four test ROMs gave the same frames at five points from
+power-on through pressing Start into play, and the same timeline of
+measures. A second desktop build in another folder gave byte-identical
+`.so` files, so one toolchain makes one build. `make test` checks those frames whenever the cores folder holds
+gambatte and fceumm built at their pins (`tests/test_cores.py`).
+
+So a recipe keys on the core's commit. Its `.so` sha256 is recorded too,
+for the day two builds of one commit are found to disagree.
+
+## Moving a pin
+
+1. Change `commit` and `committed` in `cores/cores.toml`.
+2. `scripts/build-cores <core>`, then `make test`.
+3. If the pinned frames in `tests/test_cores.py` changed, look at them
+   before updating the ids: new frames mean the core's emulation changed,
+   and every take captured under the old pin has a recipe that names it.

@@ -22,8 +22,9 @@ game headless for 40 seconds and keeps the last frame, or the frames you
 name with `--at`, with a JSON report of what it saw. `--script FILE` holds
 keys at frames you choose, and `--walk` (C64) presses its own way past
 crack intros and menus, recording the presses in the recipe. It needs
-libretro cores in a folder you name with `--cores` or `PICTURE_DISC_CORES`.
-Picking the title and gameplay by rule comes next. [docs/design.md](docs/design.md)
+libretro cores in a folder you name with `--cores` or `PICTURE_DISC_CORES`:
+`scripts/build-cores` builds them at their pinned commits, and
+[docs/setup.md](docs/setup.md) says which core each system uses. Picking the title and gameplay by rule comes next. [docs/design.md](docs/design.md)
 is the plan.
 
 ## What it does
@@ -56,10 +57,12 @@ No LLM picks or judges anything. People mark the takes the rules got wrong.
 - **No encrypted systems.** Nothing whose games need the console's keys
   (Switch, 3DS, Wii U, PS3 and the like), and nothing from the current
   console generation. This is about game history.
-- **Cores by licence.** GPL cores (gambatte, fceumm and others) may be built
-  and shipped with their licence and source. Cores that forbid commercial
-  use (Snes9x, Genesis Plus GX, PicoDrive) are never shipped. Point Picture
-  Disc at your own copy if you want them.
+- **No cores ship.** Picture Disc publishes frames, never cores. Each GPL
+  core it uses (gambatte, fceumm, VICE and others) is pinned to one commit
+  and built on the machine that captures, and whoever runs captures is
+  responsible for the cores, any system ROMs inside them and the games.
+  Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
+  never pinned or built here. See [docs/setup.md](docs/setup.md).
 - **Only verified dumps.** A frame is published only when its dump is in a
   public dump list (No-Intro, Redump, TOSEC, MAME, libretro's homebrew
   list). The index says which.

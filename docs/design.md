@@ -185,6 +185,7 @@ picturedisc/
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
   takes.py       candidates, scores, variety, rule rejects, ranking
   systems.py     system ids, cores, pinned options, extensions, excluded systems
+  cores.py       the pinned cores, and the build record beside a built core
   lists.py       dump lists: read the DATs, sha1 to (system, list)
   library.py     scan a folder: hash files and zip members, match the lists
   batch.py       capture what's missing, paced by CPU time, resumable
@@ -193,12 +194,13 @@ picturedisc/
   verify.py      reproduce a submitted take from the same hash
   cli.py         `picture-disc <command>`
 cores/
-  cores.toml     each core: repo, pinned commit, licence, may ship or not
-scripts/build-cores    builds the GPL cores at their commits, under lowprio
+  cores.toml     each core: systems, repo, pinned commit, licence, build command; none ships
+scripts/build-cores    builds the pinned cores at their commits, under lowprio
 tests/
   roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
   fixtures/      sampled timelines from test runs, for the pickers
 docs/design.md
+docs/setup.md  which core each system uses, and how to build or bring one
 ```
 
 Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
@@ -271,7 +273,9 @@ The changes:
   canonical JSON. Every take says which recipe made it. Phase 1 records the
   core's own version string (gambatte gives `v0.5.0-netlink c29be25`) and
   every option the core declared with the value in effect, not only the
-  pinned ones; the core commit arrives with phase 2's `cores.toml`.
+  pinned ones. Phase 2 added `core_commit`, read from the build record
+  `scripts/build-cores` leaves beside the `.so` (null for a core from
+  anywhere else).
 - **Every run checks its save states.** The child saves a state halfway
   through, and after the run restores it and runs 60 frames again: the
   frame must match (`state.repeats` in the report). It held on all four
@@ -285,14 +289,14 @@ The changes:
 
 ## 5. Cores
 
-| System | Core | Licence | Ships | Measured (one minute of game, one core) |
+| System | Core | Licence | Pinned in `cores/cores.toml` | Measured (one minute of game, one core) |
 |---|---|---|---|---|
-| GB, GBC | gambatte | GPL-2 | built from source at a pinned commit | 0.13 to 0.18 s |
-| NES | fceumm | GPL-2 | built from source at a pinned commit | 0.37 to 0.50 s |
-| ZX Spectrum | Fuse | GPL-3 | never: setup guide | not measured |
-| C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2 | never: setup guide | about 6 s CPU a game with a minute of play (2026-12-15) |
-| DOS | DOSBox Pure | GPL-2 or later | never: setup guide | not measured |
-| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: setup guide | not measured |
+| GB, GBC | gambatte | GPL-2.0-only | `c29be25` | 0.13 to 0.18 s |
+| NES | fceumm | GPL-2.0-or-later | `fb919fb` | 0.37 to 0.50 s |
+| ZX Spectrum | Fuse | GPL-3.0-only | `17dc553` | not measured |
+| C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2.0-or-later | `cd72607` | about 6 s CPU a game with a minute of play (2026-12-15) |
+| DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | not measured |
+| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
 
 Decided: **Picture Disc publishes no binaries at all.**
 `scripts/build-cores` clones each GPL core at its pinned commit and builds it
@@ -304,10 +308,15 @@ matter for whoever runs it, which is one more reason nothing here ships a
 core.
 
 Determinism across machines rests on the same core giving the same frames.
-The recipe pins the commit and records the `.so` hash; phase 2 builds the
-cores twice (desktop and a clean container) and compares the frames of the
-four test ROMs. If two builds of one commit differ, the recipe keeps the
-`.so` hash as part of the key and a verifier needs that exact build.
+The recipe pins the commit and records the `.so` hash. Phase 2 built
+gambatte and fceumm twice (the desktop's gcc 16 and a clean Debian trixie
+container's gcc 14): the `.so` files differ, but the four test ROMs gave the
+same frames at five points from power-on into play, pressing Start, and the
+same timeline (measured 2026-12-15). One toolchain makes byte-identical
+builds in different folders. So the commit is the key; the `.so` hash
+stays in the recipe for the day two builds of one commit disagree, and
+`tests/test_cores.py` checks the frames whenever pinned cores are present.
+`docs/setup.md` is the setup guide.
 
 More consoles (SNES through bsnes, GPL-3; Mega Drive through BlastEm, GPL-3;
 Master System and Game Gear, PC Engine, Atari 2600, GBA through mGBA, MPL-2.0)
