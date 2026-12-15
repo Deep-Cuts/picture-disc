@@ -1,4 +1,10 @@
-# Picture Disc
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Deep-Cuts/brand/main/headers/picture-disc-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Deep-Cuts/brand/main/headers/picture-disc-light.png">
+    <img alt="Picture Disc" src="https://raw.githubusercontent.com/Deep-Cuts/brand/main/headers/picture-disc-dark.png" width="100%">
+  </picture>
+</p>
 
 A lot of old games have no picture anywhere. No title screen, no shot of
 anyone playing, nothing a catalogue or a history page can show. Picture Disc
