@@ -803,16 +803,32 @@ dependencies are in.
   press (VICE did, 1 run in 7) is still published, its recipe marked as one
   that may give a near neighbour rather than the same pixels.
 - **The C64 walker** (`capture --walk`, `picturedisc/walk.py`), from a
-  batch of 8 games scripted by hand. It waits until the program runs (a key
-  pressed while a tape loads spoils the RUN), then presses space, fire held
-  half a second, Return, F1, F7 and 1 in turn, each when the screen settles
-  or after 6 s, starting the list over when a press changes 15% of the
-  screen, and stops after 16 presses. It doesn't try to tell play from an
-  animated title; frame picking does. On those 8 and the proof of concept's
-  2 it reached play in 7 with no hand work (and one gameplay frame of Joe);
-  Frogger II (1, then F1) and the text adventure Streets of London still
-  need a script. Its recipe records the presses as a script's inputs, and 8
-  of the 10 replayed to the same frames (Joe and Zone 7 drift, as before).
+  batch of 8 games scripted by hand. It waits out the reset (3 s), then
+  waits while the screen is the C64's own READY or LOADING screen (VICE's
+  blue and light blue covering 90% of it, each at least a quarter), up to
+  3 minutes, since a key pressed while a tape loads spoils the RUN. Then it
+  presses space, fire held half a second, Return, F1, F7, 1, N and Y in
+  turn, each when the screen settles or after 6 s, starting the list over
+  when a press changes 15% of the screen within 3 s, and stops after 16
+  presses. It doesn't try to tell play from an animated title; frame
+  picking does. Its recipe records the presses as a script's inputs, and on
+  the first 10 games 8 replayed to the same frames (Joe and Zone 7 drift,
+  as before). The report's `walk.ran` says whether the program was seen
+  starting.
+- **What the walker reached on 59 games** (the 49 of the first batch plus
+  the 10 already captured): 35 reached play or the game's own board with no
+  hand work, 2 more showed play only in passing (Joe, Match Point), and 22
+  stuck. Of those, 7 never got past the load: with drive traps only 2
+  (Fallguy, Street Rod) report `ran: false`, since some loaders blank the
+  screen to black or green. True drive emulation rescued 4 of them in a
+  trial, at 70 to 85 s a load, and VICE's autoload warp broke the frames, so
+  traps stay the default. The other 15 want a script: trainer menus (Bad
+  Dudes, Coolworld), name or code entry (Japan Karate, Peter Shilton), a
+  question where N is the wrong answer (Zork II, Ice Palace's sound
+  prompt), a text adventure's typed answer (Streets of London), a menu's
+  own key (Rox64's S, Kung Fu, Games III, Ballgame, Warplay, Super Off
+  Road), fire ignored (Bluemoon) and a crack intro that never ends
+  (Mask III).
 
 ## Left open
 
