@@ -610,10 +610,14 @@ runner reproduces from the same hash.**
   recipe's core, runs the dump **from the owner's own copy** to each frame,
   and compares take ids. All equal: the takes go in, `by` names the
   contributor. Any differ: the submission is answered with what differed.
-- **If the owner has no copy of that dump,** the submission waits. Whether
-  two independent submissions that agree may count as verified is left open:
-  it widens coverage past the owner's library, and two people could agree
-  on a wrong file only by sharing it.
+- **If the owner has no copy of that dump,** the submission waits until he
+  has one. Two submissions that agree don't count as verified on their own
+  (owner, 2026-12-15): every published frame is made by the owner's runner
+  from the owner's copy.
+- **Pictures are never accepted,** only recipes and frame numbers (owner,
+  2026-12-15). A contributor's images would end up packed into our
+  releases; a recipe is a few lines of text, and the frame it names is ours
+  to make.
 - A submission can also be just a better pick (a frame number for a dump the
   owner already captured): the same check, then a `best` verdict.
 
@@ -782,9 +786,12 @@ dependencies are in.
   there rather than spelling the address out. The frames carry no licence:
   "We claim no rights in these frames; each game and its screens belong to
   their publisher."
-- **Unlisted dumps,** and reading TOSEC's full C64 DATs, once phase 10
-  knows how many of rime's C64 files a list names.
-- **Two agreeing contributors** as verification for dumps the owner lacks.
+- **Unlisted dumps and TOSEC's C64 DATs.** Settled order (owner,
+  2026-12-15): capture the whole library first, listed or not, keeping every
+  take and recipe. Once that run shows how many files the lists name,
+  decide whether unlisted dumps may be published and whether to read TOSEC's
+  own C64 DATs. The aim is to be the place for screenshots of old machines
+  that have none anywhere yet.
 - **rime as a runner** for its own top-up, if its CPU turns out idle enough.
 - **Story panels that scroll** (Thwaite), Apple II's core and ROMs, Amiga's
   Kickstart, a per-game launch line for DOS, and per-game input hints, all
