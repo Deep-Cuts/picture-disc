@@ -37,6 +37,19 @@ To capture a whole library folder:
 ./picture-disc cost                  # what the captures cost so far
 ```
 
+To review what it kept:
+
+```
+./picture-disc sheet --system nes    # a contact sheet in the work folder; open it in a browser
+./picture-disc verdicts import ~/Downloads/verdicts-nes-2026-12-15.tsv   # what Save verdicts downloaded
+```
+
+The sheet shows each dump's kept takes and the ones the rules turned down,
+with their reasons. Mark a take good, pick the one to keep, or mark it bad
+with a reason, by key or click; nothing needs a server. `make check` then
+says how many of the takes you marked the rules get right.
+[docs/review.md](docs/review.md) has the keys and the rest.
+
 Each dump is keyed by its sha1, so a copy is captured once and a capture is
 never done twice. A batch runs four captures at a time at idle priority and
 paces itself by the CPU each one took; a dump that fails is tried again a

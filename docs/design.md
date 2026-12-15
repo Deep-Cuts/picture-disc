@@ -192,7 +192,7 @@ picturedisc/
   lists.py       dump lists: read the DATs, sha1 to (system, list)
   library.py     scan a folder: hash files and zip members, match the lists
   batch.py       capture what's missing, paced by CPU time, resumable
-  sheet.py       the contact sheet (static HTML) and verdict import
+  sheet.py       the contact sheet (static HTML, its page in sheet.html)
   publish.py     build a release: index, recipes, tars, SHA256SUMS; refuse what may not go out
   verify.py      reproduce a submitted take from the same hash
   cli.py         `picture-disc <command>`
@@ -222,6 +222,7 @@ experiment's frontend and pickers were about 600 lines (measured).
 | `batch DIR --system S` | Capture everything `scan` says is missing, paced, resumable |
 | `sheet --system S [--sample N]` | Write a contact sheet of takes to review |
 | `verdicts import FILE` | Read the verdicts a contact sheet saved |
+| `verdicts check FILE...` | Check verdict lists: they parse, one line a take, a file's own system (added in phase 6) |
 | `publish` | Build the next frames release in a folder; `--upload` cuts it on GitHub |
 | `verify SUBMISSION` | Reproduce a contributed take |
 | `cost [--system S]` | What the batches cost so far, from `runs.tsv` (added in phase 5) |
@@ -243,6 +244,7 @@ frames/<system>/<sha1>/<take>.png    the takes kept, and the rejects reported
 scripts/<system>/<sha1>.json  a hand-written script a batch captures that dump with
 screens/<system>.tsv        known bad screens (a copy of the frames repo's), read by capture
 verdicts.tsv                the owner's own verdicts, before they're committed
+sheet-<system>.html         the contact sheet, frames named by relative path (phase 6)
 runs.tsv                    one line per attempt, for cost and retries
 ```
 
@@ -505,7 +507,7 @@ SameBoy's "SAMEBOY", picked as µCity's title in the experiment). A
 signature is the frame shrunk to a 16 by 12 grid of mean colours, three bits
 a channel, hashed (estimate: coarse enough to ignore a blinking cursor,
 fine enough to tell screens apart; phase 4 checks it on the fixtures). When
-the owner marks a take `boot`, the sheet offers to add its signature, and
+the owner marks a take `boot`, importing the mark offers to add its signature, and
 from then on the rule catches that screen on every dump.
 
 **A take's id** is the first 16 hex digits of the sha256 of its width,
@@ -636,6 +638,18 @@ and `picture-disc verdicts import` reads it. A static file and a download,
 not a local server, so it opens from the work folder anywhere. With
 `--sample N` it picks N random dumps, for the 200-take check before a
 system's first release.
+
+### Built in phase 6 (21d71bc3)
+
+As planned, with [review.md](review.md) as the how-to. Where it differs:
+`--system` is optional (one sheet can hold every system); the page keeps
+marks in the browser's storage until Save, and the download adds one
+`# sheet:` comment naming the dumps shown, so import replaces their marks
+whole and a mark cleared on the sheet is cleared; a `boot` mark's screen is
+offered on import, since a static page can't write `screens/<system>.tsv`;
+`verdicts check` is the list's own check, which `check-verdicts` also runs;
+and `verdicts.ranked` (for phase 7) lets `ok` or `best` bring back a take
+the rules turned down.
 
 ## 9. Dump lists and what may be published
 
