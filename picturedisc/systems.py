@@ -22,6 +22,7 @@ class System:
     options: dict[str, str] = field(default_factory=dict)
     greys: bool = False            # original Game Boy: snap the core's greys to libretro's
     lists: tuple[str, ...] = ()    # its DATs in libretro-database's metadat/<list>/ (lists.py)
+    seconds: float = 40.0          # how long a capture runs when not told (run.BOOT_SECONDS)
 
 
 GAMBATTE = {
@@ -44,7 +45,10 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "vice_autostart": "enabled",
         "vice_drive_true_emulation": "disabled",  # kernal traps: loads fast and the same every run
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
-    }, lists=("Commodore - 64",)),
+    }, lists=("Commodore - 64",),
+        # Two minutes: a walk waits out the load, then presses through intros and menus (the
+        # hand-run walks of 59 games ran this long, 2026-12-15).
+        seconds=120.0),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games

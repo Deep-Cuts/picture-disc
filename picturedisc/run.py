@@ -101,12 +101,13 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
             script: str | Path | None = None, walk: bool = False,
             memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
             wall_seconds: float = WALL_SECONDS, timeline: str | Path | None = None,
-            screens: str | Path | None = None) -> dict:
+            screens: str | Path | None = None, started=None) -> dict:
     """Run one dump in a child process and return its report.
 
     The report always has `ok`; when it is false, `error` says why in a few
     words (crashed, cpu limit, killed, timed out, unreadable, no core, load,
-    core, memory, bad report) and `detail` says more.
+    core, memory, bad report) and `detail` says more. `started`, when given,
+    is handed the child process (supervise).
     """
     argv = [sys.executable, "-s", "-m", "picturedisc.run", "--core", str(Path(core).resolve()),
             "--rom", str(Path(rom).resolve()), "--out", str(Path(out).resolve()),
@@ -123,32 +124,45 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--timeline", str(Path(timeline).resolve())]
     if screens:
         argv += ["--screens", str(Path(screens).resolve())]
-    return supervise(argv, wall_seconds)
+    return supervise(argv, wall_seconds, started)
 
 
-def supervise(argv: list[str], wall_seconds: float = WALL_SECONDS) -> dict:
+def supervise(argv: list[str], wall_seconds: float = WALL_SECONDS, started=None) -> dict:
     """Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn
-    however it ended into a report. The folder is removed whatever happens."""
+    however it ended into a report. The folder is removed whatever happens.
+
+    With `started`, the child gets a session of its own, so a Ctrl-C at the terminal
+    reaches only the caller, and `started(process)` is called once it is running: a
+    batch stopping kills its children itself, and throws away what they report."""
     tmp = tempfile.mkdtemp(prefix="picture-disc-")
     env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
                PYTHONDONTWRITEBYTECODE="1")
     start = time.monotonic()
     try:
+        p = subprocess.Popen(argv, cwd=tmp, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, start_new_session=started is not None)
+        if started is not None:
+            started(p)
         try:
-            p = subprocess.run(argv, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                               capture_output=True, timeout=wall_seconds)
-        except subprocess.TimeoutExpired as e:  # run() has already sent SIGKILL and reaped it
-            return _failed("timed out", f"no report after {wall_seconds:g} s", e.stderr, start)
+            stdout, stderr = p.communicate(timeout=wall_seconds)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            _, err = p.communicate()
+            return _failed("timed out", f"no report after {wall_seconds:g} s", err, start)
+        except BaseException:  # as subprocess.run: never leave a child behind
+            p.kill()
+            p.wait()
+            raise
         if p.returncode < 0:
             sig = -p.returncode
             name = signal.Signals(sig).name if sig in signal.Signals._value2member_map_ else str(sig)
-            return _failed(FATAL.get(sig, "killed"), f"child ended by {name}", p.stderr, start)
+            return _failed(FATAL.get(sig, "killed"), f"child ended by {name}", stderr, start)
         try:
-            report = json.loads(p.stdout)
+            report = json.loads(stdout)
         except ValueError:
-            return _failed("bad report", f"exit {p.returncode}, no JSON on stdout", p.stderr, start)
+            return _failed("bad report", f"exit {p.returncode}, no JSON on stdout", stderr, start)
         if not isinstance(report, dict) or "ok" not in report:
-            return _failed("bad report", "the report has no ok", p.stderr, start)
+            return _failed("bad report", "the report has no ok", stderr, start)
         report["wall"] = round(time.monotonic() - start, 3)
         return report
     finally:

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
 
-from . import library, lists, run, systems
+from . import batch, library, lists, run, systems
 from .walk import WALKS
 
 
@@ -33,9 +32,10 @@ def core_path(cores: Path, system: systems.System) -> Path:
 
 
 def capture_one(path: Path, work: Path, cores: Path, system: str | None,
-                seconds: float, at: list[int], script: str | None = None, walk: bool = False) -> dict:
+                seconds: float | None, at: list[int], script: str | None = None, walk: bool = False) -> dict:
     """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
-    its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report."""
+    its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report.
+    With no `seconds`, the system's own length (systems.System.seconds)."""
     try:
         dump = library.read(path, system)
     except library.DumpError as e:
@@ -58,14 +58,33 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
         report = {"ok": False, "error": "no core", "detail": f"{core} isn't there"}
     else:
         screens = work / "screens" / f"{sid}.tsv"
-        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at, script, walk,
+        report = run.capture(core, path, work / "frames" / sid / sha1, sid,
+                             dump.system.seconds if seconds is None else seconds, at, script, walk,
                              screens=screens if screens.is_file() else None)
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)
-    dest = work / "takes" / sid / sha1[:2] / f"{sha1}.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(report, indent=1) + "\n")
+    batch.save_report(work, report)
     return report
+
+
+def said(r: dict) -> str:
+    """What a capture's report comes to, in a line."""
+    if r.get("ok") and "picks" in r:
+        out = []
+        for kind, word in (("title", "title"), ("snap", "gameplay")):
+            kept = [t for t in r["takes"] if t["kind"] == kind]
+            out.append(f"{word} " + " ".join(f"{t['frame']} ({t['take']})" for t in kept) if kept
+                       else f"no {word}")
+        why = {}
+        for t in r["rejects"]:
+            why[t["reason"]] = why.get(t["reason"], 0) + 1
+        if why:
+            out.append("turned down " + ", ".join(f"{n} {reason}" for reason, n in why.items()))
+        return f"{'; '.join(out)}; {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}"
+    if r.get("ok"):
+        n = len(r.get("frames", []))
+        return f"{n} frame{'s' * (n != 1)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}"
+    return f"{r['error']} ({r.get('detail', '')})"
 
 
 def cmd_capture(args) -> int:
@@ -75,24 +94,9 @@ def cmd_capture(args) -> int:
     for name in args.files:
         r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script, args.walk)
         head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
-        if r.get("ok") and "picks" in r:
-            said = []
-            for kind, word in (("title", "title"), ("snap", "gameplay")):
-                kept = [t for t in r["takes"] if t["kind"] == kind]
-                said.append(f"{word} " + " ".join(f"{t['frame']} ({t['take']})" for t in kept) if kept
-                            else f"no {word}")
-            why = {}
-            for t in r["rejects"]:
-                why[t["reason"]] = why.get(t["reason"], 0) + 1
-            if why:
-                said.append("turned down " + ", ".join(f"{n} {reason}" for reason, n in why.items()))
-            print(f"{head}: {'; '.join(said)}; {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
-        elif r.get("ok"):
-            n = len(r.get("frames", []))
-            print(f"{head}: {n} frame{'s' * (n != 1)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
-        else:
+        if not r.get("ok"):
             failed += 1
-            print(f"{head}: {r['error']} ({r.get('detail', '')})", file=sys.stderr)
+        print(f"{head}: {said(r)}", file=sys.stdout if r.get("ok") else sys.stderr)
     return 1 if failed else 0
 
 
@@ -108,6 +112,75 @@ def cmd_lists(args) -> int:
     return 0
 
 
+def _scan(args, work: Path) -> tuple[list, list, lists.Lists]:
+    def progress(n):
+        print(f"read {n:,} files", file=sys.stderr, flush=True)
+    found = library.scan(args.folder, work, args.system, progress)
+    kept = lists.Lists(work)
+    return found, batch.plan(found, work, kept), kept
+
+
+def cmd_scan(args) -> int:
+    work = work_folder(args.work)
+    if not Path(args.folder).is_dir():
+        print(f"scan: {args.folder} isn't a folder", file=sys.stderr)
+        return 1
+    found, dumps, kept = _scan(args, work)
+    if args.each:
+        for d in sorted(dumps, key=lambda d: d.path):
+            print("\t".join((d.state, d.system, d.sha1, d.list or "unlisted", d.path)))
+        for f in found:
+            if f.error:
+                print("\t".join(("unreadable", f.system or "", "", f.error, f.path)))
+    else:
+        print("\n".join(batch.summary(found, dumps, kept)))
+    return 0
+
+
+def cmd_batch(args) -> int:
+    work = work_folder(args.work)
+    cores = cores_folder(args.cores, work)
+    if not Path(args.folder).is_dir():
+        print(f"batch: {args.folder} isn't a folder", file=sys.stderr)
+        return 1
+    found, dumps, kept = _scan(args, work)
+    print("\n".join(batch.summary(found, dumps, kept)), flush=True)
+    todo = batch.todo(dumps)
+    if args.limit is not None:
+        todo = todo[:args.limit]
+    gone = sorted({systems.SYSTEMS[d.system].core for d in todo
+                   if not core_path(cores, systems.SYSTEMS[d.system]).is_file()})
+    if gone:
+        print(f"batch: no {', '.join(c + '_libretro.so' for c in gone)} in {cores}; "
+              "build them (scripts/build-cores) or name a folder with --cores", file=sys.stderr)
+        return 1
+    if not todo:
+        print("nothing to capture")
+        return 0
+    runs = batch.read_runs(work)
+    left = []
+    for sid in sorted({d.system for d in todo}):
+        n = sum(d.system == sid for d in todo)
+        each = batch.cpu_a_dump(runs, sid)
+        hours = f", about {n * each * (1 + args.pace) / args.jobs / 3600:.1f} h at {each:.1f} s CPU a dump" \
+            if each else ""
+        left.append(f"{n:,} {sid}{hours}")
+    print(f"capturing {'; '.join(left)}; {args.jobs} at a time, pace {args.pace:g}", flush=True)
+    b = batch.Batch(work, cores, args.jobs, args.pace, args.seconds, log=lambda m: print(m, flush=True))
+    rows = b.run(todo)
+    print("\n".join(batch.cost(rows)))
+    if b.stopped:
+        print(f"stopped after {len(rows):,} of {len(todo):,}; run it again to go on", file=sys.stderr)
+        return 130
+    return 0
+
+
+def cmd_cost(args) -> int:
+    rows = [r for r in batch.read_runs(work_folder(args.work)) if not args.system or r["system"] == args.system]
+    print("\n".join(batch.cost(rows)) if rows else "no runs yet")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
     sub = ap.add_subparsers(dest="command", required=True)
@@ -116,7 +189,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--system", choices=sorted(systems.SYSTEMS), help="when the extension doesn't say")
     c.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
     c.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
-    c.add_argument("--seconds", type=float, default=run.BOOT_SECONDS, help="boot length")
+    c.add_argument("--seconds", type=float,
+                   help=f"how long to run (default {run.BOOT_SECONDS:g}, a C64 game 120)")
     c.add_argument("--at", type=int, action="append", default=[], metavar="FRAME",
                    help="frame to keep (repeatable); default: pick the title and a gameplay frame")
     c.add_argument("--script", metavar="FILE",
@@ -131,5 +205,28 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--system", action="append", choices=sorted(systems.SYSTEMS), help="only these (repeatable)")
     u.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
     u.set_defaults(fn=cmd_lists)
+
+    for name, fn, text in (("scan", cmd_scan, "hash a library folder, match the lists, say what's missing"),
+                           ("batch", cmd_batch, "capture everything scan says is missing, paced, resumable")):
+        b = sub.add_parser(name, help=text)
+        b.add_argument("folder", metavar="DIR")
+        b.add_argument("--system", choices=sorted(systems.SYSTEMS), help="only this system's files")
+        b.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+        b.set_defaults(fn=fn)
+        if name == "scan":
+            b.add_argument("--each", action="store_true",
+                           help="a line a dump: state, system, sha1, list, path (tab-separated)")
+            continue
+        b.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
+        b.add_argument("--jobs", type=int, default=4, help="captures at a time (default 4)")
+        b.add_argument("--pace", type=float, default=1.0,
+                       help="after a capture of c CPU seconds a worker waits pace * c (default 1; 0 never waits)")
+        b.add_argument("--limit", type=int, help="capture at most this many this time")
+        b.add_argument("--seconds", type=float, help="how long to run each (default: the system's)")
+
+    k = sub.add_parser("cost", help="what the batches cost so far (runs.tsv)")
+    k.add_argument("--system", choices=sorted(systems.SYSTEMS))
+    k.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    k.set_defaults(fn=cmd_cost)
     args = ap.parse_args(argv)
     return args.fn(args)
