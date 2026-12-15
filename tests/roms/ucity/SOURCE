@@ -1,0 +1,11 @@
+game: µCity 1.3, by Antonio Niño Díaz
+system: gbc
+file: ucity.gbc, the v1.3 release asset
+sha1: 5f026649611c9606ce0bf70dc1552e054e7df5bc
+repository: https://github.com/AntonioND/ucity
+tag: v1.3 (commit d1880a2a112d7c26f16c0fc06a15b6c32fdc9137)
+licence: GPL-3.0-or-later (LICENSE, the repository's gpl-3.0.txt). Its readme.rst: the
+  game is GPLv3+; source files without the GPL header keep their own terms (GBT Player
+  is BSD-2-Clause); the graphics and music are CC BY-SA 4.0. GitHub reports no licence
+  for the repository, so this was read from readme.rst and gpl-3.0.txt on 2026-12-15.
+source: ucity-1.3.tar.gz, GitHub's archive of the tag (sha1 5502f4434b79a94b53fd8f6b09b34d9c705a0e0a)

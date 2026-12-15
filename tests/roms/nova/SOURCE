@@ -1,0 +1,10 @@
+game: Nova the Squirrel 1.0.6a, by NovaSquirrel
+system: nes
+file: nova.nes, the v1.0.6a release asset
+sha1: b6b07ee76492ed475f39167c89b342353f999231
+repository: https://github.com/NovaSquirrel/NovaTheSquirrel
+tag: v1.0.6a (commit 02a3913f72713ec2e3d1c34fbd39541cd45179a0)
+licence: the code is GPL-3.0-or-later (LICENSE). Its README: the assets (graphics,
+  levels and so on) are CC BY-NC-SA 4.0, so the game may not be sold, and its
+  characters may not be used in other games. Kept here only to test the runner.
+source: NovaTheSquirrel-1.0.6a.tar.gz, GitHub's archive of the tag (sha1 3ed031921bdc7e356c44f1f794030fa1051d1b85)

@@ -1,0 +1,8 @@
+game: Thwaite 0.04, by Damian Yerrick
+system: nes
+file: thwaite.nes, the v0.04 release asset
+sha1: 64cb0faa5e2c9788a855454a4070c797659dd425
+repository: https://github.com/pinobatch/thwaite-nes
+tag: v0.04 (commit ccd27ccbe3e201755b86c1b5f932b2e11ba74110)
+licence: GPL-3.0-or-later (LICENSE)
+source: thwaite-nes-0.04.tar.gz, GitHub's archive of the tag (sha1 957b926ab2d30881971c67146ec487dbdc0fedaa)

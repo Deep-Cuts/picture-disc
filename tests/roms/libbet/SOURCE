@@ -1,0 +1,8 @@
+game: Libbet and the Magic Floor 0.08, by Damian Yerrick
+system: gb (runs as Game Boy Color when it can)
+file: libbet.gb, the v0.08 release asset
+sha1: bc173e97e0f9509051de84b33b0ce9ee3184e04e
+repository: https://github.com/pinobatch/libbet
+tag: v0.08 (commit 46a765a2c01701bffb8c0b7dd6e4be3a6b193090)
+licence: Zlib (LICENSE)
+source: not kept here; the zlib licence doesn't ask for it
