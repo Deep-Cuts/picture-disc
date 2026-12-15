@@ -40,6 +40,9 @@ ENV_SET_CONTROLLER_INFO = 35
 ENV_SET_GEOMETRY = 37
 ENV_SET_SERIALIZATION_QUIRKS = 44
 ENV_GET_CORE_OPTIONS_VERSION = 52
+ENV_GET_LOG_INTERFACE = 27
+ENV_GET_PERF_INTERFACE = 28
+ENV_GET_CORE_ASSETS_DIRECTORY = 30
 
 PIXEL_0RGB1555, PIXEL_XRGB8888, PIXEL_RGB565 = 0, 1, 2
 PIXEL_FORMATS = {PIXEL_0RGB1555: "0RGB1555", PIXEL_XRGB8888: "XRGB8888", PIXEL_RGB565: "RGB565"}
@@ -83,6 +86,21 @@ AudioSampleFn = CFUNCTYPE(None, c_int16, c_int16)
 AudioSampleBatchFn = CFUNCTYPE(c_size_t, c_void_p, c_size_t)
 InputPollFn = CFUNCTYPE(None)
 InputStateFn = CFUNCTYPE(c_int16, c_uint, c_uint, c_uint, c_uint)
+# The log callback is printf-like; reading only its first two arguments is safe
+# on x86-64 and arm64, and the runner keeps no core logs anyway.
+LogFn = CFUNCTYPE(None, c_uint, c_char_p)
+PerfTimeFn = CFUNCTYPE(ctypes.c_int64)
+PerfCountFn = CFUNCTYPE(ctypes.c_uint64)
+PerfCounterFn = CFUNCTYPE(None, c_void_p)
+PerfLogFn = CFUNCTYPE(None)
+
+
+class PerfCallback(Structure):
+    """retro_perf_callback. VICE calls it without checking that it was given one,
+    so the runner hands over a set that measures nothing (frames must not depend on time)."""
+    _fields_ = [("get_time_usec", PerfTimeFn), ("get_cpu_features", PerfCountFn),
+                ("get_perf_counter", PerfCountFn), ("perf_register", PerfCounterFn),
+                ("perf_start", PerfCounterFn), ("perf_stop", PerfCounterFn), ("perf_log", PerfLogFn)]
 
 
 class CoreError(Exception):
@@ -138,6 +156,10 @@ class Core:
         self._cb = (EnvironmentFn(self._environment), VideoRefreshFn(self._video),
                     AudioSampleFn(lambda l, r: None), AudioSampleBatchFn(lambda data, n: n),
                     InputPollFn(lambda: None), InputStateFn(self._input))
+        self._log = LogFn(lambda level, fmt: None)
+        self._perf = (PerfTimeFn(lambda: 0), PerfCountFn(lambda: 0), PerfCountFn(lambda: 0),
+                      PerfCounterFn(lambda c: None), PerfCounterFn(lambda c: None),
+                      PerfCounterFn(lambda c: None), PerfLogFn(lambda: None))
         self.lib.retro_set_environment(self._cb[0])
         self.lib.retro_set_video_refresh(self._cb[1])
         self.lib.retro_set_audio_sample(self._cb[2])
@@ -196,8 +218,14 @@ class Core:
     def _answer(self, cmd: int, data: int) -> bool:
         if cmd == ENV_GET_CAN_DUPE:
             ctypes.cast(data, POINTER(c_bool))[0] = True
-        elif cmd in (ENV_GET_SYSTEM_DIRECTORY, ENV_GET_SAVE_DIRECTORY):
+        elif cmd in (ENV_GET_SYSTEM_DIRECTORY, ENV_GET_SAVE_DIRECTORY, ENV_GET_CORE_ASSETS_DIRECTORY):
             ctypes.cast(data, POINTER(c_void_p))[0] = ctypes.addressof(self._directory)
+        elif cmd == ENV_GET_LOG_INTERFACE:
+            ctypes.cast(data, POINTER(c_void_p))[0] = ctypes.cast(self._log, c_void_p).value
+        elif cmd == ENV_GET_PERF_INTERFACE:
+            perf = ctypes.cast(data, POINTER(PerfCallback))[0]
+            for (name, _), fn in zip(PerfCallback._fields_, self._perf):
+                setattr(perf, name, fn)
         elif cmd == ENV_SET_PIXEL_FORMAT:
             fmt = ctypes.cast(data, POINTER(ctypes.c_int))[0]
             if fmt not in PIXEL_FORMATS:

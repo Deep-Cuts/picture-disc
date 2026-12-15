@@ -38,6 +38,12 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "fceumm_overscan_v_bottom": "0",
         "fceumm_palette": "default",
     }),
+    System("c64", "Commodore 64", "vice_x64sc", (".prg", ".p00", ".t64", ".tap", ".d64", ".crt"), {
+        "vice_c64_model": "C64 PAL auto",
+        "vice_autostart": "enabled",
+        "vice_drive_true_emulation": "disabled",  # kernal traps: loads fast and the same every run
+        "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
+    }),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games
