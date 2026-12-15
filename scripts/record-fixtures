@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Record the pickers' test fixtures (tests/fixtures) from the homebrew test ROMs.
+
+Each fixture is one capture's `--timeline`: every sample's measures and
+signature and every answer the core gave the pickers (probes, pokes,
+effects). tests/test_pick.py decides the picks again from them with no core
+and checks them against the picks written there, so a change to a rule is
+judged on real runs. Run it after a change that alters what a run samples or
+asks the core (a new policy, a new signature), with the cores built at their
+pins, at idle priority (on the owner's desktop `lowprio scripts/record-fixtures`),
+then look at the new picks before updating the test's expectations.
+
+`thwaite-script` replays Thwaite's pad-policy presses as a script, so the
+picking for a walk or a script runs on a real line too.
+"""
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from picturedisc import cli, library, run  # noqa: E402
+
+ROMS = ROOT / "tests" / "roms"
+FIXTURES = ROOT / "tests" / "fixtures"
+GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc",
+         "thwaite": "thwaite/thwaite.nes", "nova": "nova/nova.nes"}
+
+
+def say(name: str, r: dict) -> None:
+    if not r["ok"]:
+        sys.exit(f"{name}: {r['error']} ({r.get('detail', '')})")
+    p = r["picks"]
+    title = p["title"] and f"{p['title']['line']} {p['title']['frame']} ({p['title']['how']})"
+    snap = p["snap"] and f"{p['snap']['line']} {p['snap']['frame']}"
+    print(f"{name}: title {title}, gameplay {snap}, {r['cpu']['total']:.2f} s CPU")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--cores", help="folder of cores (or PICTURE_DISC_CORES)")
+    args = ap.parse_args()
+    cores = cli.cores_folder(args.cores, cli.work_folder())
+    FIXTURES.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        reports = {}
+        for name, rom in GAMES.items():
+            dump = library.read(ROMS / rom)
+            r = run.capture(cli.core_path(cores, dump.system), ROMS / rom, Path(tmp) / name,
+                            timeline=FIXTURES / f"{name}.json")
+            say(name, r)
+            reports[name] = r
+        r = reports["thwaite"]
+        script = Path(tmp) / "thwaite-script.json"
+        script.write_text(json.dumps({"note": "Thwaite's pad-policy presses",
+                                      "inputs": r["recipe"]["inputs"]}))
+        seconds = (r["recipe"]["frames"] + 30) / r["av"]["fps"]
+        dump = library.read(ROMS / GAMES["thwaite"])
+        say("thwaite-script", run.capture(cli.core_path(cores, dump.system), ROMS / GAMES["thwaite"],
+                                          Path(tmp) / "script", seconds=seconds, script=script,
+                                          timeline=FIXTURES / "thwaite-script.json"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

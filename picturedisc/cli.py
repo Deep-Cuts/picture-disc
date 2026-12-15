@@ -73,7 +73,11 @@ def cmd_capture(args) -> int:
     for name in args.files:
         r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script, args.walk)
         head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
-        if r.get("ok"):
+        if r.get("ok") and "picks" in r:
+            said = [f"{kind} {p['frame']} ({p['take']})" if p else f"no {kind}"
+                    for kind, p in (("title", r["picks"]["title"]), ("gameplay", r["picks"]["snap"]))]
+            print(f"{head}: {', '.join(said)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
+        elif r.get("ok"):
             n = len(r.get("frames", []))
             print(f"{head}: {n} frame{'s' * (n != 1)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
         else:
@@ -92,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
     c.add_argument("--seconds", type=float, default=run.BOOT_SECONDS, help="boot length")
     c.add_argument("--at", type=int, action="append", default=[], metavar="FRAME",
-                   help="frame to keep (repeatable); default the last")
+                   help="frame to keep (repeatable); default: pick the title and a gameplay frame")
     c.add_argument("--script", metavar="FILE",
                    help="hand-written policy: core options to pin and buttons to hold (JSON)")
     c.add_argument("--walk", action="store_true",

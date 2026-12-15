@@ -7,8 +7,10 @@ the game headless in a fresh temporary folder, writes the frames it was
 asked for as PNGs and prints the report. A core that crashes, hangs or
 runs out of memory costs that one dump: the parent records why and goes on.
 
-Phase 1 boots the game untouched and records the timeline's measures; the
-title probe and the play policy (design phases 3 and 4) build on this. A
+With no frames named (`--at`), the child picks the title and a gameplay
+frame by rule (pick.py: the Start probe, 45 seconds of the pad policy,
+candidates that must answer the pad) and writes those two; with frames
+named, it runs to them and writes them as they are. A
 script (`--script`) is the hand-written policy for a game the rules can't
 yet play: core options to pin, and which buttons to hold from which frame.
 It goes into the recipe whole, so the same frames can be made again. A
@@ -96,7 +98,7 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
             seconds: float = BOOT_SECONDS, at: list[int] | None = None,
             script: str | Path | None = None, walk: bool = False,
             memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
-            wall_seconds: float = WALL_SECONDS) -> dict:
+            wall_seconds: float = WALL_SECONDS, timeline: str | Path | None = None) -> dict:
     """Run one dump in a child process and return its report.
 
     The report always has `ok`; when it is false, `error` says why in a few
@@ -114,6 +116,8 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--script", str(Path(script).resolve())]
     if walk:
         argv += ["--walk"]
+    if timeline:
+        argv += ["--timeline", str(Path(timeline).resolve())]
     return supervise(argv, wall_seconds)
 
 
@@ -184,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--cpu", type=int, default=CPU_SECONDS)
     ap.add_argument("--script", help="a script file: options to pin and buttons to hold")
     ap.add_argument("--walk", action="store_true", help="press through intros and menus (walk.py)")
+    ap.add_argument("--timeline", help="write what the pickers read and were told here (a test fixture)")
     args = ap.parse_args(argv)
     limits = limit(args.memory, args.cpu)
     # Cores print to stdout; keep it for the report and send theirs to stderr.
@@ -244,6 +249,8 @@ def boot(args) -> dict:
     if walker is None and getattr(args, "walk", False):
         walker = Walker(WALKS[system.id], av["fps"])
     total = max(1, round(args.seconds * av["fps"]))
+    if not args.at:
+        return picked(args, core, dump, system, script, walker, av, options, cpu0)
     wanted = sorted({f for f in args.at if 1 <= f <= total} or {total})
     check_at = max(1, total // 2)
     out = Path(args.out)
@@ -319,6 +326,89 @@ def boot(args) -> dict:
         "frames": written, "state": states,
         **({"walk": {"ran": walker.ran, "presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
+        "peak_mb": round(usage.ru_maxrss / 1024, 1),
+    }
+
+
+def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
+    """Pick the title and a gameplay frame (pick.py) and write them as takes."""
+    from . import cores, frames, pick
+    from .core import PIXEL_FORMATS, sha256
+    from .walk import WALKS
+
+    session = pick.Session(core, av["fps"], system)
+    total = max(1, round(args.seconds * av["fps"]))
+    first = system.id not in WALKS  # a computer's dump may open on a crack intro (probe.py)
+    if walker is not None:
+        result = pick.walked(session, pick.Line("walk"), total, walker, first=first)
+        policy = "walk"
+    elif script:
+        line = pick.Line("script", pressed=held(script))
+        result = pick.walked(session, line, total, presses=script["inputs"], first=first)
+        policy = "script"
+    else:
+        result = pick.pad(session, total)
+        policy = "play"
+    lines = result["lines"]
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    written, picks = [], {}
+    chosen = []
+    if result["title"]:
+        chosen.append(("title", result["title_line"], result["title"]["frame"], result["title"]))
+    snap = result["snap"]
+    if snap:
+        chosen.append(("snap", snap.line, snap.frame, {"score": snap.score, "moving": snap.moving,
+                                                       "parts": snap.parts}))
+    for kind, name, frame, about in chosen:
+        r = session.render(lines[name], frame)
+        take = frames.take_id(r["width"], r["height"], r["pixels"])
+        data = frames.png(r["width"], r["height"], r["pixels"], frames.credit(system.id, dump.sha1))
+        (out / f"{take}.png").write_bytes(data)
+        written.append({"kind": kind, "frame": frame, "line": name, "take": take, "width": r["width"],
+                        "height": r["height"], "colours": len(set(r["pixels"])), "bytes": len(data),
+                        "file": f"{take}.png", "repeats": r["repeats"]})
+        picks[kind] = {"frame": frame, "line": name, "take": take,
+                       **{k: v for k, v in about.items() if k not in ("index", "state")}}
+    for kind in ("title", "snap"):
+        picks.setdefault(kind, None)
+    picks.update(candidates=result["candidates"], ranked=result["ranked"], poked=result["poked"],
+                 logo_cells=result["logo_cells"])
+
+    last = max(line.at for line in lines.values())
+    core_sha256 = sha256(args.core)
+    recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
+              "core_version": core.version, "core_sha256": core_sha256,
+              "core_commit": cores.commit(args.core, core_sha256),
+              "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
+              "bios": None}
+    inputs = walker.inputs if walker is not None else script["inputs"] if script else \
+        lines["played"].inputs()
+    recipe["inputs"] = inputs
+    fields = ["frame", "bg", "detail", "colours", "diff"]
+    main = next(iter(lines.values()))
+    timeline = {"every": SAMPLE, "fields": fields,
+                "samples": [[s.frame, s.bg, s.detail, s.colours, s.diff] for s in main.samples]}
+    if "played" in lines:
+        timeline["played"] = {"from": lines["played"].start, "samples": [
+            [s.frame, s.bg, s.detail, s.colours, s.diff] for s in lines["played"].samples]}
+    if getattr(args, "timeline", None):
+        Path(args.timeline).write_text(json.dumps(pick.fixture(session, result, policy, inputs, first)) + "\n")
+    states = {"bytes": len(next(iter(main.states.values()), b"")),
+              "repeats": all(w["repeats"] for w in written) if written else None}
+    fmt = PIXEL_FORMATS.get(core.format, str(core.format))
+    missed = sorted(k for k, v in options.items() if core.option(k) != v)
+    refused = sorted(core.refused)
+    core.close()
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return {
+        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
+                 "pins_missed": missed},
+        "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe), "timeline": timeline,
+        "picks": picks, "frames": written, "state": states,
+        **({"walk": {"ran": walker.ran, "presses": walker.log}} if walker else {}),
+        "cpu": {"total": round(time.process_time() - cpu0, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
 

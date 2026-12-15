@@ -1,0 +1,219 @@
+"""Picking the title and a gameplay frame by rule (pick.py, probe.py, takes.py, play.py).
+
+No core is loaded. The fixtures in tests/fixtures are the test ROMs' runs under
+the pinned cores, recorded by scripts/record-fixtures: every sample's measures
+and signature and every answer the core gave (probes, pokes, effects). The
+picks are decided again from them here. The walker's case, an animated title
+it can't get past, runs on a made-up game (fakecore.py).
+"""
+
+import json
+import unittest
+from array import array
+from pathlib import Path
+
+from fakecore import FakeCore
+
+from picturedisc import pick, play, probe, takes, walk
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+# What each test ROM's run picks (2026-12-15, the pinned gambatte and fceumm). Looked at
+# by eye: every title is the game's own title page; every gameplay frame is play.
+EXPECTED = {
+    # The title page with its story; the puzzle floor through the still fallback.
+    "libbet": ({"line": "boot", "frame": 408, "how": "probe"}, {"line": "played", "frame": 588}),
+    # The logo over the city. No gameplay, rightly: the city moving behind the logo is the
+    # title (the logo rule), and the save and new-city menus need choices blind presses
+    # don't make.
+    "ucity": ({"line": "boot", "frame": 60, "how": "probe"}, None),
+    # The "Press Start Button" page; missiles over the town, after the poke turned down
+    # the tutorial panel that scored above them.
+    "thwaite": ({"line": "boot", "frame": 12, "how": "probe"}, {"line": "played", "frame": 318}),
+    # The squirrel title; running through the first level.
+    "nova": ({"line": "boot", "frame": 18, "how": "probe"}, {"line": "played", "frame": 2364}),
+    # Thwaite again as a script (the pad policy's own presses), picked as a walk is.
+    "thwaite-script": ({"line": "script", "frame": 12, "how": "first screen left"},
+                       {"line": "script", "frame": 318}),
+}
+
+
+def fixture(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def sample(frame, sig, bg=0.5, detail=0.3, colours=8, diff=0.0):
+    return takes.Sample(frame, bg, detail, colours, diff, array("I", sig))
+
+
+class FixtureTest(unittest.TestCase):
+    def test_each_fixture_picks_what_it_did(self):
+        self.assertEqual(sorted(EXPECTED), sorted(p.stem for p in FIXTURES.glob("*.json")))
+        for name, (title, snap) in EXPECTED.items():
+            with self.subTest(name):
+                data = fixture(name)
+                got = pick.picked(pick.replay(data))
+                self.assertEqual(got, {"title": title, "snap": snap})
+                self.assertEqual(got, data["picked"], "the fixture was recorded with other picks")
+
+    def test_a_story_panel_doesnt_answer_the_pad(self):
+        # Thwaite's tutorial panel ("Move the crosshair...") scores above the missiles,
+        # as the experiment found; held Right and held Left run it the same.
+        r = pick.replay(fixture("thwaite"))
+        self.assertEqual(r["ranked"][0]["frame"], 150)
+        self.assertGreater(r["ranked"][0]["score"], r["snap"].score)
+        self.assertFalse(r["poked"][0]["answers"])
+        self.assertTrue(r["poked"][-1]["answers"])
+
+    def test_the_city_behind_the_logo_isnt_gameplay(self):
+        r = pick.replay(fixture("ucity"))
+        self.assertGreater(r["logo_cells"], 0)
+        self.assertEqual(r["candidates"], 0)
+
+    def test_a_puzzle_comes_through_the_still_fallback(self):
+        r = pick.replay(fixture("libbet"))
+        self.assertFalse(r["snap"].moving)
+
+    def test_an_answer_the_fixture_lacks_fails_loudly(self):
+        data = fixture("nova")
+        data["pokes"] = {}
+        with self.assertRaises(KeyError):
+            pick.replay(data)
+
+    def test_pack_round_trips(self):
+        samples = [sample(6, [0, 1, 2, 300]), sample(12, [5, 5, 5, 70000], diff=0.25)]
+        self.assertEqual(takes.unpack(takes.pack(samples)), samples)
+
+
+class ProbeTest(unittest.TestCase):
+    FPS = 60
+
+    def boot(self):
+        """A logo for two seconds, then the title for good."""
+        logo, title = [1] * 50 + [0] * 50, [2] * 50 + [0] * 50
+        return [sample(f, logo if f <= 120 else title, diff=1.0 if f in (6, 126) else 0.0)
+                for f in range(6, 2401, 6)]
+
+    def test_a_skipped_logo_isnt_the_title(self):
+        boot = self.boot()
+        menu = [3] * 50 + [0] * 50
+
+        def probe_at(t):  # Start skips the logo to the title, and leaves the title for a menu
+            return array("I", [2] * 50 + [0] * 50) if t <= 120 else array("I", menu)
+        title = probe.start_probe(boot, list(range(0, 2401, 60)), self.FPS, probe_at)
+        self.assertEqual(title["state"], 180)  # 60 and 120 only cut the logo short
+        self.assertGreater(title["frame"], 120)
+
+    def test_start_that_never_acts_falls_back_to_the_still_title(self):
+        boot = self.boot()
+        title = probe.pad_title(boot, list(range(0, 2401, 60)), self.FPS, lambda t: boot[t // 6 + 14].sig)
+        self.assertEqual(title["how"], "still")
+        self.assertGreater(title["frame"], 120)
+        self.assertEqual(title["state"] % 60, 0)
+
+
+class CandidateTest(unittest.TestCase):
+    FPS = 60
+
+    def test_rules(self):
+        title = sample(60, [1] * 40 + [9] * 60)
+
+        def moving(frames, head):
+            return [sample(f, [head] * 40 + [(f // 6 + k) % 7 for k in range(60)], diff=0.1) for f in frames]
+        lines = {"played": moving(range(600, 1201, 6), 5)
+                 + [sample(f, [0] * 100, bg=1.0, diff=0.5) for f in range(1206, 1261, 6)]  # a fade
+                 + moving(range(1266, 1801, 6), 5)
+                 + moving(range(1806, 2401, 6), 1)}   # the title's logo back over moving play
+        ranked = takes.candidates(title, list(range(40)), lines, self.FPS)
+        frames = {c.frame for c in ranked}
+        self.assertIn(600, frames)
+        self.assertTrue(all(600 <= f <= 1140 or 1326 <= f <= 1800 for f in frames), sorted(frames))
+        self.assertTrue(all(c.moving for c in ranked))
+        later = takes.candidates(title, list(range(40)), lines, self.FPS, {"played": 1500})
+        self.assertTrue(later and all(c.frame > 1500 for c in later))
+
+    def test_logo_is_the_fixed_part_less_the_background(self):
+        # Cells 0-19 a fixed logo, 20-39 moving, the rest the sky.
+        samples = [sample(f, [3] * 10 + [4] * 10 + [(f // 6 + k) % 5 + 5 for k in range(20)] + [0] * 60,
+                          diff=0.05) for f in range(6, 600, 6)]
+        self.assertEqual(takes.logo(samples, 20, self.FPS), list(range(20)))
+
+    def test_still_title_takes_the_longest_detailed_screen(self):
+        samples = [sample(f, [1] * 10, detail=0.1, diff=0.0) for f in range(6, 300, 6)]
+        samples += [sample(f, [2] * 10, detail=0.4, diff=0.2 if f == 300 else 0.0) for f in range(300, 900, 6)]
+        self.assertGreaterEqual(samples[takes.still_title(samples, self.FPS)].frame, 300)
+
+
+class PolicyTest(unittest.TestCase):
+    FPS = 60
+
+    def drive(self, policy, screen_at, frames):
+        presses = []
+        for f in range(6, frames + 1, 6):
+            presses += policy.observe(f, screen_at(f, presses))
+        return presses
+
+    def test_a_frozen_page_gets_a_then_start(self):
+        page = [[1] * 40 for _ in range(30)]
+        presses = self.drive(play.Policy(self.FPS, 1), lambda f, p: page, 4 * self.FPS)
+        starts = [p for p in presses if p[1] == "start"]
+        self.assertTrue(starts)
+        self.assertIn([starts[0][0] - self.FPS // 2, "a", play.TAP], presses)
+
+    def test_a_page_that_answers_a_gets_no_start(self):
+        def at(f, presses):
+            pressed_a = [p for p in presses if p[1] == "a" and p[0] > 2 * self.FPS]
+            return [[2 if pressed_a else 1] * 40 for _ in range(30)]
+        presses = self.drive(play.Policy(self.FPS, 1), at, 4 * self.FPS)
+        self.assertNotIn("start", [b for _, b, _ in presses])
+
+    def test_slow_play_is_not_still(self):
+        # A few cells creep every sample, under 3% a second (Thwaite's night sky).
+        def at(f, presses):
+            g = [[0] * 40 for _ in range(30)]
+            g[(f // 6) % 30][(f // 60) % 40] = 1
+            return g
+        presses = self.drive(play.Policy(self.FPS, 1), at, 10 * self.FPS)
+        self.assertNotIn("start", [b for _, b, _ in presses])
+        self.assertIn("right", [b for _, b, _ in presses])
+
+
+class WalkPickTest(unittest.TestCase):
+    """The walker leaves "play or an animated title?" to frame picking. A made-up C64-like
+    game at 50 fps: a crack intro (Space leaves it), a title (Fire starts the game, or
+    nothing does), play (the pad moves a player)."""
+    FPS = 50.0
+
+    def walk(self, core, seconds):
+        session = pick.Session(core, self.FPS, type("System", (), {"id": "c64", "greys": False})())
+        walker = walk.Walker(walk.WALKS["c64"], self.FPS)
+        result = pick.walked(session, pick.Line("walk"), round(seconds * self.FPS), walker, first=False)
+        return session, result
+
+    def scene(self, session, result, frame):
+        session.goto(result["lines"]["walk"], frame)
+        return session.core.s["scene"]
+
+    def test_play_after_an_intro_and_a_title(self):
+        session, r = self.walk(FakeCore(), 40)
+        self.assertIsNotNone(r["play"])
+        self.assertEqual(r["title"]["how"], "last screen left")
+        self.assertEqual(self.scene(session, r, r["title"]["frame"]), "title")  # not the crack intro
+        self.assertEqual(self.scene(session, r, r["snap"].frame), "play")
+
+    def test_an_animated_title_it_cant_leave_is_the_title_and_not_play(self):
+        session, r = self.walk(FakeCore(starts=False), 60)
+        self.assertIsNone(r["play"])
+        self.assertIsNone(r["snap"])
+        self.assertEqual(self.scene(session, r, r["title"]["frame"]), "title")
+
+    def test_a_title_moving_all_over_still_doesnt_answer(self):
+        # No fixed logo for the logo rule to catch: only the poke tells it from play.
+        session, r = self.walk(FakeCore(starts=False, logo=False), 40)
+        self.assertIsNone(r["snap"])
+        self.assertTrue(r["poked"])
+        self.assertFalse(any(p["answers"] for p in r["poked"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

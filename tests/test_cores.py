@@ -24,6 +24,15 @@ PINNED_TAKES = {
     "nova/nova.nes": ["d6ee6bf875df716c", "d6ee6bf875df716c", "10902f1e1ed9eb23", "f5a996026f1266f7", "f5a996026f1266f7"],
 }
 AT = (60, 300, 900, 1200, 1400)
+# What a capture picks under the pinned cores, with no frames named (pick.py): the title's
+# and the gameplay frame's (frame, take id). The same picks as tests/fixtures, decided
+# there again with no core (tests/test_pick.py). Looked at by eye, 2026-12-15.
+PINNED_PICKS = {
+    "libbet/libbet.gb": ((408, "fa741a1d6fa17351"), (588, "d1137061b7b6a731")),
+    "ucity/ucity.gbc": ((60, "f2d186eafe5b0a40"), None),
+    "thwaite/thwaite.nes": ((12, "ee08422ed1f59892"), (318, "f98d3090caf063a6")),
+    "nova/nova.nes": ((18, "d6ee6bf875df716c"), (2364, "9caa0223fc2484a4")),
+}
 SCRIPT = {"note": "Start through the title, then hold right and press A",
           "inputs": [[600, "start", 6], [800, "start", 6], [1000, "start", 6],
                      [1100, "right", 300], [1150, "a", 6], [1300, "a", 6]]}
@@ -115,6 +124,27 @@ class PinnedFramesTest(unittest.TestCase):
                 self.assertEqual(r["recipe"]["core_commit"], pins[system.core]["commit"])
                 self.assertEqual([f["frame"] for f in r["frames"]], list(AT))
                 self.assertEqual([f["take"] for f in r["frames"]], takes)
+
+
+    def test_pinned_cores_pick_the_pinned_takes(self):
+        pins = cores.pins()
+        for rom, (title, snap) in PINNED_PICKS.items():
+            system = systems.by_extension(rom)
+            core = cli.core_path(CORES, system)
+            with self.subTest(rom):
+                if not core.is_file() or cores.commit(core) != pins[system.core]["commit"]:
+                    self.skipTest(f"no {core.name} built at its pin in {CORES}")
+                with tempfile.TemporaryDirectory() as out:
+                    r = run.capture(core, ROMS / rom, Path(out))
+                    self.assertTrue(r["ok"], r)
+                    self.assertEqual(sorted(p.name for p in Path(out).iterdir()),
+                                     sorted(f["file"] for f in r["frames"]))
+                picks = r["picks"]
+                self.assertEqual((picks["title"]["frame"], picks["title"]["take"]), title)
+                self.assertEqual(picks["snap"] and (picks["snap"]["frame"], picks["snap"]["take"]), snap)
+                self.assertTrue(all(f["repeats"] for f in r["frames"]), "rendered again, the same frame")
+                self.assertEqual(r["recipe"]["policy"], "play")
+                self.assertEqual(r["recipe"]["inputs"][0], [r["timeline"]["played"]["from"] + 1, "start", 6])
 
 
 if __name__ == "__main__":
