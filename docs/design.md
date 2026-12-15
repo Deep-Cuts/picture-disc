@@ -185,7 +185,8 @@ picturedisc/
   probe.py       the title's Start probe and its still-run fallback; the title on a walk
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
   walk.py        the C64 walker: presses through crack intros and menus
-  takes.py       candidates, scores, variety, rule rejects, ranking
+  takes.py       candidates, scores, the rules (judge) and their reasons
+  verdicts.py    the verdict list, and the rules run again over its takes
   systems.py     system ids, cores, pinned options, extensions, excluded systems
   cores.py       the pinned cores, and the build record beside a built core
   lists.py       dump lists: read the DATs, sha1 to (system, list)
@@ -198,6 +199,7 @@ picturedisc/
 cores/
   cores.toml     each core: systems, repo, pinned commit, licence, build command; none ships
 scripts/build-cores    builds the pinned cores at their commits, under lowprio
+scripts/check-verdicts the rules run again over takes with verdicts (make check)
 tests/
   roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
   fixtures/      sampled timelines from test runs, for the pickers (scripts/record-fixtures)
@@ -235,7 +237,8 @@ since it is slow to rebuild and may go untouched for weeks.
 lists/                      DATs and their blob shas
 takes/<system>/<sha1[:2]>/<sha1>.json   one report per dump: recipe, timeline measures,
                                         candidates, takes, rule verdicts, cpu, error, tries
-frames/<system>/<sha1>/<take>.png
+frames/<system>/<sha1>/<take>.png    the takes kept, and the rejects reported
+screens/<system>.tsv        known bad screens (a copy of the frames repo's), read by capture
 verdicts.tsv                the owner's own verdicts, before they're committed
 runs.tsv                    one line per attempt, for cost and retries
 ```
@@ -335,9 +338,8 @@ libretro core under a licence that allows shipping).
 Built in phase 3 (2912d22a) from local-capture.md sections 4 and 5, with the
 changes below. `pick.py` runs the lines of play and asks the core what the
 pickers need, `probe.py` finds the title, `takes.py` holds the candidates
-and scores, `play.py` the pad policy. A capture with no `--at` picks one
-title and one gameplay frame; more takes, the variety rule and the rule
-rejects are phase 4.
+and scores, `play.py` the pad policy. A capture with no `--at` keeps up to
+two titles and four gameplay takes (section 7, phase 4).
 
 - **Measures** on samples every 6th frame, on a grid of every second pixel:
   `bg` (share of the most common colour), `detail` (neighbouring cells that
@@ -408,7 +410,7 @@ at idle priority. Each take was looked at.
 |---|---|---|---|
 | Libbet | Frame 408: its title page with the story, by the probe | Frame 588: the puzzle floor, by the still fallback (nothing moves on its own) | 1.4 s, 74 MB |
 | µCity | Frame 60: the logo over the city, "PRESS ANY KEY", by the probe | None. The city scrolling behind the logo fails the logo rule, and the menus after Start need choices blind presses don't make | 1.4 s, 82 MB |
-| Thwaite | Frame 12: the "Press Start Button" page, by the probe | Frame 318: missiles over the town. The tutorial panel scored above it (0.95 against 0.80) and two pokes turned it down | 3.7 s, 107 MB |
+| Thwaite | Frame 12: the "Press Start Button" page, by the probe (phase 4 keeps the logo menu Start leads to instead) | Frame 318: missiles over the town. The tutorial panel scored above it (0.95 against 0.80) and two pokes turned it down | 3.7 s, 107 MB |
 | Nova | Frame 18: the squirrel title, by the probe | Frame 2364: running through the first level | 5.1 s, 156 MB |
 
 What it gets wrong or doesn't know:
@@ -420,7 +422,9 @@ What it gets wrong or doesn't know:
   look cleaner. Phase 4's variety rule offers others.
 - **Thwaite's title is its copyright page,** the screen that says "Press
   Start Button". The "thwaite" logo menu after it would make a better
-  picture; the probe takes the first screen Start leaves.
+  picture; the probe takes the first screen Start leaves. Phase 4 keeps the
+  menu: it looks at the screen Start leads to as a title too, and turns
+  down a title that is a page of text when another one passes.
 - **A story page in an attract demo** is not poked (no input made it), so
   the logo rule and the scores are all that stand between it and a pick.
 - **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
@@ -509,9 +513,78 @@ The owner's verdicts double as a labelled set. `make check` replays the
 rules over every take with an `ok` or `bad` verdict in the work folder and
 prints how many bad ones the rules now catch and how many good ones they
 wrongly reject, so a rule change is judged on real takes, not four test
-ROMs. A system's first release waits until a random sample of 200 of its
+ROMs (`scripts/check-verdicts`, which `make check` runs on the work
+folder's `verdicts.tsv`). A system's first release waits until a random sample of 200 of its
 takes is 95% good by the owner's eye (estimate of a bar worth holding; his
 call).
+
+### Built in phase 4 (df52098b)
+
+What the code does, and where it differs from the plan above:
+
+- **Where titles come from.** The probe's pick (or the presses' on a walk or
+  a script), the screen Start leads to from the title's state, and on an
+  untouched boot the still-run fallback's pick. The screen Start leads to is
+  taken 2.5 s after the press and counts only when it doesn't answer a poke
+  (else it is play). A line with presses gets no still fallback beside its
+  pick: before play it holds menus and tutorials (Thwaite as a script picked
+  its tutorial panel). A title that is a **page of text** is turned down as
+  `text` when another title passes, and kept, one only, when none does:
+  Libbet's only title is a page of text.
+- **Variety by what shows, not by the whole grid.** Thwaite's missiles over
+  a black sky change 2 to 6% of the grid in 40 s of play, so 20% of the
+  grid kept one gameplay take of it. The rule counts only the cells where
+  either screen shows something (not the colour most common across the
+  two): there 20 to 30% (measured). It keeps 20% of that, and 3 s on the
+  same line. The second title is held to the same.
+- **`story` is a failed poke.** A frame on a line with input that doesn't
+  answer the pad is turned down as `story` (Thwaite's tutorial panel).
+  Story pages in an attract demo are still not poked.
+- **`text` on every system, without a font.** Over 8 by 8 cells lined up
+  with the gaps between letters, a glyph cell holds the screen's main
+  colour and one other covering 4 to 40 of its 64 pixels. A page of text
+  has 12 or more glyph cells, and they are half or more of the cells with
+  anything on them, not counting 16 pixels at each edge (Nova's main menu
+  sits in a patterned frame). On the four test ROMs gameplay measured 6 to
+  35% glyphs and the pages of text 63 to 100% (2026-12-15). The ZX ROM-font
+  check stays the plan for phase 9.
+- **Known screens match with a tolerance, not a hash.** A blinking cursor
+  moves its cell's mean colour across a step more often than not, so a hash
+  of the 16 by 12 grid changes with it. The signature is kept whole (576
+  octal digits) and matches a known screen when no more than 4 of its 192
+  cells differ (a made-up READY screen's cursor changed 2). No test ROM
+  shows a known bad screen, so the list starts empty and the owner's `boot`
+  marks fill it (phase 6). Capture reads `<work folder>/screens/<system>.tsv`.
+- **Rejects are reported, a few of each.** Walking down the candidates, a
+  take the rules turn down is rendered, written and listed with all its
+  reasons: at most 2 for each kind and reason, none close to another, none
+  the same picture as a take already listed. The contact sheet can then
+  show what the rules threw away.
+- **Every take carries its facts** (measures, fade, distance from the
+  title, logo share, motion, whether it repeats, glyph cells, coarse
+  signature, poke answer), and `takes.judge` is the only place a rule
+  lives, so `scripts/check-verdicts` (in `make check`) judges the saved
+  facts again. `duplicate` depends on the takes around it and isn't
+  replayed.
+
+What it kept on the test ROMs (2026-12-15, pinned cores, looked at by eye;
+`tests/test_pick.py` holds every take and reject with its id):
+
+| ROM | Titles | Gameplay | Turned down |
+|---|---|---|---|
+| Libbet | The title page of text (its only title) | The puzzle floor | Its fade-in |
+| µCity | The logo over the city | None | The menu Start leads to (text), the city behind the logo (title), save-slot pages (blank) |
+| Thwaite | The logo menu Start leads to | Missiles over the town at frames 318 and 2376 | The copyright page (text), the tutorial (story), two near twins |
+| Nova | The squirrel title | Three stretches of the first level | The main menu (text), story pages, two near twins, a scroll fade |
+
+Misses: Thwaite has two gameplay takes, not four: the rest of the night
+sky is within 20% of one or the other. Nova has three, for the same reason.
+Libbet's floor looks the same throughout, so one. µCity still has no
+gameplay. Thwaite as a script has no probe, so it keeps the copyright page.
+The `boot` and `unstable` rules turned nothing down on the test ROMs; the
+tests cover them with a made-up known screen and a made-up render. CPU went
+up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
+4.8 s).
 
 ## 8. Human verdicts
 

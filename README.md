@@ -18,15 +18,15 @@ machine. Every frame is keyed by the sha1 of the dump it came from, and
 anyone with the same file can make the same frame again and check it.
 
 It's being built. `./picture-disc capture FILE...` boots a game headless,
-finds its title screen and a frame of play by rule, and keeps those two as
-PNGs with a JSON report of what it saw and why it chose them. `--at FRAME`
+keeps up to two titles and four frames of play by rule as PNGs, and turns
+down bad takes with a reason, with a JSON report of what it saw and why. `--at FRAME`
 keeps the frames you name instead. `--script FILE` holds keys at frames
 you choose, and `--walk` (C64) presses its own way past crack intros and
 menus, recording the presses in the recipe. It needs libretro cores in a
 folder you name with `--cores` or `PICTURE_DISC_CORES`:
 `scripts/build-cores` builds them at their pinned commits, and
-[docs/setup.md](docs/setup.md) says which core each system uses. Keeping
-several takes and rejecting bad ones by rule comes next.
+[docs/setup.md](docs/setup.md) says which core each system uses. Batch
+captures of a library by dump hash come next.
 [docs/design.md](docs/design.md) is the plan.
 
 ## What it does
