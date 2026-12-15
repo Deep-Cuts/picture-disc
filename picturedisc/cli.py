@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import library, run, systems
+from . import library, lists, run, systems
 from .walk import WALKS
 
 
@@ -96,6 +96,18 @@ def cmd_capture(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_lists(args) -> int:
+    work = work_folder(args.work)
+    try:
+        done = lists.update(work, args.system or None)
+    except (OSError, ValueError) as e:
+        print(f"lists: can't read libretro-database: {e}", file=sys.stderr)
+        return 1
+    print(f"lists: {len(done['fetched'])} fetched, {len(done['same'])} unchanged"
+          + (f", {len(done['gone'])} gone: {', '.join(done['gone'])}" if done["gone"] else ""))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
     sub = ap.add_subparsers(dest="command", required=True)
@@ -112,5 +124,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--walk", action="store_true",
                    help="press through intros and menus by what the screen does (C64)")
     c.set_defaults(fn=cmd_capture)
+
+    lp = sub.add_parser("lists", help="the dump lists (libretro-database's DATs)")
+    lsub = lp.add_subparsers(dest="action", required=True)
+    u = lsub.add_parser("update", help="fetch the DATs whose blob sha moved; keep their sha1s only")
+    u.add_argument("--system", action="append", choices=sorted(systems.SYSTEMS), help="only these (repeatable)")
+    u.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    u.set_defaults(fn=cmd_lists)
     args = ap.parse_args(argv)
     return args.fn(args)

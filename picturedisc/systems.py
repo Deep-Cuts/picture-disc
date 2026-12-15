@@ -21,6 +21,7 @@ class System:
     extensions: tuple[str, ...]    # lower case, with the dot
     options: dict[str, str] = field(default_factory=dict)
     greys: bool = False            # original Game Boy: snap the core's greys to libretro's
+    lists: tuple[str, ...] = ()    # its DATs in libretro-database's metadat/<list>/ (lists.py)
 
 
 GAMBATTE = {
@@ -30,20 +31,20 @@ GAMBATTE = {
 }
 
 SYSTEMS: dict[str, System] = {s.id: s for s in (
-    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True),
-    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE),
+    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True, lists=("Nintendo - Game Boy",)),
+    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE, lists=("Nintendo - Game Boy Color",)),
     System("nes", "NES", "fceumm", (".nes",), {
         # 256x240 with overscan kept, as libretro-thumbnails' NES pictures.
         "fceumm_overscan_v_top": "0",
         "fceumm_overscan_v_bottom": "0",
         "fceumm_palette": "default",
-    }),
+    }, lists=("Nintendo - Nintendo Entertainment System",)),
     System("c64", "Commodore 64", "vice_x64sc", (".prg", ".p00", ".t64", ".tap", ".d64", ".crt"), {
         "vice_c64_model": "C64 PAL auto",
         "vice_autostart": "enabled",
         "vice_drive_true_emulation": "disabled",  # kernal traps: loads fast and the same every run
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
-    }),
+    }, lists=("Commodore - 64",)),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games
