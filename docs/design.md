@@ -1,0 +1,796 @@
+# Picture Disc: design
+
+Designed 2026-12-15. Question: many old games have no title screen or
+gameplay picture anywhere. Can one public suite run those games headless,
+pick good frames by rule, keep a few different takes of each game, and
+publish them with credit, so that anyone (Liner Notes first) can use them,
+without ever handing out a game, a BIOS or a key? This note says what the
+suite makes, what it refuses to touch, where each part lives, how takes are
+picked and judged, who runs captures, how the frames are published and taken
+down, how Liner Notes uses them, and how to build it in small steps.
+
+It starts from Liner Notes' [Local title and gameplay
+capture](https://github.com/Deep-Cuts/liner-notes/blob/main/docs/design/local-capture.md)
+(`docs/design/local-capture.md` in Deep-Cuts/liner-notes, designed
+2026-12-14), which designed the runner and the pickers for one server and
+tested them. That note's runner, pickers, cores and costs carry over here; this
+note says what changes when the captures are made once and shared. It also
+leans on that repo's `dump-backed-catalogue.md` (verified dump hashes) and
+`corrections.md` (the shared corrections list), and fits beside
+`shared-data.md` (the monthly data pack, Deep-Cuts/pressings), which another
+session is designing in parallel.
+
+Numbers marked "measured" come from the 2026-12-14 experiment in
+local-capture.md (four freely licensed homebrew ROMs, libretro cores from the
+buildbot, a stdlib Python frontend, on the owner's desktop) or from files read
+on 2026-12-15 (named in place). Numbers marked "snapshot" come from the copy of
+rime's database local-capture.md used. Numbers marked "estimate" are
+estimates. No game of the owner's was run and rime was not touched. Nothing
+here is code.
+
+## In short
+
+- **One suite, shared frames.** Picture Disc runs a game headless from a
+  verified dump, picks a title screen and gameplay frames by rule, and
+  publishes them keyed by the dump's sha1. Emulation is deterministic, so
+  one dump gives the same frame on every machine, and anyone with the same
+  file can check a frame by making it again. This reverses local-capture.md's
+  "never uploaded or shared" (recorded decision).
+- **Never in any repo:** ROMs, BIOS files, decryption keys, or links or
+  instructions for getting games. No system whose games need the console's
+  keys (Switch, 3DS, Wii U, PS3 and the like). Tests run on freely licensed
+  homebrew ROMs kept with their licences (recorded decisions).
+- **Two repositories.** `Deep-Cuts/picture-disc` holds the code (MIT).
+  `Deep-Cuts/picture-disc-frames` holds the verdicts and takedown lists as
+  text, and the frames themselves only as release assets: one tar per system
+  and an index keyed by hash. A takedown on pictures can't reach the code,
+  and a taken-down frame is gone from GitHub the day the next release is cut
+  (recommendation).
+- **Up to six takes per dump:** one or two titles and up to four gameplay
+  frames, ranked by local-capture.md's scores, spread out by a variety rule,
+  each with a stable id (a hash of its pixels). Bad takes are rejected by
+  rules with a named reason; people mark the rest through an issue form that
+  the owner turns into a verdict line, corrections-style (recommendation).
+- **Only listed dumps are published.** A frame goes out only when its sha1
+  is in a public dump list: No-Intro, Redump, TOSEC, MAME or libretro's
+  homebrew list. The lists name 3,512 C64, 70,447 ZX Spectrum and 9,227 Apple
+  II files (measured, 2026-12-15).
+- **The owner runs the captures,** on this desktop against his library read
+  from rime, under `lowprio`. Contributed takes come later and count only
+  once reproduced from the same hash (recommendation).
+- **Liner Notes stops planning to run cores.** It gets frames through the
+  monthly data pack, after the library's own pictures and before
+  libretro-thumbnails' small copies, and gets them for games you don't have
+  too. Its "A picture is wrong" hides a frame at once and reports it here
+  (recommendation).
+- **Thirteen phases,** ten filed under `picture-disc` and three that stay in
+  `liner-notes` (listed at the end).
+
+## Recorded decisions
+
+Made by the owner on 2026-12-15 before this design; recorded here so later
+phases don't reopen them.
+
+1. **Capture moves out of Liner Notes into Picture Disc,** and captures are
+   shared. local-capture.md's "never uploaded or shared" no longer holds.
+2. **Frames are keyed by the verified dump's hash** (sha1 of the file the
+   dump list names), because emulation is deterministic.
+3. **Never in any repo:** ROMs, BIOS files, decryption keys, or links or
+   instructions for getting games. The README says to run it on games you
+   own and nothing more. Tests use freely licensed homebrew ROMs kept with
+   their licences.
+4. **No systems that need decryption keys** (Switch, 3DS, Wii U, PS3 and
+   similar): circumventing a console's encryption is what sank yuzu. **No
+   current-generation systems,** ever.
+5. **GPL cores** (gambatte, fceumm and the like) **may ship** with their
+   licence and source. **Non-commercial cores** (Snes9x, Genesis Plus GX,
+   PicoDrive) **never ship:** they are fetched at build time or found in the
+   user's own copy.
+6. **Frames are published apart from the code,** in their own repo or
+   release, so a takedown on pictures can't take down the code. There is a
+   takedown process, and a frame taken down stays out of every later
+   publish.
+7. **Every frame carries a credit line:** captured by Picture Disc from a
+   verified dump; the game belongs to its publisher.
+8. **Captured frames are the preferred shared pictures** for Liner Notes'
+   monthly data pack (Deep-Cuts/pressings). libretro-thumbnails' small copies
+   are used only where no capture exists.
+9. **Neutral naming, no trademarks:** no console maker's or game's name in
+   the project's name, commands or files.
+
+## 1. What it makes
+
+| Kind | What it is | Matches |
+|---|---|---|
+| `title` | The title screen as the game shows it before you press Start | libretro's `Named_Titles` |
+| `snap` | A frame of play, the game's own or its attract demo | libretro's `Named_Snaps` |
+
+Box art is never captured.
+
+A **dump** is one file a public dump list names, by its sha1: a cartridge
+image, a tape or disk image, a disc's first track (as Liner Notes' `dumps`
+table keys discs). A zipped file is hashed by its one game member, as
+Liner Notes' `cartridge.py` does, with its limits (96 MB a file, 64 MB a zip
+member). A **take** is one picked frame of one kind from one dump.
+
+Each take is the core's frame at native size, uncropped (Game Boy 160x144,
+NES 256x240 with overscan kept), as an indexed PNG when it has 256 colours or
+fewer, exactly as local-capture.md section 6 settled: 1.0 to 3.3 KB for
+titles and 0.95 to 2.3 KB for gameplay (measured). Original Game Boy greys
+are snapped to libretro's ffffff aaaaaa 555555 000000.
+
+## 2. The rules it keeps
+
+These are in the README in plain words, and the code enforces what it can.
+
+- **No games, BIOS or keys in any repo.** `make check` fails on any file
+  under the repo bigger than 64 KB outside `tests/roms/`, and on any file
+  with a ROM, disk, tape or BIOS extension outside it.
+- **Test ROMs** live in `tests/roms/<name>/`, each with its `LICENSE`, a
+  `SOURCE` file (upstream repository, tag, sha1) and, for GPL ones, the
+  source archive of that tag, since the GPL asks for the source beside the
+  binary. The four from the experiment: Libbet and the Magic Floor 0.08
+  (zlib, 32 KB), µCity 1.3 (GPL-3, 128 KB), Thwaite 0.04 (GPL-3, 24 KB),
+  Nova the Squirrel 1.0.6a (GPL-3, 256 KB) (sizes measured from their GitHub
+  releases, 2026-12-15). GitHub reports no licence for µCity's repository,
+  so phase 1 reads its licence file before vendoring it.
+- **No links to games.** The README, docs and issue forms never say where
+  to get a game, a BIOS or a key. An issue that does is closed and edited.
+- **Excluded systems:** anything whose games are encrypted with console keys
+  (Switch, 3DS, Wii U, PS3, Vita, Xbox 360, and the Wii, whose emulator
+  carries its common key), and every current-generation machine. The
+  excluded list is in `picturedisc/systems.py` and a test keeps it out of
+  the core table.
+- **BIOS-backed systems** (PlayStation, Saturn, Amiga) can be captured only
+  by someone who supplies their own BIOS to their own runner. The BIOS never
+  enters a repo, a release or a recipe; the recipe records its sha1 so a
+  verifier knows which one to use.
+- **Neutral names.** The package is `picturedisc`, the command is
+  `picture-disc`, systems are short neutral ids (`gb`, `gbc`, `nes`, `zx`,
+  `c64`, `dos`), never trademarks in file or command names.
+
+## 3. Repository layout
+
+Recommendation: two repositories in Deep-Cuts.
+
+| Repo | Holds | Licence |
+|---|---|---|
+| `Deep-Cuts/picture-disc` | The code, tests with homebrew ROMs, the pinned core list and build script, this design | MIT |
+| `Deep-Cuts/picture-disc-frames` | In git: verdicts, takedowns, bad-screen signatures, the README with the credit and takedown process, issue forms. As release assets only: the frames, the index, the recipes | Text: CC0. Frames: no licence (section 10) |
+
+Why a second repo and not a branch or the data pack: GitHub answers a DMCA
+notice by disabling the named repository, so pictures sharing a repository
+with the code put the code at risk. Pressings is the whole data pack, so the
+same goes for putting the frames there. Why release assets and not files in
+git: deleting a release asset removes it, while a file committed to git
+stays reachable in history until the history is rewritten, which would mean
+force-pushing a public repo after every takedown.
+
+### The code repo
+
+```
+picturedisc/
+  core.py        libretro through ctypes: environment, pixel formats, RetroPad, save states
+  frames.py      frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
+  run.py         the child process: one dump, one recipe, a JSON report on stdout
+  probe.py       the title's Start probe and its still-run fallback
+  play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
+  takes.py       candidates, scores, variety, rule rejects, ranking
+  systems.py     system ids, cores, pinned options, extensions, excluded systems
+  lists.py       dump lists: read the DATs, sha1 to (system, list)
+  library.py     scan a folder: hash files and zip members, match the lists
+  batch.py       capture what's missing, paced by CPU time, resumable
+  sheet.py       the contact sheet (static HTML) and verdict import
+  publish.py     build a release: index, recipes, tars, SHA256SUMS; refuse what may not go out
+  verify.py      reproduce a submitted take from the same hash
+  cli.py         `picture-disc <command>`
+cores/
+  cores.toml     each core: repo, pinned commit, licence, may ship or not
+scripts/build-cores    builds the GPL cores at their commits, under lowprio
+tests/
+  roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
+  fixtures/      sampled timelines from test runs, for the pickers
+docs/design.md
+```
+
+Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
+experiment's frontend and pickers were about 600 lines (measured).
+
+### The command
+
+`python3 -m picturedisc` or the `picture-disc` shim:
+
+| Command | What it does |
+|---|---|
+| `lists update` | Fetch the dump lists (section 9) when their blob hash changed |
+| `capture FILE...` | Capture one or more files into the work folder |
+| `scan DIR --system S` | Hash a library folder, match the lists, say what's missing |
+| `batch DIR --system S` | Capture everything `scan` says is missing, paced, resumable |
+| `sheet --system S [--sample N]` | Write a contact sheet of takes to review |
+| `verdicts import FILE` | Read the verdicts a contact sheet saved |
+| `publish` | Build the next frames release in a folder; `--upload` cuts it on GitHub |
+| `verify SUBMISSION` | Reproduce a contributed take |
+
+`--cores DIR` (or `PICTURE_DISC_CORES`) names a folder of cores, so a
+RetroArch install's own cores work, including the non-commercial ones the
+suite never ships. The work folder is `PICTURE_DISC_WORK`, by default
+`~/.local/share/picture-disc`; on the owner's desktop `/scratch/picture-disc`,
+since it is slow to rebuild and may go untouched for weeks.
+
+### The work folder
+
+```
+lists/                      DATs and their blob shas
+takes/<system>/<sha1[:2]>/<sha1>.json   one report per dump: recipe, timeline measures,
+                                        candidates, takes, rule verdicts, cpu, error, tries
+frames/<system>/<sha1>/<take>.png
+verdicts.tsv                the owner's own verdicts, before they're committed
+runs.tsv                    one line per attempt, for cost and retries
+```
+
+Frames are rendered again from the timeline by running to them, as in
+local-capture.md section 5, so the work folder keeps measures and chosen
+frames, not every frame.
+
+## 4. The runner
+
+As local-capture.md section 2, with the package renamed and two changes.
+
+- **A libretro frontend in stdlib Python** (`ctypes`, `zlib`): answer the
+  environment calls that matter (pixel format, system and save directories,
+  option values, `GET_CAN_DUPE`, core options version 0), refuse the rest,
+  no audio, RetroPad input from a set of pressed buttons, save and restore
+  states with `argtypes` declared for `retro_serialize` and
+  `retro_unserialize` (without them `ctypes` passes the `size_t` as a 32-bit
+  int and every fceumm restore quietly failed, measured).
+- **One child process per dump,** never a core in the calling process:
+  `SCHED_IDLE` and nice 19 in the child, `RLIMIT_AS` 768 MB and
+  `RLIMIT_CPU` 120 s, a 180 s wall-clock timeout then `SIGKILL`, a fresh
+  temporary folder as working, system and save directory, the ROM handed
+  over as data. Mesen segfaulted in the experiment and took only its own
+  process down (measured).
+- **Pinned options per system,** in `systems.py`: fceumm overscan 0 and 0
+  (256x240), gambatte colourisation off and hardware mode Auto.
+
+The changes:
+
+- **A recipe names everything that decides the frames:** runner version,
+  core, core commit, sha256 of the core's `.so`, pinned options, input
+  policy and its version, boot and play lengths, and the sha1 of any BIOS
+  the user supplied. Its id is the first 12 hex digits of the sha256 of its
+  canonical JSON. Every take says which recipe made it.
+- **A take is checked for repeatability.** The timeline records each
+  sample's grid signature; rendering a chosen frame by running to it again
+  must give the same signature, or the take is rejected as `unstable`. The
+  experiment's three NES cores agreed to the frame (measured); a Game Boy
+  game with a real-time clock may not, and a frame nobody can make again
+  can't be verified, so it doesn't go out.
+
+## 5. Cores
+
+| System | Core | Licence | Ships | Measured (one minute of game, one core) |
+|---|---|---|---|---|
+| GB, GBC | gambatte | GPL-2 | built from source at a pinned commit | 0.13 to 0.18 s |
+| NES | fceumm | GPL-2 | built from source at a pinned commit | 0.37 to 0.50 s |
+| ZX Spectrum | Fuse | GPL-3 | phase 9 settles its machine ROMs | not measured |
+| C64 | VICE | GPL-2 | phase 10 settles Commodore's ROMs | not measured |
+| DOS | DOSBox Pure | GPL-2 or later | phase 11 | not measured |
+| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: the user's own copy | not measured |
+
+Recommendation: **Picture Disc publishes no binaries at all to start with.**
+`scripts/build-cores` clones each GPL core at its pinned commit and builds it
+on the capturing machine (under `lowprio` on the owner's desktop). The
+decision allows shipping GPL cores, but nothing needs it yet: the people who
+capture can build, and consumers get frames, not cores. If a container image
+is published later, it carries each core's licence, repository and commit,
+and the source archives in the same release, as the GPL asks.
+
+Determinism across machines rests on the same core giving the same frames.
+The recipe pins the commit and records the `.so` hash; phase 2 builds the
+cores twice (desktop and a clean container) and compares the frames of the
+four test ROMs. If two builds of one commit differ, the recipe keeps the
+`.so` hash as part of the key and a verifier needs that exact build.
+
+More consoles (SNES through bsnes, GPL-3; Mega Drive through BlastEm, GPL-3;
+Master System and Game Gear, PC Engine, Atari 2600, GBA through mGBA, MPL-2.0)
+wait for a later phase and their own measurements (estimate: each has a
+libretro core under a licence that allows shipping).
+
+## 6. Picking the frames
+
+Unchanged from local-capture.md sections 4 and 5, which the experiment
+tested on four ROMs (4 titles of 4; gameplay first pick for 2, second pick
+for a third, rightly none for the fourth, measured):
+
+- Measures on samples every 6th frame, on a grid of every second pixel:
+  `bg` (share of the most common colour), `detail` (neighbouring cells that
+  differ), `colours`, `diff` (cells changed since the last sample).
+- **The title** by a Start probe: boot 40 s untouched with a state every
+  second, try Start from each state, and the first second where Start leads
+  somewhere the untouched boot never goes is the title (8% thresholds). The
+  still-run fallback when Start never acts.
+- **Gameplay** from the attract demo and from 45 s of a reactive policy (A,
+  A, Start through still screens; walk and jump while it moves): not blank,
+  no fade on either side, 30% or more away from the title, the title's fixed
+  logo gone (under 70% of its cells), moving in half the surrounding
+  samples. A still fallback for puzzles and board games.
+- Score: colours (up to 12) 35%, detail against the title's 35%, motion 20%,
+  coverage 10%.
+
+## 7. Several takes per game
+
+### How many
+
+Recommendation: **up to six takes per dump: one or two titles and up to four
+gameplay frames.**
+
+- **Titles: the probe's pick, plus one alternative** when another candidate
+  differs from it in 20% of the grid or more (the still-run fallback's pick,
+  or a later title screen). A blinking PRESS START gives two near-identical
+  frames, and the variety rule keeps only one.
+- **Gameplay: up to four,** which fills the wall of whole screens on Liner
+  Notes' Gatefold band without repeating one shot.
+
+Most dumps will have three to five (estimate: the experiment's runs had one
+title and up to three gameplay picks before any variety rule beyond 20%).
+
+### How they are ranked
+
+1. Rule-passed takes by score, best first.
+2. The **variety rule,** walking down the list: a take is kept only if it
+   differs from every kept take of its kind in 20% of the grid or more and
+   is at least 3 s of game time from each of them (estimate, tuned on the
+   fixtures), and no more than two gameplay takes come from one source
+   (attract or played) while the other source has candidates. A wall then
+   shows the demo and the player's own start.
+3. Human verdicts last (section 8): `best` puts a take first, `bad` removes
+   it, `none` removes every take of that kind.
+
+Rank 1 of each kind is the one a consumer shows when it shows one.
+
+### Telling good from bad without an LLM
+
+Every candidate passes or fails a fixed set of rules, and a failure names
+its reason. Reasons are a fixed list so the same words work in the rules,
+the contact sheet, the issue form and the verdict list:
+
+| Reason | Rule | From |
+|---|---|---|
+| `blank` | `bg` 0.95 or more (0.97 for titles) | local-capture.md |
+| `fade` | a blank sample within a second either side | local-capture.md |
+| `title` | a gameplay take still showing the title's fixed part (70% of its cells) | local-capture.md |
+| `still` | a gameplay take that doesn't move, outside the still fallback | local-capture.md |
+| `duplicate` | under 20% of the grid from a better take | local-capture.md |
+| `unstable` | rendering again gives another frame | new, section 4 |
+| `boot` | matches a known screen of the core or machine (below) | new |
+| `text` | a computer screen of mostly font glyphs: a BASIC listing, an error, a loader | the 2026-12-11 ZX run's ROM-font check, per system |
+| `story` | a still page of text in a game (Thwaite's scrolling story panel scored above its missiles) | left open, as in local-capture.md |
+| `wrong` | the frame is of another game, a menu of a compilation, a crack intro | humans only |
+| `other` | anything else, said in words | humans only |
+
+**Known bad screens.** `screens/<system>.tsv` in the frames repo lists
+signatures of screens that are never a good take on that system: the C64's
+READY prompt, the Spectrum's copyright screen, a core's own boot logo (as
+SameBoy's "SAMEBOY", picked as µCity's title in the experiment). A
+signature is the frame shrunk to a 16 by 12 grid of mean colours, three bits
+a channel, hashed (estimate: coarse enough to ignore a blinking cursor,
+fine enough to tell screens apart; phase 4 checks it on the fixtures). When
+the owner marks a take `boot`, the sheet offers to add its signature, and
+from then on the rule catches that screen on every dump.
+
+**A take's id** is the first 16 hex digits of the sha256 of its width,
+height and RGB pixels. It doesn't depend on the PNG encoder, the recipe or
+the rank, so a verdict on a take survives re-capturing with a new runner
+whenever the new runner makes the same picture, and a reproduced take has
+the same id on every machine.
+
+### Checking the rules
+
+The owner's verdicts double as a labelled set. `make check` replays the
+rules over every take with an `ok` or `bad` verdict in the work folder and
+prints how many bad ones the rules now catch and how many good ones they
+wrongly reject, so a rule change is judged on real takes, not four test
+ROMs. A system's first release waits until a random sample of 200 of its
+takes is 95% good by the owner's eye (estimate of a bar worth holding; his
+call).
+
+## 8. Human verdicts
+
+### The list
+
+`verdicts/<system>.tsv` in the frames repo, one line per verdict,
+corrections-style (Liner Notes' `corrections/<system>.tsv` is the model):
+
+```
+# Picture Disc verdicts, format 1: system, sha1, kind, take, verdict, reason, ref, day
+nes	<40 hex>	snap	<16 hex>	bad	story	#4	2027-01-05
+nes	<40 hex>	title	*	none	boot	#5	2027-01-05
+gb	<40 hex>	snap	<16 hex>	best		#7	2027-01-06
+gb	<40 hex>	snap	<16 hex>	ok			2027-01-06
+```
+
+- `verdict` is `bad`, `best`, `none` or `ok` (reviewed, good). `reason` is
+  from the table in section 7.
+- Keyed by dump hash and take id, both the same on every machine.
+- `ref` is the issue it came from, which is the reporter's credit; empty for
+  the owner's own review.
+- `make check` in the frames repo: every line parses, every system matches
+  its file, no two lines share a take, no `best` and `bad` on one take.
+
+### How people report
+
+Recommendation: **an issue form, not pull requests,** as corrections.md
+settled for Liner Notes: nobody but the owner commits to his repos, and an
+issue needs no fork. `.github/ISSUE_TEMPLATE/wrong-frame.yml` on the frames
+repo asks for the system, the dump's sha1, the take id (or the frame's
+link), the reason from a dropdown, and words. Its fields have ids, so Liner
+Notes' Report button opens it already filled in. The owner checks it and
+commits the verdict line with the issue number.
+
+### How the owner reviews
+
+`picture-disc sheet` writes a static HTML contact sheet: takes of one
+system in a grid, rank 1 first, each with its dump, kind, score and rule
+reasons for the rejected ones (shown dimmed). Keys mark a take bad (with a
+reason), best or ok; **Save verdicts** downloads a TSV in the list's format,
+and `picture-disc verdicts import` reads it. A static file and a download,
+not a local server, so it opens from the work folder anywhere. With
+`--sample N` it picks N random dumps, for the 200-take check before a
+system's first release.
+
+## 9. Dump lists and what may be published
+
+A frame is published only for a dump a public list names, and the index
+says which list (recommendation). A sha1 no list knows could be anyone's
+private file, a hack or a bad copy, and nobody else could check what game
+it is.
+
+| List | Covers | Where read | Measured 2026-12-15 |
+|---|---|---|---|
+| No-Intro | Cartridges, handhelds, some computers | libretro-database `metadat/no-intro/` | C64 3,512 files (tape, cartridge, disk), Amiga 3,142 |
+| Redump | Discs | `metadat/redump/` | |
+| TOSEC | Computers, older consoles | `metadat/tosec/` | ZX Spectrum 70,447, Apple II 9,227; no C64 file there |
+| MAME | Arcade | MAME's `-listxml`, as Liner Notes reads it | |
+| libretro homebrew | Homebrew | `metadat/homebrew/` | |
+
+- **Read from libretro-database on `raw.githubusercontent.com`,** the same
+  repository and host Liner Notes reads, fetching a DAT only when its blob
+  hash changed (one listing request per folder). If the pressings pack ends
+  up carrying these lists, Picture Disc reads its copy instead.
+- **The index carries IDs only:** system, sha1 and which list, never a DAT's
+  game name. Consumers join names from the lists themselves, as Liner Notes
+  does, and the shared corrections list already works this way.
+- **C64 is the gap that matters most** (12,858 games with no picture on
+  rime, snapshot) and its lists are thinnest: No-Intro's 3,512 files, and
+  libretro-database carries no TOSEC C64 list. How many of rime's C64 files
+  are listed is unknown until phase 10 hashes them. If few are, reading
+  TOSEC's own C64 DATs from tosecdev.org is the next step (left open).
+
+## 10. The frames dataset
+
+### A release
+
+Recommendation: a release of `Deep-Cuts/picture-disc-frames` each month,
+tagged `frames-YYYY.MM`, a few days before pressings builds, plus one out of
+turn whenever a takedown needs it. Assets:
+
+| Asset | What it holds |
+|---|---|
+| `index.tsv.gz` | One line per published take |
+| `recipes.tsv.gz` | Recipe id and its JSON |
+| `<system>.tar` | The system's PNGs as `<sha1>/<take>.png`; not compressed again, PNGs already are |
+| `takedowns.tsv` | A copy of the takedown list the release honoured |
+| `SHA256SUMS` | Every asset |
+
+**Only the latest release keeps its assets.** Once a new one is up, older
+releases are deleted, so a frame taken down is gone from GitHub the day the
+next release is cut. Consumers fetch from the stable
+`releases/latest/download/<asset>` URLs.
+
+### The index
+
+```
+# Picture Disc index, format 1: system, sha1, list, kind, rank, take, width, height, bytes, frame, recipe, by, day
+nes	<40 hex>	no-intro	title	1	<16 hex>	256	240	1697	2410	<12 hex>	owner	2027-01-03
+nes	<40 hex>	no-intro	snap	1	<16 hex>	256	240	2886	7322	<12 hex>	owner	2027-01-03
+```
+
+- `frame` counts frames from power-on under the recipe, so anyone with the
+  dump, the core and the recipe can make the take again.
+- `by` is `owner`, or the GitHub login of a contributor whose take was
+  reproduced (section 13).
+- Sorted by system, sha1, kind and rank, so a release's diff against the
+  last one is readable.
+
+### Credit
+
+Every PNG carries one `tEXt` chunk, keyword `Comment`: "Captured by Picture
+Disc from a verified dump, nes sha1:<40 hex>. The game belongs to its
+publisher." About 130 bytes (estimate), 4 to 13% of a 1 to 3.3 KB frame,
+worth it so the credit travels with a file saved on its own. The frames
+repo's README says the same and how to report a frame or ask for a
+takedown.
+
+### Licence of the dataset
+
+Recommendation: the text (index, recipes, verdicts, takedowns, signatures)
+under CC0, as Wikidata's. The frames get no licence from Picture Disc: the
+pictures are the publishers' art, and Picture Disc claims no rights in them.
+They are published for identification and history, with credit, and taken
+down on request. Whether to say more than that is the owner's call (left
+open).
+
+### How consumers fetch it
+
+- **Pressings** (Liner Notes' data pack) fetches the latest index and the
+  tars of the systems it covers once a month, joins sha1 to its titles, and
+  packs what Liner Notes needs (section 15).
+- **Anyone else:** the README shows the three URLs to fetch (index, a
+  system's tar, sums) and the index format. No server, no API.
+- Picking one picture for a game with many dumps is the consumer's job; the
+  README suggests the order Liner Notes uses (the title's best-region dump,
+  then any dump with takes).
+
+## 11. Takedowns
+
+- **How a request arrives:** an issue form (`takedown.yml`) on the frames
+  repo, or an email address in its README, which the owner picks (left
+  open). The README asks for the game, the system and who holds the rights.
+- **The list:** `takedowns.tsv` in the frames repo, one line per subject,
+  with the issue or a short note as reference and the day:
+
+  ```
+  # Picture Disc takedowns, format 1: system, subject, ref, day, note
+  nes	sha1:<40 hex>	#12	2027-02-01	every dump of the game named in the notice
+  gb	take:<40 hex>:<16 hex>	mail	2027-02-03
+  ```
+
+  A notice names a game, not a hash, so the owner adds a line for every dump
+  of that game the lists hold (`picture-disc takedown --game` lists them from
+  the DATs by clone group).
+- **What happens:** `publish` refuses any take on the list, now and in every
+  later release. The owner cuts a release out of turn the same day and the
+  old one's assets go with it. Pressings honours the copy of the list in the
+  release it reads, and Liner Notes installs drop the frame with the next
+  pack.
+- **The code is untouched,** because no frame lives in its repository.
+
+## 12. Who runs captures
+
+| Where | Has | Recommendation |
+|---|---|---|
+| This desktop | A known CPU (Ryzen 7 9800X3D, measured 4 to 5 s a GB or NES game on one core), the tools, the owner's eyes | **Runs the backfill and the monthly top-up**, reading the library from rime |
+| rime | The library and the gaps (C64 12,858, ZX 2,683, Apple II 823 with no picture, snapshot) | Library only, read-only; its CPU is unknown and it serves the house |
+| Contributors | Their own libraries | Later, and only reproduced takes (section 13) |
+
+- **The desktop reads the library from rime** read-only, as the 2026-12-11
+  run that made the owner's emulator screenshots did. Nothing is written to
+  rime.
+- **Under `lowprio`,** queued on Switchyard's main line, with
+  `--jobs 4` children at 768 MB each (estimate: well inside lowprio's 16 GB
+  cap, and the house rule of one heavy job at a time holds because the batch
+  is the job).
+- **Paced by its own CPU time** as local-capture.md section 7 planned, so a
+  run started by hand never starves the desktop: after a capture that used
+  `c` seconds, a worker waits `c` before the next (half a core each, two
+  cores in all with four workers; estimate, tuned in phase 5).
+- **The monthly top-up** is a Switchyard task on the desktop (a script, not
+  an agent): `picture-disc batch` over the library for dumps with no takes
+  under the current runner, then `publish --upload` for systems already
+  released. A system's first release waits for the owner's sample review.
+- **Retries** as Liner Notes' art: a crash, a timeout or a load failure is
+  recorded in the dump's report and tried again after a week, then a month.
+
+## 13. Contributed takes
+
+Recommendation: **none in the first releases; later, only takes the owner's
+runner reproduces from the same hash.**
+
+- A contributor runs `picture-disc capture --share` on their own dump. It
+  writes a submission: system, sha1, the recipe, and each take's frame
+  number, take id and score. No picture, no file name, no path.
+- They paste it into an issue form (`frames-for-a-dump.yml`) on the frames
+  repo. Pull requests stay closed: nobody but the owner commits.
+- `picture-disc verify` checks the sha1 is listed, builds or finds the
+  recipe's core, runs the dump **from the owner's own copy** to each frame,
+  and compares take ids. All equal: the takes go in, `by` names the
+  contributor. Any differ: the submission is answered with what differed.
+- **If the owner has no copy of that dump,** the submission waits. Whether
+  two independent submissions that agree may count as verified is left open:
+  it widens coverage past the owner's library, and two people could agree
+  on a wrong file only by sharing it.
+- A submission can also be just a better pick (a frame number for a dump the
+  owner already captured): the same check, then a `best` verdict.
+
+## 14. Cost
+
+### Measured (local-capture.md, this desktop, one core, under `lowprio`)
+
+| | gambatte (GB) | fceumm (NES) |
+|---|---|---|
+| Whole capture, CPU | 3.8 to 4.6 s | 4.0 to 4.8 s |
+| Of which emulation | 0.2 to 0.4 s | 0.6 to 1.2 s |
+| Save state | 51 to 84 KB | 14 to 47 KB |
+| Peak memory (all frames kept) | 135 to 208 MB | 206 to 534 MB |
+
+Most of the time is Python looking at frames. Rendering a second title and
+a fourth gameplay take is one more run to a frame each (estimate: under a
+second for GB and NES).
+
+### Estimates
+
+- **The computers' gaps:** about 16,400 C64, ZX and Apple II games with no
+  picture on rime (snapshot). At 15 s each, three times a cartridge for tape
+  and disk loading in warp (estimate), that is about 68 core-hours, a day
+  and a half of four paced workers. Phases 9 and 10 measure the real cost.
+- **Storage:** GB and NES takes are 1 to 3.3 KB (measured). Spectrum and C64
+  screens with borders are larger; at an estimated 4 KB a take and five takes
+  a dump, the 16,400 computer gaps come to about 330 MB, under GitHub's 2 GB
+  per release asset with room for each system's tar. The index is about
+  100 bytes a take, 8 MB before gzip for 80,000 takes (estimate).
+- **The work folder:** reports with timeline measures, about 50 KB a dump
+  (estimate), 1 GB for 20,000 dumps, in `/scratch/picture-disc`.
+
+## 15. How Liner Notes uses it
+
+Recommendation:
+
+- **Liner Notes runs no cores.** local-capture.md stays as the record of the
+  experiment and the rules, with a note at its top pointing here. Its
+  `captures` table, capture lane, Settings switch and Docker cores are not
+  built.
+- **Frames arrive through the data pack.** Pressings reads the latest frames
+  release, joins each sha1 to its title through the dump lists, and packs a
+  title's takes (from its best-region dump with takes). libretro-thumbnails'
+  small copies fill only titles with no take (recorded decision 8). The pack
+  carries `takedowns.tsv` and leaves out what it lists. How pressings stores
+  them is for `shared-data.md` to settle.
+- **Order on a game page:** the library's own screenshots, then Picture Disc
+  frames, then libretro-thumbnails. The title and snap slots fill from rank
+  1; the Gatefold wall uses all the gameplay takes.
+- **Games you don't have get pictures too.** The pack is keyed by title, so
+  explore mode and item pages show frames, which local-capture.md ruled out
+  when every frame came from your own copy.
+- **Credit** under a frame: "Captured by Picture Disc from a verified dump.
+  The game belongs to its publisher." linking to the frames repo.
+- **A wrong frame.** "Something wrong?" gains "A picture is wrong": it shows
+  the game's takes side by side with **None of these**; picking saves a
+  `picture` correction (yours, keyed by sha1 and take id, so it outlives a
+  rebuilt database through the mirror file) and **Report** opens the frames
+  repo's wrong-frame form filled in. The shared counterpart of a `picture`
+  correction is Picture Disc's verdict list, not Liner Notes' corrections
+  list.
+- **Writing into the library** (gamelists) fills screenshots from frames
+  after the library's own, and takes a rejected one back out, as
+  local-capture.md phase 7 planned.
+
+### Liner Notes' capture tasks
+
+| Task | Was | Now |
+|---|---|---|
+| dc88b22c | Build a headless libretro runner in stdlib Python | picture-disc phase 1 |
+| 71025648 | Build capture cores into the Docker image | picture-disc phase 2: Build GPL cores at pinned commits |
+| 2912d22a | Pick title and gameplay frames without an LLM | picture-disc phase 3 |
+| 7d28dd5f | Capture missing game pictures in the background | dropped, a duplicate of phase 5 (5d668cb2) |
+| 3687899d | Capture ZX Spectrum title and gameplay pictures | picture-disc phase 9 |
+| a3a90a27 | Capture C64 title and gameplay pictures | picture-disc phase 10 |
+| edd12b72 | Capture DOS title screens | picture-disc phase 11 |
+| 0a5f7752 | Show captured pictures after fetched ones | stays in liner-notes: Show Picture Disc frames from the data pack |
+| b6092782 | Reject or choose a captured picture | stays in liner-notes: Report a wrong Picture Disc frame |
+| ecd5198a | Write captured pictures into the library | stays in liner-notes: Write Picture Disc frames into the library |
+
+## 16. Build plan
+
+Each phase is one Waybill task under `picture-disc` (or `liner-notes`
+where marked), sized for one session, and leaves the suite working. Ids are
+the tasks filed with this note.
+
+1. (dc88b22c) **A headless libretro runner.** `core.py`, `frames.py`
+   (measures, pixel hash, PNG writer with the credit chunk), `run.py` (the
+   child, its limits and timeout), `systems.py` with GB and NES options and
+   the excluded list, `cli.py` with `capture`; the four test ROMs vendored
+   with licences and sources; `make check` with the no-ROM guard; tests for
+   frames and PNG, a run test skipped when no core is present. Depends on
+   nothing.
+2. (71025648) **Build GPL cores at pinned commits.** `cores/cores.toml`,
+   `scripts/build-cores` for gambatte and fceumm under `lowprio`,
+   `--cores` and `PICTURE_DISC_CORES`, the `.so` hash in the recipe; build
+   twice and compare the test ROMs' frames. Depends on nothing.
+3. (2912d22a) **Pick title and gameplay frames without an LLM.** The Start
+   probe and fallback, the reactive policy, the title mask, scores,
+   rendering chosen frames again, the fixture timelines. Depends on 1.
+4. (df52098b) **Keep several takes and reject bad ones by rule.** Up to two
+   titles and four gameplay takes, the variety rule, the reason codes,
+   `unstable`, bad-screen signatures, the per-dump report, the replay of
+   verdicts in `make check`. Depends on 3.
+5. (5d668cb2) **Capture a library in batches by dump hash.** `lists.py`
+   (No-Intro, Redump, TOSEC, homebrew DATs from libretro-database with blob
+   shas), `library.py` (hashing, zip members, limits), `batch` with workers,
+   CPU pacing, retries and `runs.tsv`, a cost report; run it on the test
+   ROMs and on a copy of a small folder. Depends on 2 and 4.
+6. (21d71bc3) **Review takes on a contact sheet.** `sheet` with `--sample`,
+   keys, Save verdicts, `verdicts import`, the verdict list format and its
+   check, adding a signature from a `boot` mark. Depends on 5.
+7. (2f3e00ab) **Publish frames as a release with an index.** Create
+   `Deep-Cuts/picture-disc-frames` (with the owner's OK), its README (credit,
+   licence, takedown process), the issue forms (wrong frame, takedown),
+   `publish` (index, recipes, tars, sums; refuses unlisted, bad and
+   taken-down takes), `--upload` with gh, deleting older releases'
+   assets, `takedown --game`. Depends on 6.
+8. (955e48fc) **Capture GB, GBC and NES; cut the first release.** The owner's
+   GB, GBC and NES library from the desktop, the 200-take sample sheet for
+   the owner, the rules tuned on his verdicts, the first release, measured
+   cost per game, and the monthly Switchyard task. Depends on 7.
+9. (3687899d) **ZX Spectrum.** Fuse and whether its ROMs may ship, a
+   keyboard policy (the ten key sequences of the 2026-12-11 run), loading
+   screens as titles, the ROM-font `text` check, measured cost, TOSEC
+   matches. Depends on 5.
+10. (a3a90a27) **C64.** VICE and whether Commodore's ROMs may ship,
+    autostart and warp, how many of rime's C64 files a list names (and
+    whether to read TOSEC's own C64 DATs), measured cost. Depends on 5.
+11. (edd12b72) **DOS title screens.** DOSBox Pure, games with one executable
+    or a `dosbox.conf`, the in-memory `.dosz`, the 90 s boot, and what a
+    DOS dump's hash is (a listed zip's). Depends on 5.
+12. (6b84f0e3) **Verify contributed takes by reproducing them.** `capture
+    --share`, the submission format, its issue form, `verify`, `by` in the
+    index. Depends on 7.
+13. (4e708a65) **Add GPL cores for more consoles.** bsnes, BlastEm, mGBA and
+    others for the consoles the owner's library has, each measured on
+    homebrew. Depends on 8.
+
+In liner-notes, after phase 7 and pressings:
+
+- (0a5f7752) **Show Picture Disc frames from the data pack.** Game page
+  order, explore mode and item pages, the Gatefold wall, the credit line,
+  the README. Depends on 2f3e00ab and pressings' pack.
+- (b6092782) **Report a wrong Picture Disc frame.** The `picture` correction
+  keyed by sha1 and take id, "A picture is wrong" with the takes, Report to
+  the frames repo's form. Depends on 0a5f7752.
+- (ecd5198a) **Write Picture Disc frames into the library.** Depends on
+  b6092782.
+
+Phases 1 and 2 can go in parallel; 9, 10, 11 and 12 in any order once their
+dependencies are in.
+
+## Left open
+
+- **The frames repo** `Deep-Cuts/picture-disc-frames` doesn't exist yet;
+  phase 7 creates it once the owner agrees to the name and to a second
+  public repo.
+- **A takedown contact address** for the frames README, and whether an
+  organisation or LLC should stand behind the project (the owner asked;
+  nothing here depends on it).
+- **The frames' licence wording** beyond "no rights claimed, the game
+  belongs to its publisher".
+- **Unlisted dumps,** and reading TOSEC's full C64 DATs, once phase 10
+  knows how many of rime's C64 files a list names.
+- **Two agreeing contributors** as verification for dumps the owner lacks.
+- **rime as a runner** for its own top-up, if its CPU turns out idle enough.
+- **Story panels that scroll** (Thwaite), Apple II's core and ROMs, Amiga's
+  Kickstart, a per-game launch line for DOS, and per-game input hints, all
+  carried over from local-capture.md's Left open.
+
+## Sources
+
+- [local-capture.md](https://github.com/Deep-Cuts/liner-notes/blob/main/docs/design/local-capture.md)
+  in Deep-Cuts/liner-notes (2026-12-14): the runner, pickers, measures,
+  cores and their licences, costs, the experiment on four homebrew ROMs, and
+  the snapshot of rime's gaps; its own sources (libretro.h, RetroArch,
+  libretro.py, stable-retro, nanoarch, the core licences, Debian's packages,
+  libretro-thumbnails' guidelines).
+- `dump-backed-catalogue.md` in the same repo: the `dumps` table, discs
+  keyed by their first track, No-Intro's Data Usage License, why computers
+  are untrusted there.
+- `corrections.md` in the same repo: the shared list's file format, issues
+  rather than pull requests, the mirror file, the `picture` correction kind.
+- libretro-database `metadat/no-intro`, `metadat/tosec` and
+  `metadat/homebrew` on GitHub, listed and counted 2026-12-15 (`game (`
+  entries with a sha1): No-Intro C64 3,512, No-Intro Amiga 3,142, TOSEC ZX
+  Spectrum 70,447, TOSEC Apple II 9,227.
+- GitHub releases of pinobatch/libbet v0.08, AntonioND/ucity v1.3,
+  pinobatch/thwaite-nes v0.04 and NovaSquirrel/NovaTheSquirrel v1.0.6a: ROM
+  sizes, and the repositories' licence fields (Zlib, none reported, GPL-3.0,
+  GPL-3.0), 2026-12-15.
+- GitHub's DMCA policy (a notice disables the named repository and its
+  forks) and its release asset limit (2 GB a file), as generally documented;
+  phase 7 reads the current pages before cutting the first release.
