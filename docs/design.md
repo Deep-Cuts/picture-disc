@@ -793,6 +793,17 @@ dependencies are in.
   twice and keeps the frames that agree; a frame that drifts after a key
   press (VICE did, 1 run in 7) is still published, its recipe marked as one
   that may give a near neighbour rather than the same pixels.
+- **The C64 walker** (`capture --walk`, `picturedisc/walk.py`), from a
+  batch of 8 games scripted by hand. It waits until the program runs (a key
+  pressed while a tape loads spoils the RUN), then presses space, fire held
+  half a second, Return, F1, F7 and 1 in turn, each when the screen settles
+  or after 6 s, starting the list over when a press changes 15% of the
+  screen, and stops after 16 presses. It doesn't try to tell play from an
+  animated title; frame picking does. On those 8 and the proof of concept's
+  2 it reached play in 7 with no hand work (and one gameplay frame of Joe);
+  Frogger II (1, then F1) and the text adventure Streets of London still
+  need a script. Its recipe records the presses as a script's inputs, and 8
+  of the 10 replayed to the same frames (Joe and Zone 7 drift, as before).
 
 ## Left open
 
