@@ -11,7 +11,9 @@ Phase 1 boots the game untouched and records the timeline's measures; the
 title probe and the play policy (design phases 3 and 4) build on this. A
 script (`--script`) is the hand-written policy for a game the rules can't
 yet play: core options to pin, and which buttons to hold from which frame.
-It goes into the recipe whole, so the same frames can be made again.
+It goes into the recipe whole, so the same frames can be made again. A
+walk (`--walk`, walk.py) presses keys by what the screen does instead, and
+its recipe records the presses it made as a script's inputs.
 """
 
 from __future__ import annotations
@@ -92,7 +94,7 @@ def recipe_id(recipe: dict) -> str:
 
 def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | None = None,
             seconds: float = BOOT_SECONDS, at: list[int] | None = None,
-            script: str | Path | None = None,
+            script: str | Path | None = None, walk: bool = False,
             memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
             wall_seconds: float = WALL_SECONDS) -> dict:
     """Run one dump in a child process and return its report.
@@ -110,6 +112,8 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--at", str(f)]
     if script:
         argv += ["--script", str(Path(script).resolve())]
+    if walk:
+        argv += ["--walk"]
     return supervise(argv, wall_seconds)
 
 
@@ -179,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--memory", type=int, default=MEMORY_MB)
     ap.add_argument("--cpu", type=int, default=CPU_SECONDS)
     ap.add_argument("--script", help="a script file: options to pin and buttons to hold")
+    ap.add_argument("--walk", action="store_true", help="press through intros and menus (walk.py)")
     args = ap.parse_args(argv)
     limits = limit(args.memory, args.cpu)
     # Cores print to stdout; keep it for the report and send theirs to stderr.
@@ -222,6 +227,12 @@ def boot(args) -> dict:
     script = read_script(getattr(args, "script", None))
     pressed = held(script)
     options = dict(system.options, **(script["options"] if script else {}))
+    walker = None
+    if getattr(args, "walk", False):
+        from .walk import WALKS, Walker
+        if script or system.id not in WALKS:
+            raise ValueError("a walk is for a system with moves, and not with a script")
+        options.update(WALKS[system.id].options)
     here = Path.cwd()
     core = Core(args.core, here, options)
     fullpath = None
@@ -230,6 +241,8 @@ def boot(args) -> dict:
         fullpath.write_bytes(dump.data)
     core.load(dump.data, dump.name, fullpath)
     av = core.av_info()
+    if walker is None and getattr(args, "walk", False):
+        walker = Walker(WALKS[system.id], av["fps"])
     total = max(1, round(args.seconds * av["fps"]))
     wanted = sorted({f for f in args.at if 1 <= f <= total} or {total})
     check_at = max(1, total // 2)
@@ -258,6 +271,10 @@ def boot(args) -> dict:
             if f % SAMPLE == 0:
                 m, previous = frames.measures(px, fr.width, fr.height, previous)
                 samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
+                if walker:
+                    for start, buttons, hold in walker.observe(f, previous):
+                        for g in range(start, start + hold):
+                            pressed[g] = pressed.get(g, frozenset()) | frozenset(buttons.split("+"))
             if f == check_at + STATE_CHECK:
                 state_frame = frames.take_id(fr.width, fr.height, px)
             if f in wanted:
@@ -279,10 +296,12 @@ def boot(args) -> dict:
 
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
               "core_version": core.version, "core_sha256": sha256(args.core),
-              "options": core.options(), "policy": "script" if script else "boot",
+              "options": core.options(), "policy": "script" if script else "walk" if walker else "boot",
               "policy_version": 1, "frames": total, "bios": None}
     if script:
         recipe["inputs"] = script["inputs"]
+    if walker:
+        recipe["inputs"] = walker.inputs
     fmt = PIXEL_FORMATS.get(core.format, str(core.format))
     missed = sorted(k for k, v in options.items() if core.option(k) != v)
     refused = sorted(core.refused)
@@ -296,6 +315,7 @@ def boot(args) -> dict:
         "timeline": {"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"],
                      "samples": samples},
         "frames": written, "state": states,
+        **({"walk": {"presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
