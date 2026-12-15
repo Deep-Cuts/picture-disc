@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import batch, library, lists, run, systems
+from . import batch, library, lists, run, sheet, systems, verdicts
 from .walk import WALKS
 
 
@@ -181,6 +181,94 @@ def cmd_cost(args) -> int:
     return 0
 
 
+def cmd_sheet(args) -> int:
+    work = work_folder(args.work)
+    try:
+        path, n = sheet.build(work, args.system, args.sample, Path(args.out) if args.out else None, args.seed)
+    except ValueError as e:  # a verdicts.tsv it can't read
+        print(f"sheet: {e}", file=sys.stderr)
+        return 1
+    if not n:
+        print(f"sheet: no captures{' of ' + args.system if args.system else ''} in {work} yet; "
+              f"wrote an empty sheet at {path}", file=sys.stderr)
+        return 1
+    print(f"sheet: {n:,} dump{'s' * (n != 1)} at {path.resolve().as_uri()}")
+    return 0
+
+
+def _ask(question: str) -> bool:
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def cmd_verdicts_import(args) -> int:
+    work = work_folder(args.work)
+    try:
+        new = verdicts.read(args.file)
+    except (OSError, ValueError) as e:
+        print(f"verdicts: {e}", file=sys.stderr)
+        return 1
+    problems = verdicts.check(new)
+    if problems:
+        print("verdicts: " + "\n  ".join([f"{args.file} has lines that don't go together:"] + problems),
+              file=sys.stderr)
+        return 1
+    path = work / "verdicts.tsv"
+    try:
+        old = verdicts.read(path) if path.is_file() else []
+    except ValueError as e:
+        print(f"verdicts: {e}", file=sys.stderr)
+        return 1
+    shown = verdicts.sheet_dumps(args.file)
+    merged = verdicts.merge(old, new, shown)
+    before = {v.key: v for v in old}
+    changed = sum(before.get(v.key) != v for v in new)
+    cleared = sum(1 for v in old if (v.system, v.sha1) in shown and v.key not in {n.key for n in new})
+    verdicts.write(path, merged)
+    counts = {}
+    for v in new:
+        counts[v.verdict] = counts.get(v.verdict, 0) + 1
+    dumps = len({(v.system, v.sha1) for v in new})
+    words = {"ok": "good", "best": "to keep", "bad": "bad", "none": "none fit"}
+    print(f"verdicts: {len(new):,} read for {dumps:,} dump{'s' * (dumps != 1)} ("
+          + ", ".join(f"{counts[k]} {words[k]}" for k in verdicts.VERDICTS if k in counts)
+          + f"); {changed:,} new or changed" + (f", {cleared:,} cleared" if cleared else "")
+          + f"; {path} has {len(merged):,}")
+    boots = verdicts.boot_screens(work, merged)
+    if boots:
+        names = sorted({v.system for v, _ in boots})
+        found = (f"{len(boots)} take{'s' * (len(boots) != 1)} marked boot show "
+                 f"{'a screen' if len(boots) == 1 else 'screens'} screens/{', screens/'.join(names)}.tsv "
+                 "doesn't know")
+        question = f"{found}. Add {'them' if len(boots) > 1 else 'it'}, so captures turn it down from now on?"
+        if args.screens == "add" or (args.screens is None and sys.stdin.isatty() and _ask(question)):
+            for f in verdicts.add_screens(work, boots):
+                print(f"verdicts: added to {f}")
+        elif args.screens is None:
+            print(f"verdicts: {found}; run again with --screens add to add them")
+    r = verdicts.replay(work, merged)
+    bad, good = len(r["caught"]) + len(r["missed"]), len(r["wrong"]) + len(r["passed"])
+    print(f"verdicts: the rules catch {len(r['caught'])} of {bad} bad takes and turn down "
+          f"{len(r['wrong'])} of {good} good ones")
+    return 0
+
+
+def cmd_verdicts_check(args) -> int:
+    failed = 0
+    for name in args.files:
+        stem = Path(name).stem
+        try:
+            problems = verdicts.check(verdicts.read(name), stem if stem in systems.SYSTEMS else None)
+        except (OSError, ValueError) as e:
+            problems = [str(e)]
+        for p in problems:
+            print(f"{name}: {p}", file=sys.stderr)
+        failed += bool(problems)
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
     sub = ap.add_subparsers(dest="command", required=True)
@@ -223,6 +311,26 @@ def main(argv: list[str] | None = None) -> int:
                        help="after a capture of c CPU seconds a worker waits pace * c (default 1; 0 never waits)")
         b.add_argument("--limit", type=int, help="capture at most this many this time")
         b.add_argument("--seconds", type=float, help="how long to run each (default: the system's)")
+
+    sh = sub.add_parser("sheet", help="write a contact sheet of takes to review (static HTML)")
+    sh.add_argument("--system", choices=sorted(systems.SYSTEMS), help="only this system's dumps")
+    sh.add_argument("--sample", type=int, metavar="N", help="N dumps at random, for the check before a release")
+    sh.add_argument("--seed", type=int, help="the sample's random seed, to draw the same sample again")
+    sh.add_argument("--out", metavar="FILE", help="where to write it (default sheet-<system>.html in the work folder)")
+    sh.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    sh.set_defaults(fn=cmd_sheet)
+
+    vp = sub.add_parser("verdicts", help="the verdict list: import a contact sheet's, check one")
+    vsub = vp.add_subparsers(dest="action", required=True)
+    vi = vsub.add_parser("import", help="read the verdicts a contact sheet saved into the work folder")
+    vi.add_argument("file", metavar="FILE")
+    vi.add_argument("--screens", choices=("add", "skip"),
+                    help="add the screens of takes marked boot to screens/<system>.tsv, or don't (default: ask)")
+    vi.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    vi.set_defaults(fn=cmd_verdicts_import)
+    vc = vsub.add_parser("check", help="check verdict lists: they parse, one line a take, a file's own system")
+    vc.add_argument("files", nargs="+", metavar="FILE")
+    vc.set_defaults(fn=cmd_verdicts_check)
 
     k = sub.add_parser("cost", help="what the batches cost so far (runs.tsv)")
     k.add_argument("--system", choices=sorted(systems.SYSTEMS))

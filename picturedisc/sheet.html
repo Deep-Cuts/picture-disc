@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+/* A contact sheet: Liner Notes' dark sleeve and amber accent, frames at whole-pixel sizes. */
+:root {
+  --bg: #0e0c0a; --panel: #16130f; --panel2: #1d1915; --line: #2c2721; --line2: #3a342b;
+  --text: #ece7dc; --dim: #aaa294; --faint: #857d70;
+  --accent: #f2a65a; --accent-ink: #1b1206; --good: #8fc98b; --bad: #e5797b;
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --serif: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
+body { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
+kbd { font: 11px var(--mono); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 4px;
+      padding: 0 5px; color: var(--dim); background: var(--panel); }
+
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 22px; padding: 12px 28px;
+       background: rgba(14, 12, 10, .94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 17px var(--serif); white-space: nowrap; }
+.brand .disc { width: 22px; height: 22px; border-radius: 50%; flex: none;
+               background: radial-gradient(circle, var(--bg) 0 2px, var(--accent) 3px 5px, #3a2a18 6px 7px,
+               var(--accent) 8px 9px, #6b4a26 10px 11px); }
+.brand small { font: 400 13px var(--sans); color: var(--dim); }
+.meta { color: var(--dim); font-size: 13px; white-space: nowrap; }
+.progress { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 13px; white-space: nowrap; }
+.meter { width: 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--good); transition: width .2s; }
+.spacer { flex: 1; }
+@media (max-width: 1180px) { .meta { display: none; } }
+.chip-btn { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 5px 13px;
+            color: var(--dim); font-size: 13px; }
+.chip-btn:hover, .chip-btn[aria-pressed="true"] { color: var(--text); border-color: var(--dim); }
+.save { border: 0; border-radius: 999px; padding: 7px 16px; background: var(--accent); color: var(--accent-ink);
+        font-weight: 600; font-size: 13px; }
+.save b { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+          background: rgba(27, 18, 6, .18); font-weight: 600; }
+.save.clean { background: var(--panel2); color: var(--dim); }
+.save.clean b { background: transparent; }
+
+main { padding: 6px 28px 120px; }
+.empty-sheet { margin: 80px auto; max-width: 520px; text-align: center; color: var(--dim); font-size: 15px; }
+.dump { padding: 22px 0 26px; border-bottom: 1px solid var(--line); scroll-margin-top: 70px; }
+.dump[hidden] { display: none; }
+.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.state { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none;
+         align-self: center; }
+.dump.touched .state { border-color: var(--accent); background: var(--accent); }
+.dump.done .state { border-color: var(--good); background: var(--good); }
+.head h2 { margin: 0; font: 600 19px var(--serif); letter-spacing: .005em; }
+.head .id { font: 12px var(--mono); color: var(--faint); }
+.head .all { margin-left: auto; }
+.dump.current .head h2 { color: var(--accent); }
+
+.kinds { display: flex; flex-wrap: wrap; gap: 18px 44px; align-items: flex-start; }
+.kind { min-width: 0; }
+.label { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; letter-spacing: .08em;
+         text-transform: uppercase; color: var(--dim); }
+.label .none { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 1px 9px;
+               font-size: 11px; letter-spacing: .02em; text-transform: none; color: var(--faint); }
+.label .none:hover { color: var(--text); border-color: var(--dim); }
+.kind.nonefit .label .none { color: var(--bad); border-color: var(--bad); }
+.kind.nonefit .take { opacity: .3; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.turned { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line2); }
+.turned .row { gap: 10px; }
+.turned-label { font-size: 11px; color: var(--faint); margin-bottom: 6px; }
+.missing { display: grid; place-items: center; border: 1px dashed var(--line2); border-radius: 3px;
+           color: var(--faint); font-size: 12px; }
+
+.take { margin: 0; position: relative; outline: none; }
+.frame { position: relative; display: block; width: fit-content; border-radius: 3px; line-height: 0;
+         box-shadow: 0 0 0 1px var(--line2); transition: box-shadow .12s, opacity .12s, filter .12s; }
+.frame img { display: block; border-radius: 3px; }
+.frame img.px { image-rendering: pixelated; }
+.take figcaption { display: flex; gap: 8px; margin-top: 6px; font: 11px var(--mono); color: var(--faint);
+                   white-space: nowrap; overflow: hidden; }
+.take.reject .frame { opacity: .5; filter: saturate(.35); }
+.take.reject:hover .frame, .take.reject:focus .frame { opacity: .85; filter: none; }
+
+.why, .mark { position: absolute; left: 6px; white-space: nowrap; font: 600 10px/1 var(--sans); letter-spacing: .03em; padding: 4px 7px;
+              border-radius: 999px; pointer-events: none; }
+.why { top: 6px; background: rgba(14, 12, 10, .86); color: #f0b1b2; border: 1px solid rgba(229, 121, 123, .45); }
+.why i { font-style: normal; opacity: .65; }
+.mark { bottom: 6px; display: none; }
+
+.take.ok .frame { box-shadow: 0 0 0 2px var(--good); }
+.take.best .frame { box-shadow: 0 0 0 3px var(--accent); }
+.take.bad .frame { box-shadow: 0 0 0 2px var(--bad); opacity: .45; filter: grayscale(.8); }
+.take.ok .frame, .take.best .frame { opacity: 1; filter: none; }
+.take.ok .mark { display: block; background: var(--good); color: #0f1a0e; }
+.take.best .mark { display: block; background: var(--accent); color: var(--accent-ink); }
+.take.bad .mark { display: block; background: var(--bad); color: #220a0a; }
+.take.bad .why { display: none; }
+.take:focus .frame, .take.focus .frame { outline: 2px solid var(--text); outline-offset: 4px; }
+
+.btns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .12s;
+        line-height: 1; }
+.take:hover .btns, .take:focus .btns, .take.focus .btns { opacity: 1; }
+.btns button { border: 0; border-radius: 999px; padding: 4px 8px; font: 600 10px/1 var(--sans);
+               background: rgba(14, 12, 10, .88); color: var(--text); box-shadow: 0 0 0 1px var(--line2); }
+.btns button:hover { background: var(--text); color: var(--bg); }
+.reject .btns { right: 4px; bottom: 4px; gap: 3px; }
+.reject .btns button { padding: 3px 6px; }
+
+.picker { position: absolute; z-index: 10; width: 236px; padding: 12px; border-radius: 10px; background: var(--panel2);
+          border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+.picker[hidden] { display: none; }
+.picker h3 { margin: 0 0 9px; font: 600 12px var(--sans); color: var(--dim); }
+.picker .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.picker .chips button { border: 1px solid var(--line2); background: var(--panel); border-radius: 999px;
+                        padding: 3px 10px; font-size: 12px; color: var(--text); }
+.picker .chips button u { text-decoration-color: var(--accent); text-underline-offset: 2px; }
+.picker .chips button:hover, .picker .chips button.hot { border-color: var(--bad); background: rgba(229, 121, 123, .16); }
+.picker .chips button.skip { color: var(--dim); }
+.picker p { margin: 9px 0 0; font-size: 11px; color: var(--faint); }
+
+.keys { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 18px;
+        justify-content: center; padding: 10px 20px; font-size: 12px; color: var(--faint);
+        background: rgba(14, 12, 10, .94); border-top: 1px solid var(--line); }
+.keys span { white-space: nowrap; }
+.toast { position: fixed; left: 50%; bottom: 58px; z-index: 20; transform: translate(-50%, 20px); opacity: 0;
+         pointer-events: none; max-width: min(760px, 92vw); padding: 13px 18px; border-radius: 10px;
+         background: var(--panel2); border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .5);
+         transition: opacity .2s, transform .2s; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast code { display: block; margin-top: 6px; font: 12px var(--mono); color: var(--accent); user-select: all; }
+.toast small { display: block; margin-top: 6px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="disc"></span>Picture Disc <small>contact sheet</small></div>
+  <div class="meta" id="meta"></div>
+  <div class="progress"><div class="meter"><i id="meter"></i></div><span id="done"></span></div>
+  <div class="spacer"></div>
+  <button class="chip-btn" id="filter" aria-pressed="false">To review only</button>
+  <button class="save" id="save">Save verdicts<b id="unsaved">0</b></button>
+</header>
+<main id="sheet"></main>
+<div class="picker" id="picker" hidden></div>
+<div class="toast" id="toast"></div>
+<footer class="keys">
+  <span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> take</span>
+  <span><kbd>&uarr;</kbd> <kbd>&darr;</kbd> game</span>
+  <span><kbd>G</kbd> good</span>
+  <span><kbd>K</kbd> keep this one</span>
+  <span><kbd>X</kbd> bad, then a reason</span>
+  <span><kbd>N</kbd> none fit</span>
+  <span><kbd>A</kbd> all kept are good, next game</span>
+  <span><kbd>C</kbd> clear</span>
+  <span><kbd>-</kbd> <kbd>=</kbd> size</span>
+  <span><kbd>S</kbd> save</span>
+</footer>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const REASONS = [["text", 2], ["story", 4], ["title", 0], ["blank", 0], ["fade", 0], ["still", 0], ["boot", 1],
+                 ["wrong", 0], ["duplicate", 0], ["unstable", 0], ["other", 4]];  // [reason, index of its key letter]
+const KEY = Object.fromEntries(REASONS.map(([r, i]) => [r[i], r]));
+const STORE = "picture-disc-sheet:" + DATA.id;
+const WORD = {ok: "good", best: "keep", bad: "bad", none: "none fit"};
+const today = () => new Date().toISOString().slice(0, 10);
+const kindName = (k) => (k === "title" ? "Title" : "Gameplay");
+
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+};
+
+// marks: "system:sha1:kind:take" -> {verdict, reason, ref, day}; the file's verdicts first, then this sheet's own.
+const saved = JSON.parse(localStorage.getItem(STORE) || "null");
+const marks = saved ? saved.marks : {...DATA.marks};
+let unsaved = saved ? saved.unsaved : 0;
+let zoom = saved ? saved.zoom || 1 : 1;
+const persist = () => localStorage.setItem(STORE, JSON.stringify({marks, unsaved, zoom}));
+const keyOf = (d, kind, take) => `${d.system}:${d.sha1}:${kind}:${take}`;
+
+const tiles = [];      // every take on the sheet, in order: {d, t, el, di}
+let focus = -1;
+
+function setMark(d, kind, take, verdict, reason = "") {
+  const k = keyOf(d, kind, take);
+  const old = marks[k];
+  if (verdict === "best") {  // one take to keep a kind: an earlier pick stays good
+    for (const t of d.takes) {
+      const o = keyOf(d, kind, t.take);
+      if (t.kind === kind && o !== k && marks[o] && marks[o].verdict === "best") marks[o] = {...marks[o], verdict: "ok", ref: "", day: today()};
+    }
+  }
+  if (!verdict) delete marks[k];
+  else if (!old || old.verdict !== verdict || old.reason !== reason) marks[k] = {verdict, reason, ref: "", day: today()};
+  else return;
+  unsaved += 1;
+  persist();
+  paint(d);
+}
+
+function scale(d, reject) {
+  const base = (d.h <= 160 ? 2 : 1) * zoom;
+  return reject ? base / 2 : base;
+}
+
+function clock(frame, fps) {
+  const s = frame / (fps || 60);
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+}
+
+function tile(d, t, di) {
+  const reject = t.rank == null;
+  const s = scale(d, reject);
+  const img = h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "", loading: "lazy",
+                        class: s >= 1 && Number.isInteger(s) ? "px" : null});
+  const btn = (v, word) => h("button", {type: "button", onclick: (e) => { e.stopPropagation(); act(i, v, e.currentTarget); }}, word);
+  const facts = [`take ${t.take}`, `frame ${t.frame} on the ${t.line} line`, t.how && `found by ${t.how}`,
+                 t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`].filter(Boolean);
+  const i = tiles.length;
+  const el = h("figure", {class: "take" + (reject ? " reject" : ""), tabindex: -1, title: facts.join("\n"),
+                          onclick: () => setFocus(i, false)},
+    h("div", {class: "frame"}, img,
+      reject ? h("span", {class: "why"}, t.reasons[0], t.reasons.length > 1 ? h("i", {}, ` +${t.reasons.length - 1}`) : null) : null,
+      h("span", {class: "mark"}),
+      h("span", {class: "btns"}, btn("ok", "good"), btn("best", "keep"), btn("bad", "bad"))),
+    h("figcaption", {}, reject ? null : h("span", {}, `#${t.rank}`), h("span", {}, clock(t.frame, d.fps)),
+      h("span", {}, t.how || t.source || t.line)));
+  tiles.push({d, t, el, di});
+  d.tiles.push(tiles[i]);
+  return el;
+}
+
+function build() {
+  const main = document.getElementById("sheet");
+  if (!DATA.dumps.length) {
+    main.append(h("p", {class: "empty-sheet"}, "No captures to review yet. Run a batch first, then write the sheet again."));
+    return;
+  }
+  DATA.dumps.forEach((d, di) => {
+    d.tiles = [];
+    const kinds = ["title", "snap"].map((kind) => {
+      const kept = d.takes.filter((t) => t.kind === kind && t.rank != null).sort((a, b) => a.rank - b.rank);
+      const rejects = d.takes.filter((t) => t.kind === kind && t.rank == null);
+      const s = scale(d, false);
+      return h("div", {class: "kind", "data-kind": kind},
+        h("div", {class: "label"}, kindName(kind),
+          h("button", {type: "button", class: "none", onclick: (e) => noneFit(d, kind, e.currentTarget)}, "none fit")),
+        h("div", {class: "row"}, kept.length ? kept.map((t) => tile(d, t, di))
+          : h("div", {class: "missing", style: `width:${Math.round(d.w * s)}px;height:${Math.round(d.h * s)}px`},
+              kind === "title" ? "No title kept" : "No gameplay kept")),
+        rejects.length ? h("div", {class: "turned"}, h("div", {class: "turned-label"}, `Turned down by rule (${rejects.length})`),
+          h("div", {class: "row"}, rejects.map((t) => tile(d, t, di)))) : null);
+    });
+    d.el = h("section", {class: "dump", "data-i": di},
+      h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
+        h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`),
+        h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good")),
+      h("div", {class: "kinds"}, kinds));
+    main.append(d.el);
+  });
+  DATA.dumps.forEach(paint);
+}
+
+function reviewed(d) {
+  return ["title", "snap"].every((kind) => marks[keyOf(d, kind, "*")] ||
+    d.takes.every((t) => t.kind !== kind || t.rank == null || marks[keyOf(d, kind, t.take)]));
+}
+
+function paint(d) {
+  for (const x of d.tiles) {
+    const m = marks[keyOf(d, x.t.kind, x.t.take)];
+    x.el.classList.remove("ok", "best", "bad");
+    const label = x.el.querySelector(".mark");
+    if (m) {
+      x.el.classList.add(m.verdict);
+      label.textContent = m.verdict === "bad" && m.reason ? `bad: ${m.reason}` : WORD[m.verdict];
+    }
+  }
+  let any = false;
+  for (const box of d.el.querySelectorAll(".kind")) {
+    const n = marks[keyOf(d, box.dataset.kind, "*")];
+    box.classList.toggle("nonefit", !!n);
+    box.querySelector(".none").textContent = n ? (n.reason ? `none fit: ${n.reason}` : "none fit") : "none fit";
+    any = any || !!n;
+  }
+  any = any || d.takes.some((t) => marks[keyOf(d, t.kind, t.take)]);
+  const done = reviewed(d);
+  d.el.classList.toggle("touched", any && !done);
+  d.el.classList.toggle("done", any && done);
+  status();
+}
+
+function status() {
+  const all = DATA.dumps.length;
+  const done = DATA.dumps.filter((d) => d.el && d.el.classList.contains("done")).length;
+  const kept = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.rank != null).length, 0);
+  const turned = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.rank == null).length, 0);
+  document.getElementById("meta").textContent =
+    `${DATA.systems.join(", ")} · ${all} game${all === 1 ? "" : "s"}${DATA.sample ? " (a sample)" : ""} · ${kept} kept · ${turned} turned down`;
+  document.getElementById("meter").style.width = all ? `${(100 * done) / all}%` : "0";
+  document.getElementById("done").textContent = `${done} of ${all} reviewed`;
+  document.getElementById("unsaved").textContent = unsaved;
+  document.getElementById("save").classList.toggle("clean", !unsaved);
+}
+
+function setFocus(i, scroll = true) {
+  if (i < 0 || i >= tiles.length) return;
+  if (tiles[focus]) { tiles[focus].el.classList.remove("focus"); tiles[focus].d.el.classList.remove("current"); }
+  focus = i;
+  const x = tiles[i];
+  x.el.classList.add("focus");
+  x.d.el.classList.add("current");
+  x.el.focus({preventScroll: true});
+  if (scroll) x.el.scrollIntoView({block: "nearest", behavior: "smooth"});
+}
+
+function visible(i) { return !tiles[i].d.el.hidden; }
+
+function step(dir) {
+  let i = focus < 0 ? (dir > 0 ? -1 : tiles.length) : focus;
+  do i += dir; while (i >= 0 && i < tiles.length && !visible(i));
+  setFocus(i);
+}
+
+function game(dir) {
+  const di = focus < 0 ? (dir > 0 ? -1 : DATA.dumps.length) : tiles[focus].di;
+  let next = di + dir;
+  while (next >= 0 && next < DATA.dumps.length && DATA.dumps[next].el.hidden) next += dir;
+  const i = tiles.findIndex((x) => x.di === next);
+  if (i >= 0) {
+    setFocus(i, false);
+    DATA.dumps[next].el.scrollIntoView({block: "start", behavior: "smooth"});
+  }
+}
+
+function allGood(di) {
+  const d = DATA.dumps[di];
+  for (const t of d.takes) {
+    if (t.rank != null && !marks[keyOf(d, t.kind, t.take)] && !marks[keyOf(d, t.kind, "*")]) {
+      marks[keyOf(d, t.kind, t.take)] = {verdict: "ok", reason: "", ref: "", day: today()};
+      unsaved += 1;
+    }
+  }
+  persist();
+  paint(d);
+  if (filtering && reviewed(d)) applyFilter();
+  game(1);
+}
+
+// The reason picker, for bad and for none fit.
+const picker = document.getElementById("picker");
+let picking = null;
+function pick(anchor, heading, hot, optional, done) {
+  picker.replaceChildren(h("h3", {}, heading),
+    h("div", {class: "chips"},
+      REASONS.map(([r, at]) => h("button", {type: "button", class: r === hot ? "hot" : null, onclick: () => close(r)},
+        r.slice(0, at), h("u", {}, r[at]), r.slice(at + 1))),
+      optional ? h("button", {type: "button", class: "skip", onclick: () => close("")}, "no reason") : null),
+    h("p", {}, hot ? "Underlined key picks; Enter keeps the rule's reason; Esc cancels."
+      : optional ? "Underlined key picks; Enter for no reason; Esc cancels." : "Underlined key picks; Esc cancels."));
+  const box = anchor.getBoundingClientRect();
+  picker.hidden = false;
+  const left = Math.min(box.left + scrollX, scrollX + document.documentElement.clientWidth - picker.offsetWidth - 12);
+  picker.style.left = `${Math.max(12, left)}px`;
+  const room = innerHeight - document.querySelector(".keys").offsetHeight - box.bottom - 16;
+  const top = room >= picker.offsetHeight ? box.bottom + 8 : box.top - picker.offsetHeight - 8;
+  picker.style.top = `${top + scrollY}px`;
+  picking = {done, hot, optional};
+  function close(r) { picker.hidden = true; picking = null; if (r != null) done(r); }
+  picking.close = close;
+}
+
+function act(i, verdict, anchor) {
+  setFocus(i, false);
+  const {d, t, el} = tiles[i];
+  const m = marks[keyOf(d, t.kind, t.take)];
+  if (verdict === "clear") return setMark(d, t.kind, t.take, null);
+  if (verdict !== "bad") return setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict);
+  pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.rank == null ? t.reasons[0] : null, false,
+       (r) => setMark(d, t.kind, t.take, "bad", r));
+}
+
+function noneFit(d, kind, anchor) {
+  if (marks[keyOf(d, kind, "*")]) return setMark(d, kind, "*", null);
+  pick(anchor, `None of these fit as the ${kindName(kind).toLowerCase()}. Why?`, null, true,
+       (r) => setMark(d, kind, "*", "none", r));
+}
+
+let filtering = false;
+function applyFilter() {
+  for (const d of DATA.dumps) d.el.hidden = filtering && reviewed(d) && !d.el.classList.contains("current");
+}
+document.getElementById("filter").addEventListener("click", (e) => {
+  filtering = !filtering;
+  e.currentTarget.setAttribute("aria-pressed", filtering);
+  applyFilter();
+});
+
+function relayout() {
+  const at = focus;
+  tiles.length = 0;
+  focus = -1;
+  document.getElementById("sheet").replaceChildren();
+  build();
+  if (filtering) applyFilter();
+  if (at >= 0) setFocus(Math.min(at, tiles.length - 1));
+}
+
+function tsv() {
+  const lines = Object.entries(marks).map(([k, m]) => {
+    const [system, sha1, kind, take] = k.split(":");
+    return [system, sha1, kind, take, m.verdict, m.reason || "", m.ref || "", m.day].join("\t");
+  }).sort();
+  const shown = DATA.dumps.map((d) => `${d.system}:${d.sha1}`).join(" ");
+  return [DATA.header, `# sheet: ${shown}`, ...lines].join("\n") + "\n";
+}
+
+function save() {
+  const name = `verdicts-${DATA.systems.length === 1 ? DATA.systems[0] : "all"}-${today()}.tsv`;
+  const a = h("a", {href: URL.createObjectURL(new Blob([tsv()], {type: "text/tab-separated-values"})), download: name});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  unsaved = 0;
+  persist();
+  status();
+  const boots = Object.values(marks).filter((m) => m.verdict === "bad" && m.reason === "boot").length;
+  const toast = document.getElementById("toast");
+  toast.replaceChildren(`Saved ${Object.keys(marks).length} verdicts as ${name}. Import them from your downloads folder:`,
+    h("code", {}, `picture-disc verdicts import ~/Downloads/${name}`),
+    boots ? h("small", {}, `${boots} marked boot: the import offers to add their screens to the known bad screens.`) : null);
+  toast.classList.add("show");
+  clearTimeout(save.t);
+  save.t = setTimeout(() => toast.classList.remove("show"), 12000);
+}
+document.getElementById("save").addEventListener("click", save);
+
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (picking) {
+    if (k === "escape") picking.close(null);
+    else if (k === "enter" && (picking.hot || picking.optional)) picking.close(picking.hot || "");
+    else if (KEY[k]) picking.close(KEY[k]);
+    else return;
+    e.preventDefault();
+    return;
+  }
+  const x = tiles[focus];
+  const keys = {
+    arrowright: () => step(1), arrowleft: () => step(-1), arrowdown: () => game(1), arrowup: () => game(-1),
+    j: () => game(1), "-": () => { zoom = Math.max(.5, zoom / 2); persist(); relayout(); },
+    "=": () => { zoom = Math.min(4, zoom * 2); persist(); relayout(); }, "+": () => keys["="](),
+    s: save,
+    a: () => allGood(x ? x.di : 0),
+    g: () => x && act(focus, "ok"), k: () => x && act(focus, "best"), x: () => x && act(focus, "bad"),
+    c: () => x && act(focus, "clear"),
+    n: () => x && noneFit(x.d, x.t.kind, x.el.closest(".kind").querySelector(".none")),
+    escape: () => document.getElementById("toast").classList.remove("show"),
+  };
+  if (!keys[k]) return;
+  e.preventDefault();
+  keys[k]();
+});
+document.addEventListener("click", (e) => { if (picking && !picker.contains(e.target)) picking.close(null); }, true);
+window.addEventListener("beforeunload", (e) => { if (unsaved) e.preventDefault(); });
+
+build();
+</script>
+</body>
+</html>
