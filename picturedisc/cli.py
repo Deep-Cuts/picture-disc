@@ -57,7 +57,9 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
     elif not core.is_file():
         report = {"ok": False, "error": "no core", "detail": f"{core} isn't there"}
     else:
-        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at, script, walk)
+        screens = work / "screens" / f"{sid}.tsv"
+        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at, script, walk,
+                             screens=screens if screens.is_file() else None)
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)
     dest = work / "takes" / sid / sha1[:2] / f"{sha1}.json"
@@ -74,9 +76,17 @@ def cmd_capture(args) -> int:
         r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script, args.walk)
         head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
         if r.get("ok") and "picks" in r:
-            said = [f"{kind} {p['frame']} ({p['take']})" if p else f"no {kind}"
-                    for kind, p in (("title", r["picks"]["title"]), ("gameplay", r["picks"]["snap"]))]
-            print(f"{head}: {', '.join(said)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
+            said = []
+            for kind, word in (("title", "title"), ("snap", "gameplay")):
+                kept = [t for t in r["takes"] if t["kind"] == kind]
+                said.append(f"{word} " + " ".join(f"{t['frame']} ({t['take']})" for t in kept) if kept
+                            else f"no {word}")
+            why = {}
+            for t in r["rejects"]:
+                why[t["reason"]] = why.get(t["reason"], 0) + 1
+            if why:
+                said.append("turned down " + ", ".join(f"{n} {reason}" for reason, n in why.items()))
+            print(f"{head}: {'; '.join(said)}; {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
         elif r.get("ok"):
             n = len(r.get("frames", []))
             print(f"{head}: {n} frame{'s' * (n != 1)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")

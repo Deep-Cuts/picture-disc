@@ -196,3 +196,79 @@ def png(width: int, height: int, pixels: list[int], comment: str | None = None) 
         extra += _chunk(b"tEXt", b"Comment\x00" + comment.encode("latin-1"))
     return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", header) + extra
             + _chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + _chunk(b"IEND", b""))
+
+
+# -- pixel rules: pages of text and known screens ------------------------------------
+
+TILE = 8              # the consoles' and computers' character cell
+TEXT_MARGIN = 16      # pixels at each edge a page of text is judged without: borders, a status bar
+SCREEN_COLS, SCREEN_ROWS, SCREEN_BITS = 16, 12, 3
+
+
+def text_page(pixels: list[int], width: int, height: int) -> tuple[int, int]:
+    """How much of a screen is font glyphs, without knowing the font: (glyph cells, cells
+    with anything on them), over 8 by 8 cells. A glyph cell holds the screen's most common
+    colour and one other, the other covering 4 to 40 of its 64 pixels: a letter. A big
+    logo, a sprite or a scene fills cells, or draws them in three colours or more.
+
+    The cells start where the text does: the row and column, of the eight, with the least
+    on them is the gap between letters, so a C64 screen inside its border lines up as a
+    console's does from (0, 0). Cells within TEXT_MARGIN of an edge aren't counted: Nova's
+    main menu, a page of text in a patterned frame, counted as 33% glyphs with its frame
+    and 98% without it (2026-12-15)."""
+    counts = Counter(pixels)
+    bg = counts.most_common(1)[0][0] if counts else 0
+    rows, cols = [0] * TILE, [0] * TILE
+    for y in range(height):
+        line = pixels[y * width:(y + 1) * width]
+        for x, c in enumerate(line):
+            if c != bg:
+                rows[y % TILE] += 1
+                cols[x % TILE] += 1
+    oy = (min(range(TILE), key=rows.__getitem__) + 1) % TILE
+    ox = (min(range(TILE), key=cols.__getitem__) + 1) % TILE
+    glyphs = filled = 0
+    first_y, first_x = oy + (TEXT_MARGIN - oy + TILE - 1) // TILE * TILE, ox + (TEXT_MARGIN - ox + TILE - 1) // TILE * TILE
+    for ty in range(first_y, height - TEXT_MARGIN - TILE + 1, TILE):
+        for tx in range(first_x, width - TEXT_MARGIN - TILE + 1, TILE):
+            cell = Counter()
+            for y in range(ty, ty + TILE):
+                cell.update(pixels[y * width + tx:y * width + tx + TILE])
+            ink = TILE * TILE - cell.get(bg, 0)
+            if ink == 0:
+                continue
+            filled += 1
+            if len(cell) == 2 and bg in cell and 4 <= ink <= 40:
+                glyphs += 1
+    return glyphs, filled
+
+
+def screen(pixels: list[int], width: int, height: int) -> str:
+    """A screen's coarse signature, for known bad screens (a machine's READY prompt, a
+    core's boot logo): the frame shrunk to a 16 by 12 grid of mean colours, three bits a
+    channel, as 576 octal digits (red, green, blue of each cell, row by row). Kept whole
+    rather than hashed, so a match can allow a few cells to differ: a blinking cursor
+    moves its cell's mean across a step more often than not."""
+    out = []
+    for gy in range(SCREEN_ROWS):
+        y0, y1 = gy * height // SCREEN_ROWS, (gy + 1) * height // SCREEN_ROWS
+        for gx in range(SCREEN_COLS):
+            x0, x1 = gx * width // SCREEN_COLS, (gx + 1) * width // SCREEN_COLS
+            r = g = b = n = 0
+            for y in range(y0, y1):
+                for c in pixels[y * width + x0:y * width + x1]:
+                    r += c >> 16
+                    g += (c >> 8) & 0xFF
+                    b += c & 0xFF
+                n += x1 - x0
+            shift = 8 - SCREEN_BITS
+            out.append(f"{(r // n) >> shift}{(g // n) >> shift}{(b // n) >> shift}" if n else "000")
+    return "".join(out)
+
+
+def screens_apart(a: str, b: str) -> int:
+    """How many of two coarse signatures' cells differ (all of them when the sizes don't match)."""
+    cells = SCREEN_COLS * SCREEN_ROWS
+    if len(a) != 3 * cells or len(b) != 3 * cells:
+        return cells
+    return sum(a[k:k + 3] != b[k:k + 3] for k in range(0, 3 * cells, 3))

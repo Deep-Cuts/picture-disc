@@ -38,6 +38,53 @@ EXPECTED = {
 }
 
 
+# The takes each run keeps, [kind, rank, line, frame, take id], and the takes it reports
+# turning down, [kind, line, frame, reasons, take id] (2026-12-15, looked at by eye).
+TAKES = {
+    # Libbet's only title is its page of text, kept as the one title there is. Its puzzle floor
+    # looks the same all through, so one gameplay take; the floor fading in is turned down.
+    "libbet": ([["title", 1, "boot", 408, "fa741a1d6fa17351"], ["snap", 1, "played", 588, "d1137061b7b6a731"]],
+               [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"]]),
+    # The logo over the city. Start leads to a menu of words (text). The city behind the logo
+    # shows the title; the save-slot pages after it are blank black screens of words.
+    "ucity": ([["title", 1, "boot", 60, "f2d186eafe5b0a40"]],
+              [["title", "landing", 210, ["text"], "ca14bf3e857c6241"],
+               ["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
+               ["snap", "boot", 2070, ["title", "still"], "3492ba49b4fa2f7a"],
+               ["snap", "boot", 72, ["fade", "title", "still"], "3cb0868508a563f2"],
+               ["snap", "played", 204, ["blank", "fade", "still", "text"], "fce7729501bbb092"],
+               ["snap", "played", 408, ["blank", "fade", "still", "text"], "c031e43288e4eba6"]]),
+    # The "thwaite" logo menu Start leads to, over the copyright page the probe found (text).
+    # Two gameplay takes: missiles over the whole town, and later over what is left of it. The
+    # rest of the night looks too like one or the other (VARIETY); the tutorial panel doesn't
+    # answer the pad (story).
+    "thwaite": ([["title", 1, "landing", 210, "49db4e2819688d5d"], ["snap", 1, "played", 318, "f98d3090caf063a6"],
+                 ["snap", 2, "played", 2376, "efa0e73e774c44f6"]],
+                [["title", "boot", 12, ["text"], "ee08422ed1f59892"],
+                 ["snap", "played", 150, ["story"], "868b012dda27283c"],
+                 ["snap", "played", 444, ["duplicate"], "5f3ae2aef6494060"],
+                 ["snap", "played", 2634, ["duplicate"], "027819593ff109a6"]]),
+    # The squirrel title (the main menu after it is a page of words); three stretches of the
+    # first level. The story pages before play are turned down as blank (white pages, a few
+    # words) or as showing the title's white.
+    "nova": ([["title", 1, "boot", 18, "d6ee6bf875df716c"], ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
+              ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
+             [["title", "landing", 210, ["text"], "18bf7bb17837c3fd"],
+              ["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
+              ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
+              ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
+              ["snap", "played", 102, ["fade", "title", "still", "text"], "4c2b5c66fa6116af"],
+              ["snap", "played", 1092, ["blank", "fade", "title", "still", "text"], "cb6e550fd62093f2"],
+              ["snap", "played", 1590, ["blank", "fade", "title", "still", "text"], "b55ea5599b197d91"]]),
+    # As a script there is no Start probe to find the logo menu: the copyright page is the one
+    # title, kept though it is a page of text.
+    "thwaite-script": ([["title", 1, "script", 12, "ee08422ed1f59892"], ["snap", 1, "script", 318, "f98d3090caf063a6"],
+                        ["snap", 2, "script", 2376, "efa0e73e774c44f6"]],
+                       [["snap", "script", 312, ["duplicate"], "2d2158b02c1b9c3a"],
+                        ["snap", "script", 2634, ["duplicate"], "027819593ff109a6"]]),
+}
+
+
 def fixture(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}.json").read_text())
 
@@ -55,6 +102,34 @@ class FixtureTest(unittest.TestCase):
                 got = pick.picked(pick.replay(data))
                 self.assertEqual(got, {"title": title, "snap": snap})
                 self.assertEqual(got, data["picked"], "the fixture was recorded with other picks")
+
+    def test_each_fixture_keeps_its_takes(self):
+        for name, (kept, turned) in TAKES.items():
+            with self.subTest(name):
+                data = fixture(name)
+                got = pick.summary(pick.replay(data))
+                self.assertEqual(got, {"takes": kept, "rejects": turned})
+                self.assertEqual(got, data["takes"], "the fixture was recorded with other takes")
+
+    def test_up_to_two_titles_and_four_gameplay_takes(self):
+        for name in TAKES:
+            r = pick.replay(fixture(name))
+            kinds = [t["kind"] for t in r["takes"]]
+            self.assertLessEqual(kinds.count("title"), takes.TITLES)
+            self.assertLessEqual(kinds.count("snap"), takes.SNAPS)
+            self.assertEqual(len({t["facts"]["take"] for t in r["takes"]}), len(r["takes"]))
+            for t in r["rejects"]:
+                self.assertTrue(set(t["reasons"]) <= set(takes.REASONS))
+                self.assertEqual(t["reason"], t["reasons"][0])
+
+    def test_a_known_bad_screen_is_turned_down(self):
+        # Name Thwaite's logo menu a known bad screen: it goes as `boot`, and the copyright
+        # page, a page of text, is the title after all, being the only one left.
+        data = fixture("thwaite")
+        menu = data["looks"]["landing"]["210"]["screen"]
+        r = pick.summary(pick.replay(data, screens=[(menu, "made-up bad screen")]))
+        self.assertIn(["title", "landing", 210, ["boot"], "49db4e2819688d5d"], r["rejects"])
+        self.assertEqual(r["takes"][0], ["title", 1, "boot", 12, "ee08422ed1f59892"])
 
     def test_a_story_panel_doesnt_answer_the_pad(self):
         # Thwaite's tutorial panel ("Move the crosshair...") scores above the missiles,

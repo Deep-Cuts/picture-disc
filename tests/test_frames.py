@@ -147,5 +147,76 @@ class VariableTest(unittest.TestCase):
         self.assertEqual(parse_variable("Odd"), ("Odd", []))
 
 
+# A 5 by 7 font of four letters, enough to fill a screen with words.
+FONT = {"A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+        "B": ["11110", "10001", "11110", "10001", "10001", "10001", "11110"],
+        "E": ["11111", "10000", "11110", "10000", "10000", "10000", "11111"],
+        "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"]}
+
+
+def text_screen(width, height, lines, ink=0x6C5EB5, paper=0x352879, at=(0, 0)):
+    """A page of 8 by 8 letters from `at`, a line of text every second row of cells."""
+    px = [paper] * (width * height)
+    for row, words in enumerate(lines):
+        for col, ch in enumerate(words):
+            if ch == " ":
+                continue
+            for dy, bits in enumerate(FONT[ch]):
+                for dx, bit in enumerate(bits):
+                    if bit == "1":
+                        px[(at[1] + row * 16 + dy) * width + at[0] + col * 8 + dx + 1] = ink
+    return px
+
+
+class TextPageTest(unittest.TestCase):
+    def test_a_page_of_words_is_text(self):
+        px = text_screen(256, 240, ["BEAT A BAT TEA BET"] * 10, at=(16, 24))
+        glyphs, filled = frames.text_page(px, 256, 240)
+        self.assertEqual(glyphs, filled)
+        self.assertGreater(glyphs, 100)
+
+    def test_text_off_the_tile_grid_lines_up(self):
+        # A C64 screen's text starts inside its border, not at (0, 0).
+        px = text_screen(384, 272, ["BEAT A BAT TEA BET"] * 8, at=(35, 43))
+        glyphs, filled = frames.text_page(px, 384, 272)
+        self.assertGreater(glyphs, 0.9 * filled)
+
+    def test_a_picture_isnt_text(self):
+        # Blocks of three colours and solid fills: a logo, a scene.
+        px = [(x // 8 * 0x102030 + y // 8 * 0x030201) & 0xFFFFFF for y in range(144) for x in range(160)]
+        glyphs, filled = frames.text_page(px, 160, 144)
+        self.assertLess(glyphs, 0.1 * filled)
+
+    def test_a_frame_around_the_page_doesnt_count(self):
+        px = text_screen(256, 240, ["BEAT A BAT TEA BET"] * 10, at=(16, 24))
+        for y in range(240):
+            for x in list(range(0, 12)) + list(range(244, 256)):
+                px[y * 256 + x] = (0xF080A0, 0x80A0F0)[(x + y) % 2]  # a patterned border, as Nova's menu
+        glyphs, filled = frames.text_page(px, 256, 240)
+        self.assertEqual(glyphs, filled)
+
+
+class ScreenTest(unittest.TestCase):
+    def test_a_blinking_cursor_stays_the_same_screen(self):
+        # The C64's READY prompt with its cursor on and off. The cursor's cell moves its mean
+        # across a step, so a hash of the grid would change; the match allows a few cells.
+        page = text_screen(384, 272, ["BEAT A BAT", "TEA", "BET"], at=(32, 35))
+        on = list(page)
+        for y in range(35 + 48, 35 + 56):
+            for x in range(32, 40):
+                on[y * 384 + x] = 0x6C5EB5
+        a, b = frames.screen(page, 384, 272), frames.screen(on, 384, 272)
+        self.assertEqual(len(a), 576)
+        self.assertNotEqual(a, b)
+        self.assertGreater(frames.screens_apart(a, b), 0)
+        self.assertLessEqual(frames.screens_apart(a, b), 2)
+
+    def test_another_screen_is_far(self):
+        a = frames.screen(text_screen(256, 240, ["BEAT"] * 4, at=(16, 24)), 256, 240)
+        b = frames.screen(text_screen(256, 240, ["TEA BAT BET A"] * 12, at=(16, 24)), 256, 240)
+        self.assertGreater(frames.screens_apart(a, b), 20)
+        self.assertEqual(frames.screens_apart(a, "123"), 192)
+
+
 if __name__ == "__main__":
     unittest.main()

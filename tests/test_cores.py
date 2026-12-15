@@ -24,13 +24,13 @@ PINNED_TAKES = {
     "nova/nova.nes": ["d6ee6bf875df716c", "d6ee6bf875df716c", "10902f1e1ed9eb23", "f5a996026f1266f7", "f5a996026f1266f7"],
 }
 AT = (60, 300, 900, 1200, 1400)
-# What a capture picks under the pinned cores, with no frames named (pick.py): the title's
-# and the gameplay frame's (frame, take id). The same picks as tests/fixtures, decided
-# there again with no core (tests/test_pick.py). Looked at by eye, 2026-12-15.
+# What a capture keeps under the pinned cores, with no frames named (pick.py): the first
+# title's and the first gameplay take's (frame, take id). The same takes as tests/fixtures,
+# decided there again with no core (tests/test_pick.py). Looked at by eye, 2026-12-15.
 PINNED_PICKS = {
     "libbet/libbet.gb": ((408, "fa741a1d6fa17351"), (588, "d1137061b7b6a731")),
     "ucity/ucity.gbc": ((60, "f2d186eafe5b0a40"), None),
-    "thwaite/thwaite.nes": ((12, "ee08422ed1f59892"), (318, "f98d3090caf063a6")),
+    "thwaite/thwaite.nes": ((210, "49db4e2819688d5d"), (318, "f98d3090caf063a6")),
     "nova/nova.nes": ((18, "d6ee6bf875df716c"), (2364, "9caa0223fc2484a4")),
 }
 SCRIPT = {"note": "Start through the title, then hold right and press A",
@@ -138,11 +138,14 @@ class PinnedFramesTest(unittest.TestCase):
                     r = run.capture(core, ROMS / rom, Path(out))
                     self.assertTrue(r["ok"], r)
                     self.assertEqual(sorted(p.name for p in Path(out).iterdir()),
-                                     sorted(f["file"] for f in r["frames"]))
+                                     sorted({f["file"] for f in r["frames"]}))
+                fixture = json.loads((ROMS.parent / "fixtures" / f"{rom.split('/')[0]}.json").read_text())
+                self.assertEqual([[t["kind"], t["rank"], t["line"], t["frame"], t["take"]] for t in r["takes"]],
+                                 fixture["takes"]["takes"], "the takes the fixture was recorded with")
                 picks = r["picks"]
                 self.assertEqual((picks["title"]["frame"], picks["title"]["take"]), title)
                 self.assertEqual(picks["snap"] and (picks["snap"]["frame"], picks["snap"]["take"]), snap)
-                self.assertTrue(all(f["repeats"] for f in r["frames"]), "rendered again, the same frame")
+                self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
                 self.assertEqual(r["recipe"]["policy"], "play")
                 self.assertEqual(r["recipe"]["inputs"][0], [r["timeline"]["played"]["from"] + 1, "start", 6])
 

@@ -34,10 +34,9 @@ GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc",
 def say(name: str, r: dict) -> None:
     if not r["ok"]:
         sys.exit(f"{name}: {r['error']} ({r.get('detail', '')})")
-    p = r["picks"]
-    title = p["title"] and f"{p['title']['line']} {p['title']['frame']} ({p['title']['how']})"
-    snap = p["snap"] and f"{p['snap']['line']} {p['snap']['frame']}"
-    print(f"{name}: title {title}, gameplay {snap}, {r['cpu']['total']:.2f} s CPU")
+    kept = ", ".join(f"{t['kind']} {t['rank']} {t['line']} {t['frame']} {t['take']}" for t in r["takes"])
+    turned = ", ".join(f"{t['kind']} {t['line']} {t['frame']} {'+'.join(t['reasons'])}" for t in r["rejects"])
+    print(f"{name}: {kept or 'no takes'}; turned down: {turned or 'none'}; {r['cpu']['total']:.2f} s CPU")
 
 
 def main() -> int:

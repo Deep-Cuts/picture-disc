@@ -16,9 +16,17 @@ title's fixed part gone (local-capture.md section 4). On a line of play with
 input (the played line after Start, a walk, a script) it must also answer
 the pad: a poke holds Right for about a second, then Left from the same
 state, and the two screens must differ. A title, a story page, a cutscene
-or an attract demo runs the same whatever is held; play doesn't. Ranking
-more than one take, the variety rule and rule rejects are phase 4
-(df52098b); this picks one gameplay frame.
+or an attract demo runs the same whatever is held; play doesn't.
+
+Several takes (design section 7): every sample gets the facts the rules
+read (its measures, a fade near it, how far it is from the title, how much
+of the title's logo it shows, how much it moves), and a rendered take adds
+its own (whether it renders again the same, how much of it is font glyphs,
+its coarse signature, whether it answered a poke). `judge` turns facts into
+reasons from the fixed list REASONS, and it is the only place a rule lives,
+so the rules can be run again over a take's saved facts (scripts/check-verdicts).
+pick.py walks the candidates best first and keeps up to two titles and four
+gameplay takes by the variety rule.
 """
 
 from __future__ import annotations
@@ -39,6 +47,20 @@ LOGO_MIN = 0.02     # a fixed part under this share of the screen is too small t
 MOVE_LOW, MOVE_HIGH = 0.002, 0.5   # a moving sample's diff
 STILL = 0.03        # a still sample's diff (the still fallbacks)
 POKES = 24          # pokes at most, best candidate first; one that fails rules out its second
+BLANK_TITLE = 0.97  # bg at or over this is a blank title
+
+# Why a take is bad: one fixed list for the rules, the contact sheet, the issue form and
+# the verdicts (design section 7). wrong and other are for people; no rule gives them.
+REASONS = ("blank", "fade", "title", "still", "duplicate", "unstable", "boot", "text", "story",
+           "wrong", "other")
+TITLES, SNAPS = 2, 4    # takes kept per dump: titles, gameplay
+VARIETY = 0.20          # a kept take differs from every other of its kind in this share of what shows (apart)
+GAP = 3.0               # ... and is this many seconds of game time from it, on the same line
+PER_SOURCE = 2          # gameplay takes from one source (attract, played) while the other has more
+REJECTS = 2             # rejected takes reported per kind and reason
+TEXT_SHARE = 0.5        # a page of text: this share or more of its filled cells are glyphs
+TEXT_MIN = 12           # ... and at least this many glyph cells (a few words)
+SCREEN_CELLS = 4        # a known bad screen matches with up to this many of 192 cells different
 
 
 @dataclass(frozen=True)
@@ -74,6 +96,28 @@ def differ(a, b) -> float:
     if len(a) != len(b) or not a:
         return 1.0
     return sum(map(operator.ne, a, b)) / len(a)
+
+
+def apart(a, b) -> float:
+    """Share of the cells showing something that differ: cells where either signature isn't
+    the colour most common across the two (the sky, a blank page) are counted, the rest
+    not. Thwaite's missiles over a black sky change 2 to 6% of the whole grid in 40 s of
+    play, but 20 to 30% of the cells with something on them (2026-12-15). 1.0 when the
+    sizes don't match; 0.0 for two empty screens."""
+    if len(a) != len(b) or not a:
+        return 1.0
+    counts: dict[int, int] = {}
+    for c in a:
+        counts[c] = counts.get(c, 0) + 1
+    for c in b:
+        counts[c] = counts.get(c, 0) + 1
+    bg = max(counts, key=counts.get)
+    shown = changed = 0
+    for x, y in zip(a, b):
+        if x != bg or y != bg:
+            shown += 1
+            changed += x != y
+    return changed / shown if shown else 0.0
 
 
 def near(samples: list[Sample], i: int, frames: int) -> list[Sample]:
@@ -121,6 +165,60 @@ def shows_logo(sig, title, cells: list[int]) -> bool:
     return sum(sig[k] == title[k] for k in cells) >= LOGO * len(cells)
 
 
+def logo_share(sig, title, cells: list[int]) -> float | None:
+    """The share of the title's fixed part a screen still shows (None with no fixed part)."""
+    if not cells or len(sig) != len(title):
+        return None
+    return sum(sig[k] == title[k] for k in cells) / len(cells)
+
+
+def is_text(facts: dict) -> bool:
+    """A page of text: most of what is on the screen is font glyphs (frames.text_page)."""
+    glyphs, filled = facts.get("glyphs"), facts.get("filled")
+    return glyphs is not None and glyphs >= TEXT_MIN and glyphs >= TEXT_SHARE * filled
+
+
+def known_screen(facts: dict, screens) -> str | None:
+    """The name of the known bad screen this take matches, if any. `screens` is
+    [(signature, name)], as read from screens/<system>.tsv."""
+    from .frames import screens_apart
+    sig = facts.get("screen")
+    if not sig:
+        return None
+    return next((name for known, name in screens if screens_apart(sig, known) <= SCREEN_CELLS), None)
+
+
+def judge(facts: dict, kind: str, screens=()) -> list[str]:
+    """The reasons a take with these facts is bad, in REASONS order; empty when it passes.
+    Facts a take doesn't have yet (a sample not rendered, a frame never poked) pass.
+    `duplicate` depends on the other takes, so the walk in pick.py gives it, not this.
+    A title that is a page of text is bad only when another title passes (`alone` false):
+    some games' only title is a page of text (Libbet's)."""
+    out = []
+    if kind == "title":
+        if facts["bg"] >= BLANK_TITLE:
+            out.append("blank")
+    else:
+        if facts["bg"] >= BLANK_SNAP:
+            out.append("blank")
+        if facts["fade"]:
+            out.append("fade")
+        logo = facts.get("logo")
+        if facts.get("apart") is not None and (facts["apart"] < APART or (logo is not None and logo >= LOGO)):
+            out.append("title")
+        if (not facts["steady"]) if facts["fallback"] else facts["moves"] < 0.5:
+            out.append("still")
+    if facts.get("repeats") is False:
+        out.append("unstable")
+    if known_screen(facts, screens):
+        out.append("boot")
+    if is_text(facts) and (kind == "snap" or not facts.get("alone", False)):
+        out.append("text")
+    if kind == "snap" and facts.get("answers") is False:
+        out.append("story")
+    return out
+
+
 @dataclass
 class Candidate:
     line: str          # "boot", "played", "walk" or "script"
@@ -129,41 +227,59 @@ class Candidate:
     score: float
     moving: bool
     parts: dict        # the score's parts, for the report
+    facts: dict | None = None    # what the rules read (judge)
+    reasons: tuple = ()          # the rules it fails, from REASONS
+
+
+def judged(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]], fps: int,
+           after: dict[str, int] | None = None) -> list[Candidate]:
+    """Every sample on the lines (after each line's `after` frame) with its facts, score and
+    the reasons the sample rules give, best score first. Moving play is scored by colours,
+    detail against the title's, motion and coverage; when no sample anywhere passes as
+    moving play, the still fallback's score (colours and coverage) ranks a puzzle or a
+    board game instead, and only screens that hold still pass."""
+    rows = []
+    for name, samples in lines.items():
+        first = (after or {}).get(name, 0)
+        for i, s in enumerate(samples):
+            if s.frame <= first:
+                continue
+            around = near(samples, i, fps)
+            facts = {"bg": s.bg, "detail": s.detail, "colours": s.colours, "diff": s.diff,
+                     "fade": any(n.blank() for n in around),
+                     "moves": round(sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in around) / len(around), 4),
+                     "steady": all(n.diff <= STILL for n in around[1:])}
+            if title is not None:
+                facts["apart"] = differ(s.sig, title.sig)
+                facts["logo"] = logo_share(s.sig, title.sig, cells)
+            rows.append((name, i, s, facts))
+    fallback = not any(not judge(dict(f, fallback=False), "snap") for *_, f in rows)
+    out = []
+    for name, i, s, facts in rows:
+        facts["fallback"] = fallback
+        colours = min(s.colours, 12) / 12
+        cover = 1 - s.bg
+        if fallback:
+            parts = {"colours": round(colours, 3), "coverage": round(cover, 3)}
+            score = 0.5 * colours + 0.5 * cover
+        else:
+            detail = min(s.detail / title.detail, 1.0) if title is not None and title.detail else 1.0
+            parts = {"colours": round(colours, 3), "detail": round(detail, 3),
+                     "motion": round(facts["moves"], 3), "coverage": round(cover, 3)}
+            score = 0.35 * colours + 0.35 * detail + 0.2 * facts["moves"] + 0.1 * cover
+        out.append(Candidate(name, i, s.frame, round(score, 4), not fallback, parts, facts,
+                             tuple(judge(facts, "snap"))))
+    out.sort(key=lambda c: (-c.score, c.frame))
+    return out
 
 
 def candidates(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]], fps: int,
                after: dict[str, int] | None = None) -> list[Candidate]:
-    """Every gameplay candidate on the lines, best first: moving ones, or, when no sample
-    anywhere moves, the still fallback's (a puzzle, a board game). `after` gives each
-    line's first frame that may count (the title's frame on the boot line)."""
-    moving, still = [], []
-    for name, samples in lines.items():
-        first = (after or {}).get(name, 0)
-        for i, s in enumerate(samples):
-            if s.frame <= first or s.blank():
-                continue
-            around = near(samples, i, fps)
-            if any(n.blank() for n in around):
-                continue  # a fade or a cut on either side
-            if title is not None and (differ(s.sig, title.sig) < APART
-                                      or shows_logo(s.sig, title.sig, cells)):
-                continue
-            moves = sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in around) / len(around)
-            colours = min(s.colours, 12) / 12
-            cover = 1 - s.bg
-            if moves >= 0.5:
-                detail = min(s.detail / title.detail, 1.0) if title is not None and title.detail else 1.0
-                parts = {"colours": round(colours, 3), "detail": round(detail, 3),
-                         "motion": round(moves, 3), "coverage": round(cover, 3)}
-                score = 0.35 * colours + 0.35 * detail + 0.2 * moves + 0.1 * cover
-                moving.append(Candidate(name, i, s.frame, round(score, 4), True, parts))
-            elif all(n.diff <= STILL for n in around[1:]):
-                parts = {"colours": round(colours, 3), "coverage": round(cover, 3)}
-                still.append(Candidate(name, i, s.frame, round(0.5 * colours + 0.5 * cover, 4),
-                                       False, parts))
-    ranked = moving or still
-    ranked.sort(key=lambda c: (-c.score, c.frame))
-    return ranked
+    """The gameplay candidates that pass the sample rules (blank, fade, title, still), best
+    first: moving ones, or, when no sample anywhere moves, the still fallback's (a puzzle,
+    a board game). `after` gives each line's first frame that may count (the title's frame
+    on the boot line)."""
+    return [c for c in judged(title, cells, lines, fps, after) if not c.reasons]
 
 
 def still_title(samples: list[Sample], fps: int, after: int = 0) -> int | None:
