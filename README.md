@@ -17,7 +17,12 @@ Emulation is deterministic, so one dump gives the same frame on every
 machine. Every frame is keyed by the sha1 of the dump it came from, and
 anyone with the same file can make the same frame again and check it.
 
-It isn't built yet. [docs/design.md](docs/design.md) is the plan.
+It's being built. The runner works: `./picture-disc capture FILE...` boots a
+game headless for 40 seconds and keeps the last frame, or the frames you
+name with `--at`, with a JSON report of what it saw. It needs libretro
+cores in a folder you name with `--cores` or `PICTURE_DISC_CORES`. Picking
+the title and gameplay by rule comes next. [docs/design.md](docs/design.md)
+is the plan.
 
 ## What it does
 

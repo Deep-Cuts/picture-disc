@@ -125,15 +125,21 @@ These are in the README in plain words, and the code enforces what it can.
 
 - **No games, BIOS or keys in any repo.** `make check` fails on any file
   under the repo bigger than 64 KB outside `tests/roms/`, and on any file
-  with a ROM, disk, tape or BIOS extension outside it.
+  with a ROM, disk, tape, BIOS or archive extension outside it
+  (`scripts/check-repo`). `.md` is also a Mega Drive extension, so a `.md`
+  file passes only as text with no NUL byte in it (phase 1).
 - **Test ROMs** live in `tests/roms/<name>/`, each with its `LICENSE`, a
   `SOURCE` file (upstream repository, tag, sha1) and, for GPL ones, the
   source archive of that tag, since the GPL asks for the source beside the
   binary. The four from the experiment: Libbet and the Magic Floor 0.08
   (zlib, 32 KB), µCity 1.3 (GPL-3, 128 KB), Thwaite 0.04 (GPL-3, 24 KB),
   Nova the Squirrel 1.0.6a (GPL-3, 256 KB) (sizes measured from their GitHub
-  releases, 2026-12-15). GitHub reports no licence for µCity's repository,
-  so phase 1 reads its licence file before vendoring it.
+  releases, 2026-12-15). GitHub reports no licence for µCity's repository;
+  phase 1 read its `readme.rst` and `gpl-3.0.txt`: the game is GPL-3.0 or
+  later, its graphics and music CC BY-SA 4.0. Nova the Squirrel's code is
+  GPL-3.0 or later but its README puts the assets under CC BY-NC-SA 4.0
+  (not to be sold), which a test fixture can live with. Each `SOURCE` says
+  so.
 - **No links to games.** The README, docs and issue forms never say where
   to get a game, a BIOS or a key. An issue that does is closed and edited.
 - **Excluded systems:** anything whose games are encrypted with console keys
@@ -250,7 +256,9 @@ As local-capture.md section 2, with the package renamed and two changes.
   over as data. Mesen segfaulted in the experiment and took only its own
   process down (measured).
 - **Pinned options per system,** in `systems.py`: fceumm overscan 0 and 0
-  (256x240), gambatte colourisation off and hardware mode Auto.
+  (256x240), gambatte colourisation off, hardware mode Auto and its boot
+  ROM option off (the core's default is on; with an empty system folder it
+  finds none anyway, but the recipe should say so).
 
 The changes:
 
@@ -258,7 +266,14 @@ The changes:
   core, core commit, sha256 of the core's `.so`, pinned options, input
   policy and its version, boot and play lengths, and the sha1 of any BIOS
   the user supplied. Its id is the first 12 hex digits of the sha256 of its
-  canonical JSON. Every take says which recipe made it.
+  canonical JSON. Every take says which recipe made it. Phase 1 records the
+  core's own version string (gambatte gives `v0.5.0-netlink c29be25`) and
+  every option the core declared with the value in effect, not only the
+  pinned ones; the core commit arrives with phase 2's `cores.toml`.
+- **Every run checks its save states.** The child saves a state halfway
+  through, and after the run restores it and runs 60 frames again: the
+  frame must match (`state.repeats` in the report). It held on all four
+  test ROMs with gambatte and fceumm (measured).
 - **A take is checked for repeatability.** The timeline records each
   sample's grid signature; rendering a chosen frame by running to it again
   must give the same signature, or the take is rejected as `unstable`. The
@@ -612,6 +627,12 @@ runner reproduces from the same hash.**
 | Of which emulation | 0.2 to 0.4 s | 0.6 to 1.2 s |
 | Save state | 51 to 84 KB | 14 to 47 KB |
 | Peak memory (all frames kept) | 135 to 208 MB | 206 to 534 MB |
+
+Phase 1's runner alone (40 s of boot, measures every 6th frame, one
+state, no probe or play), on the same desktop at idle priority (measured
+2026-12-15): Libbet 0.54 s and µCity 0.57 s of CPU, Thwaite 1.4 s and Nova
+1.9 s; peak memory 34 to 39 MB, since only the latest frame is kept.
+Mesen segfaulted on Nova again and the parent carried on.
 
 Most of the time is Python looking at frames. Rendering a second title and
 a fourth gameplay take is one more run to a frame each (estimate: under a
