@@ -8,7 +8,10 @@ asked for as PNGs and prints the report. A core that crashes, hangs or
 runs out of memory costs that one dump: the parent records why and goes on.
 
 Phase 1 boots the game untouched and records the timeline's measures; the
-title probe and the play policy (design phases 3 and 4) build on this.
+title probe and the play policy (design phases 3 and 4) build on this. A
+script (`--script`) is the hand-written policy for a game the rules can't
+yet play: core options to pin, and which buttons to hold from which frame.
+It goes into the recipe whole, so the same frames can be made again.
 """
 
 from __future__ import annotations
@@ -39,6 +42,46 @@ FATAL = {signal.SIGSEGV: "crashed", signal.SIGBUS: "crashed", signal.SIGILL: "cr
          signal.SIGXCPU: "cpu limit", signal.SIGKILL: "killed"}
 
 
+def read_script(path: str | Path | None) -> dict | None:
+    """A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}.
+
+    `frame` is the first frame (from 1) the buttons are held on and `hold` how
+    many frames they stay down. Raises ValueError on anything else, so a
+    typo fails the capture instead of quietly pressing nothing."""
+    if path is None:
+        return None
+    from .core import BUTTONS
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict) or set(data) - {"options", "inputs", "note"}:
+        raise ValueError("a script has only options, inputs and a note")
+    options = data.get("options", {})
+    if not isinstance(options, dict) or not all(isinstance(k, str) and isinstance(v, str)
+                                                for k, v in options.items()):
+        raise ValueError("script options map names to values, both strings")
+    inputs = []
+    for step in data.get("inputs", []):
+        if (not isinstance(step, list) or len(step) != 3 or not isinstance(step[0], int)
+                or not isinstance(step[1], str) or not isinstance(step[2], int)
+                or step[0] < 1 or step[2] < 1):
+            raise ValueError(f"an input is [frame, buttons, hold], frame and hold 1 or more: {step!r}")
+        buttons = step[1].split("+")
+        unknown = [b for b in buttons if b not in BUTTONS]
+        if unknown:
+            raise ValueError(f"no such button {unknown[0]!r}; buttons are {', '.join(BUTTONS)}")
+        inputs.append([step[0], "+".join(buttons), step[2]])
+    return {"options": dict(sorted(options.items())), "inputs": inputs,
+            "note": str(data.get("note", ""))}
+
+
+def held(script: dict | None) -> dict[int, frozenset[str]]:
+    """Frame number -> the buttons the script holds on it."""
+    down: dict[int, set[str]] = {}
+    for frame, buttons, hold in (script or {}).get("inputs", []):
+        for f in range(frame, frame + hold):
+            down.setdefault(f, set()).update(buttons.split("+"))
+    return {f: frozenset(b) for f, b in down.items()}
+
+
 def recipe_id(recipe: dict) -> str:
     """The first 12 hex digits of the sha256 of the recipe's canonical JSON."""
     canon = json.dumps(recipe, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -49,6 +92,7 @@ def recipe_id(recipe: dict) -> str:
 
 def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | None = None,
             seconds: float = BOOT_SECONDS, at: list[int] | None = None,
+            script: str | Path | None = None,
             memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
             wall_seconds: float = WALL_SECONDS) -> dict:
     """Run one dump in a child process and return its report.
@@ -64,6 +108,8 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--system", system]
     for f in at or []:
         argv += ["--at", str(f)]
+    if script:
+        argv += ["--script", str(Path(script).resolve())]
     return supervise(argv, wall_seconds)
 
 
@@ -132,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="frame number to write (repeatable); default the last frame")
     ap.add_argument("--memory", type=int, default=MEMORY_MB)
     ap.add_argument("--cpu", type=int, default=CPU_SECONDS)
+    ap.add_argument("--script", help="a script file: options to pin and buttons to hold")
     args = ap.parse_args(argv)
     limits = limit(args.memory, args.cpu)
     # Cores print to stdout; keep it for the report and send theirs to stderr.
@@ -172,8 +219,11 @@ def boot(args) -> dict:
     system = dump.system
     if system is None:
         raise library.DumpError("no system for this file; name one")
+    script = read_script(getattr(args, "script", None))
+    pressed = held(script)
+    options = dict(system.options, **(script["options"] if script else {}))
     here = Path.cwd()
-    core = Core(args.core, here, system.options)
+    core = Core(args.core, here, options)
     fullpath = None
     if core.need_fullpath:  # a copy in the temporary folder, never the library's file
         fullpath = here / dump.name
@@ -193,7 +243,7 @@ def boot(args) -> dict:
     emu = 0.0
     for f in range(1, total + 1):
         t = time.process_time()
-        core.run(1)
+        core.run(1, pressed.get(f, frozenset()))
         emu += time.process_time() - t
         if f == check_at:
             try:
@@ -229,10 +279,12 @@ def boot(args) -> dict:
 
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
               "core_version": core.version, "core_sha256": sha256(args.core),
-              "options": core.options(), "policy": "boot", "policy_version": 1,
-              "frames": total, "bios": None}
+              "options": core.options(), "policy": "script" if script else "boot",
+              "policy_version": 1, "frames": total, "bios": None}
+    if script:
+        recipe["inputs"] = script["inputs"]
     fmt = PIXEL_FORMATS.get(core.format, str(core.format))
-    missed = sorted(k for k, v in system.options.items() if core.option(k) != v)
+    missed = sorted(k for k, v in options.items() if core.option(k) != v)
     refused = sorted(core.refused)
     core.close()
     usage = resource.getrusage(resource.RUSAGE_SELF)

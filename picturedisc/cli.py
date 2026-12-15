@@ -32,7 +32,7 @@ def core_path(cores: Path, system: systems.System) -> Path:
 
 
 def capture_one(path: Path, work: Path, cores: Path, system: str | None,
-                seconds: float, at: list[int]) -> dict:
+                seconds: float, at: list[int], script: str | None = None) -> dict:
     """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
     its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report."""
     try:
@@ -43,10 +43,17 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
         return {"ok": False, "error": "unreadable", "detail": "no system for this file; use --system"}
     sid, sha1 = dump.system.id, dump.sha1
     core = core_path(cores, dump.system)
-    if not core.is_file():
+    try:
+        run.read_script(script)  # a bad script fails here, before a core is started
+        bad_script = None
+    except (OSError, ValueError) as e:
+        bad_script = str(e)
+    if bad_script is not None:
+        report = {"ok": False, "error": "script", "detail": bad_script}
+    elif not core.is_file():
         report = {"ok": False, "error": "no core", "detail": f"{core} isn't there"}
     else:
-        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at)
+        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at, script)
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)
     dest = work / "takes" / sid / sha1[:2] / f"{sha1}.json"
@@ -60,7 +67,7 @@ def cmd_capture(args) -> int:
     cores = cores_folder(args.cores, work)
     failed = 0
     for name in args.files:
-        r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at)
+        r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script)
         head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
         if r.get("ok"):
             n = len(r.get("frames", []))
@@ -82,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--seconds", type=float, default=run.BOOT_SECONDS, help="boot length")
     c.add_argument("--at", type=int, action="append", default=[], metavar="FRAME",
                    help="frame to keep (repeatable); default the last")
+    c.add_argument("--script", metavar="FILE",
+                   help="hand-written policy: core options to pin and buttons to hold (JSON)")
     c.set_defaults(fn=cmd_capture)
     args = ap.parse_args(argv)
     return args.fn(args)

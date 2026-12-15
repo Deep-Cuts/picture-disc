@@ -50,7 +50,7 @@ PIXEL_FORMATS = {PIXEL_0RGB1555: "0RGB1555", PIXEL_XRGB8888: "XRGB8888", PIXEL_R
 DEVICE_JOYPAD = 1
 JOYPAD_MASK = 256
 BUTTONS = {"b": 0, "y": 1, "select": 2, "start": 3, "up": 4, "down": 5, "left": 6,
-           "right": 7, "a": 8, "x": 9, "l": 10, "r": 11}
+           "right": 7, "a": 8, "x": 9, "l": 10, "r": 11, "l2": 12, "r2": 13, "l3": 14, "r3": 15}
 
 
 class SystemInfo(Structure):
