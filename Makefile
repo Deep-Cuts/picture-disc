@@ -10,4 +10,5 @@ test:
 # What CI and the pre-push check run.
 check: test
 	$(PY) scripts/check-repo
+	$(PY) scripts/check-verdicts
 	$(PY) -m compileall -q picturedisc

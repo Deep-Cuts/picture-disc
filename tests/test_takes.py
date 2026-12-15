@@ -1,11 +1,12 @@
 """Several takes and the rules that turn bad ones down (design section 7). No core is loaded."""
 
+import json
 import tempfile
 import unittest
 from array import array
 from pathlib import Path
 
-from picturedisc import pick, run, takes
+from picturedisc import pick, run, takes, verdicts
 
 SNAP = {"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": False, "moves": 0.8,
         "steady": False, "fallback": False, "apart": 0.6, "logo": 0.1}
@@ -121,6 +122,46 @@ class WalkTest(unittest.TestCase):
         w.snaps(judged)
         self.assertEqual([t["frame"] for t in w.kept["snap"]], [1200])
         self.assertEqual([(r["frame"], r["reason"]) for r in w.rejects], [(600, "story")])
+
+
+class VerdictTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+        sha1 = "ab" * 20
+        rep = self.work / "takes" / "nes" / sha1[:2] / f"{sha1}.json"
+        rep.parent.mkdir(parents=True)
+        rep.write_text(json.dumps({"takes": [
+            {"kind": "snap", "take": "1" * 16, "facts": dict(SNAP)},
+            {"kind": "snap", "take": "2" * 16, "facts": dict(SNAP, glyphs=50, filled=60)}],
+            "rejects": [{"kind": "snap", "take": "3" * 16, "facts": dict(SNAP, fade=True)}]}))
+        self.lines = [f"nes\t{sha1}\tsnap\t{'1' * 16}\tok\t\t\t2026-12-15",
+                      f"nes\t{sha1}\tsnap\t{'2' * 16}\tbad\ttext\t#4\t2026-12-15",
+                      f"nes\t{sha1}\tsnap\t{'3' * 16}\tok\t\t\t2026-12-15",
+                      f"nes\t{sha1}\ttitle\t*\tnone\tboot\t\t2026-12-15",
+                      f"nes\t{'cd' * 20}\tsnap\t{'4' * 16}\tbad\tstory\t\t2026-12-15"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_replay_counts_catches_and_wrong_rejects(self):
+        path = self.work / "verdicts.tsv"
+        path.write_text("# Picture Disc verdicts, format 1\n" + "\n".join(self.lines) + "\n")
+        r = verdicts.replay(self.work, verdicts.read(path))
+        self.assertEqual([v.take[0] for v, _ in r["caught"]], ["2"])
+        self.assertEqual([v.take[0] for v, _ in r["passed"]], ["1"])
+        self.assertEqual([(v.take[0], why) for v, why in r["wrong"]], [("3", ["fade"])])
+        self.assertEqual([v.take[0] for v, _ in r["gone"]], ["4"])
+
+    def test_bad_lines_fail(self):
+        good = self.lines[0].split("\t")
+        for k, bad in ((4, "fine"), (5, "ugly"), (2, "gameplay"), (1, "abc")):
+            cells = list(good)
+            cells[k] = bad
+            path = self.work / "verdicts.tsv"
+            path.write_text("\t".join(cells) + "\n")
+            with self.subTest(bad), self.assertRaises(ValueError):
+                verdicts.read(path)
 
 
 class ScreensFileTest(unittest.TestCase):

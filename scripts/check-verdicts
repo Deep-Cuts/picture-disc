@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Run the rules again over every take with a verdict (design section 7, Checking the rules).
+
+Reads <work folder>/verdicts.tsv (PICTURE_DISC_WORK, or --work) and the dump
+reports beside it, judges each take with an ok, best or bad verdict again from
+its saved facts, and prints how many bad takes the rules catch and how many
+good ones they turn down, naming each good take turned down and each bad one
+missed. With no verdicts it says so. Fails only on a verdict line it can't
+read: what the rules get wrong is for a person to weigh, not a build to stop on.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from picturedisc import cli, verdicts  # noqa: E402
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    args = ap.parse_args()
+    work = cli.work_folder(args.work)
+    path = work / "verdicts.tsv"
+    if not path.is_file():
+        print(f"verdicts: none in {work}, nothing to replay")
+        return 0
+    try:
+        lines = verdicts.read(path)
+    except ValueError as e:
+        print(f"verdicts: {e}", file=sys.stderr)
+        return 1
+    r = verdicts.replay(work, lines)
+    bad = len(r["caught"]) + len(r["missed"])
+    good = len(r["wrong"]) + len(r["passed"])
+    print(f"verdicts: the rules catch {len(r['caught'])} of {bad} bad takes and turn down "
+          f"{len(r['wrong'])} of {good} good ones" + (f"; {len(r['gone'])} takes have no report" if r["gone"] else ""))
+    for v, reasons in r["wrong"]:
+        print(f"  good, turned down ({'+'.join(reasons)}): {v.system} {v.sha1} {v.kind} {v.take}")
+    for v, _ in r["missed"]:
+        print(f"  bad ({v.reason or 'no reason'}), not caught: {v.system} {v.sha1} {v.kind} {v.take}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
