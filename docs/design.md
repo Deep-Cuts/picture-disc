@@ -82,10 +82,12 @@ phases don't reopen them.
 4. **No systems that need decryption keys** (Switch, 3DS, Wii U, PS3 and
    similar): circumventing a console's encryption is what sank yuzu. **No
    current-generation systems,** ever.
-5. **GPL cores** (gambatte, fceumm and the like) **may ship** with their
-   licence and source. **Non-commercial cores** (Snes9x, Genesis Plus GX,
-   PicoDrive) **never ship:** they are fetched at build time or found in the
-   user's own copy.
+5. **No cores ship, ever** (owner, 2026-12-15; this replaces "GPL cores may
+   ship"). The deliverable is frames. A setup guide names the core and
+   commit each system uses and where to get or build it, and says that
+   whoever runs captures is responsible for the cores, any system ROMs
+   inside them and the games they run. A recipe pins the core's commit and
+   `.so` hash, so frames can be made again without anyone shipping a core.
 6. **Frames are published apart from the code,** in their own repo or
    release, so a takedown on pictures can't take down the code. There is a
    takedown process, and a frame taken down stays out of every later
@@ -287,18 +289,19 @@ The changes:
 |---|---|---|---|---|
 | GB, GBC | gambatte | GPL-2 | built from source at a pinned commit | 0.13 to 0.18 s |
 | NES | fceumm | GPL-2 | built from source at a pinned commit | 0.37 to 0.50 s |
-| ZX Spectrum | Fuse | GPL-3 | phase 9 settles its machine ROMs | not measured |
-| C64 | VICE | GPL-2 | phase 10 settles Commodore's ROMs | not measured |
-| DOS | DOSBox Pure | GPL-2 or later | phase 11 | not measured |
-| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: the user's own copy | not measured |
+| ZX Spectrum | Fuse | GPL-3 | never: setup guide | not measured |
+| C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2 | never: setup guide | about 6 s CPU a game with a minute of play (2026-12-15) |
+| DOS | DOSBox Pure | GPL-2 or later | never: setup guide | not measured |
+| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: setup guide | not measured |
 
-Recommendation: **Picture Disc publishes no binaries at all to start with.**
+Decided: **Picture Disc publishes no binaries at all.**
 `scripts/build-cores` clones each GPL core at its pinned commit and builds it
 on the capturing machine (under `lowprio` on the owner's desktop). The
-decision allows shipping GPL cores, but nothing needs it yet: the people who
-capture can build, and consumers get frames, not cores. If a container image
-is published later, it carries each core's licence, repository and commit,
-and the source archives in the same release, as the GPL asks.
+people who capture build or fetch their own cores by the setup guide, and
+consumers get frames, not cores. Some cores carry a machine's own ROMs
+(vice_x64sc carries the C64's KERNAL, BASIC and character ROMs); that is a
+matter for whoever runs it, which is one more reason nothing here ships a
+core.
 
 Determinism across machines rests on the same core giving the same frames.
 The recipe pins the commit and records the `.so` hash; phase 2 builds the
@@ -746,11 +749,12 @@ the tasks filed with this note.
    GB, GBC and NES library from the desktop, the 200-take sample sheet for
    the owner, the rules tuned on his verdicts, the first release, measured
    cost per game, and the monthly Switchyard task. Depends on 7.
-9. (3687899d) **ZX Spectrum.** Fuse and whether its ROMs may ship, a
+9. (3687899d) **ZX Spectrum.** Fuse by the setup guide, a
    keyboard policy (the ten key sequences of the 2026-12-11 run), loading
    screens as titles, the ROM-font `text` check, measured cost, TOSEC
    matches. Depends on 5.
-10. (a3a90a27) **C64.** VICE and whether Commodore's ROMs may ship,
+10. (a3a90a27) **C64.** VICE by the setup guide, scripts for menus and
+    crack intros (proof of concept 2026-12-15: Zone 7 and Joe the Whizz Kid),
     autostart and warp, how many of rime's C64 files a list names (and
     whether to read TOSEC's own C64 DATs), measured cost. Depends on 5.
 11. (edd12b72) **DOS title screens.** DOSBox Pure, games with one executable
@@ -776,6 +780,19 @@ In liner-notes, after phase 7 and pressings:
 
 Phases 1 and 2 can go in parallel; 9, 10, 11 and 12 in any order once their
 dependencies are in.
+
+## Settled after the C64 proof of concept (owner, 2026-12-15)
+
+- **White-glove review before anything is published.** Cracked copies open
+  on crack intros, and no rule will catch every one. Every take is looked at
+  on a contact sheet by the owner before it goes out, and when a review
+  finds a crack intro or a wrong screen, that game's script is reworked and
+  the game captured again. Rules (and "Never keep a crack intro as a title")
+  only shorten the review.
+- **Repeatability is best effort.** The runner captures a scripted game
+  twice and keeps the frames that agree; a frame that drifts after a key
+  press (VICE did, 1 run in 7) is still published, its recipe marked as one
+  that may give a near neighbour rather than the same pixels.
 
 ## Left open
 
