@@ -1,0 +1,87 @@
+"""`picture-disc <command>`: the suite's command line."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import library, run, systems
+
+
+def work_folder(arg: str | None = None) -> Path:
+    """--work, else PICTURE_DISC_WORK, else ~/.local/share/picture-disc."""
+    if arg:
+        return Path(arg).expanduser()
+    env = os.environ.get("PICTURE_DISC_WORK")
+    return Path(env).expanduser() if env else Path.home() / ".local/share/picture-disc"
+
+
+def cores_folder(arg: str | None, work: Path) -> Path:
+    """--cores, else PICTURE_DISC_CORES, else <work>/cores."""
+    if arg:
+        return Path(arg).expanduser()
+    env = os.environ.get("PICTURE_DISC_CORES")
+    return Path(env).expanduser() if env else work / "cores"
+
+
+def core_path(cores: Path, system: systems.System) -> Path:
+    return cores / f"{system.core}_libretro.so"
+
+
+def capture_one(path: Path, work: Path, cores: Path, system: str | None,
+                seconds: float, at: list[int]) -> dict:
+    """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
+    its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report."""
+    try:
+        dump = library.read(path, system)
+    except library.DumpError as e:
+        return {"ok": False, "error": "unreadable", "detail": str(e)}
+    if dump.system is None:
+        return {"ok": False, "error": "unreadable", "detail": "no system for this file; use --system"}
+    sid, sha1 = dump.system.id, dump.sha1
+    core = core_path(cores, dump.system)
+    if not core.is_file():
+        report = {"ok": False, "error": "no core", "detail": f"{core} isn't there"}
+    else:
+        report = run.capture(core, path, work / "frames" / sid / sha1, sid, seconds, at)
+    report.setdefault("system", sid)
+    report.setdefault("sha1", sha1)
+    dest = work / "takes" / sid / sha1[:2] / f"{sha1}.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(report, indent=1) + "\n")
+    return report
+
+
+def cmd_capture(args) -> int:
+    work = work_folder(args.work)
+    cores = cores_folder(args.cores, work)
+    failed = 0
+    for name in args.files:
+        r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at)
+        head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
+        if r.get("ok"):
+            n = len(r.get("frames", []))
+            print(f"{head}: {n} frame{'s' * (n != 1)}, {r['cpu']['total']:.2f} s CPU, recipe {r['recipe_id']}")
+        else:
+            failed += 1
+            print(f"{head}: {r['error']} ({r.get('detail', '')})", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
+    sub = ap.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("capture", help="capture one or more files into the work folder")
+    c.add_argument("files", nargs="+", metavar="FILE")
+    c.add_argument("--system", choices=sorted(systems.SYSTEMS), help="when the extension doesn't say")
+    c.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
+    c.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    c.add_argument("--seconds", type=float, default=run.BOOT_SECONDS, help="boot length")
+    c.add_argument("--at", type=int, action="append", default=[], metavar="FRAME",
+                   help="frame to keep (repeatable); default the last")
+    c.set_defaults(fn=cmd_capture)
+    args = ap.parse_args(argv)
+    return args.fn(args)

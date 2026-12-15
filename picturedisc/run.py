@@ -1,0 +1,253 @@
+"""One dump, one core, one child process.
+
+The caller never loads a core itself: `capture()` starts
+`python3 -m picturedisc.run` for each dump and reads the JSON report it
+prints. The child drops to idle priority, caps its own memory and CPU, runs
+the game headless in a fresh temporary folder, writes the frames it was
+asked for as PNGs and prints the report. A core that crashes, hangs or
+runs out of memory costs that one dump: the parent records why and goes on.
+
+Phase 1 boots the game untouched and records the timeline's measures; the
+title probe and the play policy (design phases 3 and 4) build on this.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import resource
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+RUNNER = 1          # raise when a change can give other frames for the same recipe
+SAMPLE = 6          # measure every 6th frame: ten samples a second
+BOOT_SECONDS = 40
+MEMORY_MB = 768     # RLIMIT_AS of the child
+CPU_SECONDS = 120   # RLIMIT_CPU of the child; SIGXCPU past it
+WALL_SECONDS = 180  # the parent's timeout, then SIGKILL
+STATE_CHECK = 60    # frames run twice from one state to check restores repeat
+
+FATAL = {signal.SIGSEGV: "crashed", signal.SIGBUS: "crashed", signal.SIGILL: "crashed",
+         signal.SIGFPE: "crashed", signal.SIGABRT: "crashed",
+         signal.SIGXCPU: "cpu limit", signal.SIGKILL: "killed"}
+
+
+def recipe_id(recipe: dict) -> str:
+    """The first 12 hex digits of the sha256 of the recipe's canonical JSON."""
+    canon = json.dumps(recipe, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canon.encode()).hexdigest()[:12]
+
+
+# -- the parent ------------------------------------------------------------------
+
+def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | None = None,
+            seconds: float = BOOT_SECONDS, at: list[int] | None = None,
+            memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
+            wall_seconds: float = WALL_SECONDS) -> dict:
+    """Run one dump in a child process and return its report.
+
+    The report always has `ok`; when it is false, `error` says why in a few
+    words (crashed, cpu limit, killed, timed out, unreadable, no core, load,
+    core, memory, bad report) and `detail` says more.
+    """
+    argv = [sys.executable, "-s", "-m", "picturedisc.run", "--core", str(Path(core).resolve()),
+            "--rom", str(Path(rom).resolve()), "--out", str(Path(out).resolve()),
+            "--seconds", str(seconds), "--memory", str(memory_mb), "--cpu", str(cpu_seconds)]
+    if system:
+        argv += ["--system", system]
+    for f in at or []:
+        argv += ["--at", str(f)]
+    return supervise(argv, wall_seconds)
+
+
+def supervise(argv: list[str], wall_seconds: float = WALL_SECONDS) -> dict:
+    """Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn
+    however it ended into a report. The folder is removed whatever happens."""
+    tmp = tempfile.mkdtemp(prefix="picture-disc-")
+    env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
+               PYTHONDONTWRITEBYTECODE="1")
+    start = time.monotonic()
+    try:
+        try:
+            p = subprocess.run(argv, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=wall_seconds)
+        except subprocess.TimeoutExpired as e:  # run() has already sent SIGKILL and reaped it
+            return _failed("timed out", f"no report after {wall_seconds:g} s", e.stderr, start)
+        if p.returncode < 0:
+            sig = -p.returncode
+            name = signal.Signals(sig).name if sig in signal.Signals._value2member_map_ else str(sig)
+            return _failed(FATAL.get(sig, "killed"), f"child ended by {name}", p.stderr, start)
+        try:
+            report = json.loads(p.stdout)
+        except ValueError:
+            return _failed("bad report", f"exit {p.returncode}, no JSON on stdout", p.stderr, start)
+        if not isinstance(report, dict) or "ok" not in report:
+            return _failed("bad report", "the report has no ok", p.stderr, start)
+        report["wall"] = round(time.monotonic() - start, 3)
+        return report
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _failed(error: str, detail: str, stderr: bytes | None, start: float) -> dict:
+    tail = (stderr or b"").decode(errors="replace")[-2000:]
+    return {"ok": False, "error": error, "detail": detail, "stderr": tail,
+            "wall": round(time.monotonic() - start, 3)}
+
+
+# -- the child --------------------------------------------------------------------
+
+def limit(memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS) -> dict:
+    """Drop this process to idle priority and cap it. Returns what took."""
+    took = {}
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+        took["sched"] = "idle"
+    except (AttributeError, OSError):
+        took["sched"] = "normal"
+    took["nice"] = os.nice(19 - os.nice(0))
+    mem = memory_mb * 1024 * 1024
+    resource.setrlimit(resource.RLIMIT_AS, (mem, mem))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))  # no core dumps in the temporary folder
+    took["memory_mb"], took["cpu_seconds"] = memory_mb, cpu_seconds
+    return took
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="picturedisc.run", description=__doc__.split("\n")[0])
+    ap.add_argument("--core", required=True)
+    ap.add_argument("--rom", required=True)
+    ap.add_argument("--out", required=True, help="folder for the PNGs")
+    ap.add_argument("--system")
+    ap.add_argument("--seconds", type=float, default=BOOT_SECONDS)
+    ap.add_argument("--at", type=int, action="append", default=[],
+                    help="frame number to write (repeatable); default the last frame")
+    ap.add_argument("--memory", type=int, default=MEMORY_MB)
+    ap.add_argument("--cpu", type=int, default=CPU_SECONDS)
+    args = ap.parse_args(argv)
+    limits = limit(args.memory, args.cpu)
+    # Cores print to stdout; keep it for the report and send theirs to stderr.
+    out = os.fdopen(os.dup(1), "w")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    try:
+        report = boot(args)
+        report["limits"] = limits
+        code = 0
+    except Exception as e:  # anything raised is this dump's failure, reported, not a crash
+        report, code = {"ok": False, **_classify(e)}, 2
+    out.write(json.dumps(report))
+    out.flush()
+    return code
+
+
+def _classify(e: Exception) -> dict:
+    from .core import CoreError
+    from .library import DumpError
+    if isinstance(e, DumpError):
+        return {"error": "unreadable", "detail": str(e)}
+    if isinstance(e, MemoryError):
+        return {"error": "memory", "detail": "out of memory under the limit"}
+    if isinstance(e, CoreError):
+        kind = "no core" if str(e).startswith("can't load core") else \
+            "load" if "refused the game" in str(e) else "core"
+        return {"error": kind, "detail": str(e)}
+    return {"error": "core", "detail": f"{type(e).__name__}: {e}"}
+
+
+def boot(args) -> dict:
+    from . import frames, library, systems
+    from .core import PIXEL_FORMATS, Core, CoreError, sha256
+
+    cpu0 = time.process_time()
+    dump = library.read(args.rom, args.system)
+    system = dump.system
+    if system is None:
+        raise library.DumpError("no system for this file; name one")
+    here = Path.cwd()
+    core = Core(args.core, here, system.options)
+    fullpath = None
+    if core.need_fullpath:  # a copy in the temporary folder, never the library's file
+        fullpath = here / dump.name
+        fullpath.write_bytes(dump.data)
+    core.load(dump.data, dump.name, fullpath)
+    av = core.av_info()
+    total = max(1, round(args.seconds * av["fps"]))
+    wanted = sorted({f for f in args.at if 1 <= f <= total} or {total})
+    check_at = max(1, total // 2)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    samples, written = [], []
+    previous = None
+    state = None
+    state_frame = None
+    emu = 0.0
+    for f in range(1, total + 1):
+        t = time.process_time()
+        core.run(1)
+        emu += time.process_time() - t
+        if f == check_at:
+            try:
+                state = core.save()
+            except CoreError:
+                state = None
+        if core.frame is None:
+            continue
+        if f % SAMPLE == 0 or f in wanted or f == check_at + STATE_CHECK:
+            fr = core.frame
+            px = frames.to_rgb(fr)
+            if f % SAMPLE == 0:
+                m, previous = frames.measures(px, fr.width, fr.height, previous)
+                samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
+            if f == check_at + STATE_CHECK:
+                state_frame = frames.take_id(fr.width, fr.height, px)
+            if f in wanted:
+                if system.greys:
+                    px = frames.snap_greys(px)
+                take = frames.take_id(fr.width, fr.height, px)
+                data = frames.png(fr.width, fr.height, px, frames.credit(system.id, dump.sha1))
+                (out / f"{take}.png").write_bytes(data)
+                written.append({"frame": f, "take": take, "width": fr.width, "height": fr.height,
+                                "colours": len(set(px)), "bytes": len(data), "file": f"{take}.png"})
+
+    # A restored state must run to the same frame, or nothing found later can be made again.
+    states = {"bytes": len(state) if state else 0, "repeats": None}
+    if state and state_frame:
+        core.restore(state)
+        core.run(STATE_CHECK)
+        fr = core.frame
+        states["repeats"] = frames.take_id(fr.width, fr.height, frames.to_rgb(fr)) == state_frame
+
+    recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
+              "core_version": core.version, "core_sha256": sha256(args.core),
+              "options": core.options(), "policy": "boot", "policy_version": 1,
+              "frames": total, "bios": None}
+    fmt = PIXEL_FORMATS.get(core.format, str(core.format))
+    missed = sorted(k for k, v in system.options.items() if core.option(k) != v)
+    refused = sorted(core.refused)
+    core.close()
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return {
+        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
+                 "pins_missed": missed},
+        "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe),
+        "timeline": {"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"],
+                     "samples": samples},
+        "frames": written, "state": states,
+        "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
+        "peak_mb": round(usage.ru_maxrss / 1024, 1),
+    }
+
+
+if __name__ == "__main__":
+    sys.exit(main())

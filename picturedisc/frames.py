@@ -1,0 +1,198 @@
+"""Frames as 0xRRGGBB pixels: conversion, the per-sample measures, the take id, PNG.
+
+Everything here is plain Python on lists of ints, so it can be tested
+without a core. A frame is `width * height` ints, row by row, each 0xRRGGBB.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import sys
+import zlib
+from array import array
+from collections import Counter
+
+from .core import PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888, Frame
+
+GRID = 2          # measures look at every second pixel each way
+BLANK = 0.97      # bg share at or over this is a blank screen
+
+# -- conversion ----------------------------------------------------------------
+
+_tables: dict[int, list[int]] = {}
+
+
+def _table(fmt: int) -> list[int]:
+    """16-bit pixel -> 0xRRGGBB, each channel widened by repeating its top bits."""
+    t = _tables.get(fmt)
+    if t is None:
+        t = []
+        for p in range(1 << 16):
+            if fmt == PIXEL_RGB565:
+                r, g, b = p >> 11, (p >> 5) & 0x3F, p & 0x1F
+                r, g, b = (r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)
+            else:
+                r, g, b = (p >> 10) & 0x1F, (p >> 5) & 0x1F, p & 0x1F
+                r, g, b = (r << 3) | (r >> 2), (g << 3) | (g >> 2), (b << 3) | (b >> 2)
+            t.append((r << 16) | (g << 8) | b)
+        _tables[fmt] = t
+    return t
+
+
+def to_rgb(frame: Frame) -> list[int]:
+    """A core's frame (any of libretro's three formats, any pitch) as 0xRRGGBB ints."""
+    w, h, pitch = frame.width, frame.height, frame.pitch
+    if frame.format == PIXEL_XRGB8888:
+        size, code = 4, "I"
+    elif frame.format in (PIXEL_RGB565, PIXEL_0RGB1555):
+        size, code = 2, "H"
+    else:
+        raise ValueError(f"unknown pixel format {frame.format}")
+    row = w * size
+    if pitch == row:
+        raw = frame.data[:row * h]
+    else:
+        raw = b"".join(frame.data[y * pitch:y * pitch + row] for y in range(h))
+    px = array(code)  # libretro pixels are native-endian 16 or 32-bit words, as array reads them
+    px.frombytes(raw)
+    if size == 4:
+        return [p & 0xFFFFFF for p in px]
+    t = _table(frame.format)
+    return [t[p] for p in px]
+
+
+# -- Game Boy greys ------------------------------------------------------------
+
+LIBRETRO_GREYS = (0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000)
+
+
+def snap_greys(pixels: list[int], tolerance: int = 8) -> list[int]:
+    """An original Game Boy screen in the core's greys (gambatte gives fffbff, a5a2a5,
+    525152, 000000) snapped to libretro-thumbnails' four. Left alone unless every
+    colour is within `tolerance` of one of the four on every channel."""
+    mapping = {}
+    for c in set(pixels):
+        for g in LIBRETRO_GREYS:
+            if all(abs(((c >> s) & 0xFF) - ((g >> s) & 0xFF)) <= tolerance for s in (16, 8, 0)):
+                mapping[c] = g
+                break
+        else:
+            return pixels
+    if all(c == g for c, g in mapping.items()):
+        return pixels
+    return [mapping[p] for p in pixels]
+
+
+# -- measures ------------------------------------------------------------------
+
+def grid(pixels: list[int], width: int, height: int, step: int = GRID) -> list[list[int]]:
+    """Every `step`-th pixel each way, as rows."""
+    return [pixels[y * width:(y + 1) * width:step] for y in range(0, height, step)]
+
+
+def measures(pixels: list[int], width: int, height: int, previous: list[list[int]] | None = None):
+    """The per-sample measures (design section 6) and this sample's grid, for the next diff.
+
+    bg: share of the grid in its most common colour (BLANK and up is blank).
+    detail: share of neighbouring grid cells, across and down, that differ.
+    colours: distinct colours in the whole frame.
+    diff: share of grid cells that changed since `previous` (1.0 with none).
+    """
+    g = grid(pixels, width, height)
+    cells = sum(len(r) for r in g)
+    counts = Counter()
+    for r in g:
+        counts.update(r)
+    bg = counts.most_common(1)[0][1] / cells if cells else 1.0
+    pairs = differ = 0
+    for i, r in enumerate(g):
+        pairs += len(r) - 1
+        differ += sum(a != b for a, b in zip(r, r[1:]))
+        if i + 1 < len(g):
+            pairs += len(r)
+            differ += sum(a != b for a, b in zip(r, g[i + 1]))
+    if previous is None or len(previous) != len(g):
+        diff = 1.0
+    else:
+        diff = sum(a != b for r, p in zip(g, previous) for a, b in zip(r, p)) / cells
+    return {
+        "bg": round(bg, 4),
+        "detail": round(differ / pairs, 4) if pairs else 0.0,
+        "colours": len(set(pixels)),
+        "diff": round(diff, 4),
+    }, g
+
+
+# -- identity ------------------------------------------------------------------
+
+def rgb_bytes(pixels: list[int]) -> bytes:
+    """Pixels as packed R, G, B bytes."""
+    a = array("I", pixels)
+    if sys.byteorder == "little":
+        a.byteswap()   # now 00 RR GG BB in memory
+    raw = a.tobytes()
+    out = bytearray(len(pixels) * 3)
+    out[0::3] = raw[1::4]
+    out[1::3] = raw[2::4]
+    out[2::3] = raw[3::4]
+    return bytes(out)
+
+
+def take_id(width: int, height: int, pixels: list[int]) -> str:
+    """A take's id: the first 16 hex digits of the sha256 of its width and height
+    (two big-endian 32-bit ints) and its RGB pixels. It doesn't depend on the PNG
+    encoder, the recipe or the rank, so the same picture has the same id anywhere."""
+    h = hashlib.sha256(struct.pack(">II", width, height))
+    h.update(rgb_bytes(pixels))
+    return h.hexdigest()[:16]
+
+
+def credit(system: str, sha1: str) -> str:
+    """The line every frame carries in its PNG (design section 10)."""
+    return (f"Captured by Picture Disc from a verified dump, {system} sha1:{sha1}. "
+            "The game belongs to its publisher.")
+
+
+# -- PNG -------------------------------------------------------------------------
+
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def png(width: int, height: int, pixels: list[int], comment: str | None = None) -> bytes:
+    """A PNG written with zlib alone: indexed at 1, 2, 4 or 8 bits when the frame has
+    256 colours or fewer (as libretro-thumbnails' are), else 8-bit RGB. `comment`
+    goes in a tEXt chunk with the keyword Comment."""
+    if len(pixels) != width * height:
+        raise ValueError("pixel count doesn't match the size")
+    palette = sorted(set(pixels))
+    rows = []
+    if len(palette) <= 256:
+        depth = 1 if len(palette) <= 2 else 2 if len(palette) <= 4 else 4 if len(palette) <= 16 else 8
+        index = {c: i for i, c in enumerate(palette)}
+        per = 8 // depth
+        for y in range(height):
+            idx = [index[p] for p in pixels[y * width:(y + 1) * width]]
+            if depth == 8:
+                rows.append(b"\x00" + bytes(idx))
+                continue
+            packed = bytearray()
+            for x in range(0, width, per):
+                byte = 0
+                for i, v in enumerate(idx[x:x + per]):
+                    byte |= v << (8 - depth * (i + 1))
+                packed.append(byte)
+            rows.append(b"\x00" + bytes(packed))
+        header = struct.pack(">IIBBBBB", width, height, depth, 3, 0, 0, 0)
+        extra = _chunk(b"PLTE", rgb_bytes(palette))
+    else:
+        rgb = rgb_bytes(pixels)
+        stride = width * 3
+        rows = [b"\x00" + rgb[y * stride:(y + 1) * stride] for y in range(height)]
+        header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        extra = b""
+    if comment:
+        extra += _chunk(b"tEXt", b"Comment\x00" + comment.encode("latin-1"))
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", header) + extra
+            + _chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + _chunk(b"IEND", b""))
