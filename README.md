@@ -1,0 +1,71 @@
+# Picture Disc
+
+A lot of old games have no picture anywhere. No title screen, no shot of
+anyone playing, nothing a catalogue or a history page can show. Picture Disc
+fills that gap: it runs a game headless from a verified dump, picks the
+title screen and a few frames of play by rule, throws out the bad takes,
+and publishes the rest with credit so anyone can use them. Liner Notes is
+the first user.
+
+Emulation is deterministic, so one dump gives the same frame on every
+machine. Every frame is keyed by the sha1 of the dump it came from, and
+anyone with the same file can make the same frame again and check it.
+
+It isn't built yet. [docs/design.md](docs/design.md) is the plan.
+
+## What it does
+
+- Runs a libretro core headless from a small stdlib Python frontend, one
+  child process per game, at idle priority with memory and CPU limits.
+- Finds the title screen with a save-state probe (the screen showing when
+  Start first takes the game somewhere the untouched boot never goes).
+- Finds gameplay in the attract demo and by playing for 45 seconds with a
+  simple input policy that reacts to the screen.
+- Keeps up to six takes per dump (one or two titles, up to four gameplay
+  frames), ranked by measured scores and spread out so they don't repeat.
+- Rejects bad takes by rule, each with a reason: blank, fading, still
+  showing the title, a boot screen, a page of text, a frame it can't make
+  again.
+- Publishes the frames at native size as small indexed PNGs (1 to 3 KB for
+  Game Boy and NES), with an index keyed by dump hash.
+
+No LLM picks or judges anything. People mark the takes the rules got wrong.
+
+## The rules
+
+- **No games here, ever.** No ROMs, disk or tape images, BIOS files or
+  decryption keys in this repository, the frames repository or any
+  release. No links to them and no instructions for getting them. Run it on
+  games you own.
+- **The tests use homebrew.** The test ROMs in `tests/roms/` are freely
+  licensed homebrew games, each kept with its licence and, for GPL games,
+  its source.
+- **No encrypted systems.** Nothing whose games need the console's keys
+  (Switch, 3DS, Wii U, PS3 and the like), and nothing from the current
+  console generation. This is about game history.
+- **Cores by licence.** GPL cores (gambatte, fceumm and others) may be built
+  and shipped with their licence and source. Cores that forbid commercial
+  use (Snes9x, Genesis Plus GX, PicoDrive) are never shipped. Point Picture
+  Disc at your own copy if you want them.
+- **Only verified dumps.** A frame is published only when its dump is in a
+  public dump list (No-Intro, Redump, TOSEC, MAME, libretro's homebrew
+  list). The index says which.
+- **Frames live apart from the code.** They are published as releases of a
+  separate repository, so a takedown on pictures can't take down the code.
+- **Credit on every frame:** captured by Picture Disc from a verified dump;
+  the game belongs to its publisher. Picture Disc claims no rights in the
+  pictures.
+- **Takedowns are honoured.** A frame taken down stays out of every later
+  release. The frames repository says how to ask.
+
+## Reporting a bad frame
+
+Open an issue on the frames repository with the dump's sha1, the take and
+what's wrong. Pull requests aren't taken: issues are read, checked and
+turned into a line in the verdict list by hand, with the issue number as
+your credit.
+
+## Licence
+
+The code is MIT; see [LICENSE](LICENSE). The cores it builds keep their own
+licences. The games, and every picture of them, belong to their publishers.
