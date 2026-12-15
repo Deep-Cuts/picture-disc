@@ -17,15 +17,17 @@ Emulation is deterministic, so one dump gives the same frame on every
 machine. Every frame is keyed by the sha1 of the dump it came from, and
 anyone with the same file can make the same frame again and check it.
 
-It's being built. The runner works: `./picture-disc capture FILE...` boots a
-game headless for 40 seconds and keeps the last frame, or the frames you
-name with `--at`, with a JSON report of what it saw. `--script FILE` holds
-keys at frames you choose, and `--walk` (C64) presses its own way past
-crack intros and menus, recording the presses in the recipe. It needs
-libretro cores in a folder you name with `--cores` or `PICTURE_DISC_CORES`:
+It's being built. `./picture-disc capture FILE...` boots a game headless,
+finds its title screen and a frame of play by rule, and keeps those two as
+PNGs with a JSON report of what it saw and why it chose them. `--at FRAME`
+keeps the frames you name instead. `--script FILE` holds keys at frames
+you choose, and `--walk` (C64) presses its own way past crack intros and
+menus, recording the presses in the recipe. It needs libretro cores in a
+folder you name with `--cores` or `PICTURE_DISC_CORES`:
 `scripts/build-cores` builds them at their pinned commits, and
-[docs/setup.md](docs/setup.md) says which core each system uses. Picking the title and gameplay by rule comes next. [docs/design.md](docs/design.md)
-is the plan.
+[docs/setup.md](docs/setup.md) says which core each system uses. Keeping
+several takes and rejecting bad ones by rule comes next.
+[docs/design.md](docs/design.md) is the plan.
 
 ## What it does
 
@@ -34,7 +36,10 @@ is the plan.
 - Finds the title screen with a save-state probe (the screen showing when
   Start first takes the game somewhere the untouched boot never goes).
 - Finds gameplay in the attract demo and by playing for 45 seconds with a
-  simple input policy that reacts to the screen.
+  simple input policy that reacts to the screen. A frame of play has to
+  answer the pad: holding Right and holding Left from the same moment must
+  give different screens, which a title, a story page or a cutscene
+  doesn't.
 - Keeps up to six takes per dump (one or two titles, up to four gameplay
   frames), ranked by measured scores and spread out so they don't repeat.
 - Rejects bad takes by rule, each with a reason: blank, fading, still

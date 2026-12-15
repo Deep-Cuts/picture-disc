@@ -181,8 +181,10 @@ picturedisc/
   core.py        libretro through ctypes: environment, pixel formats, RetroPad, save states
   frames.py      frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
   run.py         the child process: one dump, one recipe, a JSON report on stdout
-  probe.py       the title's Start probe and its still-run fallback
+  pick.py        runs the lines of play, asks the core for probes, pokes and renders
+  probe.py       the title's Start probe and its still-run fallback; the title on a walk
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
+  walk.py        the C64 walker: presses through crack intros and menus
   takes.py       candidates, scores, variety, rule rejects, ranking
   systems.py     system ids, cores, pinned options, extensions, excluded systems
   cores.py       the pinned cores, and the build record beside a built core
@@ -198,7 +200,7 @@ cores/
 scripts/build-cores    builds the pinned cores at their commits, under lowprio
 tests/
   roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
-  fixtures/      sampled timelines from test runs, for the pickers
+  fixtures/      sampled timelines from test runs, for the pickers (scripts/record-fixtures)
 docs/design.md
 docs/setup.md  which core each system uses, and how to build or bring one
 ```
@@ -279,7 +281,11 @@ The changes:
 - **Every run checks its save states.** The child saves a state halfway
   through, and after the run restores it and runs 60 frames again: the
   frame must match (`state.repeats` in the report). It held on all four
-  test ROMs with gambatte and fceumm (measured).
+  test ROMs with gambatte and fceumm (measured). A capture that picks
+  (phase 3) renders its picks by restoring the nearest state and running
+  to them with the line's own buttons, and `state.repeats` says whether
+  every rendered pick matched its sample's signature (all did on the four
+  test ROMs).
 - **A take is checked for repeatability.** The timeline records each
   sample's grid signature; rendering a chosen frame by running to it again
   must give the same signature, or the take is rejected as `unstable`. The
@@ -325,24 +331,109 @@ libretro core under a licence that allows shipping).
 
 ## 6. Picking the frames
 
-Unchanged from local-capture.md sections 4 and 5, which the experiment
-tested on four ROMs (4 titles of 4; gameplay first pick for 2, second pick
-for a third, rightly none for the fourth, measured):
+Built in phase 3 (2912d22a) from local-capture.md sections 4 and 5, with the
+changes below. `pick.py` runs the lines of play and asks the core what the
+pickers need, `probe.py` finds the title, `takes.py` holds the candidates
+and scores, `play.py` the pad policy. A capture with no `--at` picks one
+title and one gameplay frame; more takes, the variety rule and the rule
+rejects are phase 4.
 
-- Measures on samples every 6th frame, on a grid of every second pixel:
+- **Measures** on samples every 6th frame, on a grid of every second pixel:
   `bg` (share of the most common colour), `detail` (neighbouring cells that
   differ), `colours`, `diff` (cells changed since the last sample).
+- **Screens are compared by a signature:** the colour at every 4th pixel
+  each way, starting 2 pixels in (NES 64x60, GB 40x36, C64 96x68), its
+  colours numbered in the order the run meets them. Starting half a step in
+  puts the points inside the consoles' 8 by 8 tiles: on tile corners
+  (every 8th pixel from 0) Thwaite's Start, from a page of text to a menu,
+  changed 3% of the screen and the probe missed it; inside them it changed
+  11% (measured).
 - **The title** by a Start probe: boot 40 s untouched with a state every
   second, try Start from each state, and the first second where Start leads
   somewhere the untouched boot never goes is the title (8% thresholds). The
   still-run fallback when Start never acts.
 - **Gameplay** from the attract demo and from 45 s of a reactive policy (A,
   A, Start through still screens; walk and jump while it moves): not blank,
-  no fade on either side, 30% or more away from the title, the title's fixed
-  logo gone (under 70% of its cells), moving in half the surrounding
-  samples. A still fallback for puzzles and board games.
+  no fade on either side, 30% or more away from the title, the title's
+  fixed logo gone (under 70% of its cells), moving in half the surrounding
+  samples. A still fallback for puzzles and board games. The title's fixed
+  part is the cells that keep its colour through 3 s of the title's own
+  screen (forward from the title frame up to a cut or a blank, then back
+  for the rest), less its most common colour.
+- **A frame of play answers the pad** (new). On a line with input (the
+  played line, a walk, a script) a candidate counts only after a poke: from
+  the state a second or more before it, hold Right up to its frame, then
+  Left from the same state, and the two frames must differ in some pixel
+  (a crosshair is a few pixels, so not the signature). A title, a story
+  page, a cutscene or a paused game runs the same either way. Candidates
+  are poked best first; a failed poke rules out the candidates within a
+  second of it, and a line gets at most 24 pokes. Attract demo frames are
+  taken as they are: no input made them.
+- **The policy presses Start only on a frozen screen** (changed). Still
+  means the screen went nowhere over one second and two and stood frozen
+  in half the samples of those two seconds, and a round stops as soon as
+  the screen answers an A. Thwaite's night sky changes under 3% a second
+  while missiles creep down it, and the plain 3% rule paused it every few
+  seconds (measured).
 - Score: colours (up to 12) 35%, detail against the title's 35%, motion 20%,
   coverage 10%.
+
+### Walks and scripts
+
+A walk or a script has no untouched boot to probe: its presses are fixed
+before picking starts. Play is found first: the earliest moving sample, one
+and three seconds after each press is let go, that answers a poke. The title
+is then the screen in the second before a press that left it (the screen
+with nothing pressed from that press on differs by 8% or more):
+
+- **Consoles: the first screen a press left,** since they open on their
+  title. Thwaite replayed as a script picked the same title as its probe.
+- **Computers: the last screen left before play,** since their dumps often
+  open on a crack intro, and the walker reaches play through it (recorded
+  rule: never keep a crack intro as a title). A menu between the title and
+  play is picked instead of the title this way; review catches it.
+- **A walk that never reaches play** stopped on a screen it couldn't get
+  past, most likely an animated title: the title is the screen before its
+  last press, and there is no gameplay. This is how the walker's open
+  question (play or an animated title?) is settled: an animated title
+  moves, but it ignores the pad.
+
+### Results on the test ROMs
+
+Measured 2026-12-15 with gambatte and fceumm at their pins, on this desktop
+at idle priority. Each take was looked at.
+
+| ROM | Title | Gameplay | CPU, peak memory |
+|---|---|---|---|
+| Libbet | Frame 408: its title page with the story, by the probe | Frame 588: the puzzle floor, by the still fallback (nothing moves on its own) | 1.4 s, 74 MB |
+| µCity | Frame 60: the logo over the city, "PRESS ANY KEY", by the probe | None. The city scrolling behind the logo fails the logo rule, and the menus after Start need choices blind presses don't make | 1.4 s, 82 MB |
+| Thwaite | Frame 12: the "Press Start Button" page, by the probe | Frame 318: missiles over the town. The tutorial panel scored above it (0.95 against 0.80) and two pokes turned it down | 3.7 s, 107 MB |
+| Nova | Frame 18: the squirrel title, by the probe | Frame 2364: running through the first level | 5.1 s, 156 MB |
+
+What it gets wrong or doesn't know:
+
+- **µCity has no gameplay.** Right by the rules, but a miss for the
+  catalogue; a per-game script is the way in.
+- **Thwaite's gameplay frame carries the game's own instruction line**
+  ("Shoot down incoming missiles"), part of play, but a later frame would
+  look cleaner. Phase 4's variety rule offers others.
+- **Thwaite's title is its copyright page,** the screen that says "Press
+  Start Button". The "thwaite" logo menu after it would make a better
+  picture; the probe takes the first screen Start leaves.
+- **A story page in an attract demo** is not poked (no input made it), so
+  the logo rule and the scores are all that stand between it and a pick.
+- **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
+  crack intro, an animated title, a level). No C64 game is in
+  `tests/roms/`. A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
+  a 60 s walk and its 21 pokes, peak 219 MB; a VICE state is 190 KB.
+- **Libbet's floor is small** on a big grey screen (coverage 21%), the best
+  the still fallback has.
+
+`tests/fixtures/` holds each test ROM's run (every sample's measures and
+signature, and every answer the core gave), recorded by
+`scripts/record-fixtures`; `tests/test_pick.py` decides the picks again from
+them with no core, and `tests/test_cores.py` checks the take ids when the
+pinned cores are there.
 
 ## 7. Several takes per game
 
@@ -846,9 +937,11 @@ dependencies are in.
   own C64 DATs. The aim is to be the place for screenshots of old machines
   that have none anywhere yet.
 - **rime as a runner** for its own top-up, if its CPU turns out idle enough.
-- **Story panels that scroll** (Thwaite), Apple II's core and ROMs, Amiga's
-  Kickstart, a per-game launch line for DOS, and per-game input hints, all
-  carried over from local-capture.md's Left open.
+- **Story panels in an attract demo.** A story panel on a played line is
+  turned down by the poke (Thwaite's, phase 3); one in an untouched attract
+  demo isn't poked. Apple II's core and ROMs, Amiga's Kickstart, a per-game
+  launch line for DOS, and per-game input hints, all carried over from
+  local-capture.md's Left open.
 
 ## Sources
 
