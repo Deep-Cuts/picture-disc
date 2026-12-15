@@ -2,14 +2,16 @@
 
 A computer game (C64 first) waits on keys a pad's Start can't give: space
 past a crack intro, fire held long enough to notice, Return after a typed
-answer, a number from a menu, F1 or F7. The walker tries a short list of
+answer, a number from a menu, F1 or F7, N or Y to a question. The walker tries a short list of
 such moves, one at a time, reading the screen between them:
 
-- It waits until the program runs: until the screen differs from the one
-  REFERENCE seconds after power-on (the machine's READY and LOADING) in
-  STARTED of the grid, or LATEST has gone by. A key pressed while a tape
-  loads is typed into the keyboard buffer and spoils the RUN that starts
-  the game.
+- It waits until the program runs: for EARLIEST (the screen is blank while
+  the machine resets), then while MACHINE of the screen is in the machine's
+  own colours and each of them covers EACH of it (the C64's READY and
+  LOADING screen: blue in a light blue border; a game's menu all in that
+  blue is not it), up to LATEST.
+  A key pressed while a game loads is typed into the keyboard buffer and
+  spoils the RUN that starts it, and a real 1541 load takes minutes.
 - It presses when the screen has settled (no more than SETTLED of the grid
   changes over a second and over two), or when PATIENCE has gone by since
   the last press with nothing better to go on (a crack intro scrolls for
@@ -33,9 +35,10 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 
-REFERENCE = 3.0  # the screen this many seconds after power-on is the machine's own (READY, LOAD)
-STARTED = 0.30   # the program runs once the screen differs this much from that one
-LATEST = 30.0    # seconds after which the walk starts even if that screen never left
+EARLIEST = 3.0   # seconds of the machine's own reset, its screen blank
+MACHINE = 0.90   # share of the grid in the machine's own colours while it loads,
+EACH = 0.25      # with each of them covering this much of it
+LATEST = 180.0   # seconds after which the walk starts even if that screen never left
 SETTLED = 0.08   # a screen changing in no more than this share of the grid is still
 TOOK = 0.15      # a press took when the screen then came to differ this much from before it
 JUDGE = 3.0      # seconds after letting go that a press has to show it took
@@ -45,18 +48,24 @@ MOST = 16        # presses at most
 
 @dataclass(frozen=True)
 class Walk:
-    """A system's moves: (buttons, hold in frames), tried in order, and the core options
-    that make those buttons the keys they stand for."""
+    """A system's moves: (buttons, hold in frames), tried in order; the core options
+    that make those buttons the keys they stand for; the colours of the machine's own
+    screen, shown while it loads."""
     moves: tuple[tuple[str, int], ...]
     options: dict[str, str] = field(default_factory=dict)
+    machine: tuple[int, ...] = ()
 
 
 WALKS = {
     # vice_mapper_x is Space and r2 Return by the core's defaults; fire (b) is held half a
-    # second because some games (Dirk's Escape) miss a short tap.
-    "c64": Walk(moves=(("x", 6), ("b", 25), ("r2", 6), ("start", 6), ("a", 6), ("y", 6)),
+    # second because some games (Dirk's Escape) miss a short tap. N comes before Y: a
+    # trainer asks "unlimited lives (Y/N)?", and the game as sold is the one to capture.
+    "c64": Walk(moves=(("x", 6), ("b", 25), ("r2", 6), ("start", 6), ("a", 6), ("y", 6),
+                       ("l", 6), ("r", 6)),
                 options={"vice_mapper_start": "RETROK_F1", "vice_mapper_a": "RETROK_F7",
-                         "vice_mapper_y": "RETROK_1"}),
+                         "vice_mapper_y": "RETROK_1", "vice_mapper_l": "RETROK_n",
+                         "vice_mapper_r": "RETROK_y"},
+                machine=(0x4436A9, 0x8274E8)),  # VICE's blue screen in its light blue border
 }
 
 
@@ -71,21 +80,34 @@ def differ(a: list[list[int]], b: list[list[int]]) -> float:
 class Walker:
     """Fed every sample's grid in frame order by `observe`, which returns the presses to
     make from the next frame on. `inputs` is the walk so far, as script inputs; `log`
-    says why each press was made and whether it took."""
+    says why each press was made and whether it took; `ran` is whether the program was
+    seen leaving the machine's own screen (False: it never loaded, or the walk started
+    at LATEST anyway)."""
 
     def __init__(self, walk: Walk, fps: float):
         self.moves = walk.moves
+        self.machine = set(walk.machine)
         self.fps = fps
         self.inputs: list[list] = []
         self.log: list[dict] = []
         self._next = 0
         self._seen: deque[tuple[int, list[list[int]]]] = deque()  # the last few seconds' grids
-        self._ref: list[list[int]] | None = None
         self._start: int | None = None   # the frame the program was seen running
+        self.ran = False
         self._last: int | None = None    # the frame of the last press
         self._before: list[list[int]] | None = None
         self._from = self._until = 0     # the frames a pending press is judged over
         self._change = 0.0
+
+    def _own(self, grid: list[list[int]]) -> bool:
+        """Whether the screen is the machine's own (see MACHINE and EACH)."""
+        cells = sum(len(r) for r in grid)
+        counts = {c: 0 for c in self.machine}
+        for r in grid:
+            for c in r:
+                if c in counts:
+                    counts[c] += 1
+        return sum(counts.values()) >= MACHINE * cells and min(counts.values()) >= EACH * cells
 
     def _frames(self, seconds: float) -> int:
         return round(seconds * self.fps)
@@ -104,14 +126,12 @@ class Walker:
         self._seen.append((f, grid))
         while self._seen[0][0] < f - self._frames(3.0):
             self._seen.popleft()
-        if self._ref is None:
-            if f >= self._frames(REFERENCE):
-                self._ref = grid
-            return []
         if self._start is None:
-            if differ(grid, self._ref) < STARTED and f < self._frames(LATEST):
+            if f < self._frames(EARLIEST):
                 return []
-            self._start = f
+            if self.machine and f < self._frames(LATEST) and self._own(grid):
+                return []
+            self._start, self.ran = f, f < self._frames(LATEST)
         if len(self.inputs) >= MOST:
             return []
         if self._before is not None:  # a press waiting for its verdict

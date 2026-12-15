@@ -315,7 +315,7 @@ def boot(args) -> dict:
         "timeline": {"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"],
                      "samples": samples},
         "frames": written, "state": states,
-        **({"walk": {"presses": walker.log}} if walker else {}),
+        **({"walk": {"ran": walker.ran, "presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
