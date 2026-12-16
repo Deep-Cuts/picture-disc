@@ -43,12 +43,13 @@ PINNED_WALKS = {
     "snake/snake-1.01.tzx": ((282, "1e09e34fcb3d8612"), (2874, "3beca70e070c03a3")),
     "oneway/Wow.tap": ((1224, "2470d2b0a35e60c7"), (1422, "a1af39f4ba23d0ea")),
     "666/sixsixsixsix.tap": ((5, "40673260a28dd8c8"), (2940, "b699581544dd3db7")),
-    "zzt/RecOfZZT.zip": ((1620, "d69b3dd0887ae239"), None),
+    "zzt/RecOfZZT.zip": ((1620, "d69b3dd0887ae239"), (3468, "b08e6b3018190e8a")),
     "sayswho/sayswho.zip": ((90, "7ab77b40261acc15"), None),
-    "smiley/smiley.zip": ((78, "d03130abdbcc02c5"), None),
+    "smiley/smiley.zip": (None, (426, "d0c322c5aac9a5cf")),
     "mistral/mistral.zip": ((510, "4f4f649bbdafe77a"), None),
-    "senet/senet.zip": ((156, "cb40273ccb1271f2"), None),
+    "senet/senet.zip": (None, (804, "3980f5ce94dbd8ea")),
     "zmiy/zmiy.zip": ((78, "f893a882a72e2a9e"), None),
+    "blkdrop/blkdrop.zip": ((462, "8ad84a93adeaa801"), (6288, "f4b98bd5e708e2fa")),
 }
 SCRIPTS = ROMS.parent / "scripts"
 SCRIPT = {"note": "Start through the title, then hold right and press A",

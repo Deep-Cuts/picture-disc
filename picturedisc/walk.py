@@ -54,7 +54,7 @@ from __future__ import annotations
 import re
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 EARLIEST = 3.0   # seconds of the machine's own reset, its screen blank
 MACHINE = 0.90   # share of the grid in the machine's own colours while it loads,
@@ -97,6 +97,12 @@ class Walk:
     said: str = ""        # the machine's own text (machine_text), when not the C64's
     keyed: tuple[str, ...] = ("JOYSTICK", "GAME", "PLAY", "START", "BEGIN")  # (K)EY words, best first (prompts)
     keyboard: bool = False  # a menu's cursor is the keyboard's, never the joystick's (prompts)
+    joystick: tuple[tuple[str, int], ...] = ()  # moves tried first when a joystick is plugged in (System.joystick)
+    mouse: bool = False   # a screen asking for a click gets one (prompts)
+
+    def plugged(self) -> "Walk":
+        """The walk for a dump with a joystick plugged in: its joystick moves first."""
+        return replace(self, moves=self.joystick + self.moves)
 
 
 # The C64's screen codes as letters: 0 is @, 1 to 26 A to Z, 32 to 63 as ASCII; the
@@ -183,6 +189,17 @@ DOS_SAID = (r"^[A-Z]:\\[^>\n]*>|Bad command or file name|Illegal command|cannot 
             r"Runtime error|Load error|DPMI|Program too big")
 
 
+# A game saying it needs a joystick (DOS Defender's "A joystick is required to play DOS
+# Defender!"): the capture walks it again with one plugged in (batch.joystick_again).
+JOYSTICK_NEEDED = (r"\bJOYSTICK\b[^\n]*\b(?:REQUIRED|NEEDED|NOT (?:FOUND|DETECTED|CONNECTED|PRESENT|INSTALLED))|"
+                   r"\b(?:REQUIRES|NEEDS|NO|CONNECT|PLUG IN|ATTACH) (?:A |AN |THE )?(?:ANALOG |GAME )?JOYSTICK")
+
+
+def joystick_said(text: str) -> bool:
+    """Whether a screen's text says the game needs a joystick (JOYSTICK_NEEDED)."""
+    return bool(re.search(JOYSTICK_NEEDED, text.upper()))
+
+
 def machine_text(text: str, said: str = "") -> bool:
     """Whether the screen's text is the machine's own (`said`, else the C64's): BASIC's
     READY, a load in progress or failed; DOS's prompt or an error. A walk that ends
@@ -200,7 +217,8 @@ def looker(core) -> Callable[[], tuple | None]:
     return look
 
 
-def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool = False) -> list[tuple[str, int]]:
+def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool = False,
+            mouse: bool = False) -> list[tuple[str, int]]:
     """The presses a screen's text asks for, in order, each (buttons, hold) as in
     Walk.moves, where buttons may be a sequence ("k:1,k:return", pressed one after
     the other): a typed answer is its key then Return, since a BASIC program's INPUT
@@ -213,7 +231,7 @@ def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool
     - the choice that names VGA in a menu of graphics cards (DOS): the best picture;
       the Sound Blaster's, then the AdLib's, in a menu of sound cards (the core has both);
     - fire (or trigger), on either joystick port (port 1 first when the text names
-      it); space; Return;
+      it); space; Return; a click, on a machine with a `mouse`, for CLICK;
     - a name to enter: AAA and Return;
     - a number asked for (HOW MANY, HOW MUCH): 10 and Return;
     - a numbered menu: 1 and Return; for a menu of "1)" lines (DOS), 1 alone first;
@@ -260,6 +278,8 @@ def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool
         add(("k:space", 6))
     if re.search(r"\bRETURN\b", t):
         add(("k:return", 6))
+    if mouse and re.search(r"\bCLICK", t):
+        add(("m:click", 6))
     if re.search(r"\b(?:NAME|INITIALS)\b", t) and re.search(r"ENTER|TYPE|YOUR|INPUT", t):
         add(("k:a,k:a,k:a,k:return", 6))
     if re.search(r"\bHOW (?:MANY|MUCH)\b", t):
@@ -318,7 +338,12 @@ WALKS = {
                        ("k:right", 6)),
                 text=_dos_text, said=DOS_SAID,
                 keyed=("VGA", "COLOR", "COLOUR", "KEYBOARD", "GAME", "PLAY", "START", "BEGIN"),
-                keyboard=True),
+                keyboard=True, mouse=True,
+                # With a joystick plugged in (a script's "joystick"): its calibration, the stick
+                # to each corner and back to the middle, then button 1 (DOS Defender's "move
+                # joystick around its full range, then center joystick and press button A",
+                # drawn in its own font); then button 1 alone, a title's "press fire".
+                joystick=(("2:up+2:left,2:down+2:right,2:b", 12), ("2:b", 12))),
 }
 
 
@@ -377,7 +402,7 @@ class Walker:
         self._spent: dict[tuple[tuple, tuple[str, int]], int] = {}
         self._asked: tuple = ()
         self.machine = set(walk.machine)
-        self.said, self.keyed, self.keyboard = walk.said, walk.keyed, walk.keyboard
+        self.said, self.keyed, self.keyboard, self.mouse = walk.said, walk.keyed, walk.keyboard, walk.mouse
         self.paper = walk.paper
         self.shown = walk.shown
         self.fps = fps
@@ -494,7 +519,7 @@ class Walker:
         seen = self.look() if self.read else None
         self.text = self.read(*seen) if seen is not None else ""
         self.machine_said = machine_text(self.text, self.said)
-        self._asked = () if self.machine_said else tuple(prompts(self.text, self.keyed, self.keyboard))
+        self._asked = () if self.machine_said else tuple(prompts(self.text, self.keyed, self.keyboard, self.mouse))
         tries: dict = {}
         for move in self._asked:  # the n-th listing of a move is its n-th try
             n = tries[move] = tries.get(move, 0) + 1

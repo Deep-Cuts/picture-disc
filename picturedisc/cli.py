@@ -37,7 +37,8 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
     """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
     its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report.
     With no `seconds`, the system's own length (systems.System.seconds). A walk that
-    never got going may be walked again (batch.walk_again)."""
+    never got going may be walked again (batch.walk_again), and a DOS game that asked for a
+    joystick walked again with one (batch.joystick_again)."""
     try:
         dump = library.read(path, system)
     except library.DumpError as e:
@@ -65,6 +66,9 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
         report = run.capture(core, path, out, sid, secs, at, script, walk, screens=screens)
         if walk and not script:
             report = batch.walk_again(work, report, path, out, secs, lambda where, longer, pin: run.capture(
+                core, path, where, sid, longer, at, pin, True, screens=screens))
+            report.setdefault("system", sid)
+            report = batch.joystick_again(work, report, out, secs, lambda where, longer, pin: run.capture(
                 core, path, where, sid, longer, at, pin, True, screens=screens))
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)

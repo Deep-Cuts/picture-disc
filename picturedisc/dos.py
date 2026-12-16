@@ -522,6 +522,49 @@ def letters(pixels, width: int, height: int) -> tuple[int, int]:
     return best
 
 
+def _cell(pixels, width: int, top: int, left: int, rows: int) -> list:
+    return [pixels[(top + y) * width + left:(top + y) * width + left + 8] for y in range(rows)]
+
+
+def _wordy(cell: list, font: dict, box: frozenset) -> bool:
+    """Whether a cell shows a letter of `font` or a box-drawing character of `box`."""
+    colours = {c for r in cell for c in r}
+    if len(colours) != 2:
+        return False
+    for ink in colours:
+        fp = glyph(bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell))
+        if fp in font or fp in box:
+            return True
+    return False
+
+
+def changed_words(a, b, width: int, height: int) -> tuple[int, int]:
+    """What changed between two screens of one size, by the character cells of the font size
+    that reads the most letters on either (heights): (cells that changed showing a letter or
+    a box-drawing character on either screen, the other cells that changed). A setup question
+    printing the arrow keys, or a menu's bar moving down its words, changes words; a player
+    walking across a board of words (ZZT) or a highlight moving over a board's squares
+    (Senet) changes the rest."""
+    step = 9 if width in (360, 720) else 8
+    best = (0, 0, -1)
+    for rows in heights(height):
+        font, box = FONT.get(rows, {}), BOX.get(rows, frozenset())
+        words = other = read_letters = 0
+        for top in range(0, height - rows + 1, rows):
+            for left in range(0, width - step + 1, step):
+                ca, cb = _cell(a, width, top, left, rows), _cell(b, width, top, left, rows)
+                wa, wb = _wordy(ca, font, box), _wordy(cb, font, box)
+                read_letters += wa + wb
+                if ca != cb:
+                    if wa or wb:
+                        words += 1
+                    else:
+                        other += 1
+        if read_letters > best[2]:
+            best = (words, other, read_letters)
+    return best[0], best[1]
+
+
 def text(ram, width: int, height: int, rgb) -> str:
     """The screen's text for the walker (walk.Walk.text): its lines, in the font size that
     reads the most letters; empty when fewer than FEWEST read. `ram` is unused: DOSBox Pure

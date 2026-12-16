@@ -37,7 +37,8 @@ GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc",
          "thwaite": "thwaite/thwaite.nes", "nova": "nova/nova.nes"}
 WALKED = {"snake": "snake/snake-1.01.tzx", "oneway": "oneway/Wow.tap", "666": "666/sixsixsixsix.tap",
           "zzt": "zzt/RecOfZZT.zip", "sayswho": "sayswho/sayswho.zip", "smiley": "smiley/smiley.zip",
-          "mistral": "mistral/mistral.zip", "senet": "senet/senet.zip", "zmiy": "zmiy/zmiy.zip"}
+          "mistral": "mistral/mistral.zip", "senet": "senet/senet.zip", "zmiy": "zmiy/zmiy.zip",
+          "blkdrop": "blkdrop/blkdrop.zip"}
 
 
 def say(name: str, r: dict) -> None:

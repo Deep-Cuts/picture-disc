@@ -1,0 +1,11 @@
+game: BlockDrop 0.2, by Jerome Shidel
+system: dos
+file: blkdrop.zip, the FreeDOS package
+sha1: d44e26f324ab778d753e5e12b7e4961012feb8c1
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/blkdrop.zip (fetched 2026-12-16)
+repository: https://gitlab.com/DangerApps/blkdrop
+licence: BSD 3-Clause (LICENSE, from the package's SOURCE/BLKDROP/SOURCES.ZIP and its
+  APPINFO/BLKDROP.LSM). Its pictures are its own (the .IGG files in its sources); it has
+  no sound. Read on 2026-12-16.
+source: inside the package, SOURCE/BLKDROP/SOURCES.ZIP
+needs: a mouse ("click to start"; play is clicking groups of blocks)

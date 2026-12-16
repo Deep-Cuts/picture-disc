@@ -245,6 +245,19 @@ class TextTest(unittest.TestCase):
         self.assertEqual(dos.text(None, self.w, self.h, noise), "")
         self.assertEqual(dos.letters([0] * (self.w * self.h), self.w, self.h), (0, 0))
 
+    def test_what_changed(self):
+        # A poke's two screens: the words of the prompt moving, or a few cells of anything
+        # else (a player on a board, ZZT's), told apart (pick.Session._words).
+        self.assertEqual(dos.changed_words(self.px, self.px, self.w, self.h), (0, 0))
+        scrolled = self.px[16 * self.w:] + self.px[:16 * self.w]
+        words, rest = dos.changed_words(self.px, scrolled, self.w, self.h)
+        self.assertGreater(words, rest)
+        player = list(self.px)
+        for y in range(self.h - 32, self.h - 16):        # a cell drawn on the empty bottom row
+            for x in range(320, 328):
+                player[y * self.w + x] = 0xFFFF55
+        self.assertEqual(dos.changed_words(self.px, player, self.w, self.h), (0, 1))
+
     def test_heights(self):
         self.assertEqual(dos.heights(350), (14,))
         self.assertEqual(dos.heights(200), (8,))

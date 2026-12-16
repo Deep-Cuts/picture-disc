@@ -43,6 +43,11 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.snap(moves=0.1, steady=True, fallback=True), [])
         self.assertEqual(self.snap(moves=0.1, steady=False, fallback=True), ["still"])
 
+    def test_play_on_a_board_of_words(self):
+        # ZZT's board reads as a page of words, but a poke moved something other than words.
+        self.assertEqual(self.snap(glyphs=191, filled=208, plays=True), [])
+        self.assertEqual(takes.judge(dict(TITLE, glyphs=191, filled=208, plays=True, alone=False), "title"), ["text"])
+
     def test_a_few_words_are_not_a_page(self):
         self.assertEqual(self.snap(glyphs=11, filled=11), [])
 

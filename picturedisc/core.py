@@ -15,6 +15,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import re
 import threading
 import time
 from ctypes import (CFUNCTYPE, POINTER, Structure, c_bool, c_char_p, c_double,
@@ -53,8 +54,10 @@ PIXEL_FORMATS = {PIXEL_0RGB1555: "0RGB1555", PIXEL_XRGB8888: "XRGB8888", PIXEL_R
 
 MEMORY_SYSTEM_RAM = 2
 DEVICE_JOYPAD = 1
+DEVICE_MOUSE = 2
 DEVICE_KEYBOARD = 3
 JOYPAD_MASK = 256
+DEVICE_TYPE_SHIFT = 8
 BUTTONS = {"b": 0, "y": 1, "select": 2, "start": 3, "up": 4, "down": 5, "left": 6,
            "right": 7, "a": 8, "x": 9, "l": 10, "r": 11, "l2": 12, "r2": 13, "l3": 14, "r3": 15}
 # Keyboard keys by name, for computers (libretro's RETROK codes): a letter or digit is
@@ -63,17 +66,38 @@ KEYS = {**{c: ord(c) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
         "return": 13, "space": 32, "escape": 27, "backspace": 8, "up": 273, "down": 274,
         "right": 275, "left": 276, **{f"f{n}": 281 + n for n in range(1, 9)},
         "shift": 304, "ctrl": 306}   # the left ones: a Spectrum's Caps Shift and Symbol Shift in Fuse
+# The mouse's buttons (libretro's RETRO_DEVICE_ID_MOUSE_*); its moves are names of their own
+# (control).
+MOUSE = {"click": 2, "rclick": 3}
+MOUSE_X, MOUSE_Y = 0, 1
+MOVE_MOST = 4096   # the most a mouse move name may move in one frame
 
 
 def control(name: str) -> tuple[int, int, int]:
     """What a held name stands for: (port, device, id). A RetroPad button is pad 1's
-    ("b"); "2:b" is pad 2's; "k:s" is the keyboard's S key (KEYS). KeyError when the
-    name is none of these."""
+    ("b"); "2:b" is pad 2's; "k:s" is the keyboard's S key (KEYS); "m:click" and
+    "m:rclick" the mouse's left and right buttons. "m:x12" and "m:y-8" move the mouse
+    that far each frame they are held (`moves`), and stand for its X or Y axis. KeyError
+    when the name is none of these."""
     if name.startswith("k:"):
         return 0, DEVICE_KEYBOARD, KEYS[name[2:]]
+    if name.startswith("m:"):
+        if name[2:] in MOUSE:
+            return 0, DEVICE_MOUSE, MOUSE[name[2:]]
+        return 0, DEVICE_MOUSE, MOUSE_X if move(name)[0] else MOUSE_Y
     if name.startswith("2:"):
         return 1, DEVICE_JOYPAD, BUTTONS[name[2:]]
     return 0, DEVICE_JOYPAD, BUTTONS[name]
+
+
+def move(name: str) -> tuple[int, int]:
+    """How far a mouse move name ("m:x12", "m:y-8") moves the mouse in a frame: (dx, dy).
+    KeyError for anything else, or a move past MOVE_MOST."""
+    axis, _, amount = name[2:3], None, name[3:]
+    if not name.startswith("m:") or axis not in ("x", "y") or not re.fullmatch(r"-?[1-9]\d*", amount) \
+            or abs(int(amount)) > MOVE_MOST:
+        raise KeyError(name)
+    return (int(amount), 0) if axis == "x" else (0, int(amount))
 
 
 class SystemInfo(Structure):
@@ -247,7 +271,9 @@ class Core:
     `pads` are the ports pad 1's buttons answer on (Fuse reads a cursor
     joystick on port 0 and a Kempston on port 1), and `wiring` names what is
     held whenever a pad button is (keys a Spectrum game may read for Right,
-    such as k:p and k:d).
+    such as k:p and k:d). `devices` plugs a port in as another kind of
+    controller when the game is loaded (port -> libretro device id: DOSBox
+    Pure's DOS joystick on port 1, for a game that needs one).
     """
 
     revive = 0      # frames to run after a reset when a state won't restore (restore)
@@ -261,7 +287,7 @@ class Core:
 
     def __init__(self, path: str | Path, directory: str | Path, options: dict[str, str] | None = None,
                  pads: tuple[int, ...] = (0,), wiring: dict[str, tuple[str, ...]] | None = None,
-                 clock: int | None = None):
+                 clock: int | None = None, devices: dict[int, int] | None = None):
         """`clock`, seconds since 1970, pins the clock the core reads from the host (time()
         and localtime()) to that moment at power on, running on with the frames run. It
         holds when `self.clock` is set; a core that doesn't import time() keeps the host's."""
@@ -269,6 +295,8 @@ class Core:
         self.pinned = dict(options or {})
         self.pads = tuple(pads)
         self.wiring = {b: tuple(names) for b, names in (wiring or {}).items()}
+        self.devices = dict(devices or {})
+        self.moved = (0, 0)   # how far the mouse moves this frame (move)
         self.held = False   # whether the last frame run held anything
         self.variables: dict[str, list[str]] = {}   # key -> values the core offers
         self.format = PIXEL_0RGB1555
@@ -432,7 +460,7 @@ class Core:
         elif cmd == ENV_GET_VARIABLE_UPDATE:
             ctypes.cast(data, POINTER(c_bool))[0] = False
         elif cmd == ENV_GET_INPUT_DEVICE_CAPABILITIES:
-            ctypes.cast(data, POINTER(ctypes.c_uint64))[0] = 1 << DEVICE_JOYPAD
+            ctypes.cast(data, POINTER(ctypes.c_uint64))[0] = 1 << DEVICE_JOYPAD | 1 << DEVICE_MOUSE
         elif cmd == ENV_SET_KEYBOARD_CALLBACK:
             # A computer's core takes typed keys as events (VICE polls only its hotkeys).
             fn = ctypes.cast(data, POINTER(c_void_p))[0]
@@ -458,6 +486,8 @@ class Core:
             return 1 if (0, device, id_) in self.pressed else 0
         if device == DEVICE_JOYPAD and id_ == JOYPAD_MASK:
             return sum(1 << b for p, d, b in self.pressed if p == port and d == DEVICE_JOYPAD)
+        if device == DEVICE_MOUSE and id_ in (MOUSE_X, MOUSE_Y):
+            return self.moved[id_] if port == 0 else 0
         return 1 if (port, device, id_) in self.pressed else 0
 
     # -- the game ------------------------------------------------------------
@@ -487,6 +517,9 @@ class Core:
         if not self.lib.retro_load_game(ctypes.byref(self._game)):
             raise CoreError("core refused the game")
         self.lib.retro_set_controller_port_device(0, DEVICE_JOYPAD)
+        for port, device in sorted(self.devices.items()):
+            self.lib.retro_set_controller_port_device(port, device)
+            self._second = self._second or port == 1
 
     def av_info(self) -> dict:
         av = SystemAvInfo()
@@ -497,8 +530,12 @@ class Core:
 
     def run(self, frames: int = 1, pressed: set[str] | frozenset[str] = frozenset()) -> None:
         """Run `frames` frames holding `pressed` (names `control` knows), and what the
-        wiring holds with them. Pad 1's buttons answer on the ports in `pads`."""
-        self.pressed = {control(n) for b in pressed for n in (b, *self.wiring.get(b, ()))}
+        wiring holds with them. Pad 1's buttons answer on the ports in `pads`; a mouse
+        move name moves the mouse that far on each of the frames."""
+        names = {n for b in pressed for n in (b, *self.wiring.get(b, ()))}
+        self.pressed = {control(n) for n in names}
+        steps = [move(n) for n in names if n[:3] in ("m:x", "m:y")]
+        moved = (max(-32768, min(32767, sum(x for x, _ in steps))), max(-32768, min(32767, sum(y for _, y in steps))))
         if not self._second and any(p == 1 for p, _, _ in self.pressed):
             # Pad 2 is plugged in the first time it's used, so a run that never uses it
             # goes as it always did.
@@ -508,6 +545,12 @@ class Core:
             self.pressed = {(q, d, i) for p, d, i in self.pressed
                             for q in (self.pads if (p, d) == (0, DEVICE_JOYPAD) else (p,))}
         self.held = bool(frames and self.pressed)
+        if self.reload and (moved != self.moved or self._buttons() != self._last_buttons):
+            # The core reads the pad and the mouse at the frame's start, and its thread may
+            # still be running the last frame: let it finish first (_quiet).
+            self._quiet()
+        self.moved = moved
+        self._last_buttons = self._buttons()
         if self._keyboard:
             keys = {i for p, d, i in self.pressed if d == DEVICE_KEYBOARD}
             if self.reload and keys != self._down:
@@ -524,6 +567,13 @@ class Core:
                 self._tick(self._line + 1)
             self.lib.retro_run()
         self.pressed = set()
+        self.moved = (0, 0)
+
+    _last_buttons: frozenset = frozenset()
+
+    def _buttons(self) -> frozenset:
+        """The pad and mouse buttons held now (not the keys, which go as events)."""
+        return frozenset(c for c in self.pressed if c[1] != DEVICE_KEYBOARD)
 
     def ram(self) -> bytes | None:
         """A copy of the machine's main memory (libretro's SYSTEM_RAM), or None when the

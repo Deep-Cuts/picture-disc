@@ -27,6 +27,7 @@ import calendar
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import signal
@@ -52,7 +53,9 @@ FATAL = {signal.SIGSEGV: "crashed", signal.SIGBUS: "crashed", signal.SIGILL: "cr
 def read_script(path: str | Path | None) -> dict | None:
     """A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]},
     and for a DOS game "start", the program to start ("GAMES\\KILO\\KILO.BAT", any
-    arguments after it; dos.start).
+    arguments after it, or "D:\\GAME.EXE" on its CD image; dos.start), and "joystick":
+    true to plug in a joystick (the second pad, "2:right", "2:b"; systems.System.joystick).
+    A DOS input may click and move the mouse ("m:click", "m:x12"; core.control).
 
     `frame` is the first frame (from 1) the buttons are held on and `hold` how
     many frames they stay down. Raises ValueError on anything else, so a
@@ -61,10 +64,12 @@ def read_script(path: str | Path | None) -> dict | None:
         return None
     from .core import control
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or set(data) - {"options", "inputs", "note", "start"}:
-        raise ValueError("a script has only options, inputs, a start and a note")
+    if not isinstance(data, dict) or set(data) - {"options", "inputs", "note", "start", "joystick"}:
+        raise ValueError("a script has only options, inputs, a start, a joystick and a note")
     if not isinstance(data.get("start", ""), str):
         raise ValueError("a script's start is a program's path, as a string")
+    if not isinstance(data.get("joystick", False), bool):
+        raise ValueError("a script's joystick is true or false")
     options = data.get("options", {})
     if not isinstance(options, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                 for k, v in options.items()):
@@ -86,6 +91,8 @@ def read_script(path: str | Path | None) -> dict | None:
     out = {"options": dict(sorted(options.items())), "inputs": inputs, "note": str(data.get("note", ""))}
     if data.get("start"):
         out["start"] = data["start"]
+    if data.get("joystick"):
+        out["joystick"] = True
     return out
 
 
@@ -248,8 +255,8 @@ class NeverRan(Exception):
         if fr is not None and system.font == "dos":
             from . import dos, frames
             self.text = dos.text(None, fr.width, fr.height, frames.to_rgb(fr))
-        last = next((l.strip() for l in reversed(self.text.splitlines()) if l.strip()
-                     and not l.strip().endswith(">")), "")
+        last = next((l for l in (re.sub(r"[A-Z]:\\[^>]*>\S*$", "", l).strip()
+                                 for l in reversed(self.text.splitlines())) if l), "")
         super().__init__("the game never ran long enough to save a state"
                          + (f"; the screen said: {last}" if last else ""))
 
@@ -301,7 +308,10 @@ def boot(args) -> dict:
                        **(script["options"] if script else {}))
     here = Path.cwd()
     moment = calendar.timegm(time.strptime(system.clock, "%Y-%m-%d")) if system.clock else None
-    core = Core(args.core, here, options, system.pads, system.wiring, clock=moment)
+    if script and script.get("joystick") and not system.joystick:
+        raise ValueError(f"a script's joystick is for DOS, not {system.name}")
+    devices = {1: system.joystick} if script and script.get("joystick") else {}
+    core = Core(args.core, here, options, system.pads, system.wiring, clock=moment, devices=devices)
     name = content_name(system, dump.name)
     fullpath = None
     if core.need_fullpath:  # a copy in the temporary folder, never the library's file
@@ -312,7 +322,8 @@ def boot(args) -> dict:
     core.revive, core.reload = round(system.revive * av["fps"]), system.reload
     core.clock_rate = av["fps"]
     if walker is None and getattr(args, "walk", False):
-        walker = Walker(WALKS[system.id], av["fps"], look=looker(core))
+        rules = WALKS[system.id].plugged() if core.devices else WALKS[system.id]
+        walker = Walker(rules, av["fps"], look=looker(core))
     total = max(1, round(args.seconds * av["fps"]))
     if not args.at:
         return picked(args, core, dump, system, script, walker, av, options, cpu0)
@@ -376,7 +387,7 @@ def boot(args) -> dict:
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
               "policy_version": 1, "frames": total, "bios": None,
-              **wiring(system, dump.name, dump.start, core.clock is not None)}
+              **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices))}
     if script:
         recipe["inputs"] = script["inputs"]
     if walker:
@@ -410,17 +421,19 @@ def content_name(system, name: str) -> str:
     return system.content or "game" + Path(name).suffix.lower()
 
 
-def wiring(system, name: str, start: dict | None = None, clock: bool = False) -> dict:
+def wiring(system, name: str, start: dict | None = None, clock: bool = False, joystick: bool = False) -> dict:
     """What a recipe says beyond the core's options about how the game was run, for the
     systems that need it: the ports the pad answers on, the keys held with its buttons,
-    the name the core saw, what a DOS game started and the day its clock was pinned to
-    (`clock`, when the core took the pin). Nothing for the others, so their recipes keep
-    their ids."""
+    the name the core saw, what a DOS game started, the day its clock was pinned to
+    (`clock`, when the core took the pin) and a joystick plugged in. Nothing for the
+    others, so their recipes keep their ids."""
     out = {}
     if start is not None:
         out["start"] = start
     if clock and system.clock:
         out["clock"] = system.clock
+    if joystick:
+        out["joystick"] = True
     if system.pads != (0,):
         out["pads"] = list(system.pads)
     if system.wiring:
@@ -464,7 +477,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     from .core import PIXEL_FORMATS, sha256
     from .walk import WALKS
 
-    session = pick.Session(core, av["fps"], system)
+    session = pick.Session(core, av["fps"], system, pick.pokes(system, bool(core.devices)))
     total = max(1, round(args.seconds * av["fps"]))
     screens = read_screens(getattr(args, "screens", None))
     first = system.id not in WALKS  # a computer's dump may open on a crack intro (probe.py)
@@ -524,7 +537,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
-              "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None)}
+              "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices))}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs

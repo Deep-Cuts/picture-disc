@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import library, lists, run, systems
-from .walk import WALKS
+from .walk import WALKS, joystick_said
 
 DAY = 86400
 WAITS = (7 * DAY, 30 * DAY)  # after the first failure, then after each one since
@@ -123,6 +123,49 @@ def walk_again(work: Path, first: dict, path, out: Path, seconds: float, capture
                              "options": {k: (other.get("recipe") or {}).get("options", {}).get(k)
                                          for k in rules.retry}}
     return keep
+
+
+def wants_joystick(report: dict) -> bool:
+    """Whether a capture ended on a screen asking for a joystick (walk.joystick_said): a game
+    that stopped at once (`never ran`) or a walk that ended stuck there. Only for a system
+    that can plug one in (systems.System.joystick), and only once: a run with one isn't
+    asked again."""
+    system = systems.SYSTEMS.get(report.get("system") or "")
+    if system is None or not system.joystick or (report.get("recipe") or {}).get("joystick"):
+        return False
+    if not report.get("ok"):
+        text = report.get("text", "") if report.get("error") == "never ran" else ""
+    else:
+        w = report.get("walk") or {}
+        text = (w.get("presses") or [{}])[-1].get("text", "") if w.get("stuck") else ""
+    return joystick_said(text)
+
+
+def joystick_again(work: Path, first: dict, out: Path, seconds: float, capture) -> dict:
+    """For a DOS game that stopped asking for a joystick (wants_joystick), walk it once more
+    with one plugged in (a script's "joystick", systems.System.joystick), keeping that report
+    when it got further: it ran, and its walk got no less far (further). `capture(folder,
+    seconds, script)` runs that capture into a folder of its own."""
+    if not wants_joystick(first):
+        return first
+    pin = work / "scripts" / f"joystick-{first['system']}.json"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pin.with_name(f"{pin.name}.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps({"joystick": True, "note": "walked again: the game asked for a joystick"}))
+    os.replace(tmp, pin)
+    side = out.with_name(out.name + ".again")
+    shutil.rmtree(side, ignore_errors=True)
+    again = capture(side, seconds, str(pin))
+    if again.get("ok") and (not first.get("ok") or further(again) >= further(first)):
+        shutil.rmtree(out, ignore_errors=True)
+        if side.is_dir():
+            side.rename(out)
+        if again.get("walk") is not None:
+            again["walk"]["other"] = {"ok": bool(first.get("ok")), "joystick": False,
+                                      **({"error": first["error"]} if not first.get("ok") else {})}
+        return again
+    shutil.rmtree(side, ignore_errors=True)
+    return first
 
 
 def further(report: dict) -> tuple[bool, int]:
@@ -397,6 +440,11 @@ class Batch:
                               screens=screens, started=self._started)
         if walk and script is None and not self.stop.is_set():
             report = walk_again(self.work, report, d.path, out, seconds, lambda where, longer, pin: self.capture(
+                self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
+                started=self._started))
+        if walk and script is None and not self.stop.is_set():
+            report.setdefault("system", d.system)
+            report = joystick_again(self.work, report, out, seconds, lambda where, longer, pin: self.capture(
                 self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
                 started=self._started))
         with self.lock:
