@@ -137,8 +137,12 @@ Still several is the `launch` error, listing them: the dump needs a script
 naming one. Liquid War's FreeDOS package (`LWDOS.EXE` and `LWDOSMAP.EXE`)
 still stops there: DOS.dat names Liquid War 5's `lwdos.exe` of 877,737
 bytes, and FreeDOS's 5.6.4 build is 1,346,056 (checked 2026-12-16). With a
-made-up list naming its `LWDOS.EXE` the rule starts it, and the run then
-stops at the child's 768 MB memory limit. A script that names a start and makes no presses is still
+made-up list naming its `LWDOS.EXE` the rule starts it, or a script
+naming it does. Its run once stopped at the child's 768 MB memory limit:
+the walk keeps a state a second, and its states are up to 11 MB (87 of
+them, 675 MB, in 90 s). A state of a megabyte or more is now kept in an
+unnamed temporary file (`core.Spill`), and the run peaks at 240 to 320 MB.
+A script that names a start and makes no presses is still
 walked (`batch.walked`). The report and the recipe say what started and why
 (`start`).
 
@@ -334,7 +338,9 @@ Report, Senet, Zmiy, Block Drop), with their misses written into
 walk quits it and the core revives it from the prompt), and as much wall
 time on one core: about 17 s a minute of game, three times the C64's. 140
 to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
-1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Takes are 1 to 34 KB. Not measured on the owner's
+1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Since the states
+of a megabyte or more went to a temporary file (`core.Spill`), Mirror Magic
+II peaks at 300 MB and Liquid War, with 11 MB states, at 240 to 320 MB. Takes are 1 to 34 KB. Not measured on the owner's
 library. The clicks and the reading of what a poke changed cost little: the six
 fixtures' runs took within 2 s of the CPU they did, and ZZT's 8 s less, as
 its play is found sooner.

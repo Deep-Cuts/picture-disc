@@ -16,6 +16,7 @@ import ctypes
 import hashlib
 import os
 import re
+import tempfile
 import threading
 import time
 from ctypes import (CFUNCTYPE, POINTER, Structure, c_bool, c_char_p, c_double,
@@ -322,6 +323,49 @@ def _runnable(task: str) -> bool:
             return f.read().rsplit(")", 1)[1].split()[0] == "R"
     except (OSError, IndexError):
         return False
+
+
+SPILL = 1 << 20   # a state this big or bigger is kept on disk, not in memory (Spill)
+
+
+class Spill:
+    """Big states kept in an unnamed temporary file instead of memory. A line keeps a state
+    a second, and a DOS game that fills its 16 MB saves states of up to 11 MB: Liquid War's
+    90 s walk kept 87 of them, 675 MB, and its child ran out of memory under the 768 MB cap
+    (2026-12-16). A state under SPILL stays as it is. `keep` gives the state or a stand-in
+    for it, which Core.restore takes as it takes the bytes; the file goes with the process."""
+
+    def __init__(self, folder: str | Path | None = None):
+        self.folder = folder
+        self.file = None
+
+    def keep(self, state: bytes):
+        if len(state) < SPILL:
+            return state
+        if self.file is None:
+            self.file = tempfile.TemporaryFile(prefix="picture-disc-states-", dir=self.folder)
+        self.file.seek(0, os.SEEK_END)
+        at = self.file.tell()
+        self.file.write(state)
+        return Spilled(self.file, at, len(state))
+
+
+class Spilled:
+    """A state in a Spill's file: its length is the state's, and bytes() reads it back."""
+    __slots__ = ("file", "at", "size")
+
+    def __init__(self, file, at: int, size: int):
+        self.file, self.at, self.size = file, at, size
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __bytes__(self) -> bytes:
+        self.file.seek(self.at)
+        data = self.file.read(self.size)
+        if len(data) != self.size:
+            raise CoreError("a state kept on disk came back short")
+        return data
 
 
 class CoreError(Exception):
@@ -727,12 +771,13 @@ class Core:
             if time.process_time() - cpu < QUIET / 10:
                 return
 
-    def restore(self, state: bytes) -> None:
-        """Go back to a saved state. When the last frame run held anything, one frame with
-        nothing held is run first: a core may keep what is held outside its state (Fuse's
-        keyboard matrix and joystick, which it changes only when the frontend's answer
-        does), so a key down then would stay down after the restore, and the frames run
-        from the state would not be the ones run from it before (GLAZX, 2026-12-15).
+    def restore(self, state: bytes | Spilled) -> None:
+        """Go back to a saved state (its bytes, or a Spill's stand-in for them). When the
+        last frame run held anything, one frame with nothing held is run first: a core may
+        keep what is held outside its state (Fuse's keyboard matrix and joystick, which it
+        changes only when the frontend's answer does), so a key down then would stay down
+        after the restore, and the frames run from the state would not be the ones run
+        from it before (GLAZX, 2026-12-15).
 
         With `revive`, a state that won't restore is tried again after a reset, every
         REVIVE_EVERY frames of the `revive` run from it: DOSBox Pure restores only while a
@@ -741,6 +786,7 @@ class Core:
         machine, so where the reset got to doesn't matter."""
         if self.held:
             self.run(1)
+        state = bytes(state)
         line = None
         if self.clock is not None:   # save() put the line's frame count after the core's state
             state, line = state[:-8], int.from_bytes(state[-8:], "little")

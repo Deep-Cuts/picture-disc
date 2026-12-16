@@ -50,6 +50,18 @@ class SuperviseTest(unittest.TestCase):
         self.assertEqual(r["error"], "bad report")
         self.assertIn("MemoryError", r["stderr"])
 
+    def test_states_past_the_memory_limit(self):
+        # Liquid War's walk kept 675 MB of states under the 768 MB cap (2026-12-16): states
+        # of a megabyte or more go to a temporary file, so 384 MB of them fit under 256 MB.
+        r = run.supervise(child(
+            "import json\nfrom picturedisc.core import Spill\n"
+            "spill = Spill()\n"
+            "kept = [spill.keep(bytes([n]) * (16 << 20)) for n in range(24)]\n"
+            "print(json.dumps({'ok': True, 'back': [bytes(k)[:1][0] for k in kept[::8]],"
+            " 'sizes': sorted({len(k) for k in kept})}))"))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["back"], r["sizes"]), ([0, 8, 16], [16 << 20]))
+
     def test_timeout(self):
         r = run.supervise(child("import time; time.sleep(60)"), wall_seconds=0.5)
         self.assertEqual((r["ok"], r["error"]), (False, "timed out"))
@@ -58,6 +70,22 @@ class SuperviseTest(unittest.TestCase):
     def test_no_report(self):
         r = run.supervise(child("print('hello')"))
         self.assertEqual((r["ok"], r["error"]), (False, "bad report"))
+
+
+class SpillTest(unittest.TestCase):
+    def test_small_states_stay_and_big_ones_come_back(self):
+        from picturedisc import core
+        spill = core.Spill()
+        small = b"x" * 100
+        self.assertIs(spill.keep(small), small)
+        self.assertIsNone(spill.file)
+        a, b = spill.keep(b"a" * core.SPILL), spill.keep(b"b" * (core.SPILL + 1))
+        self.assertEqual((len(a), len(b)), (core.SPILL, core.SPILL + 1))
+        self.assertEqual(bytes(b), b"b" * (core.SPILL + 1))
+        self.assertEqual(bytes(a), b"a" * core.SPILL)
+        spill.file.truncate(core.SPILL)
+        with self.assertRaises(core.CoreError):
+            bytes(b)
 
 
 class ChildTest(unittest.TestCase):
