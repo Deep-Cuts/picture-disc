@@ -82,8 +82,20 @@ walked (`batch.walked`). The report and the recipe say what started and why
   - *The clock.* It starts DOS's date and the BIOS tick count from the
     host's, and games seed their dice from them. The batch file runs
     `PDCLOCK.COM` first (`dos.CLOCK`, 23 bytes the runner writes: tick count
-    0, date 1990-01-01). The CMOS clock still reads the host's, so a game
-    that reads it directly isn't pinned.
+    0, date 1990-01-01). The CMOS clock (ports 70h and 71h, and INT 1Ah's
+    functions 2 and 4 through them) can't be set from inside: DOSBox Pure
+    ignores writes to it and calls the host's `time()` and `localtime()` on
+    every read. So the runner points the core's own imports of those two at
+    its own (`Core.clock`: it writes their slots in the core's GOT, found
+    from its ELF file): `time()` answers 1990-01-01 at midnight plus the
+    frames run at the core's rate, moving only between frames once the
+    core's thread is quiet, and taken back with every state restored;
+    `localtime()` becomes `gmtime()`. It pins the dates of files a game
+    writes and DOS's temporary file names too. The recipe says so
+    (`"clock": "1990-01-01"`); a core that imports no `time()` keeps the
+    host's and its recipe says nothing. `RTC.COM`, 98 bytes in
+    `tests/test_cores.py`, prints the CMOS date and time: 90-01-01 00:00:34
+    at frame 2400, the same every run.
   - *A state saved mid-frame.* The core saves wherever its thread has got
     to, so a line restored from a state ran on from a slightly different
     place than the line that saved it. A DOS line restores each state as
@@ -93,7 +105,7 @@ walked (`batch.walked`). The report and the recipe say what started and why
     change of keys the runner waits for the core's thread to go to sleep
     (`Core._quiet`, from the thread states in `/proc`).
   With the three, the six games' fixtures recorded twice came out byte for
-  byte the same.
+  byte the same, and they still do with the CMOS clock pinned (2026-12-16).
 
 ## The walk
 
@@ -190,20 +202,22 @@ library.
 ZZT, Says Who, Smiley, Mistral Report, Senet and Zmiy are in `tests/roms/`
 (ZZT under MIT, the others under their own BSD or GPL licences; each SOURCE
 says where it came from), with fixtures (`tests/test_pick.py`) and live
-runs at the pin (`tests/test_cores.py`). `tests/test_dos.py` covers files,
-the hash, the start rules and the clock, the font reading, the walk's
-answers and the core's revive and reload with no core.
+runs at the pin (`tests/test_cores.py`, with `RTC.COM` for the CMOS clock).
+`tests/test_dos.py` covers files, the hash, the start rules and the clock,
+the font reading, the walk's answers and the core's revive, reload and
+pinned clock with no core.
 
 ## Left open
 
 Filed as tasks on 2026-12-15:
 
 - Naming DOS games by their start program's CRC32 and size in `DOS.dat`.
-- The CMOS clock, still the host's.
 - Games that need the mouse (Block Drop) or a joystick (DOS Defender).
 - Gameplay on games the walk leaves at a menu or a board.
 - Games with a `dosbox.conf`, on disk images or on CDs (none tried).
 - DJGPP packages without `CWSDPMI.EXE`.
+
+Settled on 2026-12-16: the CMOS clock (above).
 
 The ZX walker's open task of never keeping a crack intro as a title
 (04a34b6d) applies here too. Play that only blinks (34322415) now holds
