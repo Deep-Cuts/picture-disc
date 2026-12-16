@@ -1,0 +1,9 @@
+game: Smiley 2021-11-10 alpha, by Jerome Shidel
+system: dos
+file: smiley.zip, the FreeDOS package
+sha1: 423e8f76e69eb2654a2c42c803851c7d2711f1a5
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/smiley.zip (fetched 2026-12-15)
+repository: https://gitlab.com/DangerApps/smiley
+licence: BSD 3-Clause (LICENSE, from the package's SOURCE/SMILEY/SOURCES.ZIP and its
+  APPINFO/SMILEY.LSM). Read on 2026-12-15.
+source: inside the package, SOURCE/SMILEY/SOURCES.ZIP

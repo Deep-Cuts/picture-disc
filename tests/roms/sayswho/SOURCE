@@ -1,0 +1,9 @@
+game: SaysWho v0.2, by Jerome Shidel
+system: dos
+file: sayswho.zip, the FreeDOS package
+sha1: de615a18d0413c3460449d2f11b66582df8d4a00
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/sayswho.zip (fetched 2026-12-15)
+repository: https://gitlab.com/DangerApps/sayswho
+licence: BSD 3-Clause (LICENSE, from the package's SOURCE/SAYSWHO/SOURCES.ZIP and its
+  APPINFO/SAYSWHO.LSM). Read on 2026-12-15.
+source: inside the package, SOURCE/SAYSWHO/SOURCES.ZIP

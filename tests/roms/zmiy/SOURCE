@@ -1,0 +1,9 @@
+game: Zmiy 0.85.2a, by Mateusz Viste
+system: dos
+file: zmiy.zip, the FreeDOS package
+sha1: 2e15f04fb0904c05ddd7b847658e042ad2e59b68
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/zmiy.zip (fetched 2026-12-15)
+site: http://zmiy.sourceforge.net
+licence: BSD 2-Clause (LICENSE, copied from the package's GAMES/ZMIY/ZMIY.TXT). Read on
+  2026-12-15.
+source: inside the package, SOURCE/ZMIY/

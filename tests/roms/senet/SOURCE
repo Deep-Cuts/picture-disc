@@ -1,0 +1,8 @@
+game: Senet 1.0a, by James Hall
+system: dos
+file: senet.zip, the FreeDOS package
+sha1: f77acf9274b3978700fa6335f0d03924ea878aac
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/senet.zip (fetched 2026-12-15)
+licence: GPL-2.0 (LICENSE, the package's DOC/SENET/COPYING; APPINFO/SENET.LSM). Read on
+  2026-12-15.
+source: senet.zip, the package itself: its source is SOURCE/SENET/SOURCES.ZIP in it

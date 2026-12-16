@@ -19,7 +19,8 @@ from picturedisc import pick, play, probe, systems, takes, walk
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 # What each test ROM's run picks (2026-12-15, the pinned gambatte and fceumm). Looked at
-# by eye: every title is the game's own title page; every gameplay frame is play.
+# by eye: every title is the game's own title page; every gameplay frame is play (the DOS
+# picks at the end are the exception, and say so).
 EXPECTED = {
     # The title page with its story; the puzzle floor through the still fallback.
     "libbet": ({"line": "boot", "frame": 408, "how": "probe"}, {"line": "played", "frame": 588}),
@@ -46,6 +47,19 @@ EXPECTED = {
     # GLAZX by its per-dump script (tests/scripts/zx): the logo page with its three control
     # icons, and a round late on, the bonuses out.
     "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5904}),
+    # DOS (the pinned dosbox_pure, 90 s, walked). The one-pick rule takes the last screen a
+    # press left, which on these games is a page of words or a board, never gameplay: the
+    # takes below are what a run keeps. No DOS run finds gameplay (see docs/dos.md).
+    # ZZT: a page of words, the last screen a press left.
+    "zzt": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
+    # Says Who, Mistral and Senet: the last screen a press left, late in the walk.
+    "sayswho": ({"line": "walk", "frame": 5634, "how": "last press"}, None),
+    # Smiley: its play screen holding still (it has no title page).
+    "smiley": ({"line": "walk", "frame": 78, "how": "still"}, None),
+    "mistral": ({"line": "walk", "frame": 6102, "how": "last press"}, None),
+    "senet": ({"line": "walk", "frame": 732, "how": "last press"}, None),
+    # Zmiy: the last screen a press left, after the walk quit it.
+    "zmiy": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
 }
 
 
@@ -108,6 +122,39 @@ TAKES = {
                ["snap", 1, "script", 5904, "fff34a7cf540ffe8"]],
               [["snap", "script", 5916, ["duplicate"], "bbd98d479802365c"],
                ["snap", "script", 918, ["title"], "d1098934f0582c49"]]),
+    # DOS. ZZT: the demo world's title board with its menu. The About page and the board
+    # after it are pages of words (text). No gameplay: ZZT starts a world paused.
+    "zzt": ([["title", 1, "walk", 1620, "d69b3dd0887ae239"]],
+            [["title", "walk", 1398, ["text"], "9a57f3c337ca078a"],
+             ["title", "walk", 5394, ["text"], "cd9aad4b4c66469a"]]),
+    # Says Who: the S logo, still before the walk's first key. The second title is the game
+    # board, wrongly (a miss); the play after it is taken for the title again.
+    "sayswho": ([["title", 1, "walk", 90, "7ab77b40261acc15"], ["title", 2, "walk", 1890, "030fdddc3dd3bdae"]],
+                [["title", "walk", 2082, ["duplicate"], "563f03ddebaf54a4"],
+                 ["title", "walk", 3480, ["duplicate"], "38d74508470d1719"],
+                 ["snap", "walk", 5640, ["title"], "46cd2383ba31fe47"]]),
+    # Smiley has no title page: its play screen stands in as the title, and its later play
+    # looks too like it (title, still), so no gameplay.
+    "smiley": ([["title", 1, "walk", 78, "d03130abdbcc02c5"]],
+               [["snap", "walk", 1128, ["title", "still"], "fb6d77b40b12e25f"],
+                ["snap", "walk", 1434, ["title", "still"], "e435e56f50effae1"]]),
+    # Mistral: its main menu; the second title is a suspect's dossier (a miss). The sound card
+    # question is turned down as text. A turn-based game of menus: no gameplay.
+    "mistral": ([["title", 1, "walk", 510, "4f4f649bbdafe77a"], ["title", 2, "walk", 810, "16ca41c7aba92dd4"]],
+                [["title", "walk", 288, ["duplicate", "text"], "16b1275a640cbdb5"],
+                 ["title", "walk", 1692, ["duplicate"], "6c3f25e1e8b5586d"],
+                 ["snap", "walk", 6108, ["title"], "3a652cf473d4a7c7"]]),
+    # Senet has no title page: the board stands in. Its rules are text; no gameplay, as the
+    # board waits for a throw.
+    "senet": ([["title", 1, "walk", 156, "cb40273ccb1271f2"]],
+              [["title", "walk", 732, ["duplicate", "text"], "3e73cdd82d4cc42a"],
+               ["snap", "walk", 1026, ["title", "still", "text"], "3980f5ce94dbd8ea"]]),
+    # Zmiy has no title page: the snake's start stands in. The walk quits it to the DOS
+    # prompt (the core is revived from its state); no gameplay.
+    "zmiy": ([["title", 1, "walk", 78, "f893a882a72e2a9e"]],
+             [["title", "walk", 4284, ["unstable"], "f3049e7f392bb662"],
+              ["title", "walk", 954, ["text"], "c980f612e466e36b"],
+              ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "0ea12f59d1c00585"]]),
 }
 
 
@@ -184,6 +231,14 @@ class FixtureTest(unittest.TestCase):
     def test_pack_round_trips(self):
         samples = [sample(6, [0, 1, 2, 300]), sample(12, [5, 5, 5, 70000], diff=0.25)]
         self.assertEqual(takes.unpack(takes.pack(samples)), samples)
+
+    def test_pack_round_trips_signatures_of_two_sizes(self):
+        """A DOS game changes its screen's size; its signatures change length with it."""
+        samples = [sample(6, [0, 1, 2, 300]), sample(12, [5, 5]), sample(18, [7, 8, 9])]
+        packed = takes.pack(samples)
+        self.assertEqual(packed["lens"], [4, 2, 3])
+        self.assertEqual(takes.unpack(packed), samples)
+        self.assertNotIn("lens", takes.pack(samples[:1]))
 
 
 class ProbeTest(unittest.TestCase):

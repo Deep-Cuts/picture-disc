@@ -1,0 +1,9 @@
+game: ZZT 3.2, the Reconstruction of ZZT 1.0, by Adrian Siekierka (ZZT by Tim Sweeney)
+system: dos
+file: RecOfZZT.zip, the v1.0 release asset (ZZT.EXE, ZZT.DAT, the DEMO world, LICENSE.TXT)
+sha1: 06248d59579ecdb82d301c912c9b19d5323c3840
+repository: https://github.com/asiekierka/reconstruction-of-zzt
+tag: v1.0 (tag object 854602189cc5656b58e9e42ad89dd64322bac01c)
+licence: MIT (LICENSE, the zip's LICENSE.TXT): "Based on a reconstruction of code from ZZT,
+  Copyright 1991 Epic MegaGames, used with permission." Read on 2026-12-15.
+source: not kept here; the MIT licence doesn't ask for it

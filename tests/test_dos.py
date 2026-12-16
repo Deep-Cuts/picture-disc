@@ -1,0 +1,264 @@
+"""DOS: a game's files, its hash, what starts it, the screen's text and the walker's
+answers. No core is loaded; the games are a few made-up files, and the one screen read
+is DOSBox Pure's own prompt (fixtures/dos-prompt.png)."""
+
+import io
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from picturedisc import core, dos, library, run, systems, walk
+
+import pngread
+
+HERE = Path(__file__).parent
+EXE = b"MZ" + bytes(62)                                    # a DOS program: no new header
+PE = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0" + bytes(16)   # a Windows one
+
+
+def zipped(members: dict[str, bytes], date=(2001, 2, 3, 4, 5, 6), how=zipfile.ZIP_DEFLATED) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", how) as z:
+        for name, data in members.items():
+            z.writestr(zipfile.ZipInfo(name, date), data)
+    return buf.getvalue()
+
+
+class FilesTest(unittest.TestCase):
+    def test_canonical(self):
+        files = dos.canonical([("Keen/keen1.exe", EXE), ("Keen/Data/level.dat", b"x"),
+                               ("Keen/.DS_Store", b"junk"), ("__MACOSX/Keen/._keen1.exe", b"junk")])
+        self.assertEqual(list(files), ["DATA/LEVEL.DAT", "KEEN1.EXE"])
+        with self.assertRaises(ValueError):
+            dos.canonical([("a.exe", EXE), ("A.EXE", EXE)])
+        with self.assertRaises(ValueError):
+            dos.canonical([("__MACOSX/x", b"")])
+
+    def test_one_hash_however_packed(self):
+        members = {"GAME/GAME.EXE": EXE, "GAME/DATA.DAT": b"data"}
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b, folder = Path(tmp, "a.zip"), Path(tmp, "b.zip"), Path(tmp, "game")
+            a.write_bytes(zipped(members))
+            b.write_bytes(zipped({k.lower(): v for k, v in reversed(members.items())},
+                                 date=(1999, 1, 1, 0, 0, 0), how=zipfile.ZIP_STORED))
+            folder.mkdir()
+            (folder / "game.exe").write_bytes(EXE)
+            (folder / "data.dat").write_bytes(b"data")
+            dumps = [library.read(p) for p in (a, b, folder)]
+        self.assertEqual({d.sha1 for d in dumps}, {dumps[0].sha1})
+        self.assertEqual({d.data for d in dumps}, {dumps[0].data})   # the zip the core gets, too
+        self.assertEqual({d.system.id for d in dumps}, {"dos"})
+
+    def test_dosz_is_stored_and_dated(self):
+        data = dos.dosz({"B.DAT": b"b", "A.EXE": EXE})
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = z.infolist()
+        self.assertEqual([i.filename for i in infos], ["A.EXE", "B.DAT"])
+        self.assertEqual({(i.compress_type, i.date_time) for i in infos}, {(zipfile.ZIP_STORED, dos.DATE)})
+        self.assertEqual(dos.from_dosz(data), {"A.EXE": EXE, "B.DAT": b"b"})
+
+    def test_manifest(self):
+        import hashlib
+        line = f"A.EXE\t{len(EXE)}\t{hashlib.sha1(EXE).hexdigest()}\n"
+        self.assertEqual(dos.manifest({"A.EXE": EXE}), hashlib.sha1(line.encode()).hexdigest())
+
+    def test_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "dos.zip").write_bytes(zipped({"GAME.EXE": EXE}))
+            (tmp / "win.zip").write_bytes(zipped({"SETUP.TXT": b"", "WIN.EXE": PE}))
+            (tmp / "nes.zip").write_bytes(zipped({"game.nes": b"NES\x1a" + bytes(60), "x.exe": EXE}))
+            (tmp / "game.dosz").write_bytes(zipped({"GAME.EXE": EXE}))
+            self.assertEqual(library.read(tmp / "dos.zip").system.id, "dos")
+            self.assertEqual(library.read(tmp / "game.dosz").system.id, "dos")
+            self.assertEqual(library.read(tmp / "nes.zip").system.id, "nes")
+            with self.assertRaises(library.NoGame):
+                library.read(tmp / "win.zip")
+            with self.assertRaises(library.DumpError):
+                library.read(tmp / "win.zip", "dos")
+            folder = tmp / "games" / "keen"
+            (folder / "sub").mkdir(parents=True)
+            (folder / "keen.exe").write_bytes(EXE)
+            (folder / "sub" / "other.exe").write_bytes(EXE)
+            with self.assertRaises(library.NoGame):
+                library.read(folder, "nes")
+            found = [p.relative_to(tmp).as_posix() for p in library.files(tmp, "dos")]
+            self.assertEqual(found, ["dos.zip", "game.dosz", "nes.zip", "win.zip", "games/keen"])
+            before = library.stat(folder)
+            (folder / "sub" / "other.exe").write_bytes(EXE + b"x")
+            self.assertNotEqual(library.stat(folder), before)
+
+
+class StartTest(unittest.TestCase):
+    def test_programs(self):
+        files = {"GAME.EXE": EXE, "WIN.EXE": PE, "SETUP.EXE": EXE, "INSTALL.BAT": b"", "README.COM": EXE,
+                 "SOURCE/GAME.EXE": EXE, "BATLINKS/GAME.BAT": b"", "DOS4GW.EXE": EXE, "DATA.DAT": b""}
+        self.assertEqual(dos.programs(files), ["GAME.EXE"])
+        self.assertEqual(dos.choose(files, "x.zip"), ("GAME.EXE", "the only program"))
+
+    def test_a_batch_that_runs_the_rest(self):
+        files = {"KILO.BAT": b"@echo off\r\nkfile0\r\n", "KFILE0.EXE": EXE, "KFILE1.EXE": EXE}
+        self.assertEqual(dos.choose(files, "kiloblas.zip")[0], "KILO.BAT")
+
+    def test_nearest_named_and_launchers(self):
+        self.assertEqual(dos.choose({"GAME.EXE": EXE, "BIN/EDIT2.EXE": EXE}, "x")[0], "GAME.EXE")
+        self.assertEqual(dos.choose({"KEEN1.EXE": EXE, "KEENED.EXE": EXE}, "Keen1 (1990).zip")[1], "named as the dump is")
+        self.assertEqual(dos.choose({"START.BAT": b"", "TOOL.EXE": EXE}, "x")[1], "named START")
+        with self.assertRaises(dos.NoStart) as e:
+            dos.choose({"A.EXE": EXE, "B.EXE": EXE}, "x")
+        self.assertEqual(e.exception.programs, ["A.EXE", "B.EXE"])
+        with self.assertRaises(dos.NoStart):
+            dos.choose({"README.TXT": b""}, "x")
+
+    def test_start(self):
+        files = {"GAMES/LW/LW.EXE": EXE, "GAMES/LW/LWMAP.EXE": EXE}
+        s = dos.start(files, "x", "games\\lw\\lw.exe -nosound")
+        self.assertEqual((s.how, s.path, s.args), ("script", "GAMES\\LW\\LW.EXE", "-nosound"))
+        with self.assertRaises(dos.NoStart):
+            dos.start(files, "x", "GAMES\\LW\\NONE.EXE")
+        conf = dos.start({"DOSBOX.CONF": b"", "A.EXE": EXE}, "x")
+        self.assertEqual((conf.how, conf.options), ("conf", {"dosbox_pure_conf": "inside"}))
+        self.assertEqual(dos.start({"DOSBOX.BAT": b"", "A.EXE": EXE, "B.EXE": EXE}, "x").how, "bat")
+
+    def test_launch(self):
+        data, s = dos.launch({"GAMES/KILO/KILO.BAT": b"kfile0", "GAMES/KILO/KFILE0.EXE": EXE}, "x")
+        files = dos.from_dosz(data)
+        self.assertEqual(files["DOSBOX.BAT"], b"@echo off\r\n\\PDCLOCK.COM\r\ncd \\GAMES\\KILO\r\ncall KILO.BAT\r\n")
+        self.assertEqual(files["PDCLOCK.COM"], dos.CLOCK)
+        self.assertEqual(s.recipe(), {"how": "program", "path": "GAMES\\KILO\\KILO.BAT", "args": ""})
+        data, s = dos.launch({"DOSBOX.BAT": b"mine", "A.EXE": EXE}, "x")
+        self.assertEqual(dos.from_dosz(data)["DOSBOX.BAT"], b"@\\PDCLOCK.COM\r\nmine")
+        self.assertEqual(dos.batch(dos.Start("program", "GAME.EXE")),
+                         b"@echo off\r\n\\PDCLOCK.COM\r\ncd \\\r\nGAME.EXE\r\n")
+        data, s = dos.launch({"DOSBOX.CONF": b"", "A.EXE": EXE}, "x")
+        self.assertNotIn("PDCLOCK.COM", dos.from_dosz(data))
+
+    def test_clock(self):
+        # mov ah,1; xor cx,cx; xor dx,dx; int 1Ah; mov ah,2Bh; mov cx,1990; mov dx,0101h;
+        # int 21h; mov ax,4C00h; int 21h
+        self.assertEqual(dos.CLOCK.hex(" "), "b4 01 31 c9 31 d2 cd 1a b4 2b b9 c6 07 ba 01 01 cd 21 b8 00 4c cd 21")
+
+
+class TextTest(unittest.TestCase):
+    def setUp(self):
+        png = pngread.read((HERE / "fixtures" / "dos-prompt.png").read_bytes())
+        self.w, self.h, self.px = png["width"], png["height"], png["pixels"]
+
+    def test_reads_the_prompt(self):
+        text = dos.text(None, self.w, self.h, self.px)
+        self.assertIn("Welcome to DOSBox Pure", text)
+        self.assertIn("Load error: no DPMI - Get csdpmi*b.zip", text)
+        self.assertRegex(text, r"(?m)^C:\\GAMES\\EMPONG>$")
+        self.assertTrue(walk.machine_text(text, walk.DOS_SAID))
+
+    def test_a_framed_page_of_words_is_text(self):
+        # The banner's box-drawing frame counts for neither letters nor picture.
+        glyphs, filled = dos.letters(self.px, self.w, self.h)
+        self.assertEqual(glyphs, filled)
+        self.assertTrue(dos.FONT[16] and dos.BOX[16].isdisjoint(dos.FONT[16]))
+
+    def test_a_picture_is_not(self):
+        noise = [(x * 7919 + y * 104729) % 0xFFFFFF for y in range(self.h) for x in range(self.w)]
+        glyphs, filled = dos.letters(noise, self.w, self.h)
+        self.assertEqual(glyphs, 0)
+        self.assertGreater(filled, 1000)
+        self.assertEqual(dos.text(None, self.w, self.h, noise), "")
+        self.assertEqual(dos.letters([0] * (self.w * self.h), self.w, self.h), (0, 0))
+
+    def test_heights(self):
+        self.assertEqual(dos.heights(350), (14,))
+        self.assertEqual(dos.heights(200), (8,))
+        self.assertEqual(dos.heights(600), (16, 8))
+
+
+class WalkTest(unittest.TestCase):
+    def ask(self, text):
+        w = walk.WALKS["dos"]
+        return walk.prompts(text, w.keyed, w.keyboard)
+
+    def test_sound_card_menu(self):
+        menu = "Select Sound Driver:\n1) IBM Sound\n2) Ad lib Sound Board\n3) OPL2LPT on LPT1\n4) No Sound"
+        self.assertEqual(self.ask(menu)[:2], [("k:2", 6), ("k:1", 6)])
+        self.assertEqual(self.ask("1. PC Speaker\n2. Sound Blaster\n3. None")[0], ("k:2", 6))
+
+    def test_keyed_words(self):
+        self.assertEqual(self.ask("Game controller: K)eyboard, M)ouse?"), [("k:k", 6)])
+        self.assertEqual(self.ask("(C)olor or (M)onochrome?")[0], ("k:c", 6))
+        self.assertEqual(self.ask("Pick a command:\n W  World:\n P  Play\n Q  Quit"), [("k:p", 6)])
+        self.assertEqual(self.ask("A PLAY ON WORDS"), [])
+
+    def test_menus_take_return(self):
+        self.assertEqual(self.ask("Invisible affairs\nPlay Game\nCredits\nQuit")[0], ("k:return", 6))
+
+    def test_the_prompt_is_the_machine(self):
+        for said in ("C:\\>", "C:\\GAMES\\KILO>", "Bad command or file name", "Abort, Retry, Fail?"):
+            self.assertTrue(walk.machine_text(said, walk.DOS_SAID), said)
+        self.assertFalse(walk.machine_text("Press any key to start", walk.DOS_SAID))
+
+
+class BatchTest(unittest.TestCase):
+    def test_a_script_without_presses_is_walked(self):
+        from picturedisc import batch
+        with tempfile.TemporaryDirectory() as tmp:
+            start, presses, bad = Path(tmp, "a.json"), Path(tmp, "b.json"), Path(tmp, "c.json")
+            start.write_text('{"start": "GAMES\\\\LW\\\\LW.EXE", "note": "two programs"}')
+            presses.write_text('{"inputs": [[100, "k:return", 6]]}')
+            bad.write_text("{")
+            self.assertTrue(batch.walked(None, "dos"))
+            self.assertTrue(batch.walked(start, "dos"))
+            self.assertFalse(batch.walked(presses, "dos"))
+            self.assertFalse(batch.walked(bad, "dos"))
+            self.assertFalse(batch.walked(None, "nes"))
+            self.assertEqual(run.read_script(start)["start"], "GAMES\\LW\\LW.EXE")
+
+
+class RunTest(unittest.TestCase):
+    def test_system(self):
+        s = systems.SYSTEMS["dos"]
+        self.assertEqual((s.core, s.content, s.boot_state, s.font), ("dosbox_pure", "game.dosz", False, "dos"))
+        self.assertEqual(run.content_name(s, "Keen (1990).zip"), "game.dosz")
+        self.assertEqual(s.pokes, (("right", "left"),))
+
+    def test_errors(self):
+        e = run._classify(dos.NoStart("2 programs", ["A.EXE", "B.EXE"]))
+        self.assertEqual((e["error"], e["programs"]), ("launch", ["A.EXE", "B.EXE"]))
+        png = pngread.read((HERE / "fixtures" / "dos-prompt.png").read_bytes())
+        frame = mock.Mock(width=png["width"], height=png["height"])
+        fake = mock.Mock(frame=frame)
+        with mock.patch("picturedisc.frames.to_rgb", return_value=png["pixels"]):
+            e = run._classify(run.NeverRan(fake, systems.SYSTEMS["dos"]))
+        self.assertEqual(e["error"], "never ran")
+        self.assertIn("the screen said: Load error: no DPMI", e["detail"])
+
+    def test_save_reloads(self):
+        """With reload, a state is restored as soon as it is saved."""
+        c = core.Core.__new__(core.Core)
+        c.reload, c.lib, c._quiet = True, mock.Mock(), mock.Mock()
+        c.lib.retro_serialize_size.return_value = 4
+        c.lib.retro_serialize.return_value = True
+        c.lib.retro_unserialize.return_value = True
+        c.save()
+        c.lib.retro_unserialize.assert_called_once()
+        self.assertTrue(systems.SYSTEMS["dos"].reload)
+
+    def test_restore_revives(self):
+        """A state that won't restore at the prompt does after a reset, once the game runs."""
+        c = core.Core.__new__(core.Core)
+        c.held, c.revive, c.reload = False, 50, False
+        tries = []
+        c.lib = mock.Mock()
+        c.lib.retro_unserialize.side_effect = lambda buf, n: (tries.append(n), len(tries) >= 3)[1]
+        c.run = mock.Mock()
+        c.restore(b"state")
+        c.lib.retro_reset.assert_called_once()
+        self.assertEqual(c.run.call_count, 2 * core.REVIVE_EVERY)
+        c.revive, tries[:] = 0, []
+        c.lib.retro_unserialize.side_effect = lambda buf, n: False
+        with self.assertRaises(core.CoreError):
+            c.restore(b"state")
+
+
+if __name__ == "__main__":
+    unittest.main()
