@@ -465,12 +465,14 @@ def looker(core) -> Callable[[], tuple | None]:
 
 
 # A screen asking for another disk or side: INSERT SIDE 2, PLEASE INSERT DISK B, USE SIDE
-# ONE; and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK.
+# ONE; and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK,
+# CHANGE DISK SIDE (Street Rod).
 DISK_ASKED = (r"\b(?:INSERT|PUT IN|PLACE|USE|TURN TO|FLIP TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*"
               r"(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])")
 DISK_TURNED = (r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|"
                r"\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|"
-               r"\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b")
+               r"\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b|"
+               r"\bCHANGE\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE)\s+SIDE\b|\bCHANGE\s+SIDES?\b")
 SIDES = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "I": 1, "II": 2, "III": 3, "IV": 4,
          "A": 1, "B": 2, "C": 3, "D": 4}
 
