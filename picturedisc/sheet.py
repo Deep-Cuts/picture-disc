@@ -24,28 +24,39 @@ import secrets
 import time
 from pathlib import Path
 
-from . import verdicts
+from . import verdicts, verify
 
 TEMPLATE = Path(__file__).with_name("sheet.html")
 
 
 def reports(work: Path, system: str | None = None) -> list[dict]:
-    """Every captured dump's report with takes (or rejects) in the work folder, by name."""
-    out = []
+    """Every captured dump's report with takes (or rejects) in the work folder, with the takes
+    contributors sent for it (verify.merged), and a dump with only those, by name."""
+    out = {}
     for path in sorted((work / "takes").glob(f"{system or '*'}/*/*.json")):
         try:
             r = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
         if r.get("ok") and (r.get("takes") or r.get("rejects")):
-            out.append(r)
-    return sorted(out, key=lambda r: ((r.get("name") or "").lower(), r["system"], r["sha1"]))
+            out[(r["system"], r["sha1"])] = r
+    hashes = None
+    for key in verify.every_contributed(work, system):
+        if key not in out and hashes is None:
+            from .library import Hashes
+            hashes = Hashes(work)
+        r = out[key] = verify.merged(work, out.get(key), *key)
+        if not r.get("name") and hashes is not None:   # only sent takes: named for the copy here
+            r["name"] = next((Path(p).name for p in hashes.sha1(key[1])), "")
+    return sorted(out.values(), key=lambda r: ((r.get("name") or "").lower(), r["system"], r["sha1"]))
 
 
 def _take(t: dict, src: str) -> dict:
     out = {"kind": t["kind"], "take": t["take"], "frame": t["frame"], "line": t["line"], "src": src}
     if "rank" in t:
         out["rank"] = t["rank"]
+    elif t.get("by"):
+        out["by"] = t["by"]
     else:
         out["reasons"] = t.get("reasons") or [t["reason"]]
     for k in ("how", "source", "score"):
@@ -63,7 +74,7 @@ def data(work: Path, out: Path, picked: list[dict], marks: list[verdicts.Verdict
         frames = work.resolve() / "frames" / r["system"] / r["sha1"]
         rel = Path(os.path.relpath(frames, out.parent)).as_posix()
         rejects = sorted(r.get("rejects", []), key=lambda t: (t["kind"] != "title", -(t.get("score") or 0)))
-        takes = [_take(t, f"{rel}/{t['take']}.png") for t in r.get("takes", []) + rejects]
+        takes = [_take(t, f"{rel}/{t['take']}.png") for t in r.get("takes", []) + rejects + r.get("contributed", [])]
         av = r.get("av") or {}
         dumps.append({"system": r["system"], "sha1": r["sha1"], "name": r.get("name") or "",
                       "w": av.get("width", 256), "h": av.get("height", 240), "fps": av.get("fps", 60),

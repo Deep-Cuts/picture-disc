@@ -199,7 +199,7 @@ picturedisc/
   sheet.py       the contact sheet (static HTML, its page in sheet.html)
   publish.py     build a release: index, recipes, tars, credits, SHA256SUMS; refuse what may not go out
   takedowns.py   the takedown list, and every dump of a game a notice names
-  verify.py      reproduce a submitted take from the same hash
+  verify.py      a capture's submission; reproduce a submitted take from the same hash
   cli.py         `picture-disc <command>`
 cores/
   cores.toml     each core: systems, repo, pinned commit, licence, build command; none ships
@@ -238,7 +238,8 @@ experiment's frontend and pickers were about 600 lines (measured).
 | `verdicts check FILE...` | Check verdict lists: they parse, one line a take, a file's own system (added in phase 6) |
 | `publish` | Build the next frames release in a folder; `--check DIR` checks one; `--own` builds one for your own Liner Notes; `--upload` cuts it on GitHub (waits on the owner) |
 | `takedown --game G --system S --ref R` | Takedown lines for every dump of a game; `--check FILE` checks a list (added in phase 7) |
-| `verify SUBMISSION` | Reproduce a contributed take |
+| `capture --share FILE` | Capture, then write a submission of the kept takes (added in phase 12) |
+| `verify SUBMISSION --by LOGIN` | Reproduce a contributed take from your own copy |
 | `cost [--system S]` | What the batches cost so far, from `runs.tsv` (added in phase 5) |
 
 `--cores DIR` (or `PICTURE_DISC_CORES`) names a folder of cores, so a
@@ -260,6 +261,8 @@ screens/<system>.tsv        known bad screens (a copy of the frames repo's), rea
 verdicts.tsv                the owner's own verdicts, before they're committed
 sheet-<system>.html         the contact sheet, frames named by relative path (phase 6)
 runs.tsv                    one line per attempt, for cost and retries
+submissions/<system>-<sha1>.json   what `capture --share` wrote, to paste into the form (phase 12)
+contributed/<system>/<sha1>.json   takes a contributor sent that verify made again (phase 12)
 ```
 
 Phase 5 changed two lines of this plan: `lists/` keeps only the sha1s
@@ -763,6 +766,44 @@ runner reproduces from the same hash.**
   to make.
 - A submission can also be just a better pick (a frame number for a dump the
   owner already captured): the same check, then a `best` verdict.
+
+### Built in phase 12 (6b84f0e3)
+
+- **`capture --share`** writes `<work>/submissions/<system>-<sha1>.json`:
+  format `picture-disc submission 1`, the system and sha1, each kept take's
+  kind, frame, take id, score and recipe id, and those recipes
+  (`verify.share`). It refuses to write one that holds the file's name or
+  folder. A report from before phase 12 has no line presses, so a title
+  Start led to is left out of its submission.
+- **The issue form** `frames-for-a-dump.yml` in `frames-repo/` takes the
+  system, the sha1 and the submission as JSON; the owner saves the issue's
+  text and hands it to `verify`, which finds the JSON in it.
+- **`verify SUBMISSION --by LOGIN [--ref '#12']`** refuses a submission that
+  doesn't parse, a recipe that isn't its id's, one made by another runner,
+  another system's core or a core not built at its pin, and an unlisted
+  dump; waits when the scan's `hashes.jsonl` has no copy that still reads as
+  the dump; then runs the owner's copy with each recipe as a script
+  (options, presses, a DOS game's program, its joystick) to each take's
+  frame. Every take id equal and the run's options and wiring as the recipe
+  says: the takes go into `<work>/contributed/<system>/<sha1>.json` with
+  `by`, the issue and the day, and their PNGs (rendered here, with the
+  credit) into `frames/`. Anything else is listed, take by take, for the
+  owner to answer. It reads and writes no issue. Exit codes: 0 in, 1
+  differs, 2 refused, 3 waits, 4 an error (no core at its pin, a run that
+  failed).
+- **Reviewed like every take** (the white-glove rule, which came after this
+  section): no verdict is written for a contributor. The contact sheet shows
+  contributed takes in a group of their own, and they go out only when
+  marked ok or best, after the kept takes unless marked best, which is how a
+  better pick becomes the first. `publish` writes the contributor's login as
+  `by` and their recipe, and `make check`'s replay leaves their verdicts out
+  (a contributed take has no facts to judge).
+- Tested on made-up submissions (`tests/test_verify.py`) and end to end on
+  the test ROMs: a capture shared from one work folder and verified in
+  another with gambatte and fceumm at their pins made all of Thwaite's three
+  takes (the landing title too) and µCity's title again, byte for byte the
+  same PNGs, and a submission with a changed take id and a moved frame was
+  answered with both.
 
 ## 14. Cost
 

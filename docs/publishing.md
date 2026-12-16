@@ -43,7 +43,9 @@ alone: it is never uploaded.
 | `credit` | Its PNG doesn't carry the credit line for its dump |
 
 What's left is ranked again from 1 in each kind, `best` first, and a take the
-rules turned down comes back after the kept ones when it was marked ok or best.
+rules turned down comes back after the kept ones when it was marked ok or best,
+as does a take a contributor sent (design section 13): its `by` is their
+GitHub login.
 
 Each take names the recipe that makes it from power-on (`run.take_recipe`):
 the capture's own for a take on its main line (the played line, a walk's, a

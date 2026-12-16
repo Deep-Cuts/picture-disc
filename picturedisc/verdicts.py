@@ -120,7 +120,8 @@ def ranked(report: dict, lines: list[Verdict]) -> list[dict]:
     """A dump's takes after the verdicts on them (design section 7, How they are ranked):
     `none` drops every take of its kind, `bad` drops a take, `ok` or `best` brings back a
     take the rules turned down (after the kept ones), and `best` goes first. Each take
-    comes back with its new rank, 1 first in each kind."""
+    comes back with its new rank, 1 first in each kind. A contributed take (verify.merged)
+    comes back as a turned-down one does, after them."""
     mine = {(v.kind, v.take): v.verdict for v in lines
             if v.system == report.get("system") and v.sha1 == report.get("sha1")}
     out = []
@@ -128,7 +129,7 @@ def ranked(report: dict, lines: list[Verdict]) -> list[dict]:
         if mine.get((kind, "*")) == "none":
             continue
         kept = sorted((t for t in report.get("takes", []) if t["kind"] == kind), key=lambda t: t["rank"])
-        back = [t for t in report.get("rejects", [])
+        back = [t for t in report.get("rejects", []) + report.get("contributed", [])
                 if t["kind"] == kind and mine.get((kind, t["take"])) in ("ok", "best")]
         these = [t for t in kept + back if mine.get((kind, t["take"])) != "bad"]
         these.sort(key=lambda t: mine.get((kind, t["take"])) != "best")
@@ -166,7 +167,9 @@ def replay(work: Path, lines: list[Verdict]) -> dict:
             entry = next((t for t in r.get("takes", []) + r.get("rejects", [])
                           if t["take"] == v.take and t["kind"] == v.kind), None)
         if entry is None:
-            out["gone"].append((v, []))
+            from .verify import contributed
+            if not any(t["take"] == v.take for t in contributed(work, v.system, v.sha1)["takes"]):
+                out["gone"].append((v, []))   # a contributed take has no facts to judge: left out
             continue
         if v.system not in known:
             known[v.system] = screens(work, v.system)

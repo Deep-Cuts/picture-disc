@@ -58,6 +58,20 @@ hex digits of the sha256 of its width, height and RGB pixels, so it's the same
 on every machine. For a game with several dumps, Liner Notes shows the
 best-region dump that has takes.
 
+`frame` counts frames from power-on: run the dump on the core the take's
+recipe names, built at its commit, with the recipe's options, pressing what
+its `inputs` say (`[frame, button, frames held]`), and that frame is the take.
+
+## Sending frames
+
+Have a dump nobody has frames of, or a better frame of one? Run
+`picture-disc capture --share FILE` on your own copy and paste the file it
+writes into a [frames for a dump](../../issues/new?template=frames-for-a-dump.yml)
+issue. It holds frame numbers and recipes, never a picture. The frames are
+made again here from the owner's own copy of the same dump; when every take
+matches, they are credited to your GitHub login in the index's `by` column,
+and they are looked at like every other take before a release.
+
 ## A wrong frame
 
 Open a [wrong frame](../../issues/new?template=wrong-frame.yml) issue with the

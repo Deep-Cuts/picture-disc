@@ -63,6 +63,13 @@ Only listed dumps and takes marked good go in, minus anything taken down,
 each frame with its credit. Uploading it waits on the owner.
 [docs/publishing.md](docs/publishing.md) says what goes out and why.
 
+Anyone can send takes of their own: `./picture-disc capture --share FILE`
+writes a submission (frame numbers and recipes, no picture) to paste into the
+frames repository's "Frames for a dump" form. The owner checks one with
+`./picture-disc verify SUBMISSION --by LOGIN`, which makes every take again
+from his own copy of the same dump and takes them in, credited, only when
+each one matches; they are reviewed like any other take.
+
 Each dump is keyed by its sha1, so a copy is captured once and a capture is
 never done twice. A batch runs four captures at a time at idle priority and
 paces itself by the CPU each one took; a dump that fails is tried again a

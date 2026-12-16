@@ -88,6 +88,7 @@ main { padding: 6px 28px 120px; }
               border-radius: 999px; pointer-events: none; }
 .why { top: 6px; background: rgba(14, 12, 10, .86); color: #f0b1b2; border: 1px solid rgba(229, 121, 123, .45); }
 .why i { font-style: normal; opacity: .65; }
+.why.by { color: var(--text); border-color: var(--line2); }
 .mark { bottom: 6px; display: none; }
 
 .take.ok .frame { box-shadow: 0 0 0 2px var(--good); }
@@ -221,21 +222,23 @@ function clock(frame, fps) {
 }
 
 function tile(d, t, di) {
-  const reject = t.rank == null;
+  const reject = t.rank == null && !t.by;
   const s = scale(d, reject);
   const img = h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "", loading: "lazy",
                         class: s >= 1 && Number.isInteger(s) ? "px" : null});
   const btn = (v, word) => h("button", {type: "button", onclick: (e) => { e.stopPropagation(); act(i, v, e.currentTarget); }}, word);
   const facts = [`take ${t.take}`, `frame ${t.frame} on the ${t.line} line`, t.how && `found by ${t.how}`,
-                 t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`].filter(Boolean);
+                 t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`,
+                 t.by && `sent by ${t.by}, made again here from your copy`].filter(Boolean);
   const i = tiles.length;
   const el = h("figure", {class: "take" + (reject ? " reject" : ""), tabindex: -1, title: facts.join("\n"),
                           onclick: () => setFocus(i, false)},
     h("div", {class: "frame"}, img,
       reject ? h("span", {class: "why"}, t.reasons[0], t.reasons.length > 1 ? h("i", {}, ` +${t.reasons.length - 1}`) : null) : null,
+      t.by ? h("span", {class: "why by"}, `by ${t.by}`) : null,
       h("span", {class: "mark"}),
       h("span", {class: "btns"}, btn("ok", "good"), btn("best", "keep"), btn("bad", "bad"))),
-    h("figcaption", {}, reject ? null : h("span", {}, `#${t.rank}`), h("span", {}, clock(t.frame, d.fps)),
+    h("figcaption", {}, t.rank == null ? null : h("span", {}, `#${t.rank}`), h("span", {}, clock(t.frame, d.fps)),
       h("span", {}, t.how || t.source || t.line)));
   tiles.push({d, t, el, di});
   d.tiles.push(tiles[i]);
@@ -252,7 +255,8 @@ function build() {
     d.tiles = [];
     const kinds = ["title", "snap"].map((kind) => {
       const kept = d.takes.filter((t) => t.kind === kind && t.rank != null).sort((a, b) => a.rank - b.rank);
-      const rejects = d.takes.filter((t) => t.kind === kind && t.rank == null);
+      const rejects = d.takes.filter((t) => t.kind === kind && t.rank == null && !t.by);
+      const sent = d.takes.filter((t) => t.kind === kind && t.by);
       const s = scale(d, false);
       return h("div", {class: "kind", "data-kind": kind},
         h("div", {class: "label"}, kindName(kind),
@@ -260,6 +264,8 @@ function build() {
         h("div", {class: "row"}, kept.length ? kept.map((t) => tile(d, t, di))
           : h("div", {class: "missing", style: `width:${Math.round(d.w * s)}px;height:${Math.round(d.h * s)}px`},
               kind === "title" ? "No title kept" : "No gameplay kept")),
+        sent.length ? h("div", {class: "turned sent"}, h("div", {class: "turned-label"}, `Sent by contributors (${sent.length})`),
+          h("div", {class: "row"}, sent.map((t) => tile(d, t, di)))) : null,
         rejects.length ? h("div", {class: "turned"}, h("div", {class: "turned-label"}, `Turned down by rule (${rejects.length})`),
           h("div", {class: "row"}, rejects.map((t) => tile(d, t, di)))) : null);
     });
@@ -275,7 +281,7 @@ function build() {
 
 function reviewed(d) {
   return ["title", "snap"].every((kind) => marks[keyOf(d, kind, "*")] ||
-    d.takes.every((t) => t.kind !== kind || t.rank == null || marks[keyOf(d, kind, t.take)]));
+    d.takes.every((t) => t.kind !== kind || (t.rank == null && !t.by) || marks[keyOf(d, kind, t.take)]));
 }
 
 function paint(d) {
@@ -306,9 +312,11 @@ function status() {
   const all = DATA.dumps.length;
   const done = DATA.dumps.filter((d) => d.el && d.el.classList.contains("done")).length;
   const kept = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.rank != null).length, 0);
-  const turned = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.rank == null).length, 0);
+  const turned = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.rank == null && !t.by).length, 0);
+  const sent = DATA.dumps.reduce((n, d) => n + d.takes.filter((t) => t.by).length, 0);
   document.getElementById("meta").textContent =
-    `${DATA.systems.join(", ")} · ${all} game${all === 1 ? "" : "s"}${DATA.sample ? " (a sample)" : ""} · ${kept} kept · ${turned} turned down`;
+    `${DATA.systems.join(", ")} · ${all} game${all === 1 ? "" : "s"}${DATA.sample ? " (a sample)" : ""} · ${kept} kept · ${turned} turned down`
+    + (sent ? ` · ${sent} sent by contributors` : "");
   document.getElementById("meter").style.width = all ? `${(100 * done) / all}%` : "0";
   document.getElementById("done").textContent = `${done} of ${all} reviewed`;
   document.getElementById("unsaved").textContent = unsaved;
@@ -388,7 +396,7 @@ function act(i, verdict, anchor) {
   const m = marks[keyOf(d, t.kind, t.take)];
   if (verdict === "clear") return setMark(d, t.kind, t.take, null);
   if (verdict !== "bad") return setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict);
-  pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.rank == null ? t.reasons[0] : null, false,
+  pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.reasons ? t.reasons[0] : null, false,
        (r) => setMark(d, t.kind, t.take, "bad", r));
 }
 
