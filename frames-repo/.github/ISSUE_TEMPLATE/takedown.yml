@@ -1,0 +1,38 @@
+name: Take down a game's frames
+description: You hold the rights to a game and want its frames gone
+title: "Takedown: "
+labels: ["takedown"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every dump of the game goes on the takedown list, a release without
+        its frames is cut the same day, and they stay out of every release
+        after that. You can also write to the address on the
+        [Deep-Cuts organization page](https://github.com/Deep-Cuts).
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: Its title, as it was sold
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The machine it ran on
+    validations:
+      required: true
+  - type: input
+    id: holder
+    attributes:
+      label: Who holds the rights
+      description: The company or person, and how you act for them
+    validations:
+      required: true
+  - type: textarea
+    id: words
+    attributes:
+      label: Anything else
+      description: Other titles or versions it was sold under, or links to the frames
