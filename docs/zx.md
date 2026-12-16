@@ -63,6 +63,18 @@ freely licensed homebrew. No owner's dump was run.
   were taken for play. Walked, ParaZXland's snapshot now keeps its intro
   picture as its title (it had none); its menu still answers, as Up and
   Down move its cursor, so it is kept as play beside the game.
+- **A still screen is poked again, held longer** (`System.poke_longer`,
+  2026-12-16): when no pair answered on a screen holding still, the pairs
+  are tried again from the state a second further back, so each key is
+  held for two seconds or so. 3D Dungeon reads its keys only now and then
+  (its view swaps a picture every 1.5 s): walked again locally, views at
+  frames 1272 and 2358 that didn't answer a second's poke answered, and
+  one `story` reject of two went. It still keeps three views, not four:
+  the others are within the variety rule's 20% of those. It cost 3D Dungeon
+  2.3 s of CPU (9.7 to 12.0 s), One-Way 0.6 s and 666 1.4 s; neither test
+  game's pokes changed. Not on DOS: tried there, it changed no take on the
+  seven DOS test games and cost up to 5 s (ZZT 27.8 to 32.8 s, Mistral
+  19.0 to 21.7 s).
 - **Saved states**: Fuse's state saved before the first frame never
   restores, so a Spectrum line keeps no state 0 and samples from its first
   saved state. Fuse keeps the keyboard and joystick outside its state:
@@ -153,13 +165,14 @@ The misses:
   twice. It still keeps one take of play: a small snake on an empty field
   looks the same all round.
 - **3D Dungeon** keeps three views of play, not four: two others didn't
-  answer a second's poke (`story`).
+  answer a second's poke (`story`). Poked again for longer (above), one
+  still doesn't, and the rest are near twins of the three.
 - **Turbo loaders** longer than 120 s were not met here but will be in a
   library.
 
 ## Cost
 
-About 4 to 10 s of CPU for a 120 s run (2 to 5 s a minute of game; 3D
+About 4 to 12 s of CPU for a 120 s run (2 to 5 s a minute of game; 3D
 Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 2026-12-16's pokes and cells, 68 MB at its peak, a 49 KB state. Takes are
 0.6 to 2.5 KB. Not measured on the owner's library.

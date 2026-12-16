@@ -255,6 +255,9 @@ class Session:
         differed (2026-12-16). Nor does a pair whose two screens are both screens the line
         shows by itself a moment before or after, with nothing held (`_only_timing`): the
         keys slowed the screen's own drawing or animation, they didn't move anything in it.
+        On a system with System.poke_longer a screen holding still that no pair answered is
+        poked again from the state a second further back: a game that reads its keys only
+        now and then may not have read them in the first (3D Dungeon, 2026-12-16).
 
         On DOS a screen holding still (poked as play may wait for a key: System.waits)
         doesn't answer when the pair takes it to two screens (over OTHER_SCREEN of their
@@ -274,13 +277,38 @@ class Session:
             t = self._restore(line, s - self.fps)
         except CoreError:
             return self._keep("pokes", line, s, False)
-        own = {}
-        if self.system.poke_presses:
-            own = {f: b - DIRECTIONS for f, b in line.pressed.items() if t < f <= s}
-        pairs = self.pairs
         moves = probe.moving(line.samples, i, self.fps)
+        answer = self._pairs(line, t, s, moves)
+        if answer is None and self.system.poke_longer and not moves:
+            longer = max((f for f in line.states if f <= t - self.fps), default=None)
+            if longer is not None:
+                self.core.restore(line.states[longer])
+                answer = self._pairs(line, longer, s, moves)
+        if answer is not None:
+            return self._keep("pokes", line, s, answer)
+        own = self._own(line, t, s)
+        if self.system.clicks and moves:
+            nothing = line.samples[i].sig
+            first, a = self._click(line, t, s, own, self.system.clicks[0])
+            if takes.differ(a, nothing) == 0:
+                return self._keep("pokes", line, s, False)   # the mouse changed nothing
+            second, b = self._click(line, t, s, own, self.system.clicks[1])
+            if first.data != second.data and all(takes.differ(x, nothing) < probe.LEFT for x in (a, b)):
+                return self._keep("pokes", line, s, not self._words(first))
+        return self._keep("pokes", line, s, False)
+
+    def _own(self, line: Line, t: int, s: int) -> dict:
+        """The line's own presses a poke from state t to frame s keeps (System.poke_presses)."""
+        if not self.system.poke_presses:
+            return {}
+        return {f: b - DIRECTIONS for f, b in line.pressed.items() if t < f <= s}
+
+    def _pairs(self, line: Line, t: int, s: int, moves: bool) -> bool | None:
+        """Session.poke's pairs from state t (restored) to frame s: whether the first pair
+        that answers found play (not words), or None when none answered."""
+        own = self._own(line, t, s)
         still_dos = self.system.font == "dos" and not moves
-        for k, (one, other) in enumerate(pairs):
+        for k, (one, other) in enumerate(self.pairs):
             screens, sigs = [], []
             lead = max((f for f, b in own.items() if numbers("+".join(b))), default=t) if numbers(one) else t
             for held in (one, other):
@@ -304,16 +332,8 @@ class Session:
                     continue  # a menu's choice: it went the same way tapped or held, or to another screen
             if self._only_timing(line, t, s, own, screens):
                 continue  # the keys put the screen's own animation out of step, nothing more
-            return self._keep("pokes", line, s, not words)
-        if self.system.clicks and moves:
-            nothing = line.samples[i].sig
-            first, a = self._click(line, t, s, own, self.system.clicks[0])
-            if takes.differ(a, nothing) == 0:
-                return self._keep("pokes", line, s, False)   # the mouse changed nothing
-            second, b = self._click(line, t, s, own, self.system.clicks[1])
-            if first.data != second.data and all(takes.differ(x, nothing) < probe.LEFT for x in (a, b)):
-                return self._keep("pokes", line, s, not self._words(first))
-        return self._keep("pokes", line, s, False)
+            return not words
+        return None
 
     def _only_timing(self, line: Line, t: int, s: int, own: dict, screens: list) -> bool:
         """Whether a poke's two screens are both screens the line shows by itself, with the
