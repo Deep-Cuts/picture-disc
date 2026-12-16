@@ -136,3 +136,10 @@ Three rules changed on every system, for the Spectrum's misses
   own screen only. 666's tutorial page gave way to its ride with no cut,
   so the cells the two share were all "logo", and the ride still showed
   the title.
+- **Moving play goes on moving** (`takes.GOES_ON`, later on 2026-12-16).
+  A frame of moving play is also `still` when under a quarter of the
+  samples in the second after it move (the fact `goes_on`): the game
+  stopped there. Block Drop's "game paused" box went up as the DOS walk's
+  Space paused it, and the frame it was drawn on had moved for half of its
+  two seconds, enough to pass. The still fallback (a puzzle, a board) keeps
+  its own rule. Every other test ROM kept its picks and takes.
