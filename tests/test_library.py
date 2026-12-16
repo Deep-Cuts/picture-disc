@@ -67,6 +67,46 @@ class ReadTest(unittest.TestCase):
         with self.assertRaises(library.DumpError):
             library.read(bad)
 
+    def test_a_playlist_of_disks(self):
+        for n, data in (("Game (Side 1).d64", b"one"), ("Game (Side 2).d64", b"two")):
+            (self.dir / n).write_bytes(data)
+        m3u = library.playlist([self.dir / "Game (Side 1).d64", self.dir / "Game (Side 2).d64"], self.dir / "g.m3u")
+        d = library.read(m3u)
+        self.assertEqual((d.name, d.data, d.system.id), ("Game (Side 1).d64", b"one", "c64"))
+        self.assertEqual(d.sha1, hashlib.sha1(b"one").hexdigest())
+        self.assertEqual([x.data for x in d.disks], [b"one", b"two"])
+        (self.dir / "rel.m3u").write_text("# sides\nGame (Side 1).d64\n\nGame (Side 2).d64\n")
+        self.assertEqual(len(library.read(self.dir / "rel.m3u").disks), 2)
+        (self.dir / "x.gb").write_bytes(b"gb")
+        for bad in ("", "Game (Side 1).d64\nx.gb\n", "gone.d64\n", "rel.m3u\n"):
+            (self.dir / "bad.m3u").write_text(bad)
+            with self.subTest(bad), self.assertRaises(library.DumpError):
+                library.read(self.dir / "bad.m3u")
+
+
+class SidesTest(unittest.TestCase):
+    def test_side_of(self):
+        self.assertEqual(library.side_of("Street Rod (Side 2).d64"), ("street rod", 2))
+        self.assertEqual(library.side_of("Mm1 (Side B).d64"), ("mm1", 2))
+        self.assertEqual(library.side_of("Curse of the Azure Bonds (Disk 3).d64"), ("curse of the azure bonds", 3))
+        self.assertEqual(library.side_of("Game (Disk 1 of 2).d64"), ("game", 1))
+        self.assertEqual(library.side_of("Ski Or Die Side2.d64"), ("ski or die", 2))
+        self.assertEqual(library.side_of("Katakis Side II.d64"), ("katakis", 2))
+        self.assertEqual(library.side_of("Airborne Ranger-side2 Microprose.d64"), ("airborne ranger microprose", 2))
+        for name in ("Darkside.d64", "Inside Out.d64", "6 a Side Soccer.t64", "Disk97a.d64", "Disk 847.d64",
+                     "Mm2sidee.d64", "Star Ranger-disk.t64", "Street Rod 1.d64", "Disk 2 -.d64"):
+            with self.subTest(name):
+                self.assertIsNone(library.side_of(name))
+
+    def test_sets(self):
+        found = library.sets(["/l/Viz/Viz (Side 2).d64", "/l/Viz/Viz (Side 1).d64", "/l/Other.d64",
+                              "/l/Mm1/Mm1 (Side B).d64", "/l/Mm1/Mm1 (Side A).d64", "/l/Mm1/Mm1 (Side C).d64",
+                              "/l/Curse/Curse (Disk 2).d64", "/l/Curse/Curse (Disk 3).d64",   # no disk 1
+                              "/l/Ski Or Die Side2.d64", "/l/Ski Or Die/Ski Or Die (Side 1).d64"])  # two folders
+        self.assertEqual([[p.name for p in s] for s in found],
+                         [["Mm1 (Side A).d64", "Mm1 (Side B).d64", "Mm1 (Side C).d64"],
+                          ["Viz (Side 1).d64", "Viz (Side 2).d64"]])
+
 
 if __name__ == "__main__":
     unittest.main()

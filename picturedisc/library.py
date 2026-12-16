@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,34 @@ class Dump:
     files: dict[str, bytes] | None = None   # a DOS game's files (dos.canonical)
     start: dict | None = None               # how a DOS game was started (dos.Start.recipe), once known
     why: str = ""                           # the rule that chose that start
+    disks: list["Dump"] | None = None       # a game on several disks or sides (an .m3u), in order
+
+
+DISKS_MOST = 9   # images an .m3u may list
+
+
+def read_disks(path: Path, system: str | None = None) -> Dump:
+    """A game on several disks or sides: an .m3u playlist naming their files, one a line
+    (relative to it, or absolute; # starts a comment), the disk it boots from first. Its
+    name, data and sha1 are the first disk's, so it is listed and captured as that dump,
+    and `disks` holds them all. Every file must be a dump of one system."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError as e:
+        raise DumpError(f"can't read: {e.strerror}") from e
+    names = [l.strip() for l in lines if l.strip() and not l.lstrip().startswith("#")]
+    if not names:
+        raise DumpError("the playlist names no disks")
+    if len(names) > DISKS_MOST:
+        raise DumpError(f"the playlist names over {DISKS_MOST} disks")
+    disks = []
+    for n in names:
+        d = read(path.parent / n, system)
+        if d.files is not None or d.disks or d.system is None or (disks and d.system.id != disks[0].system.id):
+            raise DumpError(f"{n} isn't a disk of the same system as the first")
+        disks.append(d)
+    first = disks[0]
+    return Dump(first.name, first.data, first.sha1, first.system, disks=disks)
 
 
 def read(path: str | Path, system: str | None = None) -> Dump:
@@ -68,6 +97,8 @@ def read(path: str | Path, system: str | None = None) -> Dump:
         raise DumpError(f"can't read: {e.strerror}") from e
     if size > READ_LIMIT:
         raise DumpError(f"over {READ_LIMIT >> 20} MB")
+    if path.suffix.lower() == ".m3u":
+        return read_disks(path, system)
     if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.upper() in (".ZIP",) + ALONE):
         return read_dos(path)
     if path.suffix.lower() == ".zip":
@@ -280,3 +311,52 @@ def scan(folder: str | Path, work: Path, system: str | None = None, progress=Non
     finally:
         hashes.close()
     return out
+
+
+# -- a game on several disks ------------------------------------------------------------
+
+# A file name's mark of one disk or side of several: "(Side 2)", "(Disk 1 of 2)", "(Side B)",
+# "Side2", "-side2 ", "Side II". Words that only contain one (Darkside, Inside Out, Disk97a,
+# a compilation's "Disk 847") aren't marks.
+SIDE_MARK = re.compile(r"[\s(\[_-]*\b(?:side|disk|disc)[\s_-]*([1-9]|[a-d]|one|two|three|four|iii|ii|iv|i)"
+                       r"(?:\s*of\s*[1-9])?(?![a-z0-9])[\s)\]!]*", re.I)
+_SIDES = {"one": 1, "two": 2, "three": 3, "four": 4, "i": 1, "ii": 2, "iii": 3, "iv": 4,
+          "a": 1, "b": 2, "c": 3, "d": 4}
+
+
+def side_of(name: str) -> tuple[str, int] | None:
+    """A file name's game and which of its disks or sides it is, from its mark (SIDE_MARK):
+    "Street Rod (Side 2).d64" is ("street rod", 2). The game is the name without the mark
+    or extension, folded to lower case and single spaces, for matching the other sides.
+    None for a name with no mark, or nothing but one."""
+    stem = Path(name).stem
+    marks = list(SIDE_MARK.finditer(stem))
+    if len(marks) != 1:
+        return None
+    m = marks[0]
+    word = m.group(1).lower()
+    side = int(word) if word.isdigit() else _SIDES[word]
+    title = " ".join(re.sub(r"[^a-z0-9]+", " ", (stem[:m.start()] + " " + stem[m.end():]).lower()).split())
+    return (title, side) if re.search(r"[a-z]", title) else None
+
+
+def sets(paths: list[str | Path]) -> list[list[Path]]:
+    """The games on several disks among these files: the files in one folder whose names
+    mark the same game's sides (side_of), side 1 among them and no side twice, each set in
+    side order. A file is in one set at most; files with no mark are in none."""
+    found: dict[tuple, dict[int, list[Path]]] = {}
+    for p in map(Path, paths):
+        got = side_of(p.name)
+        if got:
+            found.setdefault((str(p.parent), p.suffix.lower(), got[0]), {}).setdefault(got[1], []).append(p)
+    out = []
+    for key, sides in sorted(found.items()):
+        if 1 in sides and len(sides) > 1 and all(len(v) == 1 for v in sides.values()):
+            out.append([sides[n][0] for n in sorted(sides)])
+    return out
+
+
+def playlist(disks: list[Path], where: Path) -> Path:
+    """Write an .m3u naming these disks (read_disks), in their order, as `where`."""
+    where.write_text("".join(str(Path(d).resolve()) + "\n" for d in disks))
+    return where
