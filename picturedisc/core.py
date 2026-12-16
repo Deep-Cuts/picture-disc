@@ -29,6 +29,7 @@ ENV_SET_PERFORMANCE_LEVEL = 8
 ENV_GET_SYSTEM_DIRECTORY = 9
 ENV_SET_PIXEL_FORMAT = 10
 ENV_SET_INPUT_DESCRIPTORS = 11
+ENV_SET_KEYBOARD_CALLBACK = 12
 ENV_GET_VARIABLE = 15
 ENV_SET_VARIABLES = 16
 ENV_GET_VARIABLE_UPDATE = 17
@@ -47,10 +48,28 @@ ENV_GET_CORE_ASSETS_DIRECTORY = 30
 PIXEL_0RGB1555, PIXEL_XRGB8888, PIXEL_RGB565 = 0, 1, 2
 PIXEL_FORMATS = {PIXEL_0RGB1555: "0RGB1555", PIXEL_XRGB8888: "XRGB8888", PIXEL_RGB565: "RGB565"}
 
+MEMORY_SYSTEM_RAM = 2
 DEVICE_JOYPAD = 1
+DEVICE_KEYBOARD = 3
 JOYPAD_MASK = 256
 BUTTONS = {"b": 0, "y": 1, "select": 2, "start": 3, "up": 4, "down": 5, "left": 6,
            "right": 7, "a": 8, "x": 9, "l": 10, "r": 11, "l2": 12, "r2": 13, "l3": 14, "r3": 15}
+# Keyboard keys by name, for computers (libretro's RETROK codes): a letter or digit is
+# its own ASCII code; the rest by name.
+KEYS = {**{c: ord(c) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
+        "return": 13, "space": 32, "escape": 27, "backspace": 8, "up": 273, "down": 274,
+        "right": 275, "left": 276, **{f"f{n}": 281 + n for n in range(1, 9)}}
+
+
+def control(name: str) -> tuple[int, int, int]:
+    """What a held name stands for: (port, device, id). A RetroPad button is pad 1's
+    ("b"); "2:b" is pad 2's; "k:s" is the keyboard's S key (KEYS). KeyError when the
+    name is none of these."""
+    if name.startswith("k:"):
+        return 0, DEVICE_KEYBOARD, KEYS[name[2:]]
+    if name.startswith("2:"):
+        return 1, DEVICE_JOYPAD, BUTTONS[name[2:]]
+    return 0, DEVICE_JOYPAD, BUTTONS[name]
 
 
 class SystemInfo(Structure):
@@ -86,6 +105,7 @@ AudioSampleFn = CFUNCTYPE(None, c_int16, c_int16)
 AudioSampleBatchFn = CFUNCTYPE(c_size_t, c_void_p, c_size_t)
 InputPollFn = CFUNCTYPE(None)
 InputStateFn = CFUNCTYPE(c_int16, c_uint, c_uint, c_uint, c_uint)
+KeyboardEventFn = CFUNCTYPE(None, c_bool, c_uint, ctypes.c_uint32, ctypes.c_uint16)
 # The log callback is printf-like; reading only its first two arguments is safe
 # on x86-64 and arm64, and the runner keeps no core logs anyway.
 LogFn = CFUNCTYPE(None, c_uint, c_char_p)
@@ -137,7 +157,10 @@ class Core:
         self.variables: dict[str, list[str]] = {}   # key -> values the core offers
         self.format = PIXEL_0RGB1555
         self.frame: Frame | None = None
-        self.pressed: set[int] = set()
+        self.pressed: set[tuple[int, int, int]] = set()
+        self._keyboard = None              # the core's key event callback, when it gives one
+        self._down: set[int] = set()       # keys the core was last told are down
+        self._second = False               # whether pad 2 is plugged in
         self.refused: set[int] = set()
         self.quirks = 0
         self.frames = 0
@@ -197,6 +220,8 @@ class Core:
             "retro_serialize_size": ([], c_size_t),
             "retro_serialize": ([c_void_p, c_size_t], c_bool),
             "retro_unserialize": ([c_void_p, c_size_t], c_bool),
+            "retro_get_memory_data": ([c_uint], c_void_p),
+            "retro_get_memory_size": ([c_uint], c_size_t),
         }
         for name, (args, res) in sigs.items():
             try:
@@ -254,6 +279,10 @@ class Core:
             ctypes.cast(data, POINTER(c_bool))[0] = False
         elif cmd == ENV_GET_INPUT_DEVICE_CAPABILITIES:
             ctypes.cast(data, POINTER(ctypes.c_uint64))[0] = 1 << DEVICE_JOYPAD
+        elif cmd == ENV_SET_KEYBOARD_CALLBACK:
+            # A computer's core takes typed keys as events (VICE polls only its hotkeys).
+            fn = ctypes.cast(data, POINTER(c_void_p))[0]
+            self._keyboard = KeyboardEventFn(fn) if fn else None
         elif cmd == ENV_SET_SERIALIZATION_QUIRKS:
             self.quirks = ctypes.cast(data, POINTER(ctypes.c_uint64))[0]
         elif cmd in (ENV_SET_PERFORMANCE_LEVEL, ENV_SET_INPUT_DESCRIPTORS, ENV_SET_SUPPORT_NO_GAME,
@@ -270,11 +299,10 @@ class Core:
             self.frame = Frame(width, height, pitch, self.format, ctypes.string_at(data, pitch * height))
 
     def _input(self, port: int, device: int, index: int, id_: int) -> int:
-        if port != 0 or (device & 0xFF) != DEVICE_JOYPAD:
-            return 0
-        if id_ == JOYPAD_MASK:
-            return sum(1 << b for b in self.pressed)
-        return 1 if id_ in self.pressed else 0
+        device &= 0xFF
+        if device == DEVICE_JOYPAD and id_ == JOYPAD_MASK:
+            return sum(1 << b for p, d, b in self.pressed if p == port and d == DEVICE_JOYPAD)
+        return 1 if (port, device, id_) in self.pressed else 0
 
     # -- the game ------------------------------------------------------------
 
@@ -312,11 +340,29 @@ class Core:
                 "max_height": g.max_height, "aspect": round(g.aspect_ratio, 4), "fps": av.timing.fps}
 
     def run(self, frames: int = 1, pressed: set[str] | frozenset[str] = frozenset()) -> None:
-        """Run `frames` frames holding `pressed` (RetroPad button names)."""
-        self.pressed = {BUTTONS[b] for b in pressed}
+        """Run `frames` frames holding `pressed` (names `control` knows)."""
+        self.pressed = {control(b) for b in pressed}
+        if not self._second and any(p == 1 for p, _, _ in self.pressed):
+            # Pad 2 is plugged in the first time it's used, so a run that never uses it
+            # goes as it always did.
+            self.lib.retro_set_controller_port_device(1, DEVICE_JOYPAD)
+            self._second = True
+        if self._keyboard:
+            keys = {i for p, d, i in self.pressed if d == DEVICE_KEYBOARD}
+            for k in sorted(self._down - keys):
+                self._keyboard(False, k, 0, 0)
+            for k in sorted(keys - self._down):
+                self._keyboard(True, k, k if k < 128 else 0, 0)
+            self._down = keys
         for _ in range(frames):
             self.lib.retro_run()
         self.pressed = set()
+
+    def ram(self) -> bytes | None:
+        """A copy of the machine's main memory (libretro's SYSTEM_RAM), or None when the
+        core doesn't share it."""
+        size, data = self.lib.retro_get_memory_size(MEMORY_SYSTEM_RAM), self.lib.retro_get_memory_data(MEMORY_SYSTEM_RAM)
+        return ctypes.string_at(data, size) if size and data else None
 
     def save(self) -> bytes:
         size = self.lib.retro_serialize_size()
