@@ -26,7 +26,7 @@ class System:
     pads: tuple[int, ...] = (0,)   # the ports the pad answers on (core.Core)
     wiring: dict[str, tuple[str, ...]] = field(default_factory=dict)  # keys held with a pad button
     plain_name: bool = False       # the core sees the dump as game.<ext>, so a file name can't change frames
-    font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), "rom" (zx.rom_text) or "dos" (dos.letters)
+    font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), "rom" (zx.font_text) or "dos" (dos.letters)
     tapes: bool = False            # a tape's loading screen is a title (zx.Watch)
     inner: tuple[int, int] | None = None  # the measures read this much of the frame's middle, not its border
     cells: int = 0                 # blank is read by these square cells, not pixels (frames.empty_cells)

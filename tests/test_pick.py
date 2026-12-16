@@ -42,8 +42,8 @@ EXPECTED = {
     "snake": ({"line": "script", "frame": 282, "how": "last screen left"}, {"line": "script", "frame": 2874}),
     # A World of One-Way, walked: its menu, a few words on black, and its first level.
     "oneway": ({"line": "walk", "frame": 1224, "how": "last screen left"}, {"line": "walk", "frame": 1422}),
-    # 666, walked: a page of its tutorial in its own font (its loading screen is the first
-    # title, below), and the bike ride.
+    # 666, walked: a page of its tutorial in its own font, the one-pick title (the takes
+    # below turn it down as text and keep the loading screen), and the bike ride.
     "666": ({"line": "walk", "frame": 2832, "how": "last screen left"}, {"line": "walk", "frame": 2940}),
     # DOS (the pinned dosbox_pure, 90 s, walked). The one-pick rule's title is the last
     # screen a press left; the takes below are what a run keeps (see docs/dos.md).
@@ -123,11 +123,11 @@ TAKES = {
     # walk gets to 1 (Start) and the first level.
     "oneway": ([["title", 1, "walk", 1224, "2470d2b0a35e60c7"], ["snap", 1, "walk", 1422, "a1af39f4ba23d0ea"]],
                [["snap", "walk", 1428, ["duplicate"], "b28dc77ebb3b2b77"]]),
-    # 666: the loading screen, which shows for one frame; the tutorial page the press before
-    # play left, in the game's own font (a miss: a page of words); the bike ride.
-    "666": ([["title", 1, "loading", 5, "40673260a28dd8c8"], ["title", 2, "walk", 2832, "cacc4427063fdf5f"],
-             ["snap", 1, "walk", 2940, "b699581544dd3db7"]],
-            [["snap", "walk", 2964, ["duplicate"], "ee40f17b83dc2bb7"]]),
+    # 666: the loading screen, which shows for one frame, and the bike ride. The tutorial
+    # page the press before play left is words in the game's own font (text, 2026-12-16).
+    "666": ([["title", 1, "loading", 5, "40673260a28dd8c8"], ["snap", 1, "walk", 2940, "b699581544dd3db7"]],
+            [["title", "walk", 2832, ["text"], "cacc4427063fdf5f"],
+             ["snap", "walk", 2964, ["duplicate"], "ee40f17b83dc2bb7"]]),
     # DOS. ZZT: the demo world's title board with its menu, and the player standing on the
     # demo's first board, a board of words a poke answered (2026-12-16). The About page is
     # a page of words (text).
