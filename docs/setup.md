@@ -56,6 +56,11 @@ hashes pinned in `picturedisc/dos.py` (`CWSDPMI`), and leaves
 `CWSDPMI.EXE` and its terms, `CWSDPMI.DOC`, in the cores folder. The runner
 adds it to a DJGPP game that came without it ([dos.md](dos.md)). Its source
 is at https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip.
+`--no-cwsdpmi` builds `dosbox_pure` without it, and `scripts/build-cores
+cwsdpmi` fetches it alone: the image a Switchyard place runs
+(`docker/yard.Dockerfile`, [batches.md](batches.md)) builds the cores
+first and fetches CWSDPMI in a later step, so a change to `dos.py` doesn't
+build the cores again.
 
 A build is a heavy job. Give it idle priority on a machine you're using:
 on the owner's desktop that is `lowprio scripts/build-cores`. With four
