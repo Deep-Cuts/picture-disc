@@ -40,8 +40,15 @@ def _table(fmt: int) -> list[int]:
     return t
 
 
-def to_rgb(frame: Frame) -> list[int]:
-    """A core's frame (any of libretro's three formats, any pitch) as 0xRRGGBB ints."""
+def step(width: int, halve: int) -> int:
+    """How far apart the pixels the measures read are: 2 for a frame `halve` wide or wider
+    (a DOS game's 640 by 400 text mode, read as 320 by 200), else 1."""
+    return 2 if halve and width >= halve else 1
+
+
+def to_rgb(frame: Frame, every: int = 1) -> list[int]:
+    """A core's frame (any of libretro's three formats, any pitch) as 0xRRGGBB ints; with
+    `every`, only every `every`-th pixel each way (a frame `every` times smaller)."""
     w, h, pitch = frame.width, frame.height, frame.pitch
     if frame.format == PIXEL_XRGB8888:
         size, code = 4, "I"
@@ -50,12 +57,15 @@ def to_rgb(frame: Frame) -> list[int]:
     else:
         raise ValueError(f"unknown pixel format {frame.format}")
     row = w * size
-    if pitch == row:
+    if pitch == row and every == 1:
         raw = frame.data[:row * h]
     else:
-        raw = b"".join(frame.data[y * pitch:y * pitch + row] for y in range(h))
+        raw = b"".join(frame.data[y * pitch:y * pitch + row] for y in range(0, h, every))
     px = array(code)  # libretro pixels are native-endian 16 or 32-bit words, as array reads them
     px.frombytes(raw)
+    if every > 1:
+        px = px[::every] if w % every == 0 else \
+            array(code, (v for y in range(0, len(px), w) for v in px[y:y + w:every]))
     if size == 4:
         return [p & 0xFFFFFF for p in px]
     t = _table(frame.format)

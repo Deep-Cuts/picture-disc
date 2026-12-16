@@ -26,11 +26,17 @@ class System:
     pads: tuple[int, ...] = (0,)   # the ports the pad answers on (core.Core)
     wiring: dict[str, tuple[str, ...]] = field(default_factory=dict)  # keys held with a pad button
     plain_name: bool = False       # the core sees the dump as game.<ext>, so a file name can't change frames
-    font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), or "rom" (zx.rom_text)
+    font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), "rom" (zx.rom_text) or "dos" (dos.letters)
     tapes: bool = False            # a tape's loading screen is a title (zx.Watch)
     inner: tuple[int, int] | None = None  # the measures read this much of the frame's middle, not its border
     waits: bool = False            # play may hold still waiting for a key (probe.first_play's still)
     boot_state: bool = True        # a state saved before the first frame restores; else samples wait for one
+    content: str | None = None     # the name the core is told the dump has, when it is always one (dos.py's zip)
+    halve: int = 0                 # frames this wide or wider are measured at half size (frames.step)
+    titles_left: bool = False      # every screen a press left before play is a title to look at (probe.screens_left)
+    revive: float = 0.0            # seconds a reset may run before a state restores again (core.Core.restore)
+    reload: bool = False           # restore each state as soon as it is saved (core.Core.reload)
+    settle: float = 0.0            # seconds after a press its effect is measured, when longer than probe.AFTER (pick.Session.effect)
     pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds (pick.Session.poke)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
 
@@ -89,6 +95,42 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # Fuse's state before its first frame lacks the tape it is about to load, and one
         # saved while the traps load it lacks the rest: restored, they run another way.
         boot_state=False),
+    System("dos", "DOS", "dosbox_pure", (".dosz",), {
+        # A fixed speed, so the frames don't hang on how fast the machine running them is
+        # (the core's "auto" measures it): a 486 at 66 MHz, quick enough for the 1990s'
+        # games and slow enough for most of the 1980s'. A script pins another for a game
+        # that wants it. The normal CPU core, not the recompiler, for the same reason.
+        "dosbox_pure_cycles": "26800",
+        "dosbox_pure_cpu_core": "normal",
+        "dosbox_pure_cpu_type": "auto",
+        "dosbox_pure_machine": "svga",
+        "dosbox_pure_memory_size": "16",
+        # The pad is the core's generic keyboard (arrows, Enter, Space), never a mapping the
+        # core picks per game; no on-screen keyboard, no start menu once a game is started.
+        "dosbox_pure_auto_mapping": "false",
+        "dosbox_pure_on_screen_keyboard": "false",
+        "dosbox_pure_menu_time": "99",
+        "dosbox_pure_conf": "false",           # dos.start pins "inside" for a game's own dosbox.conf
+        "dosbox_pure_savestate": "on",
+        "dosbox_pure_force60fps": "false",
+        "dosbox_pure_perfstats": "none",
+    }, seconds=90.0,
+        # The game's files go in as one zip (dos.py), and its hash is its files' (dos.manifest).
+        plain_name=True, content="game.dosz", font="dos", waits=True,
+        # 640 by 400 text mode is 80 by 25 cells: read at half size, as 320 by 200 graphics
+        # are, so the measures cost what they do elsewhere and the two compare.
+        halve=640,
+        # Left and right only: up and down move a menu's cursor, which isn't play.
+        pokes=(("right", "left"),), poke_presses=True,
+        # A DOS game's title follows setup questions and logos and comes before menus:
+        # every screen a press left is looked at as a title, the pages of words turned down.
+        titles_left=True,
+        # The core saves and restores a state only while a program runs: none from power
+        # on, and after a game quits to the prompt, a reset and the game started again.
+        boot_state=False, revive=30.0, reload=True,
+        # A DOS game reads its next screen from disk and draws it slowly: Mistral Report's
+        # menu showed its next page 1.5 s after Return, past probe.AFTER.
+        settle=2.5),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games

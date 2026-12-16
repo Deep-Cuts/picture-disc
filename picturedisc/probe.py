@@ -109,6 +109,34 @@ def pad_title(boot: list[Sample], states: list[int], fps: int,
     return title
 
 
+LEFT_MOST = 6   # screens left by presses looked at as titles (screens_left)
+
+
+def screens_left(samples: list[Sample], presses: list[list], fps: int, play: int | None,
+                 effect: Callable[[list], float | None], skip: int | None = None) -> list[dict]:
+    """Every screen a press left before play (or before the walk's end), in order, at most
+    LEFT_MOST: titles to look at beside the pick (System.titles_left). A DOS game's title
+    follows its setup questions and comes before its menus, and which screen it is can't
+    be told from the presses; the rules turn down the pages of text and the blank ones,
+    and the first pictures left are kept. `skip` is the pick's own sample."""
+    limit = samples[play].frame if play is not None else None
+    out, seen = [], {skip}
+    for p in sorted(presses):
+        if limit is not None and p[0] >= limit:
+            continue
+        i = best_before(samples, p[0] - 1, fps)
+        if i is None or i in seen:
+            continue
+        e = effect(p)
+        if e is None or e < LEFT:
+            continue
+        seen.add(i)
+        out.append({"index": i, "frame": samples[i].frame, "press": p[0], "how": "screen left"})
+        if len(out) >= LEFT_MOST:
+            break
+    return out
+
+
 def title_from_presses(samples: list[Sample], presses: list[list], fps: int, play: int | None,
                        effect: Callable[[list], float | None], first: bool) -> dict | None:
     """The title on a line with input: the screen in the second before a press that left

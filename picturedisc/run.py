@@ -49,7 +49,9 @@ FATAL = {signal.SIGSEGV: "crashed", signal.SIGBUS: "crashed", signal.SIGILL: "cr
 
 
 def read_script(path: str | Path | None) -> dict | None:
-    """A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}.
+    """A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]},
+    and for a DOS game "start", the program to start ("GAMES\\KILO\\KILO.BAT", any
+    arguments after it; dos.start).
 
     `frame` is the first frame (from 1) the buttons are held on and `hold` how
     many frames they stay down. Raises ValueError on anything else, so a
@@ -58,8 +60,10 @@ def read_script(path: str | Path | None) -> dict | None:
         return None
     from .core import control
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or set(data) - {"options", "inputs", "note"}:
-        raise ValueError("a script has only options, inputs and a note")
+    if not isinstance(data, dict) or set(data) - {"options", "inputs", "note", "start"}:
+        raise ValueError("a script has only options, inputs, a start and a note")
+    if not isinstance(data.get("start", ""), str):
+        raise ValueError("a script's start is a program's path, as a string")
     options = data.get("options", {})
     if not isinstance(options, dict) or not all(isinstance(k, str) and isinstance(v, str)
                                                 for k, v in options.items()):
@@ -78,8 +82,10 @@ def read_script(path: str | Path | None) -> dict | None:
                 raise ValueError(f"no such button {b!r}: a RetroPad button (b, start, ...), "
                                  "2: and one for the second pad, or k: and a key (k:s, k:return)") from None
         inputs.append([step[0], "+".join(buttons), step[2]])
-    return {"options": dict(sorted(options.items())), "inputs": inputs,
-            "note": str(data.get("note", ""))}
+    out = {"options": dict(sorted(options.items())), "inputs": inputs, "note": str(data.get("note", ""))}
+    if data.get("start"):
+        out["start"] = data["start"]
+    return out
 
 
 def held(script: dict | None) -> dict[int, frozenset[str]]:
@@ -229,9 +235,32 @@ def main(argv: list[str] | None = None) -> int:
     return code
 
 
+class NeverRan(Exception):
+    """A system without a state from power-on (System.boot_state) whose game never got far
+    enough for one: DOS Box Pure saves states only while a program runs, so a game that
+    stops at once (no DPMI host, the wrong machine) leaves nothing to pick from. What the
+    screen said is kept, when the system reads its own font."""
+
+    def __init__(self, core, system):
+        self.text = ""
+        fr = core.frame
+        if fr is not None and system.font == "dos":
+            from . import dos, frames
+            self.text = dos.text(None, fr.width, fr.height, frames.to_rgb(fr))
+        last = next((l.strip() for l in reversed(self.text.splitlines()) if l.strip()
+                     and not l.strip().endswith(">")), "")
+        super().__init__("the game never ran long enough to save a state"
+                         + (f"; the screen said: {last}" if last else ""))
+
+
 def _classify(e: Exception) -> dict:
     from .core import CoreError
+    from .dos import NoStart
     from .library import DumpError
+    if isinstance(e, NeverRan):
+        return {"error": "never ran", "detail": str(e), **({"text": e.text} if e.text else {})}
+    if isinstance(e, NoStart):
+        return {"error": "launch", "detail": str(e), "programs": e.programs}
     if isinstance(e, DumpError):
         return {"error": "unreadable", "detail": str(e)}
     if isinstance(e, MemoryError):
@@ -254,13 +283,20 @@ def boot(args) -> dict:
         raise library.DumpError("no system for this file; name one")
     script = read_script(getattr(args, "script", None))
     pressed = held(script)
-    options = dict(system.options, **(script["options"] if script else {}))
+    launched = {}
+    if dump.files is not None:  # a DOS game: what to start, in the zip the core gets
+        from . import dos
+        dump.data, start = dos.launch(dump.files, dump.name, script.get("start") if script else None)
+        dump.start, launched = start.recipe(), start.options
+        dump.why = start.why
+    options = dict(system.options, **launched, **(script["options"] if script else {}))
     walker = None
     if getattr(args, "walk", False):
         from .walk import WALKS, Walker, looker
         if (script and script["inputs"]) or system.id not in WALKS:
             raise ValueError("a walk is for a system with moves, and its script only pins options")
-        options = dict(system.options, **WALKS[system.id].options, **(script["options"] if script else {}))
+        options = dict(system.options, **WALKS[system.id].options, **launched,
+                       **(script["options"] if script else {}))
     here = Path.cwd()
     core = Core(args.core, here, options, system.pads, system.wiring)
     name = content_name(system, dump.name)
@@ -270,6 +306,7 @@ def boot(args) -> dict:
         fullpath.write_bytes(dump.data)
     core.load(dump.data, name, fullpath)
     av = core.av_info()
+    core.revive, core.reload = round(system.revive * av["fps"]), system.reload
     if walker is None and getattr(args, "walk", False):
         walker = Walker(WALKS[system.id], av["fps"], look=looker(core))
     total = max(1, round(args.seconds * av["fps"]))
@@ -298,13 +335,18 @@ def boot(args) -> dict:
             continue
         if f % SAMPLE == 0 or f in wanted or f == check_at + STATE_CHECK:
             fr = core.frame
-            px = frames.to_rgb(fr)
+            every = frames.step(fr.width, system.halve)
+            px = frames.to_rgb(fr) if every == 1 or f in wanted or f == check_at + STATE_CHECK else None
             if f % SAMPLE == 0:
-                inner, w, h = frames.inner(px, fr.width, fr.height, system.inner)
+                if every > 1:
+                    inner, w, h = frames.to_rgb(fr, every), len(range(0, fr.width, every)), \
+                        len(range(0, fr.height, every))
+                else:
+                    inner, w, h = frames.inner(px, fr.width, fr.height, system.inner)
                 m, previous = frames.measures(inner, w, h, previous)
                 samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
                 if walker:
-                    whole = None if inner is px else frames.grid(px, fr.width, fr.height)
+                    whole = None if px is None or inner is px else frames.grid(px, fr.width, fr.height)
                     for start, buttons, hold in walker.observe(f, previous, whole):
                         for g in range(start, start + hold):
                             pressed[g] = pressed.get(g, frozenset()) | frozenset(buttons.split("+"))
@@ -329,7 +371,7 @@ def boot(args) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
-              "policy_version": 1, "frames": total, "bios": None, **wiring(system, dump.name)}
+              "policy_version": 1, "frames": total, "bios": None, **wiring(system, dump.name, dump.start)}
     if script:
         recipe["inputs"] = script["inputs"]
     if walker:
@@ -341,6 +383,7 @@ def boot(args) -> dict:
     usage = resource.getrusage(resource.RUSAGE_SELF)
     return {
         "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        **({"start": dict(dump.start, why=dump.why)} if dump.start else {}),
         "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
                  "pins_missed": missed},
         "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe),
@@ -355,18 +398,21 @@ def boot(args) -> dict:
 
 def content_name(system, name: str) -> str:
     """The name the core is told the dump has: its own, or for a system with `plain_name`
-    game.<its extension>, so a file renamed in a library gives the same frames (Fuse picks
-    a 128K for a tape whose name says 128K)."""
+    game.<its extension> (or its `content`, a DOS game's game.dosz), so a file renamed in a
+    library gives the same frames (Fuse picks a 128K for a tape whose name says 128K)."""
     if not system.plain_name:
         return name
-    return "game" + Path(name).suffix.lower()
+    return system.content or "game" + Path(name).suffix.lower()
 
 
-def wiring(system, name: str) -> dict:
+def wiring(system, name: str, start: dict | None = None) -> dict:
     """What a recipe says beyond the core's options about how the game was run, for the
-    systems that need it: the ports the pad answers on, the keys held with its buttons
-    and the name the core saw. Nothing for the others, so their recipes keep their ids."""
+    systems that need it: the ports the pad answers on, the keys held with its buttons,
+    the name the core saw and what a DOS game started. Nothing for the others, so their
+    recipes keep their ids."""
     out = {}
+    if start is not None:
+        out["start"] = start
     if system.pads != (0,):
         out["pads"] = list(system.pads)
     if system.wiring:
@@ -431,6 +477,10 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
         result = pick.pad(session, total, screens)
         policy = "play"
     lines = result["lines"]
+    if not system.boot_state and not any(line.samples for line in lines.values()):
+        e = NeverRan(core, system)
+        core.close()  # DOSBox Pure's thread left running keeps the child from exiting
+        raise e
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     written = []
@@ -466,7 +516,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
-              "bios": None, **wiring(system, dump.name)}
+              "bios": None, **wiring(system, dump.name, dump.start)}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs
@@ -488,6 +538,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     usage = resource.getrusage(resource.RUSAGE_SELF)
     return {
         "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        **({"start": dict(dump.start, why=dump.why)} if dump.start else {}),
         "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
                  "pins_missed": missed},
         "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe), "timeline": timeline,
@@ -499,4 +550,9 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Leave at once: a core's own thread still running (DOSBox Pure's, when a capture
+    # failed before core.close) would keep the interpreter from exiting until the timeout.
+    os._exit(code)

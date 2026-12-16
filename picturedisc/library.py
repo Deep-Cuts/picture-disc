@@ -7,6 +7,12 @@ hashes every file a system captures, keeping each file's hashes in
 read once and a scan after a stop picks up where it was. That file is also
 the way back from a dump's sha1 to the library's copy of it.
 
+A DOS game is a zip, a `.dosz` or a folder of files, hashed by its files
+(dos.manifest) rather than by the zip's bytes, and handed to the core as a
+zip built from them (dos.dosz). A zip with no other system's game in it is a
+DOS game when it holds a DOS program; a scan for DOS also takes each folder
+that holds one as a game, without looking inside it for more.
+
 Discs are hashed by their first track (as Liner Notes keys them) once a
 disc system is captured; none is yet.
 """
@@ -20,7 +26,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import systems
+from . import dos, systems
 
 READ_LIMIT = 96 * 1024 * 1024       # a file over this is not read
 ZIP_MEMBER_LIMIT = 64 * 1024 * 1024  # nor a zip member over this
@@ -40,6 +46,9 @@ class Dump:
     data: bytes
     sha1: str
     system: systems.System | None
+    files: dict[str, bytes] | None = None   # a DOS game's files (dos.canonical)
+    start: dict | None = None               # how a DOS game was started (dos.Start.recipe), once known
+    why: str = ""                           # the rule that chose that start
 
 
 def read(path: str | Path, system: str | None = None) -> Dump:
@@ -47,34 +56,61 @@ def read(path: str | Path, system: str | None = None) -> Dump:
     `system` given, that system's extension) is the game; none or several is an error."""
     path = Path(path)
     want = systems.SYSTEMS[system] if system else None
+    if path.is_dir():
+        if want is not None and want.id != "dos":
+            raise NoGame(f"a folder is a DOS game, not a {want.name} one")
+        return read_dos(path)
     try:
         size = path.stat().st_size
     except OSError as e:
         raise DumpError(f"can't read: {e.strerror}") from e
     if size > READ_LIMIT:
         raise DumpError(f"over {READ_LIMIT >> 20} MB")
+    if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.lower() == ".zip"):
+        return read_dos(path)
     if path.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(path) as z:
-                exts = set(want.extensions) if want else systems.extensions()
+                exts = (set(want.extensions) if want else systems.extensions()) - {".dosz"}
                 members = [i for i in z.infolist() if not i.is_dir()
                            and Path(i.filename).suffix.lower() in exts]
-                if not members:
+                if not members and want is None and any(
+                        i.filename.upper().endswith(dos.PROGRAMS) for i in z.infolist()):
+                    members = None   # no other system's game, and a program: a DOS game
+                elif not members:
                     raise NoGame("no game file in the zip")
-                if len(members) != 1:
-                    raise DumpError(f"{len(members)} game files in the zip, not one")
-                m = members[0]
-                if m.file_size > ZIP_MEMBER_LIMIT:
-                    raise DumpError(f"zip member over {ZIP_MEMBER_LIMIT >> 20} MB")
-                name, data = Path(m.filename).name, z.read(m)
+                if members is not None:
+                    if len(members) != 1:
+                        raise DumpError(f"{len(members)} game files in the zip, not one")
+                    m = members[0]
+                    if m.file_size > ZIP_MEMBER_LIMIT:
+                        raise DumpError(f"zip member over {ZIP_MEMBER_LIMIT >> 20} MB")
+                    name, data = Path(m.filename).name, z.read(m)
         except (zipfile.BadZipFile, OSError) as e:
             raise DumpError(f"bad zip: {e}") from e
+        if members is None:
+            return read_dos(path, quiet=True)
     else:
         name, data = path.name, path.read_bytes()
     found = systems.by_extension(name, data)
     if want and found and found.id != want.id and Path(name).suffix.lower() == ".tap":
         raise NoGame(f"a {found.name} tape, not a {want.name} one")  # both call their tapes .tap
     return Dump(name, data, hashlib.sha1(data).hexdigest(), want or found)
+
+
+def read_dos(path: Path, quiet: bool = False) -> Dump:
+    """A DOS game: a zip, a .dosz or a folder. Keyed by its files (dos.manifest); its data
+    is the zip the core gets (dos.dosz), its start chosen later (run.boot). With `quiet`
+    (a zip nobody said was DOS), a zip with no DOS program in it is no game."""
+    try:
+        files = dos.canonical(dos.unpack(path))
+    except OSError as e:
+        raise DumpError(f"can't read: {e.strerror}") from e
+    except ValueError as e:
+        raise DumpError(str(e)) from e
+    if not any(dos.dos_program(n, d) for n, d in files.items() if n.endswith(dos.PROGRAMS)):
+        raise (NoGame if quiet else DumpError)("no DOS program in it")
+    return Dump(path.name, dos.dosz(files), dos.manifest(files), systems.SYSTEMS["dos"], files)
 
 
 def headerless(system: systems.System | None, data: bytes) -> str | None:
@@ -123,9 +159,9 @@ class Hashes:
             pass
         self._out = None
 
-    def get(self, path: str, want: str, st: os.stat_result) -> File | None:
+    def get(self, path: str, want: str, size: int, mtime: int) -> File | None:
         e = self.files.get(f"{want}\t{path}")
-        return e if e and e.size == st.st_size and e.mtime == st.st_mtime_ns else None
+        return e if e and e.size == size and e.mtime == mtime else None
 
     def add(self, e: File) -> None:
         if self._out is None:
@@ -155,13 +191,41 @@ class Hashes:
 
 def files(folder: Path, system: str | None = None):
     """Every file under `folder` a system captures (by extension) and every zip, in name order.
-    Hidden files and folders are left out."""
+    Hidden files and folders are left out. For DOS, a folder under `folder` that holds a
+    program (.exe, .com, .bat) is a game: it is given, and nothing inside it."""
     exts = set(systems.SYSTEMS[system].extensions) if system else systems.extensions()
     for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        if system == "dos":
+            games = [d for d in dirs if any(n.upper().endswith(dos.PROGRAMS)
+                                            for n in _names(Path(root) / d))]
+            dirs[:] = [d for d in dirs if d not in games]
+            for d in games:
+                yield Path(root) / d
         for n in sorted(names):
             if not n.startswith(".") and Path(n).suffix.lower() in exts | {".zip"}:
                 yield Path(root) / n
+
+
+def _names(folder: Path) -> list[str]:
+    try:
+        return [e.name for e in os.scandir(folder) if e.is_file()]
+    except OSError:
+        return []
+
+
+def stat(p: Path) -> tuple[int, int]:
+    """(size, modification time in ns) of a file, or of a folder's files together (their
+    sum and the newest), so a DOS game's folder reads again when any file in it changes."""
+    if not p.is_dir():
+        st = p.stat()
+        return st.st_size, st.st_mtime_ns
+    size = newest = 0
+    for q in p.rglob("*"):
+        if q.is_file():
+            st = q.stat()
+            size, newest = size + st.st_size, max(newest, st.st_mtime_ns)
+    return size, newest
 
 
 def scan(folder: str | Path, work: Path, system: str | None = None, progress=None) -> list[File]:
@@ -175,13 +239,13 @@ def scan(folder: str | Path, work: Path, system: str | None = None, progress=Non
         for p in files(Path(folder).resolve(), system):
             path = str(p)
             try:
-                st = p.stat()
+                size, mtime = stat(p)
             except OSError as e:
                 out.append(File(path, 0, 0, want, error=f"can't read: {e.strerror}"))
                 continue
-            e = hashes.get(path, want, st)
+            e = hashes.get(path, want, size, mtime)
             if e is None:
-                e = File(path, st.st_size, st.st_mtime_ns, want)
+                e = File(path, size, mtime, want)
                 try:
                     d = read(p, system)
                     e.sha1, e.bytes = d.sha1, len(d.data)
