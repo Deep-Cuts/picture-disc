@@ -9,16 +9,21 @@ such moves, one at a time, reading the screen between them:
   the machine resets), then while MACHINE of the screen is in the machine's
   own colours and each of them covers EACH of it (the C64's READY and
   LOADING screen: blue in a light blue border; a game's menu all in that
-  blue is not it), up to LATEST.
+  blue is not it), or while the border is striped (a Spectrum loading a
+  tape: two colours or more, each on STRIPES of the border), up to LATEST.
   A key pressed while a game loads is typed into the keyboard buffer and
-  spoils the RUN that starts it, and a real 1541 load takes minutes.
+  spoils the RUN that starts it, a real 1541 load takes minutes, and Space
+  stops a Spectrum's tape (BREAK).
 - It presses when the screen has settled (no more than SETTLED of the grid
   changes over a second and over two), or when PATIENCE has gone by since
   the last press with nothing better to go on (a crack intro scrolls for
   ever).
 - A press took when, within JUDGE of letting go, the screen came to differ
-  from the one before the press in TOOK of the grid or more, or its text
-  (below) was REWORDED. Then the list starts over from its first move (an N
+  from the one before the press in TOOK of the grid or more (on a system
+  whose screens are mostly empty, TOOK of the cells showing something on
+  either: a Spectrum game's first screen of play, a score and a ship on
+  black, changed 5% of a title of stars and a logo), or its text (below) was
+  REWORDED. Then the list starts over from its first move (an N
   or Y that took is tried first again: a trainer asks one question after
   another); when it didn't, the next move is tried.
 - It reads the screen's text from the machine's memory (Walk.text: the C64's
@@ -53,6 +58,7 @@ from dataclasses import dataclass, field
 EARLIEST = 3.0   # seconds of the machine's own reset, its screen blank
 MACHINE = 0.90   # share of the grid in the machine's own colours while it loads,
 EACH = 0.25      # with each of them covering this much of it
+STRIPES = 0.10   # a striped border: two colours or more, each on this share of the border
 LATEST = 180.0   # seconds after which the walk starts even if that screen never left
 SETTLED = 0.08   # a screen changing in no more than this share of the grid is still
 TOOK = 0.15      # a press took when the screen then came to differ this much from before it
@@ -75,15 +81,18 @@ ANSWERS = ("k:n", "k:y")  # moves tried first again after they took
 class Walk:
     """A system's moves: (buttons, hold in frames), tried in order; the core options
     that make those buttons the keys they stand for; the colours of the machine's own
-    screen, shown while it loads; how to read the screen's text from its memory; and
-    the core options to walk a dump again with when it never got going, for the kinds
-    of dump they matter to."""
+    screen, shown while it loads; how to read the screen's text from its memory; the
+    core options to walk a dump again with when it never got going, for the kinds of
+    dump they matter to; and `paper`, the grid cells (left, top, right, bottom) inside
+    the border, whose border stripes while a tape loads."""
     moves: tuple[tuple[str, int], ...]
     options: dict[str, str] = field(default_factory=dict)
     machine: tuple[int, ...] = ()
     text: Callable[..., str] | None = None
     retry: dict[str, str] = field(default_factory=dict)
     retry_for: tuple[str, ...] = ()  # the dumps (by suffix) those options change anything for
+    paper: tuple[int, int, int, int] | None = None
+    shown: bool = False   # a press took by what changed of what shows (shown_apart), not of the grid
 
 
 # The C64's screen codes as letters: 0 is @, 1 to 26 A to Z, 32 to 63 as ASCII; the
@@ -261,6 +270,14 @@ WALKS = {
                 # slower (a disk load takes a minute or more), but some fast loaders need it.
                 retry={"vice_drive_true_emulation": "enabled"},
                 retry_for=(".d64", ".g64", ".d71", ".d81")),
+    # The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
+    # half a second (the Kempston's, on the pad's A: Fuse makes B Up), Enter (a menu's start,
+    # RUN at BASIC's prompt), 1 (a menu's first choice, often the keyboard), 0 (a menu's
+    # start, Sinclair fire), N and Y, A, 2. Fuse's full border is 32 pixels each side and
+    # 24 above and below: grid cells 16 to 144 and 12 to 108 of the whole frame's 160 by 120.
+    "zx": Walk(moves=(("k:space", 6), ("a", 25), ("k:return", 6), ("k:1", 6), ("k:0", 6),
+                      ("k:n", 6), ("k:y", 6), ("k:a", 6), ("k:2", 6)),
+               paper=(16, 12, 144, 108), shown=True),
 }
 
 
@@ -270,6 +287,29 @@ def differ(a: list[list[int]], b: list[list[int]]) -> float:
     if not cells or len(a) != len(b):
         return 1.0
     return sum(x != y for ra, rb in zip(a, b) for x, y in zip(ra, rb)) / cells
+
+
+def shown_apart(a: list[list[int]], b: list[list[int]]) -> float:
+    """Share of the cells showing something on either grid that differ: a cell counts when
+    either grid has a colour there other than the colour most common across the two
+    (takes.apart, for grids). 1.0 when the sizes don't match, 0.0 for two empty screens."""
+    if len(a) != len(b) or any(len(x) != len(y) for x, y in zip(a, b)):
+        return 1.0
+    counts: dict[int, int] = {}
+    for grid in (a, b):
+        for r in grid:
+            for c in r:
+                counts[c] = counts.get(c, 0) + 1
+    if not counts:
+        return 0.0
+    bg = max(counts, key=counts.get)
+    shown = changed = 0
+    for ra, rb in zip(a, b):
+        for x, y in zip(ra, rb):
+            if x != bg or y != bg:
+                shown += 1
+                changed += x != y
+    return changed / shown if shown else 0.0
 
 
 class Walker:
@@ -296,6 +336,8 @@ class Walker:
         self._spent: dict[tuple[tuple, tuple[str, int]], int] = {}
         self._asked: tuple = ()
         self.machine = set(walk.machine)
+        self.paper = walk.paper
+        self.shown = walk.shown
         self.fps = fps
         self.inputs: list[list] = []
         self.log: list[dict] = []
@@ -318,6 +360,22 @@ class Walker:
                     counts[c] += 1
         return sum(counts.values()) >= MACHINE * cells and min(counts.values()) >= EACH * cells
 
+    def _striped(self, grid: list[list[int]]) -> bool:
+        """Whether the border is striped (see STRIPES): a tape loading. A game's border is
+        one colour, the odd flash aside."""
+        x0, y0, x1, y1 = self.paper
+        counts: dict[int, int] = {}
+        for y, r in enumerate(grid):
+            for x, c in enumerate(r):
+                if not (x0 <= x < x1 and y0 <= y < y1):
+                    counts[c] = counts.get(c, 0) + 1
+        cells = sum(counts.values())
+        return cells > 0 and sum(n >= STRIPES * cells for n in counts.values()) >= 2
+
+    def _waiting(self, grid: list[list[int]]) -> bool:
+        """Whether the machine is still loading: its own screen, or a striped border."""
+        return bool(self.machine and self._own(grid)) or bool(self.paper and self._striped(grid))
+
     def _frames(self, seconds: float) -> int:
         return round(seconds * self.fps)
 
@@ -330,7 +388,9 @@ class Walker:
             best = g
         return best
 
-    def observe(self, f: int, grid: list[list[int]]) -> list[list]:
+    def observe(self, f: int, grid: list[list[int]], whole: list[list[int]] | None = None) -> list[list]:
+        """`grid` is what the measures read; `whole` the whole frame's, border and all, when
+        that is more (the striped border is looked for there)."""
         one, two = self._ago(f, 1.0), self._ago(f, 2.0)
         self._seen.append((f, grid))
         while self._seen[0][0] < f - self._frames(3.0):
@@ -343,7 +403,7 @@ class Walker:
         if self._start is None:
             if f < self._frames(EARLIEST):
                 return []
-            if self.machine and f < self._frames(LATEST) and self._own(grid):
+            if f < self._frames(LATEST) and self._waiting(grid if whole is None else whole):
                 return []
             self._start, self.ran = f, f < self._frames(LATEST)
         self.blank = self._flat is not None and f - self._flat >= self._frames(STILL)
@@ -353,7 +413,8 @@ class Walker:
             return []
         if self._before is not None:  # a press waiting for its verdict
             if f >= self._from:
-                self._change = max(self._change, differ(self._before, grid))
+                how = shown_apart if self.shown else differ
+                self._change = max(self._change, how(self._before, grid))
             if f < self._until:
                 return []
             took = self._change >= TOOK

@@ -14,12 +14,19 @@ class SystemsTest(unittest.TestCase):
             self.assertRegex(sid, r"^[a-z0-9]{2,8}$")
 
     def test_each_extension_names_one_system(self):
+        # .tap is the C64's and the Spectrum's: by_extension tells them apart by the bytes.
         seen = {}
         for s in systems.SYSTEMS.values():
             for e in s.extensions:
                 self.assertTrue(e.startswith(".") and e == e.lower(), e)
-                self.assertNotIn(e, seen, f"{e} in {seen.get(e)} and {s.id}")
+                if e != ".tap":
+                    self.assertNotIn(e, seen, f"{e} in {seen.get(e)} and {s.id}")
                 seen[e] = s.id
+
+    def test_two_kinds_of_tape(self):
+        self.assertEqual(systems.by_extension("Zone7.tap", b"C64-TAPE-RAW\x01\x00\x00\x00").id, "c64")
+        self.assertEqual(systems.by_extension("snake.TAP", b"\x13\x00\x00\x00GAME").id, "zx")
+        self.assertEqual(systems.by_extension("x.tap").id, "c64")  # no bytes: as it was
 
     def test_pinned_options(self):
         nes = systems.SYSTEMS["nes"]

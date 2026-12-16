@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fakecore import FakeCore
 
-from picturedisc import pick, play, probe, takes, walk
+from picturedisc import pick, play, probe, systems, takes, walk
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -260,7 +260,7 @@ class WalkPickTest(unittest.TestCase):
     FPS = 50.0
 
     def walk(self, core, seconds):
-        session = pick.Session(core, self.FPS, type("System", (), {"id": "c64", "greys": False})())
+        session = pick.Session(core, self.FPS, systems.SYSTEMS["c64"])
         walker = walk.Walker(walk.WALKS["c64"], self.FPS)
         result = pick.walked(session, pick.Line("walk"), round(seconds * self.FPS), walker, first=False)
         return session, result

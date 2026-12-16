@@ -91,6 +91,19 @@ def grid(pixels: list[int], width: int, height: int, step: int = GRID) -> list[l
     return [pixels[y * width:(y + 1) * width:step] for y in range(0, height, step)]
 
 
+def inner(pixels: list[int], width: int, height: int, size: tuple[int, int] | None):
+    """The `size` (width, height) in the middle of a frame, as (pixels, width, height): a
+    Spectrum's screen inside its border. The frame as it is with no size, or one it can't hold."""
+    if size is None or (width, height) == tuple(size) or width < size[0] or height < size[1]:
+        return pixels, width, height
+    w, h = size
+    x0, y0 = (width - w) // 2, (height - h) // 2
+    out = []
+    for y in range(y0, y0 + h):
+        out.extend(pixels[y * width + x0:y * width + x0 + w])
+    return out, w, h
+
+
 def measures(pixels: list[int], width: int, height: int, previous: list[list[int]] | None = None):
     """The per-sample measures (design section 6) and this sample's grid, for the next diff.
 

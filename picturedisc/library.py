@@ -71,7 +71,10 @@ def read(path: str | Path, system: str | None = None) -> Dump:
             raise DumpError(f"bad zip: {e}") from e
     else:
         name, data = path.name, path.read_bytes()
-    return Dump(name, data, hashlib.sha1(data).hexdigest(), want or systems.by_extension(name))
+    found = systems.by_extension(name, data)
+    if want and found and found.id != want.id and Path(name).suffix.lower() == ".tap":
+        raise NoGame(f"a {found.name} tape, not a {want.name} one")  # both call their tapes .tap
+    return Dump(name, data, hashlib.sha1(data).hexdigest(), want or found)
 
 
 def headerless(system: systems.System | None, data: bytes) -> str | None:

@@ -368,13 +368,13 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
     c.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
     c.add_argument("--seconds", type=float,
-                   help=f"how long to run (default {run.BOOT_SECONDS:g}, a C64 game 120)")
+                   help=f"how long to run (default {run.BOOT_SECONDS:g}, a C64 or Spectrum game 120)")
     c.add_argument("--at", type=int, action="append", default=[], metavar="FRAME",
                    help="frame to keep (repeatable); default: pick the title and a gameplay frame")
     c.add_argument("--script", metavar="FILE",
                    help="hand-written policy: core options to pin and buttons to hold (JSON)")
     c.add_argument("--walk", action="store_true",
-                   help="press through intros and menus by what the screen does (C64)")
+                   help="press through intros and menus by what the screen does (C64, Spectrum)")
     c.set_defaults(fn=cmd_capture)
 
     lp = sub.add_parser("lists", help="the dump lists (libretro-database's DATs)")

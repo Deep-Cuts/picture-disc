@@ -74,16 +74,18 @@ def moving(samples: list[Sample], i: int, fps: int) -> bool:
 
 
 def first_play(samples: list[Sample], presses: list[list], fps: int,
-               poke: Callable[[int], bool]) -> int | None:
+               poke: Callable[[int], bool], still: bool = False) -> int | None:
     """The first sample of play on a line with input: the earliest moving sample that
     answers a poke (`poke(i)`). Tried one and three seconds after each press is let go
     (and after the start, before any press), at most POKES times, so a long animated
-    title costs a few pokes, not one a second."""
+    title costs a few pokes, not one a second. With `still`, the sample one and three
+    seconds after is tried whether it moves or not, as long as it isn't blank: a game that
+    waits for a key holds still in play (a 3D dungeon, a puzzle, an adventure)."""
     tried: set[int] = set()
     for begin in sorted({0} | {p[0] + p[2] for p in presses}):
         for offset in (fps, 3 * fps):
             i = next((i for i, s in enumerate(samples) if s.frame >= begin + offset
-                      and moving(samples, i, fps)), None)
+                      and (not s.blank() if still else moving(samples, i, fps))), None)
             if i is None or i in tried:
                 continue
             if len(tried) >= POKES:

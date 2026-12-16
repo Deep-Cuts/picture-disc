@@ -262,12 +262,13 @@ def boot(args) -> dict:
             raise ValueError("a walk is for a system with moves, and its script only pins options")
         options = dict(system.options, **WALKS[system.id].options, **(script["options"] if script else {}))
     here = Path.cwd()
-    core = Core(args.core, here, options)
+    core = Core(args.core, here, options, system.pads, system.wiring)
+    name = content_name(system, dump.name)
     fullpath = None
     if core.need_fullpath:  # a copy in the temporary folder, never the library's file
-        fullpath = here / dump.name
+        fullpath = here / name
         fullpath.write_bytes(dump.data)
-    core.load(dump.data, dump.name, fullpath)
+    core.load(dump.data, name, fullpath)
     av = core.av_info()
     if walker is None and getattr(args, "walk", False):
         walker = Walker(WALKS[system.id], av["fps"], look=looker(core))
@@ -299,10 +300,12 @@ def boot(args) -> dict:
             fr = core.frame
             px = frames.to_rgb(fr)
             if f % SAMPLE == 0:
-                m, previous = frames.measures(px, fr.width, fr.height, previous)
+                inner, w, h = frames.inner(px, fr.width, fr.height, system.inner)
+                m, previous = frames.measures(inner, w, h, previous)
                 samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
                 if walker:
-                    for start, buttons, hold in walker.observe(f, previous):
+                    whole = None if inner is px else frames.grid(px, fr.width, fr.height)
+                    for start, buttons, hold in walker.observe(f, previous, whole):
                         for g in range(start, start + hold):
                             pressed[g] = pressed.get(g, frozenset()) | frozenset(buttons.split("+"))
             if f == check_at + STATE_CHECK:
@@ -326,7 +329,7 @@ def boot(args) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
-              "policy_version": 1, "frames": total, "bios": None}
+              "policy_version": 1, "frames": total, "bios": None, **wiring(system, dump.name)}
     if script:
         recipe["inputs"] = script["inputs"]
     if walker:
@@ -348,6 +351,29 @@ def boot(args) -> dict:
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
+
+
+def content_name(system, name: str) -> str:
+    """The name the core is told the dump has: its own, or for a system with `plain_name`
+    game.<its extension>, so a file renamed in a library gives the same frames (Fuse picks
+    a 128K for a tape whose name says 128K)."""
+    if not system.plain_name:
+        return name
+    return "game" + Path(name).suffix.lower()
+
+
+def wiring(system, name: str) -> dict:
+    """What a recipe says beyond the core's options about how the game was run, for the
+    systems that need it: the ports the pad answers on, the keys held with its buttons
+    and the name the core saw. Nothing for the others, so their recipes keep their ids."""
+    out = {}
+    if system.pads != (0,):
+        out["pads"] = list(system.pads)
+    if system.wiring:
+        out["wiring"] = {b: list(keys) for b, keys in sorted(system.wiring.items())}
+    if system.plain_name:
+        out["content_name"] = content_name(system, name)
+    return out
 
 
 def state_repeats(core, state: bytes, pressed: dict[int, frozenset[str]], check_at: int) -> str:
@@ -388,12 +414,18 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     total = max(1, round(args.seconds * av["fps"]))
     screens = read_screens(getattr(args, "screens", None))
     first = system.id not in WALKS  # a computer's dump may open on a crack intro (probe.py)
+    watch = None
+    if system.tapes:
+        from . import zx
+        tape = zx.loading_screens(dump.name, dump.data)
+        watch = zx.Watch(tape, total) if tape else None
     if walker is not None:
-        result = pick.walked(session, pick.Line("walk"), total, walker, first=first, screens=screens)
+        result = pick.walked(session, pick.Line("walk"), total, walker, first=first, screens=screens, watch=watch)
         policy = "walk"
     elif script:
         line = pick.Line("script", pressed=held(script))
-        result = pick.walked(session, line, total, presses=script["inputs"], first=first, screens=screens)
+        result = pick.walked(session, line, total, presses=script["inputs"], first=first, screens=screens,
+                             watch=watch)
         policy = "script"
     else:
         result = pick.pad(session, total, screens)
@@ -425,6 +457,8 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     picks.update(found=title and {"line": result["title_line"], "frame": title["frame"], "how": title["how"]},
                  candidates=result["candidates"], ranked=result["ranked"], poked=result["poked"],
                  logo_cells=result["logo_cells"], **({"landing": result["landing"]} if "landing" in result else {}))
+    if watch is not None:  # the tape's loading screens, and the frame that showed one
+        picks["loading"] = {"screens": watch.count, "frame": watch.found}
 
     last = max(line.at for line in lines.values())
     core_sha256 = sha256(args.core)
@@ -432,12 +466,12 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
-              "bios": None}
+              "bios": None, **wiring(system, dump.name)}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs
     fields = ["frame", "bg", "detail", "colours", "diff"]
-    main = next(iter(lines.values()))
+    main = next(line for n, line in lines.items() if n not in pick.TITLE_LINES)
     timeline = {"every": SAMPLE, "fields": fields,
                 "samples": [[s.frame, s.bg, s.detail, s.colours, s.diff] for s in main.samples]}
     if "played" in lines:

@@ -52,7 +52,7 @@ class Policy:
             best = g
         return best
 
-    def observe(self, f: int, grid: list[list[int]]) -> list[list]:
+    def observe(self, f: int, grid: list[list[int]], whole=None) -> list[list]:
         one, two = self._ago(f, 1.0), self._ago(f, 2.0)
         self._frozen.append((f, bool(self._seen) and self._seen[-1][1] == grid))
         self._seen.append((f, grid))

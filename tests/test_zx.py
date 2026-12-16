@@ -1,0 +1,334 @@
+"""The Spectrum: tapes and loading screens, the ROM font check, the keyboard, the walker's
+keys and its wait for a tape. No core is loaded; tapes and screens are made up here."""
+
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from picturedisc import core, frames, library, run, systems, walk, zx
+
+ZX = systems.SYSTEMS["zx"]
+
+
+def screen_bytes(ink: int = 7, paper: int = 0, pattern: int = 0xAA, rows: range = range(192)) -> bytes:
+    """A 6912-byte screen: `pattern` on the rows named, ink on paper everywhere."""
+    bitmap = bytearray(6144)
+    for y in rows:
+        for x in range(32):
+            bitmap[((y & 0xC0) << 5) | ((y & 7) << 8) | ((y & 0x38) << 2) | x] = pattern
+    return bytes(bitmap) + bytes([ink | paper << 3]) * 768
+
+
+def tap_block(flag: int, data: bytes) -> bytes:
+    body = bytes([flag]) + data
+    check = 0
+    for b in body:
+        check ^= b
+    body += bytes([check])
+    return len(body).to_bytes(2, "little") + body
+
+
+def tape(*blocks: bytes) -> bytes:
+    return b"".join(tap_block(0xFF, b) for b in blocks)
+
+
+def tzx(*blocks: bytes) -> bytes:
+    """A TZX with a text block, then each block as a standard speed block, then a pause."""
+    out = bytearray(zx.TZX_MAGIC + b"\x01\x14")
+    out += b"\x30\x05hello"
+    for b in blocks:
+        body = tap_block(0xFF, b)[2:]
+        out += b"\x10" + (1000).to_bytes(2, "little") + len(body).to_bytes(2, "little") + body
+    out += b"\x20\x00\x00"
+    return bytes(out)
+
+
+class Frame:
+    """core.Frame for the watch: RGB565 words, with a border of `border` pixels around 256x192."""
+
+    def __init__(self, scr: bytes | None, flashed: bool = False, border: tuple[int, int] = (32, 24)):
+        bx, by = border
+        self.width, self.height = 256 + 2 * bx, 192 + 2 * by
+        self.pitch, self.format = self.width * 2, core.PIXEL_RGB565
+        words = [0x0010] * (self.width * self.height)   # a dark blue border
+        if scr is not None:
+            for y in range(192):
+                for x in range(256):
+                    words[(by + y) * self.width + bx + x] = 0x1000 + zx.colour(scr, x, y, flashed)
+        self.data = b"".join(w.to_bytes(2, "little") for w in words)
+
+
+class TapeTest(unittest.TestCase):
+    def test_tap_blocks(self):
+        data = tape(b"abc", b"de")
+        self.assertEqual(zx.tap_blocks(data), [b"\xffabc" + bytes([0xFF ^ 97 ^ 98 ^ 99]), b"\xffde" + bytes([0xFF ^ 100 ^ 101])])
+        with self.assertRaises(zx.TapeError):
+            zx.tap_blocks(data[:-1])
+
+    def test_tzx_steps_over_other_blocks(self):
+        scr = screen_bytes()
+        found = zx.tzx_blocks(tzx(b"loader", scr))
+        self.assertEqual([len(b) for b in found], [8, 6914])
+        with self.assertRaises(zx.TapeError):
+            zx.tzx_blocks(b"not a tape")
+        with self.assertRaises(zx.TapeError):
+            zx.tzx_blocks(zx.TZX_MAGIC + b"\x01\x14\x99")   # a block id it doesn't know
+
+    def test_loading_screens(self):
+        scr = screen_bytes()
+        self.assertEqual(zx.loading_screens("game.tap", tape(b"basic", scr, b"code" * 100)), [scr])
+        self.assertEqual(zx.loading_screens("GAME.TZX", tzx(b"basic", scr)), [scr])
+        # Blank screens, other lengths, snapshots and tapes this can't read have none.
+        self.assertEqual(zx.loading_screens("game.tap", tape(bytes(6912), b"x" * 6911)), [])
+        self.assertEqual(zx.loading_screens("game.z80", tape(scr)), [])
+        self.assertEqual(zx.loading_screens("game.tap", b"\xff\xff\x00"), [])
+
+    def test_a_screen_in_colour_with_nothing_drawn_is_a_picture(self):
+        scr = bytearray(screen_bytes(pattern=0))
+        scr[6144:6144 + 100] = bytes([2 << 3]) * 100   # red paper on part of it
+        self.assertTrue(zx.picture(bytes(scr)))
+        self.assertFalse(zx.picture(screen_bytes(pattern=0)))
+
+    def test_colour(self):
+        scr = bytearray(screen_bytes(ink=2, paper=5, pattern=0x80))
+        self.assertEqual(zx.colour(scr, 0, 0), 2)     # the set bit: ink
+        self.assertEqual(zx.colour(scr, 1, 0), 5)     # the rest: paper
+        scr[6144] = 0x40 | 0x80 | 2 | 5 << 3          # bright and flashing
+        self.assertEqual(zx.colour(scr, 0, 0), 10)
+        self.assertEqual(zx.colour(scr, 0, 0, flashed=True), 13)
+        scr[6144] = 0x40                              # bright black is black
+        self.assertEqual(zx.colour(scr, 1, 0), 0)
+
+
+class WatchTest(unittest.TestCase):
+    def setUp(self):
+        self.scr = screen_bytes(ink=6, paper=1, pattern=0x3C, rows=range(40, 150))
+
+    def watch(self, shows, until=100):
+        """Feed frames 1..until: `shows(f)` says which screen frame f shows (None: the border alone)."""
+        w = zx.Watch([self.scr], until)
+        saves = []
+        for f in range(1, until + 1):
+            w.seen(f, Frame(shows(f)), lambda f=f: saves.append(f) or f"state {f}".encode())
+        return w, saves
+
+    def test_two_frames_running_and_the_state_before(self):
+        w, saves = self.watch(lambda f: self.scr if 10 <= f <= 15 else None)
+        self.assertEqual((w.found, w.screen, w.state), (11, 0, b"state 10"))
+        self.assertEqual(saves, [10])
+
+    def test_one_frame_is_not_enough(self):
+        w, _ = self.watch(lambda f: self.scr if f in (10, 12) else None)
+        self.assertIsNone(w.found)
+
+    def test_another_screen_or_a_late_one_is_not_it(self):
+        other = screen_bytes(ink=2, paper=0, pattern=0x0F)
+        w, _ = self.watch(lambda f: other)
+        self.assertIsNone(w.found)
+        w, _ = self.watch(lambda f: self.scr if f > 80 else None, until=50)
+        self.assertIsNone(w.found)
+
+    def test_flashing_cells_are_left_out(self):
+        scr = bytearray(self.scr)
+        scr[6144:6144 + 64] = bytes([0x80 | 6 | 1 << 3]) * 64
+        self.scr = bytes(scr)
+        w, _ = self.watch(lambda f: self.scr if f >= 5 else None)
+        self.assertEqual(w.found, 6)
+        w = zx.Watch([self.scr], 10)
+        for f in (1, 2):
+            w.seen(f, Frame(self.scr, flashed=True), lambda: b"s")
+        self.assertEqual(w.found, 2)
+
+    def test_any_border(self):
+        w = zx.Watch([self.scr], 10)
+        for f in (1, 2):
+            w.seen(f, Frame(self.scr, border=(48, 48)), lambda: b"s")
+        self.assertEqual(w.found, 2)
+
+    def test_colours_must_map_one_to_one(self):
+        pts = [(0, 0, 1), (1, 0, 2), (2, 0, 1), (3, 0, 2)]
+        self.assertTrue(zx.match(pts, lambda x, y: 10 + x % 2))
+        self.assertFalse(zx.match(pts, lambda x, y: 10))        # two colours shown as one
+        self.assertFalse(zx.match([(0, 0, 1)], lambda x, y: 10))  # one colour proves nothing
+
+
+class RomTextTest(unittest.TestCase):
+    """The ROM font itself isn't here, so a made-up character stands in for it."""
+
+    GLYPH = bytes([0x00, 0x1E, 0x21, 0x21, 0x3F, 0x21, 0x21, 0x00])
+
+    def page(self, cells: int, other: int = 0, border: int = 0x0000C0):
+        w, h = 320, 240
+        px = [border] * (w * h)
+        n = 0
+        for cy in range(24):
+            for cx in range(32):
+                for y in range(8):
+                    for x in range(8):
+                        on = n < cells and self.GLYPH[y] & (128 >> x)
+                        blob = cells <= n < cells + other and x < 4
+                        px[(24 + cy * 8 + y) * w + 32 + cx * 8 + x] = 0xFFFFFF if on or blob else 0x000000
+                n += 1
+        return px, w, h
+
+    def test_cells_in_the_font(self):
+        with mock.patch.object(zx, "ROM_FONT", frozenset({zx.glyph(self.GLYPH)})):
+            self.assertEqual(zx.rom_text(*self.page(30)), (30, 30))
+            self.assertEqual(zx.rom_text(*self.page(30, other=40)), (30, 70))
+            px, w, h = self.page(5)
+            inverse = [0xFFFFFF if p == 0 else 0 if p == 0xFFFFFF else p for p in px]
+            self.assertEqual(zx.rom_text(inverse, w, h)[0], 5)   # INVERSE or a flash: either colour is ink
+        self.assertEqual(zx.rom_text(*self.page(30)), (0, 30))     # not the ROM's font
+
+    def test_the_fingerprints(self):
+        self.assertEqual(len(zx.ROM_FONT), 95)
+        self.assertTrue(all(len(f) == 10 for f in zx.ROM_FONT))
+        self.assertNotIn(zx.glyph(bytes(8)), zx.ROM_FONT)   # space is no character
+        self.assertEqual(zx.rom_text([0] * 100, 10, 10), (0, 0))
+
+
+class KeyboardTest(unittest.TestCase):
+    """The frontend's answers to a Spectrum core's keyboard and joysticks, on a Core made without a core."""
+
+    def core(self, pads=(1,), wiring=None):
+        c = core.Core.__new__(core.Core)
+        c.pads, c.wiring = pads, wiring or {}
+        c.pressed, c.held, c._second, c._keyboard, c._down = set(), False, False, None, set()
+        c.lib = mock.Mock()
+        return c
+
+    def test_keys_and_ports(self):
+        c = self.core(wiring=ZX.wiring)
+        seen = []
+        c.lib.retro_run.side_effect = lambda: seen.append((
+            c._input(1, core.DEVICE_JOYPAD, 0, core.BUTTONS["right"]),
+            c._input(0, core.DEVICE_JOYPAD, 0, core.BUTTONS["right"]),
+            c._input(2, core.DEVICE_KEYBOARD, 0, ord("p")),
+            c._input(2, core.DEVICE_KEYBOARD, 0, ord("d")),
+            c._input(2, core.DEVICE_KEYBOARD, 0, 13)))
+        c.run(1, frozenset({"right"}))
+        c.run(1, frozenset({"k:return"}))
+        c.run(1)
+        self.assertEqual(seen, [(1, 0, 1, 1, 0), (0, 0, 0, 0, 1), (0, 0, 0, 0, 0)])
+        c.lib.retro_set_controller_port_device.assert_not_called()   # Fuse's port 1 stays a Kempston
+
+    def test_a_restore_lets_go_first(self):
+        c = self.core()
+        c.held = False
+        held = []
+        c.lib.retro_run.side_effect = lambda: held.append(sorted(i for _, _, i in c.pressed))
+        c.lib.retro_unserialize.return_value = True
+        c.run(2, frozenset({"k:d"}))
+        c.restore(b"state")
+        c.restore(b"state")
+        self.assertEqual(held, [[ord("d")], [ord("d")], []])   # one idle frame, before the first restore only
+        c.run(1)
+        c.restore(b"state")
+        self.assertEqual(len(held), 4)
+
+    def test_the_spectrum_shifts(self):
+        self.assertEqual(core.control("k:shift"), (0, core.DEVICE_KEYBOARD, 304))   # Caps Shift
+        self.assertEqual(core.control("k:ctrl"), (0, core.DEVICE_KEYBOARD, 306))    # Symbol Shift
+
+
+class ZXSystemTest(unittest.TestCase):
+    def test_files(self):
+        for name in ("game.tzx", "game.z80", "game.sna", "game.szx"):
+            self.assertEqual(systems.by_extension(name).id, "zx", name)
+        self.assertEqual(ZX.core, "fuse")
+        self.assertEqual(ZX.lists, ("Sinclair - ZX Spectrum",))
+
+    def test_a_scan_keeps_each_machine_to_its_own_tapes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            spectrum, c64 = Path(tmp) / "snake.tap", Path(tmp) / "zone7.tap"
+            spectrum.write_bytes(tape(b"abc"))
+            c64.write_bytes(b"C64-TAPE-RAW\x01\x00\x00\x00" + bytes(20))
+            self.assertEqual(library.read(spectrum).system.id, "zx")
+            self.assertEqual(library.read(c64).system.id, "c64")
+            self.assertEqual(library.read(spectrum, "zx").system.id, "zx")
+            with self.assertRaises(library.NoGame):
+                library.read(spectrum, "c64")
+            with self.assertRaises(library.NoGame):
+                library.read(c64, "zx")
+            z = Path(tmp) / "snake.zip"
+            with zipfile.ZipFile(z, "w") as f:
+                f.write(spectrum, "Snake (1.01).tap")
+            self.assertEqual(library.read(z).system.id, "zx")
+
+    def test_a_script_may_press_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.json"
+            path.write_text(json.dumps({"inputs": [[100, "k:1", 6], [200, "k:0+a", 6]]}))
+            self.assertEqual(run.read_script(path)["inputs"], [[100, "k:1", 6], [200, "k:0+a", 6]])
+            path.write_text(json.dumps({"inputs": [[100, "key_1", 6]]}))
+            with self.assertRaises(ValueError):
+                run.read_script(path)
+
+    def test_the_recipe_says_how_the_pad_was_wired(self):
+        self.assertEqual(run.wiring(systems.SYSTEMS["nes"], "x.nes"), {})
+        w = run.wiring(ZX, "Snake (128K).TZX")
+        self.assertEqual(w["pads"], [1])
+        self.assertEqual(w["wiring"]["right"], ["k:p", "k:d"])
+        self.assertEqual(w["content_name"], "game.tzx")
+        self.assertEqual(run.content_name(systems.SYSTEMS["c64"], "Zone7.prg"), "Zone7.prg")
+
+    def test_inner(self):
+        px = list(range(320 * 240))
+        inner, w, h = frames.inner(px, 320, 240, (256, 192))
+        self.assertEqual((w, h, len(inner)), (256, 192, 256 * 192))
+        self.assertEqual(inner[0], 24 * 320 + 32)
+        self.assertIs(frames.inner(px, 320, 240, None)[0], px)
+        self.assertIs(frames.inner(px, 200, 100, (256, 192))[0], px)
+
+
+class SpectrumWalkTest(unittest.TestCase):
+    W, H = 160, 120
+
+    def grid(self, border: int, paper: int = 0, stripes: tuple[int, ...] = ()) -> list[list[int]]:
+        g = []
+        for y in range(self.H):
+            colour = stripes[(y // 3) % len(stripes)] if stripes else border
+            g.append([paper if 16 <= x < 144 and 12 <= y < 108 else colour for x in range(self.W)])
+        return g
+
+    def test_waits_while_the_tape_loads(self):
+        w = walk.Walker(walk.WALKS["zx"], 50)
+        presses = []
+        for f in range(6, 60 * 50, 6):
+            loading = f < 40 * 50
+            g = self.grid(0, stripes=(2, 5) if loading else ())
+            if not loading:
+                g[50][40:120] = [6] * 80   # the game's title, not a flat screen
+            whole = g
+            inner = [r[16:144] for r in g[12:108]]
+            presses += w.observe(f, inner, whole)
+        self.assertTrue(presses)
+        self.assertGreaterEqual(presses[0][0], 40 * 50)
+        self.assertEqual(presses[0][1], "k:space")
+        self.assertTrue(w.ran)
+
+    def test_a_press_took_by_what_shows(self):
+        title = [[0] * 128 for _ in range(96)]
+        for y in range(10, 20):
+            title[y][20:100] = [6] * 80        # a logo
+        play = [[0] * 128 for _ in range(96)]
+        play[2][2:10] = [7] * 8                # a score
+        play[90][60:64] = [5] * 4              # a ship
+        self.assertLess(walk.differ(title, play), walk.TOOK)
+        self.assertGreater(walk.shown_apart(title, play), walk.TOOK)
+        self.assertEqual(walk.shown_apart(title, title), 0.0)
+        self.assertEqual(walk.shown_apart([[0]], [[0]]), 0.0)
+
+    def test_the_moves_are_keys_and_fire(self):
+        moves = [m for m, _ in walk.WALKS["zx"].moves]
+        self.assertEqual(moves[:3], ["k:space", "a", "k:return"])
+        for m in moves:
+            for b in m.replace(",", "+").split("+"):
+                core.control(b)   # KeyError on a name the core doesn't know
+
+
+if __name__ == "__main__":
+    unittest.main()

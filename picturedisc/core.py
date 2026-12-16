@@ -58,7 +58,8 @@ BUTTONS = {"b": 0, "y": 1, "select": 2, "start": 3, "up": 4, "down": 5, "left": 
 # its own ASCII code; the rest by name.
 KEYS = {**{c: ord(c) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
         "return": 13, "space": 32, "escape": 27, "backspace": 8, "up": 273, "down": 274,
-        "right": 275, "left": 276, **{f"f{n}": 281 + n for n in range(1, 9)}}
+        "right": 275, "left": 276, **{f"f{n}": 281 + n for n in range(1, 9)},
+        "shift": 304, "ctrl": 306}   # the left ones: a Spectrum's Caps Shift and Symbol Shift in Fuse
 
 
 def control(name: str) -> tuple[int, int, int]:
@@ -149,11 +150,20 @@ class Core:
     `options` pins core options by key; anything not pinned gets the core's
     default (the first value it lists). `directory` is the core's system and
     save directory: give it an empty temporary folder.
+
+    `pads` are the ports pad 1's buttons answer on (Fuse reads a cursor
+    joystick on port 0 and a Kempston on port 1), and `wiring` names what is
+    held whenever a pad button is (keys a Spectrum game may read for Right,
+    such as k:p and k:d).
     """
 
-    def __init__(self, path: str | Path, directory: str | Path, options: dict[str, str] | None = None):
+    def __init__(self, path: str | Path, directory: str | Path, options: dict[str, str] | None = None,
+                 pads: tuple[int, ...] = (0,), wiring: dict[str, tuple[str, ...]] | None = None):
         self.path = Path(path)
         self.pinned = dict(options or {})
+        self.pads = tuple(pads)
+        self.wiring = {b: tuple(names) for b, names in (wiring or {}).items()}
+        self.held = False   # whether the last frame run held anything
         self.variables: dict[str, list[str]] = {}   # key -> values the core offers
         self.format = PIXEL_0RGB1555
         self.frame: Frame | None = None
@@ -300,6 +310,8 @@ class Core:
 
     def _input(self, port: int, device: int, index: int, id_: int) -> int:
         device &= 0xFF
+        if device == DEVICE_KEYBOARD:   # Fuse reads its keyboard on port 2
+            return 1 if (0, device, id_) in self.pressed else 0
         if device == DEVICE_JOYPAD and id_ == JOYPAD_MASK:
             return sum(1 << b for p, d, b in self.pressed if p == port and d == DEVICE_JOYPAD)
         return 1 if (port, device, id_) in self.pressed else 0
@@ -340,13 +352,18 @@ class Core:
                 "max_height": g.max_height, "aspect": round(g.aspect_ratio, 4), "fps": av.timing.fps}
 
     def run(self, frames: int = 1, pressed: set[str] | frozenset[str] = frozenset()) -> None:
-        """Run `frames` frames holding `pressed` (names `control` knows)."""
-        self.pressed = {control(b) for b in pressed}
+        """Run `frames` frames holding `pressed` (names `control` knows), and what the
+        wiring holds with them. Pad 1's buttons answer on the ports in `pads`."""
+        self.pressed = {control(n) for b in pressed for n in (b, *self.wiring.get(b, ()))}
         if not self._second and any(p == 1 for p, _, _ in self.pressed):
             # Pad 2 is plugged in the first time it's used, so a run that never uses it
             # goes as it always did.
             self.lib.retro_set_controller_port_device(1, DEVICE_JOYPAD)
             self._second = True
+        if self.pads != (0,):
+            self.pressed = {(q, d, i) for p, d, i in self.pressed
+                            for q in (self.pads if (p, d) == (0, DEVICE_JOYPAD) else (p,))}
+        self.held = bool(frames and self.pressed)
         if self._keyboard:
             keys = {i for p, d, i in self.pressed if d == DEVICE_KEYBOARD}
             for k in sorted(self._down - keys):
@@ -374,6 +391,13 @@ class Core:
         return buf.raw
 
     def restore(self, state: bytes) -> None:
+        """Go back to a saved state. When the last frame run held anything, one frame with
+        nothing held is run first: a core may keep what is held outside its state (Fuse's
+        keyboard matrix and joystick, which it changes only when the frontend's answer
+        does), so a key down then would stay down after the restore, and the frames run
+        from the state would not be the ones run from it before (GLAZX, 2026-12-15)."""
+        if self.held:
+            self.run(1)
         buf = ctypes.create_string_buffer(state, len(state))
         if not self.lib.retro_unserialize(buf, len(state)):
             raise CoreError("core couldn't restore a state")

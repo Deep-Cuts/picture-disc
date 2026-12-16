@@ -44,6 +44,7 @@ APART = 0.30        # a candidate differs from the title in this share of the si
 LOGO = 0.70         # ... and matches the title's fixed part in less than this share of it
 LOGO_HOLD = 3.0     # seconds: the title's fixed part held one colour this long around the title
 LOGO_MIN = 0.02     # a fixed part under this share of the screen is too small to judge by
+FRAME_LINE = 0.5    # a straight run of fixed cells this share of the screen across or down is a frame, no logo
 MOVE_LOW, MOVE_HIGH = 0.002, 0.5   # a moving sample's diff
 STILL = 0.03        # a still sample's diff (the still fallbacks)
 POKES = 24          # pokes at most, best candidate first; one that fails rules out its second
@@ -132,11 +133,12 @@ def near(samples: list[Sample], i: int, frames: int) -> list[Sample]:
     return samples[lo:hi + 1]
 
 
-def logo(samples: list[Sample], i: int, fps: int) -> list[int]:
+def logo(samples: list[Sample], i: int, fps: int, width: int | None = None) -> list[int]:
     """The title's fixed part: signature cells that keep the title's colour through
     LOGO_HOLD seconds of its screen (from the title on, then back before it for what a cut
     or a blank leaves short), less its most common colour (the logo and its words, not the
-    sky). Empty when that leaves under LOGO_MIN of the screen."""
+    sky). Given the signature's `width`, less the frame lines too (frame_lines). Empty
+    when that leaves under LOGO_MIN of the screen."""
     def cut(s: Sample) -> bool:
         return s.blank() or s.diff > MOVE_HIGH
     span = round(LOGO_HOLD * fps)
@@ -155,7 +157,34 @@ def logo(samples: list[Sample], i: int, fps: int) -> list[int]:
         counts[c] = counts.get(c, 0) + 1
     bg = max(counts, key=counts.get)
     cells = [n for n, c in enumerate(title) if c != bg and all(s[n] == c for s in same)]
+    if width:
+        lines = frame_lines(cells, width, len(title) // width)
+        cells = [n for n in cells if n not in lines]
     return cells if len(cells) >= LOGO_MIN * len(title) else []
+
+
+def frame_lines(cells: list[int], width: int, height: int) -> set[int]:
+    """The cells (of a signature `width` across and `height` down) on straight runs across
+    or down FRAME_LINE of the screen or more: a frame drawn round the play area, which a
+    game keeps on its title, its menus and its play alike, so it says nothing of which
+    screen is the title (GLAZX, 2026-12-15: its logo cycles colours, so its red frame was
+    all the title's fixed part, and every screen of play still showed it)."""
+    on, out = set(cells), set()
+    for along, across, step, length in ((height, width, 1, width), (width, height, width, height)):
+        for a in range(along):
+            first = a * (width if step == 1 else 1)
+            run: list[int] = []
+            for b in range(across):
+                n = first + b * step
+                if n in on:
+                    run.append(n)
+                    continue
+                if len(run) >= FRAME_LINE * length:
+                    out.update(run)
+                run = []
+            if len(run) >= FRAME_LINE * length:
+                out.update(run)
+    return out
 
 
 def shows_logo(sig, title, cells: list[int]) -> bool:

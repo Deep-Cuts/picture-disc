@@ -23,6 +23,16 @@ class System:
     greys: bool = False            # original Game Boy: snap the core's greys to libretro's
     lists: tuple[str, ...] = ()    # its DATs in libretro-database's metadat/<list>/ (lists.py)
     seconds: float = 40.0          # how long a capture runs when not told (run.BOOT_SECONDS)
+    pads: tuple[int, ...] = (0,)   # the ports the pad answers on (core.Core)
+    wiring: dict[str, tuple[str, ...]] = field(default_factory=dict)  # keys held with a pad button
+    plain_name: bool = False       # the core sees the dump as game.<ext>, so a file name can't change frames
+    font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), or "rom" (zx.rom_text)
+    tapes: bool = False            # a tape's loading screen is a title (zx.Watch)
+    inner: tuple[int, int] | None = None  # the measures read this much of the frame's middle, not its border
+    waits: bool = False            # play may hold still waiting for a key (probe.first_play's still)
+    boot_state: bool = True        # a state saved before the first frame restores; else samples wait for one
+    pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds (pick.Session.poke)
+    poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
 
 
 GAMBATTE = {
@@ -49,6 +59,36 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # Two minutes: a walk waits out the load, then presses through intros and menus (the
         # hand-run walks of 59 games ran this long, 2026-12-15).
         seconds=120.0),
+    System("zx", "ZX Spectrum", "fuse", (".tap", ".tzx", ".z80", ".sna", ".szx"), {
+        # A 48K, as most of the tapes were made for; a TZX whose hardware block names a
+        # 128K, and a 128K snapshot, get a 128K. Tapes load through the ROM's traps, in a
+        # few frames; a turbo loader runs in time. The full border, as the machine showed it.
+        "fuse_machine": "Spectrum 48K",
+        "fuse_auto_machine": "enabled",
+        "fuse_auto_load": "enabled",
+        "fuse_fast_load": "enabled",
+        "fuse_size_border": "full",
+        "fuse_palette": "Fuse Standard",
+    }, lists=("Sinclair - ZX Spectrum",), seconds=120.0,
+        # The pad is a Kempston joystick (Fuse's port 1), and its directions also hold the
+        # keys keyboard games use for them (QAOP and WASD), so a poke reaches a game
+        # whatever it reads. Not the cursor (port 0) or Sinclair joysticks: they are number
+        # keys, and a menu's "skill level 1 to 9" answered a poke as play (Snake, 2026-12-15).
+        # Fuse picks a 128K for a tape whose name says "(128K)": the name stays out of it.
+        pads=(1,), wiring={"right": ("k:p", "k:d"), "left": ("k:o", "k:a"),
+                           "up": ("k:q", "k:w"), "down": ("k:a", "k:s")},
+        # A snake ignores Right and Left while it heads right: then Up and Down.
+        pokes=(("right", "left"), ("up", "down")),
+        # A poke a second back from a frame just after a walk's Enter keeps the Enter, or it
+        # compares the menu with itself, or BASIC's prompt typing P with it typing O.
+        poke_presses=True,
+        plain_name=True, font="rom", tapes=True,
+        # The measures and signatures read the screen inside the border: a third of the
+        # frame is border, one colour, and moved a snake's few cells under the motion rule.
+        inner=(256, 192), waits=True,
+        # Fuse's state before its first frame lacks the tape it is about to load, and one
+        # saved while the traps load it lacks the rest: restored, they run another way.
+        boot_state=False),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games
@@ -71,12 +111,20 @@ EXCLUDED: dict[str, str] = {
 }
 
 
-def by_extension(name: str) -> System | None:
-    """The system a file name's extension belongs to, or None."""
+# Two machines call their tapes .tap: the C64's hold pulses under this header, the
+# Spectrum's hold blocks.
+C64_TAPE = (b"C64-TAPE-RAW", b"C16-TAPE-RAW")
+
+
+def by_extension(name: str, data: bytes | None = None) -> System | None:
+    """The system a file name's extension belongs to, or None. A .tap is the C64's when its
+    bytes (`data`) start with a C64 tape's header, else the Spectrum's; without the bytes, the C64's."""
     dot = name.rfind(".")
     if dot < 0:
         return None
     ext = name[dot:].lower()
+    if ext == ".tap" and data is not None and not data.startswith(C64_TAPE):
+        return SYSTEMS["zx"]
     for s in SYSTEMS.values():
         if ext in s.extensions:
             return s
