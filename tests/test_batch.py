@@ -198,6 +198,19 @@ class BatchTest(Fixture):
         self.assertEqual(sorted((c["system"], c.get("programs")) for c in fake.calls),
                          [("dos", kept), ("gb", None)])
 
+    def test_a_games_sides_are_captured_as_one(self):
+        self.put("Viz/Viz (Side 1).d64", b"side one")
+        self.put("Viz/Viz (Side 2).d64", b"side two")
+        self.put("Other (Side 2).d64", b"alone")
+        dumps = {Path(d.path).name: d for d in self.plan()}
+        first = dumps[f"{sha1(b'side one')}.m3u"]
+        self.assertEqual((first.sha1, first.state), (sha1(b"side one"), "missing"))
+        self.assertEqual(Path(first.path).parent, self.work / "sets" / "c64")
+        self.assertEqual([d.data for d in library.read(first.path).disks], [b"side one", b"side two"])
+        self.assertEqual(dumps["Viz (Side 2).d64"].state, "side")
+        self.assertEqual(dumps["Other (Side 2).d64"].state, "missing")   # no side 1: captured alone
+        self.assertEqual([Path(d.path).suffix for d in batch.todo(list(dumps.values()))], [".d64", ".m3u"])
+
     def test_a_failure_waits_a_week_then_a_month(self):
         self.put("a.gb", b"game a")
         fake = FakeCapture({"a.gb": lambda s: report(s, ok=False)})

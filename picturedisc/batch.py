@@ -65,7 +65,7 @@ class Dump:
     path: str               # the first library file with this dump
     bytes: int
     list: str | None        # the list that names it (lists.LISTS), None: unlisted
-    state: str = "missing"  # captured, missing, retry (failed, due), waiting (failed, not due)
+    state: str = "missing"  # captured, missing, retry (failed, due), waiting (failed, not due), side (library.sets)
     tries: int = 0          # failed attempts so far
     due: float = 0.0        # when a failed dump may be tried again
 
@@ -218,15 +218,35 @@ def state(work: Path, system: str, sha1: str, now: float) -> tuple[str, int, flo
 
 def plan(found: list[library.File], work: Path, kept: lists.Lists, now: float | None = None) -> list[Dump]:
     """One Dump per sha1 of each system among the files a scan found, with its list and
-    state. A dump at two paths is one dump, at the first path."""
+    state. A dump at two paths is one dump, at the first path.
+
+    A game on several disks (library.sets: one folder's "(Side 1)", "(Side 2)") is captured
+    as one, as its first side's dump, from an .m3u of its sides the plan writes under
+    <work>/sets/<system>/<sha1>.m3u (library.read_disks); its other sides are kept out
+    ("side"), since a second side alone never starts."""
     now = time.time() if now is None else now
     out: dict[tuple[str, str], Dump] = {}
+    by_path: dict[str, library.File] = {}
     for f in found:
-        if f.error or not f.sha1 or not f.system or (f.system, f.sha1) in out:
+        if f.error or not f.sha1 or not f.system:
+            continue
+        by_path[f.path] = f
+        if (f.system, f.sha1) in out:
             continue
         d = Dump(f.sha1, f.system, f.path, f.bytes, kept.lookup(f.system, f.sha1, f.headerless, f.programs or ()))
         d.state, d.tries, d.due = state(work, f.system, f.sha1, now)
         out[(f.system, f.sha1)] = d
+    for disks in library.sets(list(by_path)):
+        files = [by_path[str(p)] for p in disks]
+        first = out[(files[0].system, files[0].sha1)]
+        if any(f.system != first.system or f.sha1 == first.sha1 for f in files[1:]) or first.path != files[0].path:
+            continue
+        m3u = work / "sets" / first.system / f"{first.sha1}.m3u"
+        m3u.parent.mkdir(parents=True, exist_ok=True)
+        library.playlist(disks, m3u)
+        first.path = str(m3u)
+        for f in files[1:]:
+            out[(f.system, f.sha1)].state = "side"
     return list(out.values())
 
 
@@ -260,7 +280,8 @@ def summary(found: list[library.File], dumps: list[Dump], kept: lists.Lists) -> 
             lines.append(f"  listed none, unlisted {len(mine):,}")
         lines.append(f"  captured {states['captured']:,}, to capture {states['missing'] + states['retry']:,}"
                      + (f" ({states['retry']:,} again after a failure)" if states["retry"] else "")
-                     + (f", waiting after a failure {states['waiting']:,}" if states["waiting"] else ""))
+                     + (f", waiting after a failure {states['waiting']:,}" if states["waiting"] else "")
+                     + (f", other sides of a game captured with its first {states['side']:,}" if states["side"] else ""))
     bad = [f for f in found if f.error]
     if bad:
         why = Counter(f.error for f in bad)
