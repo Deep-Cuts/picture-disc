@@ -146,6 +146,26 @@ class PublishTest(unittest.TestCase):
             self.assertTrue((dest / t["system"] / t["sha1"] / f"{t['take']}.png").is_file())
             self.assertRegex(t["take"], r"^[0-9a-f]{16}$")
 
+    def test_a_dos_game_named_by_its_program(self):
+        """A DOS dump goes out when DOS.dat names one of its programs (by crc32:size, from the
+        scan's hashes.jsonl); one whose programs it doesn't name is unlisted."""
+        w, named, other = self.w, "d1" * 20, "d2" * 20
+        ids = w.dump("dos", named, ["title"])
+        w.dump("dos", other, ["title"])
+        lists._write(lists.kept(w.work, lists.PROGRAMS, "DOS"), "DOS.dat", "0" * 40, ["2d4f4a0a:249856"],
+                     lists.PROGRAM_HEADER)
+        with (w.work / "hashes.jsonl").open("a") as f:
+            for sha1, keys in ((named, ["00000000:1", "2d4f4a0a:249856"]), (other, ["11111111:2"])):
+                f.write(json.dumps({"path": f"/lib/{sha1[:2]}", "size": 1, "mtime": 1, "want": "dos", "sha1": sha1,
+                                    "system": "dos", "headerless": None, "bytes": 1, "error": None,
+                                    "programs": keys}) + "\n")
+        w.verdict("dos", named, "title", ids["title1"], "ok")
+        rel = w.build()
+        rows = [r for r in index_of(rel.folder) if r["system"] == "dos"]
+        self.assertEqual([(r["sha1"], r["list"]) for r in rows], [(named, "libretro-dos")])
+        self.assertIn(("dos", other, "*", "*", "unlisted"), rel.refused)
+        self.assertIn("dat/DOS.dat", (rel.folder / "CREDITS.md").read_text())
+
     def test_same_inputs_same_bytes(self):
         one = self.w.build(out=Path(self.tmp.name) / "one" / "frames-2026.12")
         two = self.w.build(out=Path(self.tmp.name) / "two" / "frames-2026.12")

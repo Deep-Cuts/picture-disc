@@ -6,7 +6,8 @@
 - the verdicts: the frames repository's `verdicts/<system>.tsv`, with the
   work folder's own `verdicts.tsv` over them (`verdicts.ranked` applies them),
 - the takedown list: the frames repository's `takedowns.tsv`,
-- the dump lists (`lists/`, and `hashes.jsonl` for a NES dump's headerless sha1),
+- the dump lists (`lists/`, and `hashes.jsonl` for a NES dump's headerless sha1 and a
+  DOS game's programs),
 - the pinned cores (`cores/cores.toml`), for the credits and to hold every
   take to a core built at its pin,
 
@@ -80,6 +81,8 @@ LIST_SOURCES = {
     "redump": ("Redump", "http://redump.org"),
     "tosec": ("TOSEC", "https://www.tosecdev.org"),
     "homebrew": ("libretro's homebrew list", "https://github.com/libretro/libretro-database"),
+    "libretro-dos": ("libretro's DOS list (a game's main program, by its CRC32 and size)",
+                     "https://github.com/libretro/libretro-database/blob/master/dat/DOS.dat"),
 }
 NO_RIGHTS = "We claim no rights in these frames; each game and its screens belong to their publisher."
 
@@ -189,6 +192,7 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
     gone = takedowns.Gone(td_lines)
     kept = lists.Lists(work)
     bare = headerless(work)
+    progs = library.Hashes(work).programs()
     pins = cores.pins()
     marks = {(v.system, v.sha1, v.kind, v.take): v.verdict for v in lines}
     pngs: dict[str, dict[str, bytes]] = {}
@@ -202,7 +206,7 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
         def refuse(kind, take, why):
             rel.refused.append((sid, sha1, kind, take, why))
 
-        lst = kept.lookup(sid, sha1, bare.get(sha1))
+        lst = kept.lookup(sid, sha1, bare.get(sha1), progs.get(sha1, ()))
         if lst is None and not own:
             refuse("*", "*", "unlisted")
             continue
@@ -297,9 +301,10 @@ def credits(rel: Release, pins: dict[str, dict]) -> str:
         out.append(f"| {name} | {', '.join(sorted(systems_of.get(name, ())))} | {commits} | "
                    f"{pin.get('licence', 'unknown')} | {pin.get('repo', 'unknown')} | {c['takes']:,} |")
     out += ["", "## Dump lists", "",
-            "A frame is published only for a dump a public list names, by its sha1. The lists were read",
-            "through libretro-database (https://github.com/libretro/libretro-database); only their sha1s",
-            "were kept, and no name from them is in this release.", "",
+            "A frame is published only for a dump a public list names, by its sha1 (a DOS game by the",
+            "CRC32 and size of a program that starts it). The lists were read through libretro-database",
+            "(https://github.com/libretro/libretro-database); only their hashes were kept, and no name",
+            "from them is in this release.", "",
             "| List | Dumps | Source |", "|---|---|---|"]
     for lst in sorted(by_list):
         name, url = LIST_SOURCES.get(lst, (lst, "none: not in any public list"))
