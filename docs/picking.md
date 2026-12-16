@@ -144,3 +144,11 @@ Three rules changed on every system, for the Spectrum's misses
   Space paused it, and the frame it was drawn on had moved for half of its
   two seconds, enough to pass. The still fallback (a puzzle, a board) keeps
   its own rule. Every other test ROM kept its picks and takes.
+- **A poke that only puts a screen out of step doesn't answer**
+  (`Session._only_timing`, 2026-12-16). When a pair's two screens are both
+  frames the line shows by itself with nothing held, from the poke's state
+  to a second after it, the keys changed when the screen drew, not what it
+  shows: a compiled BASIC loop slows while a key is down (ParaZXland,
+  [zx.md](zx.md)). It runs only when a pair has answered, about 2 to 3 s
+  of frames. Every test ROM's fixture recorded the same pokes, and every
+  test ROM kept its picks and takes.
