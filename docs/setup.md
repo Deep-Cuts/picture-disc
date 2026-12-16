@@ -50,6 +50,13 @@ reads. Name cores to build only those, or the ones no system runs yet
 (default 4), and `--build DIR` keeps the source trees instead of removing
 them.
 
+With `dosbox_pure` it also fetches CWSDPMI release 7, the DPMI host DJGPP
+games load, from DJGPP's own site (`csdpmi7b.zip`), checks it against the
+hashes pinned in `picturedisc/dos.py` (`CWSDPMI`), and leaves
+`CWSDPMI.EXE` and its terms, `CWSDPMI.DOC`, in the cores folder. The runner
+adds it to a DJGPP game that came without it ([dos.md](dos.md)). Its source
+is at https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip.
+
 A build is a heavy job. Give it idle priority on a machine you're using:
 on the owner's desktop that is `lowprio scripts/build-cores`. With four
 jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
@@ -62,8 +69,9 @@ scripts/build-cores --check
 ```
 
 It says, for each pinned core, whether the folder's copy was built at its
-pin, at another commit, or came from elsewhere, and fails when a core a
-system runs isn't at its pin.
+pin, at another commit, or came from elsewhere, and whether CWSDPMI is
+there, and fails when a core a system runs isn't at its pin or CWSDPMI is
+missing.
 
 ## Using cores from elsewhere
 
