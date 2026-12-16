@@ -306,11 +306,15 @@ def boot(args) -> dict:
         dump.why = start.why
     options = dict(system.options, **launched, **(script["options"] if script else {}))
     walker = None
+    started: list[list] = []  # the inputs a walk starts its dump with (Walk.boot)
     if getattr(args, "walk", False):
         from .walk import WALKS, Walker, looker
         if (script and script["inputs"]) or system.id not in WALKS:
             raise ValueError("a walk is for a system with moves, and its script only pins options")
-        options = dict(system.options, **WALKS[system.id].options, **launched,
+        how = WALKS[system.id].boot and WALKS[system.id].boot(dump.name, dump.data)
+        pins, started = how or ({}, [])
+        pressed = held({"inputs": started})
+        options = dict(system.options, **WALKS[system.id].options, **launched, **pins,
                        **(script["options"] if script else {}))
     here = Path.cwd()
     moment = calendar.timegm(time.strptime(system.clock, "%Y-%m-%d")) if system.clock else None
@@ -331,7 +335,7 @@ def boot(args) -> dict:
     core.clock_rate = av["fps"]
     if walker is None and getattr(args, "walk", False):
         rules = WALKS[system.id].plugged() if core.devices else WALKS[system.id]
-        walker = Walker(rules, av["fps"], look=looker(core))
+        walker = Walker(rules, av["fps"], look=looker(core), first=started)
     total = max(1, round(args.seconds * av["fps"]))
     if not args.at:
         return picked(args, core, dump, system, script, walker, av, options, cpu0)
@@ -495,7 +499,8 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
         tape = zx.loading_screens(dump.name, dump.data)
         watch = zx.Watch(tape, total) if tape else None
     if walker is not None:
-        result = pick.walked(session, pick.Line("walk"), total, walker, first=first, screens=screens, watch=watch)
+        line = pick.Line("walk", pressed=held({"inputs": walker.inputs}))  # what it started with (Walk.boot)
+        result = pick.walked(session, line, total, walker, first=first, screens=screens, watch=watch)
         policy = "walk"
     elif script:
         line = pick.Line("script", pressed=held(script))

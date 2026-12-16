@@ -285,6 +285,70 @@ class ScreenTextTest(unittest.TestCase):
         self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(screen_)), "")
 
 
+class BootTest(unittest.TestCase):
+    """A disk VICE's autostart would start wrong (Walk.boot, walk.c64_boot)."""
+
+    @staticmethod
+    def disk(files: list[tuple[str, int, int]]) -> bytes:
+        """A 35-track .d64 holding programs (name, load address, bytes loaded), in that
+        order in the directory, each on its own run of sectors from track 1."""
+        zones = [0] + [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
+        img = bytearray(174848)
+
+        def at(t, s):
+            return (sum(zones[1:t]) + s) * 256
+        t, s, entries = 1, 0, []
+        for name, load, size in files:
+            entries.append((name, t, s))
+            data = bytes([load & 0xFF, load >> 8]) + bytes(size)
+            while data:
+                chunk, data = data[:254], data[254:]
+                nt, ns = (t, s + 1) if s + 1 < zones[t] else (t + 1, 0)
+                img[at(t, s):at(t, s) + 2] = bytes([nt, ns]) if data else bytes([0, len(chunk) + 1])
+                img[at(t, s) + 2:at(t, s) + 2 + len(chunk)] = chunk
+                t, s = nt, ns
+        d = at(18, 1)
+        for i, (name, ft, fs) in enumerate(entries):
+            e = d + i * 32
+            img[e + 2:e + 5] = bytes([0x82, ft, fs])
+            img[e + 5:e + 21] = name.encode().ljust(16, b"\xa0")
+        return bytes(img)
+
+    def test_programs_in_directory_order(self):
+        img = self.disk([("-THE FALL GUY", 0xFFA2, 50274), ("THE FALL GUY", 0x0102, 252)])
+        self.assertEqual(walk.d64_programs(img), [("-THE FALL GUY", 0xFFA2, 50274), ("THE FALL GUY", 0x0102, 252)])
+        self.assertEqual(walk.d64_programs(b"\0" * 1000), [])
+
+    def test_a_first_program_that_cant_load_is_passed_over(self):
+        img = self.disk([("-THE FALL GUY", 0xFFA2, 50274), ("THE FALL GUY", 0x0102, 252)])
+        pins, inputs = walk.c64_boot("Fallguy.d64", img)
+        self.assertEqual(pins, {"vice_autostart": "disabled"})
+        self.assertEqual(inputs[0][:2], [walk.BOOT, "k:l"])
+        self.assertEqual(inputs[4:6], [[inputs[4][0], "k:shift", 8], [inputs[4][0] + 1, "k:2", 6]])  # the quote
+        keys = "".join(b[2:] if len(b) == 3 else {"k:space": " ", "k:comma": ",", "k:return": "\n"}.get(b, "")
+                       for _, b, _ in inputs)
+        self.assertEqual(keys, "load2the fall guy2,8,1\n")
+        self.assertIs(walk.WALKS["c64"].boot, walk.c64_boot)
+
+    def test_left_alone(self):
+        fine = self.disk([("GAME", 0x0801, 30000), ("DATA", 0xC000, 100)])
+        self.assertIsNone(walk.c64_boot("game.d64", fine))
+        wraps = self.disk([("CODE", 0xFFA2, 5000), ("LOADER", 0x0102, 252)])
+        self.assertIsNone(walk.c64_boot("game.g64", wraps))     # not a .d64
+        self.assertIsNone(walk.c64_boot("game.d64", self.disk([("CODE", 0xFFA2, 5000), ("BOOT!", 0x0801, 9)])))  # no key for !
+        self.assertIsNone(walk.c64_boot("game.d64", self.disk([("CODE", 0xFFA2, 5000)])))
+        # Mfla's first file runs past the top too, but from $02BF it takes over on the way
+        self.assertIsNone(walk.c64_boot("game.d64", self.disk([("M. FORMULA", 0x02BF, 68950), ("X", 0x0801, 9)])))
+
+    def test_no_press_into_what_started_the_dump(self):
+        first = walk.typed(walk.BOOT, 'LOAD"X",8,1\n')
+        w = walk.Walker(walk.WALKS["c64"], FPS, first=first)
+        end = max(f + hold for f, _, hold in first)
+        presses = drive(w, 12 * FPS, lambda f, p: shown(TITLE))   # not the machine's own screen
+        self.assertGreater(presses[0][0], end)
+        self.assertEqual(w.inputs[:len(first)], first)
+
+
 class ControlTest(unittest.TestCase):
     def test_names(self):
         from picturedisc.core import DEVICE_JOYPAD, DEVICE_KEYBOARD, control

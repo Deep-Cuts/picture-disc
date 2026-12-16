@@ -5,6 +5,10 @@ past a crack intro, fire held long enough to notice, Return after a typed
 answer, a number from a menu, F1 or F7, N or Y to a question. The walker tries a short list of
 such moves, one at a time, reading the screen between them:
 
+- A dump the core would start wrong is started by hand (Walk.boot): a C64
+  disk whose first program can't be loaded, which VICE's LOAD"*",8,1 takes,
+  gets autostart turned off and the load of the first program that can be
+  typed at READY (c64_boot). The walker doesn't press until that is typed.
 - It waits until the program runs: for EARLIEST (the screen is blank while
   the machine resets), then while MACHINE of the screen is in the machine's
   own colours and each of them covers EACH of it (the C64's READY and
@@ -76,6 +80,7 @@ LOADING = 60.0   # seconds a flat screen is waited out before pressing anyway
 GAP = 6          # frames between the keys of a typed answer
 REWORDED = 0.25  # share of a text screen's characters that change when it moves on
 ANSWERS = ("k:n", "k:y")  # moves tried first again after they took
+BOOT = 250       # the frame a load is typed on: READY is up by then on a PAL or an NTSC C64
 
 
 @dataclass(frozen=True)
@@ -99,6 +104,10 @@ class Walk:
     keyboard: bool = False  # a menu's cursor is the keyboard's, never the joystick's (prompts)
     joystick: tuple[tuple[str, int], ...] = ()  # moves tried first when a joystick is plugged in (System.joystick)
     mouse: bool = False   # a screen asking for a click gets one (prompts)
+
+    # How to start a dump the core's own autostart would start wrong: given its name and
+    # bytes, the core options to pin and the inputs that start it, or None to leave it be.
+    boot: Callable[[str, bytes], tuple[dict[str, str], list[list]] | None] | None = None
 
     def plugged(self) -> "Walk":
         """The walk for a dump with a joystick plugged in: its joystick moves first."""
@@ -147,6 +156,83 @@ def c64_text(ram: bytes, width: int, height: int, rgb: list[int]) -> str:
             return "\n".join("".join(_CODES[ch & 0x7F] for ch in best[r * 40:r * 40 + 40]).rstrip()
                              for r in range(25))
     return ""
+
+
+# A 1541 disk image: 35 tracks (40 on some), 21 to 17 sectors of 256 bytes each by zone,
+# and on some an error byte per sector after them.
+D64_SIZES = (174848, 175531, 196608, 197376)
+_TYPEABLE = re.compile(r"[A-Z0-9 ]+")  # names typed by keys the runner has (core.KEYS)
+
+
+def d64_programs(data: bytes) -> list[tuple[str, int, int]]:
+    """The programs in a .d64's directory, in its order: (name, the address it loads at,
+    how many bytes it loads), followed along each file's chain of sectors. Empty for an
+    image of another size."""
+    if len(data) not in D64_SIZES:
+        return []
+    zones = [0] + [21] * 17 + [19] * 7 + [18] * 6 + [17] * 10
+
+    def sector(t: int, s: int) -> bytes | None:
+        if not 1 <= t < len(zones) or s >= zones[t]:
+            return None
+        at = (sum(zones[1:t]) + s) * 256
+        return data[at:at + 256] if at + 256 <= len(data) else None
+
+    out, seen = [], set()
+    t, s = 18, 1
+    while t and (t, s) not in seen and (d := sector(t, s)):
+        seen.add((t, s))
+        for e in range(0, 256, 32):
+            entry = d[e:e + 32]
+            if entry[2] & 0x87 != 0x82:  # a closed PRG
+                continue
+            name = entry[5:21].rstrip(b"\xa0").decode("latin-1")
+            size, ft, fs, chain = 0, entry[3], entry[4], set()
+            first = sector(ft, fs)
+            while ft and (ft, fs) not in chain and (b := sector(ft, fs)):
+                chain.add((ft, fs))
+                size += 254 if b[0] else max(0, b[1] - 1)
+                ft, fs = b[0], b[1]
+            if first and size >= 2:
+                out.append((name, first[2] | first[3] << 8, size - 2))
+        t, s = d[0], d[1]
+    return out
+
+
+def typed(at: int, text: str) -> list[list]:
+    """Script inputs that type `text` from frame `at`: a newline is Return, a quote 2 with
+    Shift held from a frame before (Shift and 2 on one frame typed 2 at times)."""
+    names = {"\n": "k:return", " ": "k:space", ",": "k:comma"}
+    out = []
+    for ch in text:
+        if ch == '"':
+            out += [[at, "k:shift", 8], [at + 1, "k:2", 6]]
+            at += 1
+        else:
+            out.append([at, names.get(ch, f"k:{ch.lower()}"), 6])
+        at += 6 + GAP
+    return out
+
+
+def c64_boot(name: str, data: bytes) -> tuple[dict[str, str], list[list]] | None:
+    """How to start a disk whose first program can't be loaded, which VICE's autostart
+    (LOAD"*",8,1) takes and crashes on: one that loads above the BASIC vectors and the
+    stack ($0400 on) and runs past the top of memory, so the load wraps round into the
+    processor port at $0000 before anything in it could take over. The Fall Guy's first
+    file is the game's code, which a one-block loader after it reads byte by byte; loaded,
+    it runs from $FFA2 into page zero (2026-12-15). One that loads lower may take over
+    on the way (Mfla's first file, 68950 bytes from $02BF, does). Autostart off, and
+    LOAD"<the first program that can be loaded>",8,1 typed at READY. None for any other
+    dump, or when that program's name has a key the runner can't type."""
+    if not name.lower().endswith(".d64"):
+        return None
+    programs = d64_programs(data)
+    if not programs or programs[0][1] < 0x0400 or programs[0][1] + programs[0][2] <= 0x10000:
+        return None
+    loads = next((n for n, at, size in programs[1:] if at + size <= 0x10000), None)
+    if loads is None or not _TYPEABLE.fullmatch(loads):
+        return None
+    return {"vice_autostart": "disabled"}, typed(BOOT, f'LOAD"{loads}",8,1\n')
 
 
 def same(cells: bytes, shapes: list[tuple]) -> float:
@@ -320,7 +406,8 @@ WALKS = {
                 # A load that never ran or fell back to READY is walked again on a true 1541:
                 # slower (a disk load takes a minute or more), but some fast loaders need it.
                 retry={"vice_drive_true_emulation": "enabled"},
-                retry_for=(".d64", ".g64", ".d71", ".d81")),
+                retry_for=(".d64", ".g64", ".d71", ".d81"),
+                boot=c64_boot),
     # The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
     # half a second (the Kempston's, on the pad's A: Fuse makes B Up), Enter (a menu's start,
     # RUN at BASIC's prompt), 1 (a menu's first choice, often the keyboard), 0 (a menu's
@@ -385,7 +472,8 @@ class Walker:
     seen leaving the machine's own screen (False: it never loaded, or the walk started
     at LATEST anyway)."""
 
-    def __init__(self, walk: Walk, fps: float, look: Callable[[], tuple | None] | None = None):
+    def __init__(self, walk: Walk, fps: float, look: Callable[[], tuple | None] | None = None,
+                 first: list[list] | None = None):
         self.moves = walk.moves
         self.read = walk.text if look else None
         self.look = look
@@ -406,13 +494,15 @@ class Walker:
         self.paper = walk.paper
         self.shown = walk.shown
         self.fps = fps
-        self.inputs: list[list] = []
+        self.inputs: list[list] = list(first or [])  # what the dump was started with (Walk.boot) and the presses
         self.log: list[dict] = []
         self._next = 0
         self._seen: deque[tuple[int, list[list[int]]]] = deque()  # the last few seconds' grids
         self._start: int | None = None   # the frame the program was seen running
         self.ran = False
-        self._last: int | None = None    # the frame of the last press
+        # The frame of the last press; the end of what the dump was started with, which the
+        # walker doesn't press into (an NTSC C64's READY isn't seen as the machine's own).
+        self._last: int | None = max((f + hold for f, _, hold in first), default=None) if first else None
         self._before: list[list[int]] | None = None
         self._from = self._until = 0     # the frames a pending press is judged over
         self._change = 0.0
