@@ -328,7 +328,14 @@ games, games on disk images or with a `dosbox.conf`, a start chosen by
 DOS.dat among several programs and DOS takedowns by program (above). Still open
 (filed as tasks): sparse screens judged blank or like the title (DOS
 Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
-a DOS game has none of); CD images over 64 MB. A paused take (Block
+a DOS game has none of). Looked at again on 2026-12-16: measured by 8, 16
+and 32 pixel squares as the Spectrum is, DOS Defender's play is still 98,
+96 and 85% empty, as empty as the DOS prompt (98, 96 and 95%), so squares
+don't tell them apart. NGE Nibbles' play is now turned down as `title`
+against a title that is its own play (apart 0.02): the walk's four pokes
+in its play (4686 to 5076) all failed, holding right then left, so no
+play was found and `play_itself` never ran; a snake heading right may
+answer neither; CD images over 64 MB. A paused take (Block
 Drop's) is turned down since 2026-12-16; the walk still presses Space in
 play, as it never decides it is in play (walk.py).
 
