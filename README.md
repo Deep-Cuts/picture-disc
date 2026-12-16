@@ -111,7 +111,8 @@ No LLM picks or judges anything. People mark the takes the rules got wrong.
   never pinned or built here. See [docs/setup.md](docs/setup.md).
 - **Only verified dumps.** A frame is published only when its dump is in a
   public dump list (No-Intro, Redump, TOSEC, MAME, libretro's homebrew
-  list). The index says which.
+  list, and for DOS games libretro's DOS list, which names a game's main
+  program). The index says which.
 - **Frames live apart from the code.** They are published as releases of a
   separate repository, so a takedown on pictures can't take down the code.
 - **Credit on every frame:** captured by Picture Disc from a verified dump;
