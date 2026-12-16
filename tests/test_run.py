@@ -123,5 +123,62 @@ class RecipeTest(unittest.TestCase):
         self.assertNotEqual(run.recipe_id(a), run.recipe_id({**a, "runner": 2}))
 
 
+class AgainTest(unittest.TestCase):
+    """run.again: a walk's or script's recipe run again from power-on, its takes compared."""
+
+    @staticmethod
+    def first() -> dict:
+        recipe = {"runner": 1, "core": "vice_x64sc", "options": {"vice_autostart": "enabled"},
+                  "policy": "walk", "inputs": [[463, "k:space", 6]]}
+        takes = [{"kind": "title", "frame": 576, "take": "a" * 16, "facts": {}},
+                 {"kind": "snap", "frame": 894, "take": "b" * 16, "facts": {}}]
+        return {"ok": True, "system": "c64", "recipe": recipe, "recipe_id": run.recipe_id(recipe),
+                "av": {"fps": 50.0}, "takes": takes, "cpu": {"total": 18.0}, "wall": 20.0,
+                "frames": [{"frame": 576, "take": "a" * 16, "rank": 1}, {"frame": 894, "take": "b" * 16, "rank": 1},
+                           {"frame": 2490, "take": "c" * 16, "reason": "duplicate"}]}
+
+    def replay(self, takes: dict, ok: bool = True):
+        def run_(script, seconds, frames):
+            self.asked = (script, seconds, frames)
+            if not ok:
+                return {"ok": False, "error": "timed out", "detail": "no report", "wall": 180.0}
+            return {"ok": True, "frames": [{"frame": f, "take": takes[f]} for f in frames],
+                    "cpu": {"total": 2.0}, "wall": 2.5}
+        return run_
+
+    def test_takes_that_agree(self):
+        first = self.first()
+        rid = first["recipe_id"]
+        r = run.again(first, self.replay({576: "a" * 16, 894: "b" * 16}))
+        script, seconds, frames = self.asked
+        self.assertEqual(script["options"], {"vice_autostart": "enabled"})
+        self.assertEqual(script["inputs"], [[463, "k:space", 6]])
+        self.assertEqual(frames, [576, 894])
+        self.assertGreaterEqual(seconds * 50, 894)
+        self.assertEqual(r["again"], {"ok": True, "frames": 2, "agree": 2, "takes": 2})
+        self.assertNotIn("may_drift", r["recipe"])
+        self.assertEqual(r["recipe_id"], rid)
+        self.assertEqual((r["cpu"]["total"], r["wall"]), (20.0, 22.5))
+
+    def test_a_take_that_drifts_is_kept_and_marked(self):
+        r = run.again(self.first(), self.replay({576: "a" * 16, 894: "d" * 16}))
+        self.assertEqual(r["again"]["agree"], 1)
+        self.assertEqual([t["facts"].get("drifts") for t in r["takes"]], [None, True])
+        self.assertEqual([f.get("drifts") for f in r["frames"]], [None, True, None])
+        self.assertTrue(r["recipe"]["may_drift"])
+        self.assertEqual(r["recipe_id"], run.recipe_id(r["recipe"]))
+
+    def test_a_second_run_that_fails_says_so(self):
+        r = run.again(self.first(), self.replay({}, ok=False))
+        self.assertEqual(r["again"]["ok"], False)
+        self.assertEqual(r["again"]["error"], "timed out")
+        self.assertNotIn("may_drift", r["recipe"])
+
+    def test_nothing_kept_nothing_to_check(self):
+        first = dict(self.first(), takes=[])
+        self.assertIs(run.again(first, self.replay({})), first)
+        self.assertFalse(hasattr(self, "asked"))
+
+
 if __name__ == "__main__":
     unittest.main()

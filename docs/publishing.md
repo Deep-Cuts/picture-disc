@@ -49,7 +49,7 @@ rules turned down comes back after the kept ones when it was marked ok or best.
 | Asset | What it holds |
 |---|---|
 | `index.tsv.gz` | One line per take, index format 1, sorted by system, sha1, kind (title first) and rank |
-| `recipes.tsv.gz` | `# Picture Disc recipes, format 1: recipe, json`: each recipe the index names, as canonical JSON |
+| `recipes.tsv.gz` | `# Picture Disc recipes, format 1: recipe, json`: each recipe the index names, as canonical JSON; `"may_drift": true` on one whose second run from power-on gave another frame for a take ([c64.md](c64.md)) |
 | `<system>.tar` | The system's PNGs as `<system>/<sha1>/<take>.png` |
 | `takedowns.tsv` | A copy of the takedown list the release honoured |
 | `CREDITS.md` | The credit line, the cores (commit, licence, source) and dump lists behind the frames, the licence |

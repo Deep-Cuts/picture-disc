@@ -59,8 +59,10 @@ class C64Test(unittest.TestCase):
 
     def test_runs_repeat(self):
         # VICE seeds its random numbers (autostart's delay, every key's) from time(): pinned.
+        # Its states don't hold them, so a walk or script is run twice (run.again).
         c64 = systems.SYSTEMS["c64"]
         self.assertTrue(c64.clock)
+        self.assertTrue(c64.twice)
 
 
 if __name__ == "__main__":

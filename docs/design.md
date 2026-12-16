@@ -930,7 +930,10 @@ dependencies are in.
 - **Repeatability is best effort.** The runner captures a scripted game
   twice and keeps the frames that agree; a frame that drifts after a key
   press (VICE did, 1 run in 7) is still published, its recipe marked as one
-  that may give a near neighbour rather than the same pixels.
+  that may give a near neighbour rather than the same pixels. Built
+  2026-12-16 for the C64 (`System.twice`, `run.again`, `may_drift`), and
+  the drift's cause found: VICE seeds its random key delays from the
+  host's clock, now pinned ([c64.md](c64.md)).
 - **The C64 walker** (`capture --walk`, `picturedisc/walk.py`): how it
   presses through crack intros and menus, and what it reached on 59 games,
   is in [c64.md](c64.md).
