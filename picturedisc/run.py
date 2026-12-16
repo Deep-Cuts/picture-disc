@@ -23,6 +23,7 @@ its recipe records the presses it made as a script's inputs.
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import os
@@ -298,7 +299,8 @@ def boot(args) -> dict:
         options = dict(system.options, **WALKS[system.id].options, **launched,
                        **(script["options"] if script else {}))
     here = Path.cwd()
-    core = Core(args.core, here, options, system.pads, system.wiring)
+    moment = calendar.timegm(time.strptime(system.clock, "%Y-%m-%d")) if system.clock else None
+    core = Core(args.core, here, options, system.pads, system.wiring, clock=moment)
     name = content_name(system, dump.name)
     fullpath = None
     if core.need_fullpath:  # a copy in the temporary folder, never the library's file
@@ -307,6 +309,7 @@ def boot(args) -> dict:
     core.load(dump.data, name, fullpath)
     av = core.av_info()
     core.revive, core.reload = round(system.revive * av["fps"]), system.reload
+    core.clock_rate = av["fps"]
     if walker is None and getattr(args, "walk", False):
         walker = Walker(WALKS[system.id], av["fps"], look=looker(core))
     total = max(1, round(args.seconds * av["fps"]))
@@ -371,7 +374,8 @@ def boot(args) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
-              "policy_version": 1, "frames": total, "bios": None, **wiring(system, dump.name, dump.start)}
+              "policy_version": 1, "frames": total, "bios": None,
+              **wiring(system, dump.name, dump.start, core.clock is not None)}
     if script:
         recipe["inputs"] = script["inputs"]
     if walker:
@@ -405,14 +409,17 @@ def content_name(system, name: str) -> str:
     return system.content or "game" + Path(name).suffix.lower()
 
 
-def wiring(system, name: str, start: dict | None = None) -> dict:
+def wiring(system, name: str, start: dict | None = None, clock: bool = False) -> dict:
     """What a recipe says beyond the core's options about how the game was run, for the
     systems that need it: the ports the pad answers on, the keys held with its buttons,
-    the name the core saw and what a DOS game started. Nothing for the others, so their
-    recipes keep their ids."""
+    the name the core saw, what a DOS game started and the day its clock was pinned to
+    (`clock`, when the core took the pin). Nothing for the others, so their recipes keep
+    their ids."""
     out = {}
     if start is not None:
         out["start"] = start
+    if clock and system.clock:
+        out["clock"] = system.clock
     if system.pads != (0,):
         out["pads"] = list(system.pads)
     if system.wiring:
@@ -516,7 +523,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
-              "bios": None, **wiring(system, dump.name, dump.start)}
+              "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None)}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs

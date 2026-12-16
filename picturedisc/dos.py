@@ -284,8 +284,10 @@ def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Star
 # DOS date from the host's clock, so a game that seeds its random numbers from the timer
 # (SaysWho's sequence) played differently on every run. CLOCK is a 23-byte program the
 # runner adds beside the game: INT 1Ah function 01h sets the tick count to 0 (midnight),
-# INT 21h function 2Bh the date to CLOCK_DATE, and it exits. A game that reads the CMOS
-# clock itself still sees the host's time.
+# INT 21h function 2Bh the date to CLOCK_DATE, and it exits. The CMOS clock can't be set
+# from inside (DOSBox Pure ignores writes to it and reads the host's time on every read):
+# the runner pins the core's own time() to midnight of the same day instead (core.Core.clock,
+# systems.System.clock), so a game that reads the CMOS sees 1990 too.
 CLOCK_NAME = "PDCLOCK.COM"
 CLOCK_DATE = (1990, 1, 1)
 CLOCK = bytes([
