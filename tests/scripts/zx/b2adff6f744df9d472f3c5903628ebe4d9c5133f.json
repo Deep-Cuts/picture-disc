@@ -1,0 +1,5 @@
+{"note": "Snake: 1 picks the easiest of its nine skill levels and Enter starts. The walk starts it at level 5 and it runs into the wall 1.5 s later; this steers it round the field on its own W, A, S and D keys for the whole run, eating twice (the pad's Down holds A too, Q-A-O-P's down, which the snake reads as Left). Enter follows 1 within a second, so no poke on the menu holds a number key over the 1.",
+ "inputs": [[300, "k:1", 6], [330, "k:return", 6], [390, "k:w", 20], [445, "k:d", 20], [730, "k:s", 20], [940, "k:a", 20],
+            [1390, "k:w", 20], [1680, "k:d", 20], [2110, "k:s", 20], [2440, "k:a", 20], [2880, "k:w", 20], [3180, "k:d", 20],
+            [3610, "k:s", 20], [3910, "k:a", 20], [4360, "k:w", 20], [4660, "k:d", 20], [5060, "k:s", 20], [5390, "k:a", 20],
+            [5840, "k:w", 20]]}

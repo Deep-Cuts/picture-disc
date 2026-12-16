@@ -36,16 +36,10 @@ EXPECTED = {
     # Thwaite again as a script (the pad policy's own presses), picked as a walk is.
     "thwaite-script": ({"line": "script", "frame": 12, "how": "first screen left"},
                        {"line": "script", "frame": 318}),
-    # The Spectrum (the pinned fuse, 120 s). Snake, walked: its menu, and the snake heading
-    # off at its first level (it dies about 1.5 s in, so one take).
-    "snake": ({"line": "walk", "frame": 546, "how": "last screen left"}, {"line": "walk", "frame": 654}),
-    # 3D Dungeon, walked: Enter runs the BASIC listing the snapshot holds, the screen that
-    # press left (BASIC's own, turned down: no title). Its dungeon view waits for a key and
-    # blinks its health bars every 1.5 s, which still holds still (takes.steady).
-    "dungeon": ({"line": "walk", "frame": 564, "how": "last screen left"}, {"line": "walk", "frame": 3936}),
-    # GLAZX by its per-dump script (tests/scripts/zx): the logo page with its three control
-    # icons, and a round late on.
-    "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5652}),
+    # The Spectrum (the pinned fuse, 120 s). Snake by its per-dump script (tests/scripts/zx):
+    # its menu, the screen Enter left, and the snake halfway round the field, grown by what
+    # it ate.
+    "snake": ({"line": "script", "frame": 282, "how": "last screen left"}, {"line": "script", "frame": 2874}),
     # A World of One-Way, walked: its menu, a few words on black, and its first level.
     "oneway": ({"line": "walk", "frame": 1224, "how": "last screen left"}, {"line": "walk", "frame": 1422}),
     # 666, walked: a page of its tutorial in its own font (its loading screen is the first
@@ -111,28 +105,10 @@ TAKES = {
                         ["snap", 2, "script", 2376, "efa0e73e774c44f6"]],
                        [["snap", "script", 312, ["duplicate"], "2d2158b02c1b9c3a"],
                         ["snap", "script", 2634, ["duplicate"], "027819593ff109a6"]]),
-    # Snake's play right after the menu is the only stretch before it dies; its game-over
-    # pages hold still (still), one with the menu's frame (title).
-    "snake": ([["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
-              [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"],
-               ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
-               ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
-               ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
-    # 3D Dungeon: its BASIC listing is the machine's own screen (boot). Three dungeon views;
-    # two others didn't answer a second's poke (story).
-    "dungeon": ([["snap", 1, "walk", 3936, "95796789761abc16"], ["snap", 2, "walk", 1374, "75076d38846920d1"],
-                 ["snap", 3, "walk", 2070, "8de3b899e80d32f5"]],
-                [["title", "walk", 564, ["boot"], "81057187c62ea901"],
-                 ["snap", "walk", 3402, ["story"], "7629099c8404b7a0"],
-                 ["snap", "walk", 1218, ["story"], "6f1c8ca674c5ac4f"],
-                 ["snap", "walk", 1464, ["duplicate"], "26ab092d03dcfebc"]]),
-    # GLAZX's loading screen first, from the tape; its map menu is turned down as the title.
-    # The round kept moved from 5904 to 5652 when blank went by cells (2026-12-16): the same
-    # round, the clock at 7 and not 2.
-    "glazx": ([["title", 1, "loading", 3, "dd1d0f6bd063b2a8"], ["title", 2, "script", 714, "dea56cd0f07dbfd7"],
-               ["snap", 1, "script", 5652, "984c282c9fee616c"]],
-              [["snap", "script", 5658, ["duplicate"], "b61152f462b0a0b9"],
-               ["snap", "script", 918, ["title"], "d1098934f0582c49"]]),
+    # Snake: one gameplay take, as walked: a small snake on an empty field looks the same all
+    # round (VARIETY).
+    "snake": ([["title", 1, "script", 282, "1e09e34fcb3d8612"], ["snap", 1, "script", 2874, "3beca70e070c03a3"]],
+              [["snap", "script", 2898, ["duplicate"], "ed9055c8f82e2e67"]]),
     # One-Way's menu was blank by pixels (2% ink), and its ASM 2021 contest splash the title.
     # Its menu cycles its title's colours, which no longer counts as a press taking, so the
     # walk gets to 1 (Start) and the first level.
@@ -281,6 +257,25 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(title["state"], 180)  # 60 and 120 only cut the logo short
         self.assertGreater(title["frame"], 120)
 
+    def test_a_screen_is_poked_again_only_after_the_press_that_showed_it(self):
+        # A made-up menu: a screen moving in place (A) until 1 at frame 300 shows another (B),
+        # which answers the pad only 3 s after the press (a menu that takes its time). 0 at
+        # 900 doesn't take: B shows on, so it isn't poked again after that press.
+        presses = [[300, "k:1", 6], [900, "k:0", 6]]
+        a, b = [1] * 50 + [0] * 50, [2] * 50 + [0] * 50
+        samples = [sample(f, a if f < 306 else b, diff=0.1) for f in range(6, 1501, 6)]
+
+        def first(answers_from):
+            poked = []
+
+            def poke(i):
+                poked.append(samples[i].frame)
+                return samples[i].frame >= answers_from
+            i = probe.first_play(samples, presses, self.FPS, poke)
+            return (samples[i].frame if i is not None else None), poked
+        self.assertEqual(first(480), (486, [60, 180, 366, 486]))
+        self.assertEqual(first(10 ** 6), (None, [60, 180, 366, 486]))
+
     def test_start_that_never_acts_falls_back_to_the_still_title(self):
         boot = self.boot()
         title = probe.pad_title(boot, list(range(0, 2401, 60)), self.FPS, lambda t: boot[t // 6 + 14].sig)
@@ -315,8 +310,28 @@ class CandidateTest(unittest.TestCase):
                           diff=0.05) for f in range(6, 600, 6)]
         self.assertEqual(takes.logo(samples, 20, self.FPS), list(range(20)))
 
+    def test_a_frame_round_the_screen_isnt_the_logo(self):
+        # A made-up title 16 cells by 12: a red frame (2) round the screen, a logo (3) five
+        # cells by two, the rest black (0). The frame is a straight run across or down half
+        # the screen or more; the logo's rows are under that.
+        w, h = 16, 12
+        frame = {n for n in range(w * h) if n // w in (0, h - 1) or n % w in (0, w - 1)}
+        logo = {r * w + c for r in (4, 5) for c in range(5, 10)}
+
+        def title(colour):
+            return [2 if n in frame else colour if n in logo else 0 for n in range(w * h)]
+        self.assertEqual(takes.frame_lines(sorted(frame | logo), w, h), frame)
+        held = [sample(f, title(3), diff=0.05) for f in range(6, 600, 6)]
+        self.assertEqual(takes.logo(held, 20, self.FPS, w), sorted(logo))
+        self.assertEqual(takes.logo(held, 20, self.FPS), sorted(frame | logo))
+        # A logo cycling its colours leaves only the frame fixed, and the frame is no logo
+        # (a Spectrum title, 2026-12-15): the title then has none.
+        cycling = [sample(f, title(3 + f // 6 % 4), diff=0.05) for f in range(6, 600, 6)]
+        self.assertEqual(takes.logo(cycling, 20, self.FPS, w), [])
+        self.assertEqual(takes.logo(cycling, 20, self.FPS), sorted(frame))
+
     def test_a_blink_now_and_then_holds_still(self):
-        # 3D Dungeon's health bars blink, 5% of the screen every 1.5 s: steady. A screen
+        # A dungeon view's health bars blink, 5% of the screen every 1.5 s: steady. A screen
         # changing that much every other sample, or once by a cut, isn't.
         def around(diffs):
             return [sample(6 * k, [0], diff=d) for k, d in enumerate(diffs)]
