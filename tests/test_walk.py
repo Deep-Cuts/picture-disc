@@ -270,6 +270,8 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(walk.disk_asked("PLEASE INSERT\nDISK B", two), 2)
         self.assertEqual(walk.disk_asked("PLEASE TURN THE DISK OVER", two), 2)
         self.assertEqual(walk.disk_asked("FLIP DISK", two, inserted=2), 1)
+        street_rod = "[&&&&&&\\\n_ CHANGE DISK SIDE AND %\n_PRESS THE FIRE BUTTON.%\n]++++++^"
+        self.assertEqual(walk.prompts(street_rod, disks=two)[:2], [("d:2", 6), ("b", 25)])
         self.assertEqual(walk.disk_asked("USE SIDE TWO", two), 2)
         # California Games' boot side is side 3, and asks for side 1: the image that says it is
         self.assertEqual(walk.disk_asked("PLEASE INSERT SIDE 1", ("3", "1", "2")), 2)
