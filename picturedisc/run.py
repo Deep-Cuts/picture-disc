@@ -376,8 +376,9 @@ def boot(args) -> dict:
     if dump.files is not None:  # a DOS game: what to start, in the zip the core gets
         from . import dos, lists
         named = lists.read_keys(args.programs) if getattr(args, "programs", None) else frozenset()
-        dump.data, start = dos.launch(dump.files, dump.name, script.get("start") if script else None,
-                                      dos.dpmi_host(Path(args.core).parent), named)
+        zipped, start = dos.launch_files(dump.files, dump.name, script.get("start") if script else None,
+                                         dos.dpmi_host(Path(args.core).parent), named)
+        dump.data = b""   # the zip is written for the core below, a piece at a time (dos.write_dosz)
         dump.start, launched = start.recipe(), start.options
         dump.why = start.why
     options = dict(system.options, **launched, **(script["options"] if script else {}))
@@ -406,8 +407,15 @@ def boot(args) -> dict:
         name = fullpath = playlist(here, system, dump.disks, core.need_fullpath)
     elif core.need_fullpath:  # a copy in the temporary folder, never the library's file
         fullpath = here / name
-        fullpath.write_bytes(dump.data)
+        if dump.files is not None:   # a DOS game's zip, its CD images copied a piece at a time
+            with open(fullpath, "wb") as f:
+                dos.write_dosz(zipped, f)
+        else:
+            fullpath.write_bytes(dump.data)
+    elif dump.files is not None:
+        dump.data = dos.dosz(zipped)
     core.load(dump.data, str(name), fullpath)
+    dump.size = fullpath.stat().st_size if fullpath is not None and dump.files is not None else len(dump.data)
     av = core.av_info()
     core.revive, core.reload = round(system.revive * av["fps"]), system.reload
     core.clock_rate = av["fps"]
@@ -489,7 +497,7 @@ def boot(args) -> dict:
     core.close()
     usage = resource.getrusage(resource.RUSAGE_SELF)
     return {
-        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": dump.size,
         **({"start": dict(dump.start, why=dump.why)} if dump.start else {}),
         "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
                  "pins_missed": missed},
@@ -678,7 +686,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     core.close()
     usage = resource.getrusage(resource.RUSAGE_SELF)
     return {
-        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": len(dump.data),
+        "ok": True, "system": system.id, "sha1": dump.sha1, "name": dump.name, "bytes": dump.size,
         **({"start": dict(dump.start, why=dump.why)} if dump.start else {}),
         "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
                  "pins_missed": missed},

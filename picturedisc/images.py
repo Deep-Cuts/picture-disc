@@ -49,17 +49,62 @@ class _Sectors:
         if self.size == 2048:
             out = self.data[lba * 2048:lba * 2048 + length]
         else:
-            out = b"".join(self.data[(lba + n) * self.size + self.skip:(lba + n) * self.size + self.skip + 2048]
-                           for n in range(-(-length // 2048)))[:length]
+            count = -(-length // 2048)
+            block = self.data[lba * self.size:(lba + count) * self.size]   # one read, then its sectors' data
+            out = b"".join(block[n * self.size + self.skip:n * self.size + self.skip + 2048]
+                           for n in range(count))[:length]
         if len(out) != length:
             raise ValueError("the image ends before a file does")
         return out
 
+    def part(self, lba: int, length: int):
+        """A file on the track: its bytes, or for one of dos.BIG or more a stand-in that reads
+        them as needed (an ISO's left on disk is a dos.OnDisk of its own, a raw track's a
+        Part), so a CD's films and sounds aren't read to find its programs."""
+        from .dos import BIG, OnDisk
+        if length < BIG:
+            return self.read(lba, length)
+        if self.size == 2048 and isinstance(self.data, OnDisk):
+            if (lba * 2048 + length) > len(self.data):
+                raise ValueError("the image ends before a file does")
+            return OnDisk(self.data.path, self.data.at + lba * 2048, length)
+        return Part(self, lba, length)
+
+
+class Part:
+    """A big file on a raw track (or an image in memory), read from its sectors as needed:
+    `len`, slicing, bytes() and `chunks`, as a dos.OnDisk."""
+
+    def __init__(self, track: _Sectors, lba: int, size: int):
+        self.track, self.lba, self.size = track, lba, size
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self[key:key + 1][0] if 0 <= key < self.size else bytes(self)[key]
+        start, stop, step = key.indices(self.size)
+        if step != 1:
+            return bytes(self)[key]
+        if stop <= start:
+            return b""
+        skip = start % 2048
+        return self.track.read(self.lba + start // 2048, skip + stop - start)[skip:]
+
+    def __bytes__(self) -> bytes:
+        return self[:]
+
+    def chunks(self, size: int = 1 << 20):
+        for at in range(0, self.size, size):
+            yield self[at:at + size]
+
 
 def iso_files(data: bytes, size: int = 2048, skip: int = 0) -> dict[str, bytes]:
-    """The files of an ISO 9660 data track as {DOS path with /, bytes}: an ISO's whole bytes,
-    or a raw track's with its sector `size` and the `skip` before each sector's data. Raises
-    ValueError when there is no ISO 9660 volume."""
+    """The files of an ISO 9660 data track as {DOS path with /, bytes}: an ISO's whole bytes
+    (or a dos.OnDisk of them), or a raw track's with its sector `size` and the `skip` before
+    each sector's data. A file of dos.BIG or more is a stand-in that reads it as needed
+    (_Sectors.part). Raises ValueError when there is no ISO 9660 volume."""
     track = _Sectors(data, size, skip)
     pvd = track.read(16, 2048)
     if pvd[1:6] != b"CD001" or pvd[0] != 1:
@@ -93,7 +138,7 @@ def iso_files(data: bytes, size: int = 2048, skip: int = 0) -> dict[str, bytes]:
             if rec[25] & 2:
                 todo.append((path + "/", extent, length_))
             else:
-                out[path] = track.read(extent, length_)
+                out[path] = track.part(extent, length_)
             if len(out) > MOST_FILES:
                 raise ValueError(f"over {MOST_FILES} files")
     return out
@@ -163,7 +208,7 @@ def cd_files(path: str, files: dict[str, bytes]) -> dict[str, bytes]:
         return iso_files(files[path])
     folder = path.rpartition("/")[0]
     folder = folder + "/" if folder else ""
-    for f, mode in cue_tracks(files[path].decode("latin-1")):
+    for f, mode in cue_tracks(bytes(files[path]).decode("latin-1")):
         if mode == "AUDIO":
             continue
         track = (folder + f.replace("\\", "/")).upper()

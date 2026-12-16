@@ -291,6 +291,94 @@ class ImagesTest(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in library.files(Path(tmp), "dos")), ["Game.iso", "inst"])
 
 
+class OnDiskTest(unittest.TestCase):
+    """A CD image over dos.UNPACKED (845c0baf): a file of dos.BIG or more stays on disk
+    (dos.OnDisk), is hashed and zipped a piece at a time, and its CD's files are read from
+    it as needed. BIG is made small here, so small images stand in for big ones."""
+
+    def setUp(self):
+        patch = mock.patch.object(dos, "BIG", 4096)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp))
+
+    def test_on_disk(self):
+        f = self.tmp / "big.bin"
+        f.write_bytes(bytes(range(256)) * 40)
+        d = dos.OnDisk(f, 100, 5000)
+        whole = f.read_bytes()[100:5100]
+        self.assertEqual((len(d), bytes(d), d[3:9], d[0], d[-1], d[4990:9000]),
+                         (5000, whole, whole[3:9], whole[0], whole[-1], whole[4990:]))
+        self.assertEqual(b"".join(d.chunks(777)), whole)
+        self.assertEqual(dos.sha1_of(d), dos.sha1_of(whole))
+        self.assertEqual(dos.key(d), dos.key(whole))
+
+    def test_a_folder_with_a_big_image(self):
+        game = self.tmp / "game"
+        game.mkdir()
+        cd = diskimages.iso({"GAME.EXE": EXE, "MOVIE.DAT": bytes(range(256)) * 32})
+        (game / "GAME.ISO").write_bytes(cd)
+        (game / "README.TXT").write_bytes(b"hi")
+        files = dos.canonical(dos.unpack(game))
+        self.assertIsInstance(files["GAME.ISO"], dos.OnDisk)
+        self.assertIsInstance(files["README.TXT"], bytes)
+        read = {"GAME.ISO": cd, "README.TXT": b"hi"}
+        self.assertEqual(dos.manifest(files), dos.manifest(read))   # the same hash, however held
+        out = io.BytesIO()
+        dos.write_dosz(files, out)
+        self.assertEqual(out.getvalue(), dos.dosz(read))           # the same zip, byte for byte
+        on_cd = dos.drives(files)[0].files
+        self.assertIsInstance(on_cd["MOVIE.DAT"], dos.OnDisk)      # a big file on the CD isn't read
+        self.assertEqual(bytes(on_cd["MOVIE.DAT"]), bytes(range(256)) * 32)
+        self.assertEqual(on_cd["GAME.EXE"], EXE)
+        self.assertEqual(dos.start(files, "x").path, "GAME.EXE")
+
+    def test_an_image_alone_and_a_raw_track(self):
+        cd = diskimages.iso({"GAME.EXE": EXE, "MOVIE.DAT": bytes(range(256)) * 32})
+        iso = self.tmp / "Game.iso"
+        iso.write_bytes(cd)
+        dump = library.read(iso, "dos")
+        self.assertEqual(dump.sha1, __import__("hashlib").sha1(cd).hexdigest())   # its first data track
+        self.assertEqual(dump.data, b"")   # the zip is written for the core, not held
+        raw = self.tmp / "Game.bin"
+        raw.write_bytes(diskimages.raw_track(cd))
+        (self.tmp / "Game.cue").write_bytes(b'FILE "Game.bin" BINARY\r\n  TRACK 01 MODE1/2352\r\n')
+        files = dos.canonical(dos.unpack(self.tmp / "Game.cue"))
+        movie = dos.drives(files)[0].files["MOVIE.DAT"]
+        self.assertIsInstance(movie, images.Part)
+        self.assertEqual((bytes(movie), movie[3000:3010], b"".join(movie.chunks(1000))),
+                         (bytes(range(256)) * 32, (bytes(range(256)) * 32)[3000:3010], bytes(range(256)) * 32))
+        self.assertEqual(library.read(self.tmp / "Game.cue", "dos").sha1,
+                         __import__("hashlib").sha1(raw.read_bytes()).hexdigest())
+
+    def test_a_zip(self):
+        big = bytes(range(256)) * 20
+        path = self.tmp / "game.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(zipfile.ZipInfo("GAME.ISO"), big, compress_type=zipfile.ZIP_STORED)
+            z.writestr("GAME.EXE", EXE, compress_type=zipfile.ZIP_DEFLATED)
+            z.writestr("PACKED.DAT", big, compress_type=zipfile.ZIP_DEFLATED)
+        files = dict(dos.unpack(path))
+        self.assertIsInstance(files["GAME.ISO"], dos.OnDisk)    # stored: read where it lies
+        self.assertEqual(bytes(files["GAME.ISO"]), big)
+        self.assertEqual(files["PACKED.DAT"], big)              # compressed: read, counted as read
+
+    def test_limits(self):
+        game = self.tmp / "game"
+        game.mkdir()
+        (game / "GAME.EXE").write_bytes(EXE + bytes(200))
+        (game / "A.ISO").write_bytes(bytes(5000))
+        (game / "B.ISO").write_bytes(bytes(5000))
+        with mock.patch.object(dos, "ON_DISK", 9000), self.assertRaisesRegex(ValueError, "disk images"):
+            dos.unpack(game)
+        with mock.patch.object(dos, "UNPACKED", 100), self.assertRaisesRegex(ValueError, "unpacked"):
+            dos.unpack(game)   # GAME.EXE is read: it counts
+        (self.tmp / "C.ISO").write_bytes(diskimages.iso({"GAME.EXE": EXE}))
+        with mock.patch.object(library, "READ_LIMIT", 100):   # an image over it is still read, as DOS
+            self.assertEqual(library.read(self.tmp / "C.ISO", "dos").system.id, "dos")
+
+
 class DpmiTest(unittest.TestCase):
     """CWSDPMI.EXE goes beside a DJGPP program in a dump that has none."""
     STUB = b"MZ" + bytes(510) + b"go32stub, v 2.05T" + bytes(51) + b"CWSDPMI.EXE" + bytes(100)

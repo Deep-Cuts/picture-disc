@@ -311,6 +311,27 @@ class PinnedFramesTest(unittest.TestCase):
                 self.assertEqual(png["height"], 350 if name == "settings" else 400)
 
 
+    def test_dos_cd_over_the_memory_cap(self):
+        """RTC.COM run from a CD image of 800 MB, over the child's 768 MB memory cap (run.MEMORY_MB)
+        as well as dos.UNPACKED: the image is read where it lies and copied into the core's zip
+        a piece at a time (845c0baf). The image is RTC.COM's CD with nothing after it, a sparse
+        file, so it takes no room."""
+        core = cli.core_path(CORES, systems.SYSTEMS["dos"])
+        if not core.is_file() or cores.commit(core) != cores.pins()["dosbox_pure"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        import diskimages
+        with tempfile.TemporaryDirectory() as tmp:
+            iso = Path(tmp) / "Game.iso"
+            with open(iso, "wb") as f:
+                f.write(diskimages.iso({"RTC.COM": RTC}))
+                f.truncate(800 * 1024 * 1024)
+            r = run.capture(core, iso, Path(tmp) / "frames", system="dos", seconds=36, at=[2400])
+            self.assertTrue(r["ok"], r)
+            self.assertEqual({k: r["recipe"]["start"].get(k) for k in ("drive", "path")}, {"drive": "D", "path": "RTC.COM"})
+            self.assertGreater(r["bytes"], 800 * 1024 * 1024)
+            png = pngread.read((Path(tmp) / "frames" / r["frames"][0]["file"]).read_bytes())
+        self.assertRegex(dos.text(None, png["width"], png["height"], png["pixels"]), r"90-01-01 00:00:3\d")
+
 # RTC.COM: reads the CMOS's year, month, day, hours, minutes and seconds (registers 9, 8, 7,
 # 4, 2, 0) and prints each byte's two BCD digits through INT 21h, then a carriage return,
 # until a key is down (INT 16h function 1). Assembled from:

@@ -57,6 +57,7 @@ class Dump:
     start: dict | None = None               # how a DOS game was started (dos.Start.recipe), once known
     why: str = ""                           # the rule that chose that start
     disks: list["Dump"] | None = None       # a game on several disks or sides (an .m3u), in order
+    size: int = 0                           # the bytes the core was handed (run.boot: a DOS game's zip)
 
 
 DISKS_MOST = 9   # images an .m3u may list
@@ -100,8 +101,6 @@ def read(path: str | Path, system: str | None = None) -> Dump:
         size = path.stat().st_size
     except OSError as e:
         raise DumpError(f"can't read: {e.strerror}") from e
-    if size > READ_LIMIT:
-        raise DumpError(f"over {READ_LIMIT >> 20} MB")
     if path.suffix.lower() == ".m3u":
         return read_disks(path, system)
     if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.upper() in (".ZIP", ".CUE") + ALONE):
@@ -131,6 +130,8 @@ def read(path: str | Path, system: str | None = None) -> Dump:
         if members is None:
             return read_dos(path, quiet=True)
     else:
+        if size > READ_LIMIT:   # a file read whole; a DOS game's own limits are dos.unpack's
+            raise DumpError(f"over {READ_LIMIT >> 20} MB")
         name, data = path.name, path.read_bytes()
     found = systems.by_extension(name, data)
     if want and found and found.id != want.id and Path(name).suffix.lower() == ".tap":
@@ -174,7 +175,10 @@ def read_dos(path: Path, quiet: bool = False) -> Dump:
         raise DumpError(str(e)) from e
     if not dos.startable(files):
         raise (NoGame if quiet else DumpError)("no DOS program in it")
-    return Dump(path.name, dos.dosz(files), dos.dump_key(files), systems.SYSTEMS["dos"], files)
+    # The zip the core gets, when it fits in memory; a game with files left on disk (a CD
+    # image, dos.OnDisk) has its zip written for the core a piece at a time (run.boot).
+    data = dos.dosz(files) if all(isinstance(v, bytes) for v in files.values()) else b""
+    return Dump(path.name, data, dos.dump_key(files), systems.SYSTEMS["dos"], files)
 
 
 def headerless(system: systems.System | None, data: bytes) -> str | None:
@@ -342,7 +346,7 @@ def scan(folder: str | Path, work: Path, system: str | None = None, progress=Non
                 e = File(path, size, mtime, want)
                 try:
                     d = read(p, system)
-                    e.sha1, e.bytes = d.sha1, len(d.data)
+                    e.sha1, e.bytes = d.sha1, len(d.data) if d.files is None else sum(map(len, d.files.values()))
                     e.system = d.system.id if d.system else None
                     e.headerless = headerless(d.system, d.data)
                     if d.files is not None:
