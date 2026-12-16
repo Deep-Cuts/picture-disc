@@ -133,14 +133,18 @@ def near(samples: list[Sample], i: int, frames: int) -> list[Sample]:
     return samples[lo:hi + 1]
 
 
-def logo(samples: list[Sample], i: int, fps: int, width: int | None = None) -> list[int]:
+def logo(samples: list[Sample], i: int, fps: int, width: int | None = None,
+         end: int | None = None) -> list[int]:
     """The title's fixed part: signature cells that keep the title's colour through
     LOGO_HOLD seconds of its screen (from the title on, then back before it for what a cut
     or a blank leaves short), less its most common colour (the logo and its words, not the
-    sky). Given the signature's `width`, less the frame lines too (frame_lines). Empty
-    when that leaves under LOGO_MIN of the screen."""
+    sky). The screen ends at a cut, or at frame `end`: the press that left the title, on a
+    line with presses (666's tutorial page gave way to its bike ride with 33% of the grid
+    changed, no cut, so their common cells were all the "logo", 2026-12-16). Given the
+    signature's `width`, less the frame lines too (frame_lines). Empty when that leaves
+    under LOGO_MIN of the screen."""
     def cut(s: Sample) -> bool:
-        return s.blank() or s.diff > MOVE_HIGH
+        return s.blank() or s.diff > MOVE_HIGH or (end is not None and s.frame >= end)
     span = round(LOGO_HOLD * fps)
     j = i
     while j + 1 < len(samples) and samples[j + 1].frame - samples[i].frame <= span and not cut(samples[j + 1]):

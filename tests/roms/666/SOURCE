@@ -1,0 +1,9 @@
+game: 6.6.6.6 (sixsixsixsix) Alpha1, by Vadim Cherenev (code), Maria Chereneva (graphics)
+  and Oksana Chereneva (story), as its AUTHORS.md names them
+system: zx
+file: sixsixsixsix.tap, the Alpha1 release asset
+sha1: 4185199cbf3382d131d9ec10a00006bbd1f7e66d
+repository: https://github.com/shadowlamer/sixsixsixsix
+tag: Alpha1 (commit 0cfa36c0ec42d1e18cf8008ae8e4f9fbe55ce654)
+licence: ISC (LICENSE, the repository's LICENSE.md; its copyright line names no one)
+source: not kept here; the ISC licence doesn't ask for it

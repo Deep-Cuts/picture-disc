@@ -22,8 +22,9 @@ such moves, one at a time, reading the screen between them:
   from the one before the press in TOOK of the grid or more (on a system
   whose screens are mostly empty, TOOK of the cells showing something on
   either: a Spectrum game's first screen of play, a score and a ship on
-  black, changed 5% of a title of stars and a logo), or its text (below) was
-  REWORDED. Then the list starts over from its first move (an N
+  black, changed 5% of a title of stars and a logo; there TOOK more than the
+  screen changed by itself in the seconds before, as a menu whose colours
+  cycle does), or its text (below) was REWORDED. Then the list starts over from its first move (an N
   or Y that took is tried first again: a trainer asks one question after
   another); when it didn't, the next move is tried.
 - It reads the screen's text from the machine's memory (Walk.text: the C64's
@@ -390,6 +391,7 @@ class Walker:
         self._before: list[list[int]] | None = None
         self._from = self._until = 0     # the frames a pending press is judged over
         self._change = 0.0
+        self._idle = 0.0                 # how much the screen changed by itself before that press
 
     def _own(self, grid: list[list[int]]) -> bool:
         """Whether the screen is the machine's own (see MACHINE and EACH)."""
@@ -458,7 +460,7 @@ class Walker:
                 self._change = max(self._change, how(self._before, grid))
             if f < self._until:
                 return []
-            took = self._change >= TOOK
+            took = self._change >= TOOK + self._idle
             last = self.log[-1]
             if not took and self.read and self.text:
                 seen = self.look()
@@ -466,7 +468,7 @@ class Walker:
                 took = reworded(self.text, now)
                 if took:
                     last["reworded"] = True
-            last.update(took=took, change=round(self._change, 3))
+            last.update(took=took, change=round(self._change, 3), **({"idle": round(self._idle, 3)} if self._idle else {}))
             if took:
                 # An answer that took is tried first again: a trainer asks its questions
                 # one after another. Anything else starts the list over.
@@ -509,6 +511,10 @@ class Walker:
                          **({"text": said[:240]} if said else {})})
         end = made[-1][0] + hold
         self._last, self._before, self._change = end, grid, 0.0
+        # On a system judged by what shows, what the screen did by itself in the seconds
+        # before the press doesn't count for it: One-Way's menu cycles its title's colours,
+        # 29% of what shows on a few words, and every Space "took" (2026-12-16).
+        self._idle = max((shown_apart(grid, g) for _, g in self._seen), default=0.0) if self.shown else 0.0
         self._from, self._until = end, end + self._frames(JUDGE)
         return made
 

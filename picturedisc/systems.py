@@ -38,7 +38,7 @@ class System:
     revive: float = 0.0            # seconds a reset may run before a state restores again (core.Core.restore)
     reload: bool = False           # restore each state as soon as it is saved (core.Core.reload)
     settle: float = 0.0            # seconds after a press its effect is measured, when longer than probe.AFTER (pick.Session.effect)
-    pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds (pick.Session.poke)
+    pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds, each buttons joined by + (pick.Session.poke)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
 
 
@@ -84,8 +84,11 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # Fuse picks a 128K for a tape whose name says "(128K)": the name stays out of it.
         pads=(1,), wiring={"right": ("k:p", "k:d"), "left": ("k:o", "k:a"),
                            "up": ("k:q", "k:w"), "down": ("k:a", "k:s")},
-        # A snake ignores Right and Left while it heads right: then Up and Down.
-        pokes=(("right", "left"), ("up", "down")),
+        # A snake ignores Right and Left while it heads right: then Up and Down. Then the
+        # number-key joysticks, each on its own, right then left: the cursor keys (8 and 5)
+        # and the two Sinclair ports (7 and 6, 2 and 1). 666 reads only those (2026-12-16);
+        # a poke on them counts only when holding differs from tapping (pick.Session.poke).
+        pokes=(("right", "left"), ("up", "down"), ("k:8", "k:5"), ("k:7", "k:6"), ("k:2", "k:1")),
         # A poke a second back from a frame just after a walk's Enter keeps the Enter, or it
         # compares the menu with itself, or BASIC's prompt typing P with it typing O.
         poke_presses=True,
