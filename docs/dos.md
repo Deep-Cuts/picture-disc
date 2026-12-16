@@ -7,11 +7,14 @@ reached on freely licensed games. No owner's game was run.
 
 ## A DOS game is its files
 
-- **A zip, a `.dosz` or a folder.** `capture` and `scan` take any of them. A
-  zip with no other system's game in it is a DOS game when it holds a DOS
-  program (`.exe`, `.com`, `.bat`); `--system dos` says so for any zip. A
-  scan for DOS (`scan DIR --system dos`) also takes each folder that holds a
-  program as one game, without looking inside it for more.
+- **A zip, a `.dosz`, a folder or a disk image.** `capture` and `scan` take
+  any of them. A zip with no other system's game in it is a DOS game when it
+  holds a DOS program (`.exe`, `.com`, `.bat`); `--system dos` says so for
+  any zip, and for a CD or floppy image on its own (`.iso`, `.img`, `.ima`).
+  A scan for DOS (`scan DIR --system dos`) also takes each folder that holds
+  a program or a disk image as one game, without looking inside it for more,
+  and each CD or floppy image on its own. A game needs a DOS program among
+  its files or on one of its images, or a floppy to boot (`dos.startable`).
 - **The files as DOS sees them** (`dos.canonical`): names upper-cased, a
   folder holding everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE`
   are one game), a Mac's `__MACOSX` and `.DS_Store` left out, 64 MB in all
@@ -56,8 +59,12 @@ it):
 
 1. a per-dump script's `start` (`scripts/dos/<sha1>.json`,
    `{"start": "GAMES\\LW\\LWDOS.EXE -nosound"}`), checked to be in the dump;
-2. the game's own `dosbox.conf` (`dosbox_pure_conf` set to `inside`; not yet
-   tried on a real game);
+2. the game's own `dosbox.conf` when its `[autoexec]` runs something
+   (`dosbox_pure_conf` set to `inside`): DOSBox Pure runs that autoexec in
+   place of everything else, so the runner puts `PDCLOCK.COM` and `C:` at its
+   head (`dos.with_clock`). A conf with no autoexec lines only sets the
+   machine up (its cycles, its sound card, EGA): it is read all the same, and
+   the start goes on down this list;
 3. the game's own `DOSBOX.BAT`;
 4. the one program the rules find. A Windows `.exe` (PE or NE) isn't a DOS
    program. Setup, install, sound setup, readme viewers, order forms, DOS
@@ -67,6 +74,24 @@ it):
    another of them and that none runs (Kiloblaster's `KILO.BAT`); then the
    ones nearest the top; then the one named as the dump is; then a `START`,
    `PLAY`, `GO`, `RUN` or `GAME`.
+
+A game on its disks (a CD image: an `.iso`, or a `.cue` with its tracks; a
+floppy image: an `.img` or `.ima` of a floppy's size) has them mounted by
+`IMGMOUNT` lines in the `DOSBOX.BAT`, the first CD as D: and the first
+floppy as A: (`dos.drives`). DOSBox Pure mounts a game's images itself only
+from its own start menu, which the batch file skips. The program is looked
+for by the same rules among the game's own files first (an install beside
+its CD), then on the CD, then on the floppy (`images.py` reads an ISO 9660
+track, 2048 or 2352 bytes a sector, and FAT12 or FAT16, in memory). A floppy
+with no program on it is booted (`BOOT`), as a game that is its own system;
+a hard disk image is left alone. A script's start may name a drive
+(`{"start": "D:\\GAME.EXE"}`), and DOS.dat's keys take the programs on the
+images too. No freely licensed DOS game was found on a disk image or with a
+`dosbox.conf` of its own (Floppy Bird has both, but its pictures are Flappy
+Bird's), so `tests/test_cores.py` runs `RTC.COM` from an ISO, a cue and raw
+track, a floppy and two confs, and boots a floppy whose boot sector prints
+BOOTED, all made by `tests/diskimages.py`. A CD over 64 MB (`UNPACKED`) is
+still refused.
 
 Still several is the `launch` error, listing them: the dump needs a script
 naming one. Liquid War's FreeDOS package (`LWDOS.EXE` and `LWDOSMAP.EXE`)
@@ -85,6 +110,19 @@ walked (`batch.walked`). The report and the recipe say what started and why
   Enter, Esc, Space).
 - **Keys** go to the core's keyboard (`k:space`, `k:return`, `k:y`), as for
   the C64 and Spectrum.
+- **The mouse** is always plugged in: DOSBox Pure reads libretro's mouse on
+  port 0. A script or the walk names its buttons `m:click` and `m:rclick`,
+  and a move `m:x12` or `m:y-8` (that far each frame it is held; about a
+  pixel a unit at 320 by 200).
+- **A joystick** only when the game asks for one. DOS Defender stops at "A
+  joystick is required"; a capture that ends on such words (`never ran`, or
+  a walk stuck there: `walk.joystick_said`) is walked once more with DOSBox
+  Pure's "Basic joystick 1" on port 1 (`batch.joystick_again`, a script's
+  `"joystick": true`), and that report is kept when it got further. The
+  second pad's directions are the stick and `2:b` and `2:y` its buttons; the
+  walk then tries a calibration gesture first (stick to a corner and the
+  other, fire) and pokes try the stick before the keys. Never plugged in
+  otherwise: a game that finds a joystick may take it over the keyboard.
 - **Text mode is drawn 640 by 400** and some games run at 800 by 600, so
   frames 640 wide or wider are measured at half size (`System.halve`):
   Senet's walk fell from 48.8 to 17.5 s CPU. Takes keep the whole frame.
@@ -159,8 +197,19 @@ before trying Space, Return, 1, Y, N, 2 and right in turn:
   run-time errors (`DOS_SAID`): a walk that ends there never got its
   program going.
 - **Pokes** hold right then left only: up and down move a menu's cursor,
-  which isn't play. A screen of words that answers them (a prompt printing
-  the arrow keys, Mistral's sound menu did) isn't play either. A DOS game
+  which isn't play (up and down tried on moving screens took Mirror Magic's
+  animated menu for play). A poke whose changes are mostly words (a prompt
+  printing the arrow keys, Mistral's sound menu did; a menu's bar moving)
+  isn't play either: the cells that differ between its two screens are read
+  (`dos.changed_words`), not the whole screen, so a player walking a board of
+  words (ZZT's) is play, and its frames aren't turned down as `text`
+  (`takes.judge`'s `plays`). On a screen holding still, a pair that takes it
+  to two different screens is a question, not play (ZZT's setup question).
+  When no pair answers on a screen moving by itself, a click below the
+  pointer to its left and one to its right (`System.clicks`) are tried, the
+  pointer brought back after each: a screen the two clicks leave differently,
+  neither far from where it was, is play (Block Drop's stack). A "click to
+  start" page, which any click leaves the same way, isn't. A DOS game
   can take a second or two to redraw, so a poke's effect is looked for over
   2.5 s (`System.settle`) where the consoles' is over 1.
 
@@ -195,73 +244,83 @@ before the walk's first key (Says Who's logo, which the first Space leaves).
 The rules turn down the pages of words and the blank screens, and the first
 two pictures that pass are kept.
 
+A game with no title page opens on its play (Smiley, Senet, Zmiy): the
+screen those rules pick is play standing still, and every later frame of
+play was turned down as looking like it. Once play is found, a title that
+looks like the first play (under `takes.APART`) with no press between that
+left its screen is dropped as play (`pick.decide_line`'s `play_itself`): such
+a game keeps no title, and its play is kept.
+
 ## What it reached
 
 On fifteen freely licensed games (ZZT's MIT release and FreeDOS's games
 packages), walked (90 s each), looked at by eye; Emeritus Pong, NGE Nibbles
 and EW Snake, which stopped at "Load error: no DPMI" before CWSDPMI was
 added, on 2026-12-16 (Kraptor and Wing weren't run again, as it isn't
-clear who made their music and sounds):
+clear who made their music and sounds). Run again on 2026-12-16 with the
+mouse, the joystick, the poke that reads only what changed and the title
+that is play dropped; and DOS Defender (the Unlicense), which needs a
+joystick:
 
 | Game | Title | Gameplay |
 |---|---|---|
-| ZZT 3.2 | the demo world's title board and menu | none: a world starts paused |
+| ZZT 3.2 | the demo world's title board and menu | the player on the demo's first board (new) |
 | Queen Tetris | its main menu, then its 1 player menu | play |
 | Kiloblaster | none kept | four takes of play |
 | Mirror Magic II (800 by 600) | its main menu | none |
 | Mistral Report | its main menu, then a suspect's dossier (wrong) | none: turn-based menus |
 | Flappy Bird | the bird over the city, before the first flap | none |
 | Says Who | its S logo, then the board (wrong) | none |
-| Block Drop | its "click to start" page | none: it wants the mouse |
-| Smiley, Senet, Four in a Row, Zmiy | no title page; their first screen of play stands in | none |
+| Block Drop | its "click to start" page | its stack, answering clicks (new); a second take behind its "game paused" box, as the walk's Space pauses it |
+| Smiley, Senet | none: their first screen is play (new) | play (new); Senet's with the walk's refused move in its bottom line |
+| Four in a Row, Zmiy | no title page; their first screen of play stands in | none: Zmiy's snake is drawn in letters, so its poke reads as words |
 | Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts |
-| NGE Nibbles | its copyright page, then its logo | none: the snake in its first level was turned down as the title |
-| EW Snake | its colour dialog (wrong) | none: the walk never leaves the dialog |
+| NGE Nibbles | its copyright page, then its logo | none: its play, mostly black, is turned down as looking like the title |
+| EW Snake | none | its colour dialog (wrong): the walk never leaves it, and its slider answers right and left |
+| DOS Defender | none | none: with the joystick it calibrates and plays, but its sparse screens (99.7% background) are all turned down as blank |
 | Liquid War | the `launch` error: two programs | |
 
-Gameplay is the weak part: the walk ends most of these games at a menu, a
-board waiting for a move or a game that looks like its first screen, and
-the `title` rule then turns their play down as the title. Six of them are
-fixtures (ZZT, Says Who, Smiley, Mistral Report, Senet, Zmiy), with their
-misses written into `tests/test_pick.py`.
+Gameplay went from 2 of 15 games to 6 of 16 (ZZT, Smiley, Senet and Block
+Drop new). Seven of them are fixtures (ZZT, Says Who, Smiley, Mistral
+Report, Senet, Zmiy, Block Drop), with their misses written into
+`tests/test_pick.py`.
 
 ## Cost
 
-8 to 65 s of CPU for a 90 s run, 25 s at the median (Zmiy the most: the
+8 to 66 s of CPU for a 90 s run, 25 s at the median (Zmiy the most: the
 walk quits it and the core revives it from the prompt), and as much wall
 time on one core: about 17 s a minute of game, three times the C64's. 140
 to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
 1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Takes are 1 to 34 KB. Not measured on the owner's
-library.
+library. The clicks and the reading of what a poke changed cost little: the six
+fixtures' runs took within 2 s of the CPU they did, and ZZT's 8 s less, as
+its play is found sooner.
 
 ## Tests
 
-ZZT, Says Who, Smiley, Mistral Report, Senet and Zmiy are in `tests/roms/`
-(ZZT under MIT, the others under their own BSD or GPL licences; each SOURCE
-says where it came from), with fixtures (`tests/test_pick.py`) and live
+ZZT, Says Who, Smiley, Mistral Report, Senet, Zmiy and Block Drop are in
+`tests/roms/` (ZZT under MIT, the others under their own BSD or GPL
+licences; each SOURCE says where it came from), with fixtures (`tests/test_pick.py`) and live
 runs at the pin (`tests/test_cores.py`, with `RTC.COM` for the CMOS clock).
-`tests/test_dos.py` covers files, the hash, the start rules, CWSDPMI and the
-clock, the font reading, the walk's answers and the core's revive, reload
+`tests/test_dos.py` covers files, the hash, the start rules, disk images and
+confs, CWSDPMI and the clock, the font reading, the walk's answers and the core's revive, reload
 and pinned clock with no core; `tests/test_lists.py` and
 `tests/test_publish.py` the naming by DOS.dat.
 
 ## Left open
 
-Filed as tasks on 2026-12-15:
+Settled on 2026-12-16: the mouse and the joystick, gameplay on four more
+games, and games on disk images or with a `dosbox.conf` (above). Still open
+(filed as tasks): sparse screens judged blank or like the title (DOS
+Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
+a DOS game has none of); a walk that pauses a game with Space (Block Drop);
+CD images over 64 MB; choosing between several programs by DOS.dat
+(78f0bbca, Liquid War).
 
-- Games that need the mouse (Block Drop) or a joystick (DOS Defender).
-- Gameplay on games the walk leaves at a menu or a board.
-- Games with a `dosbox.conf`, on disk images or on CDs (none tried).
-
-Settled on 2026-12-16: naming DOS games by DOS.dat, the CMOS clock and
-DJGPP games without CWSDPMI (above). Emeritus Pong's General Protection
-Fault as play starts is new; its DOS port times itself by the Pentium's
-time-stamp counter, which DOSBox gives only a Pentium, so a script pinning
-one (`dosbox_pure_cpu_type`) may get it playing (not tried).
+Emeritus Pong's General Protection Fault as play starts (33f6c8d1); its DOS
+port times itself by the Pentium's time-stamp counter, which DOSBox gives
+only a Pentium, so a script pinning one (`dosbox_pure_cpu_type`) may get it
+playing (not tried).
 
 The ZX walker's open task of never keeping a crack intro as a title
-(04a34b6d) applies here too. Play that only blinks (34322415) now holds
-still on every system ([picking.md](picking.md)), but no DOS test game
-gained gameplay by it: Smiley's and Senet's play is still turned down as
-looking like their title. A sparse title judged blank (af8583f7) was fixed
-for the Spectrum only, by its attribute cells; a DOS game has none.
+(04a34b6d) applies here too.
