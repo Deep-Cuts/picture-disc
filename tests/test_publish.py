@@ -166,6 +166,33 @@ class PublishTest(unittest.TestCase):
         self.assertIn(("dos", other, "*", "*", "unlisted"), rel.refused)
         self.assertIn("dat/DOS.dat", (rel.folder / "CREDITS.md").read_text())
 
+    def test_a_dos_game_taken_down_by_its_program(self):
+        """A program line takes down every DOS dump that program could start, whatever its
+        files' sha1; the release's copy names those dumps by sha1 and keeps the line as a comment."""
+        w, one, two, other = self.w, "d1" * 20, "d2" * 20, "d3" * 20
+        lists._write(lists.kept(w.work, lists.PROGRAMS, "DOS"), "DOS.dat", "0" * 40,
+                     ["2d4f4a0a:249856", "33333333:3"], lists.PROGRAM_HEADER)
+        with (w.work / "hashes.jsonl").open("a") as f:
+            for sha1, keys in ((one, ["00000000:1", "2d4f4a0a:249856"]), (two, ["2d4f4a0a:249856"]),
+                               (other, ["33333333:3"])):
+                ids = w.dump("dos", sha1, ["title"])
+                w.verdict("dos", sha1, "title", ids["title1"], "ok")
+                f.write(json.dumps({"path": f"/lib/{sha1[:2]}", "size": 1, "mtime": 1, "want": "dos", "sha1": sha1,
+                                    "system": "dos", "headerless": None, "bytes": 1, "error": None,
+                                    "programs": keys}) + "\n")
+        w.takedown("dos", "program:2d4f4a0a:249856")
+        w.takedown("dos", f"sha1:{two}")
+        rel = w.build()
+        self.assertEqual([r["sha1"] for r in index_of(rel.folder) if r["system"] == "dos"], [other])
+        self.assertIn(("dos", one, "*", "*", "takedown"), rel.refused)
+        self.assertIn(("dos", two, "*", "*", "takedown"), rel.refused)
+        text = (rel.folder / "takedowns.tsv").read_text()
+        self.assertNotRegex(text, r"(?m)^dos\tprogram:")
+        self.assertRegex(text, r"(?m)^# dos\tprogram:2d4f4a0a:249856\t")
+        self.assertEqual(sorted(t.subject for t in takedowns.read(rel.folder / "takedowns.tsv")),
+                         [f"sha1:{one}", f"sha1:{two}"])  # two once: the list had it
+        self.assertEqual(publish.check(rel.folder), [])
+
     def test_same_inputs_same_bytes(self):
         one = self.w.build(out=Path(self.tmp.name) / "one" / "frames-2026.12")
         two = self.w.build(out=Path(self.tmp.name) / "two" / "frames-2026.12")
@@ -332,6 +359,88 @@ class TakedownTest(unittest.TestCase):
                 p.write_text(bad + "\n")
                 with self.assertRaises(ValueError):
                     takedowns.read(p)
+
+
+DOS_DAT = b'''clrmamepro (
+\tname "DOS"
+)
+
+game (
+\tname "Rocket Moth, The"
+\treleaseyear "1991"
+\tdeveloper "Moth Works"
+\trom ( name "MOTH.EXE" size 4096 crc 0A0B0C0D )
+)
+
+game (
+\tname "Rocket Moth, The (Shareware)"
+\trom ( name "Disk1.ima" size 368640 crc 05B94499 )
+)
+
+game (
+\tname "Rocket Moth, The"
+\treleaseyear "1992"
+\tdeveloper "Moth Works"
+\trom ( name "MOTH.COM" size 512 crc FFFF0001 )
+)
+
+game (
+\tname "Rocket Moth II"
+\trom ( name "MOTH2.EXE" size 9000 crc 12345678 )
+)
+'''
+
+
+class DosTakedownTest(unittest.TestCase):
+    def test_every_program_of_a_game(self):
+        lines, names = takedowns.game_lines([DOS_DAT], "dos", "Rocket Moth, The", "#13", DAY)
+        self.assertEqual([t.subject for t in lines], ["program:0a0b0c0d:4096", "program:ffff0001:512"])
+        self.assertEqual(names, ["Rocket Moth, The (1991, Moth Works): MOTH.EXE",
+                                 "Rocket Moth, The (1992, Moth Works): MOTH.COM",
+                                 "Rocket Moth, The (Shareware): Disk1.ima, a disk image: no line"])
+        self.assertTrue(all("Moth" not in t.line() for t in lines))  # IDs only on the list
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "takedowns.tsv"
+            p.write_text(takedowns.HEADER + "\n" + "".join(t.line() + "\n" for t in lines))
+            gone = takedowns.Gone(takedowns.read(p))
+        self.assertTrue(gone.dump("dos", "aa" * 20, programs=["11111111:1", "ffff0001:512"]))
+        self.assertFalse(gone.dump("dos", "aa" * 20, programs=["12345678:9000"]))
+        self.assertFalse(gone.dump("nes", "aa" * 20, programs=["ffff0001:512"]))
+
+    def test_no_program_suggests(self):
+        self.assertEqual(takedowns.game_lines([DOS_DAT], "dos", "moth", "#13", DAY),
+                         ([], ["Rocket Moth II", "Rocket Moth, The"]))
+
+    def test_a_program_line_only_for_dos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "takedowns.tsv"
+            p.write_text(f"dos\tprogram:0a0b0c0d:4096\t#1\t{DAY}\n")
+            self.assertEqual(len(takedowns.read(p)), 1)
+            for bad in (f"nes\tprogram:0a0b0c0d:4096\t#1\t{DAY}", f"dos\tprogram:0a0b0c0d\t#1\t{DAY}",
+                        f"dos\tprogram:0A0B0C0D:4096\t#1\t{DAY}", f"dos\tprogram:0a0b0c0d:0\t#1\t{DAY}"):
+                p.write_text(bad + "\n")
+                with self.assertRaises(ValueError):
+                    takedowns.read(p)
+
+    def test_the_command_reads_dos_dat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dat = Path(tmp) / "DOS.dat"
+            dat.write_bytes(DOS_DAT)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(["takedown", "--game", "Rocket Moth, The", "--system", "dos", "--ref", "#13",
+                                 "--day", DAY, "--dat", str(dat)])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().splitlines(),
+                         [f"dos\tprogram:0a0b0c0d:4096\t#13\t{DAY}\tevery dump started by a program of the "
+                          "game named in #13", f"dos\tprogram:ffff0001:512\t#13\t{DAY}\tevery dump started by a "
+                          "program of the game named in #13"])
+        self.assertIn("2 programs from 3 entries", err.getvalue())
+
+    def test_fetch_takes_dos_dat(self):
+        asked = []
+        takedowns.fetch_dats("dos", get=lambda url: asked.append(url) or DOS_DAT)
+        self.assertEqual(asked, [lists.PROGRAM_RAW.format(name="DOS.dat")])
 
 
 class FramesRepoTest(unittest.TestCase):

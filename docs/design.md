@@ -687,7 +687,10 @@ open).
   A notice names a game, not a hash, so the owner adds a line for every dump
   of that game the lists hold (`picture-disc takedown --game` lists them from
   the DATs by title, since libretro-database's DATs carry no clone groups;
-  phase 7).
+  phase 7). A DOS game is named by its programs, so its lines are
+  `program:<crc32>:<size>` from DOS.dat, and they take down every dump such a
+  program starts; a release's copy turns each into the `sha1:` lines of the
+  dumps it took down (docs/publishing.md).
 - **What happens:** `publish` refuses any take on the list, now and in every
   later release. The owner cuts a release out of turn the same day and the
   old one's assets go with it. Pressings honours the copy of the list in the

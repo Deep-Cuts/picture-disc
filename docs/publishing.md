@@ -34,7 +34,7 @@ alone: it is never uploaded.
 | Why | Rule |
 |---|---|
 | `unlisted` | No public dump list names its dump (design section 9) |
-| `takedown` | Its dump (by its sha1 or its headerless sha1) or the take is on the takedown list |
+| `takedown` | Its dump (by its sha1, its headerless sha1 or, for DOS, a program that starts it) or the take is on the takedown list |
 | `verdict` | Marked bad, or its kind marked none |
 | `unreviewed` | Nobody marked it ok or best: every take is looked at before it goes out |
 | `unpinned` | Its core wasn't built at the pin, or its recipe doesn't match its id |
@@ -93,6 +93,23 @@ fill them in. Pictures never go into its git, only into its releases.
 `--game` fetches the system's DATs from libretro-database (or reads `--dat
 FILE`), prints the entries it matched on stderr, and a takedown line for every
 sha1 of them on stdout. Then a release is cut out of turn the same day.
+
+A DOS game has no dump sha1 in any list: it is named by its main program in
+libretro-database's `dat/DOS.dat` (docs/dos.md). For `--system dos` the
+command reads DOS.dat and prints a `program:<crc32>:<size>` line for each
+program of an entry with that title (an entry naming a disk image gets none,
+since a dump is listed only by its programs):
+
+```
+./picture-disc takedown --game "Zmiy" --system dos --ref '#12' >> takedowns.tsv
+dos	program:7e503de0:10698	#12	2026-12-16	every dump started by a program of the game named in #12
+```
+
+`publish` takes down every DOS dump that one of the programs that could start
+it (the scan's `hashes.jsonl`, the same keys that list it) is, whatever its
+files' sha1. The release's copy of the list carries such a line as a comment,
+followed by a `sha1:` line for each dump of the work folder it took down, so
+Liner Notes' pressings read only the dumps and takes of format 1.
 
 ## Uploading, and where it stops
 
