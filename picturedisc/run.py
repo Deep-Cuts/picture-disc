@@ -287,7 +287,8 @@ def boot(args) -> dict:
     launched = {}
     if dump.files is not None:  # a DOS game: what to start, in the zip the core gets
         from . import dos
-        dump.data, start = dos.launch(dump.files, dump.name, script.get("start") if script else None)
+        dump.data, start = dos.launch(dump.files, dump.name, script.get("start") if script else None,
+                                      dos.dpmi_host(Path(args.core).parent))
         dump.start, launched = start.recipe(), start.options
         dump.why = start.why
     options = dict(system.options, **launched, **(script["options"] if script else {}))

@@ -257,9 +257,11 @@ class Start:
     args: str = ""
     why: str = ""
     options: dict[str, str] = field(default_factory=dict)   # core options it needs
+    added: dict[str, str] = field(default_factory=dict)     # files the runner put in (DOS path -> sha1)
 
     def recipe(self) -> dict:
-        return {"how": self.how, "path": self.path, "args": self.args}
+        return {"how": self.how, "path": self.path, "args": self.args,
+                **({"added": dict(sorted(self.added.items()))} if self.added else {})}
 
 
 def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Start:
@@ -306,12 +308,63 @@ def batch(s: Start) -> bytes:
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")
 
 
-def launch(files: dict[str, bytes], name: str, wanted: str | None = None) -> tuple[bytes, Start]:
+# CWSDPMI, the DPMI host a DJGPP program loads from its own folder when nothing else
+# provides one: without it the program stops at "Load error: no DPMI". FreeDOS's packages of
+# DJGPP games leave it out (Empong, Kraptor, Wing, EW Snake, NGE Nibbles), though a copy as
+# its makers shipped it usually has it. It is Charles W Sandmann's freeware, free to pass on
+# unmodified with word of where its source is; the repository holds no program, so
+# scripts/build-cores fetches it from DJGPP's own site, checked against these hashes, into
+# the cores folder (dpmi_host), and `launch` adds it to a dump that needs it. The dump's hash
+# is its own files' (manifest), so adding it changes nothing there; the recipe says it was
+# added (Start.added).
+DPMI_NAME = "CWSDPMI.EXE"
+CWSDPMI = {
+    "url": "https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip",   # release 7, 2010
+    "zip_sha256": "deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c",
+    "exe": "bin/CWSDPMI.EXE", "exe_sha1": "93762883ad7f2e293d69e418aab574aae2914efc",
+    "doc": "bin/cwsdpmi.doc",   # its terms, kept beside it
+    "source": "https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip",
+}
+
+
+def djgpp(data: bytes) -> bool:
+    """Whether a program is a DJGPP one whose stub loads CWSDPMI.EXE when no DPMI host is
+    running (the stub's own words, in its first 2 KB)."""
+    head = data[:2048]
+    return head[:2] == b"MZ" and b"go32stub" in head and DPMI_NAME.encode() in head
+
+
+def dpmi_folders(files: dict[str, bytes]) -> list[str]:
+    """The folders (as `canonical` names them, "" for the top) of the DJGPP programs that
+    would stop for want of CWSDPMI: none when the dump has a CWSDPMI.EXE anywhere, as the
+    game's own batch files may know where it is."""
+    if any(n.rsplit("/", 1)[-1] == DPMI_NAME for n in files):
+        return []
+    return sorted({n.rpartition("/")[0] for n, d in files.items() if n.endswith(".EXE") and djgpp(d)})
+
+
+def dpmi_host(folder: str | Path) -> bytes | None:
+    """CWSDPMI.EXE from a cores folder, when it is the pinned one (CWSDPMI); else None."""
+    try:
+        data = (Path(folder) / DPMI_NAME).read_bytes()
+    except OSError:
+        return None
+    return data if hashlib.sha1(data).hexdigest() == CWSDPMI["exe_sha1"] else None
+
+
+def launch(files: dict[str, bytes], name: str, wanted: str | None = None,
+           dpmi: bytes | None = None) -> tuple[bytes, Start]:
     """The zip the core gets and how it starts the game: the files and CLOCK, with a
     DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or
-    CLOCK run first from the game's own. Raises NoStart. A game's own dosbox.conf runs
+    CLOCK run first from the game's own, and with `dpmi` (CWSDPMI.EXE) beside each DJGPP
+    program that needs it (dpmi_folders). Raises NoStart. A game's own dosbox.conf runs
     its autoexec as it is, the clock unset."""
     s = start(files, name, wanted)
+    if dpmi is not None:
+        added = {f"{folder}/{DPMI_NAME}".lstrip("/"): dpmi for folder in dpmi_folders(files)}
+        if added:
+            files = dict(files, **added)
+            s.added = {p.replace("/", "\\"): hashlib.sha1(dpmi).hexdigest() for p in added}
     if s.how in ("script", "program"):
         files = dict(files, **{"DOSBOX.BAT": batch(s), CLOCK_NAME: CLOCK})
     elif s.how == "bat":
