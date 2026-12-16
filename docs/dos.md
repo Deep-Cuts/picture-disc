@@ -75,8 +75,21 @@ walked (`batch.walked`). The report and the recipe say what started and why
   (Zmiy, on a key the walk pressed) nothing restores. `Core.restore` then
   resets the machine, runs up to 30 s until the game is running again and
   restores (`System.revive`). A game that never runs long enough to save a
-  state (a DJGPP game without `CWSDPMI.EXE`: "Load error: no DPMI") is the
-  `never ran` error, with the screen's last line.
+  state is the `never ran` error, with the screen's last line.
+- **CWSDPMI for DJGPP games.** A DJGPP program loads `CWSDPMI.EXE`, its DPMI
+  host, from its own folder, and stops at "Load error: no DPMI" without it.
+  FreeDOS's packages of DJGPP games leave it out. `scripts/build-cores`
+  fetches CWSDPMI release 7 from DJGPP's site with `dosbox_pure`, checked
+  against its pinned hashes (`dos.CWSDPMI`), into the cores folder with its
+  terms (`CWSDPMI.DOC`: free to pass on unmodified, with word that its
+  source is at DJGPP's site). The runner puts it beside each DJGPP program
+  (`dos.djgpp`: the stub's own words) of a dump that has no `CWSDPMI.EXE`
+  anywhere (`dos.dpmi_folders`). The dump's hash is its own files', so it
+  doesn't change; the recipe's start lists what was added and its sha1
+  (`added`). Mistral's package has the very same `CWSDPMI.EXE`: taken out and
+  added back, the core gets the same zip byte for byte. Decided 2026-12-16 on
+  the task: fetched at setup rather than kept here, as `check-repo` keeps
+  every program out of the repository and no core ships either.
 - **The same frames every run.** DOSBox Pure runs DOS on a thread of its
   own, and three things made two runs of one game differ:
   - *The clock.* It starts DOS's date and the BIOS tick count from the
@@ -166,7 +179,10 @@ two pictures that pass are kept.
 ## What it reached
 
 On fifteen freely licensed games (ZZT's MIT release and FreeDOS's games
-packages), walked (90 s each), looked at by eye:
+packages), walked (90 s each), looked at by eye; Emeritus Pong, NGE Nibbles
+and EW Snake, which stopped at "Load error: no DPMI" before CWSDPMI was
+added, on 2026-12-16 (Kraptor and Wing weren't run again, as it isn't
+clear who made their music and sounds):
 
 | Game | Title | Gameplay |
 |---|---|---|
@@ -179,7 +195,9 @@ packages), walked (90 s each), looked at by eye:
 | Says Who | its S logo, then the board (wrong) | none |
 | Block Drop | its "click to start" page | none: it wants the mouse |
 | Smiley, Senet, Four in a Row, Zmiy | no title page; their first screen of play stands in | none |
-| Empong, Kraptor | `never ran`: "Load error: no DPMI" (no `CWSDPMI.EXE` in the package) | |
+| Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts |
+| NGE Nibbles | its copyright page, then its logo | none: the snake in its first level was turned down as the title |
+| EW Snake | its colour dialog (wrong) | none: the walk never leaves the dialog |
 | Liquid War | the `launch` error: two programs | |
 
 Gameplay is the weak part: the walk ends most of these games at a menu, a
@@ -203,9 +221,9 @@ ZZT, Says Who, Smiley, Mistral Report, Senet and Zmiy are in `tests/roms/`
 (ZZT under MIT, the others under their own BSD or GPL licences; each SOURCE
 says where it came from), with fixtures (`tests/test_pick.py`) and live
 runs at the pin (`tests/test_cores.py`, with `RTC.COM` for the CMOS clock).
-`tests/test_dos.py` covers files, the hash, the start rules and the clock,
-the font reading, the walk's answers and the core's revive, reload and
-pinned clock with no core.
+`tests/test_dos.py` covers files, the hash, the start rules, CWSDPMI and the
+clock, the font reading, the walk's answers and the core's revive, reload
+and pinned clock with no core.
 
 ## Left open
 
@@ -215,9 +233,12 @@ Filed as tasks on 2026-12-15:
 - Games that need the mouse (Block Drop) or a joystick (DOS Defender).
 - Gameplay on games the walk leaves at a menu or a board.
 - Games with a `dosbox.conf`, on disk images or on CDs (none tried).
-- DJGPP packages without `CWSDPMI.EXE`.
 
-Settled on 2026-12-16: the CMOS clock (above).
+Settled on 2026-12-16: the CMOS clock and DJGPP games without CWSDPMI
+(above). Emeritus Pong's General Protection Fault as play starts is new;
+its DOS port times itself by the Pentium's time-stamp counter, which DOSBox
+gives only a Pentium, so a script pinning one (`dosbox_pure_cpu_type`) may
+get it playing (not tried).
 
 The ZX walker's open task of never keeping a crack intro as a title
 (04a34b6d) applies here too. Play that only blinks (34322415) now holds
