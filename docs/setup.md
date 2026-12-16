@@ -17,7 +17,7 @@ core's commit and the sha256 of its `.so`.
 | NES (`nes`) | fceumm | `fb919fb` (2026-11-22) | GPL-2.0-or-later | https://github.com/libretro/libretro-fceumm |
 | C64 (`c64`) | vice_x64sc | `cd72607` (2026-12-14) | GPL-2.0-or-later | https://github.com/libretro/vice-libretro |
 | ZX Spectrum (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
-| DOS, later (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
+| DOS (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
 
 `cores.toml` has the full commits, the build command for each and notes.
 Some cores carry a machine's own ROMs inside them: vice_x64sc holds the

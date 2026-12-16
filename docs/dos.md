@@ -1,0 +1,210 @@
+# DOS
+
+Built for phase 11 (edd12b72, 2026-12-15) on the C64 and Spectrum walker's
+model: a 90 s run, a walk past setup questions and menus, the title from the
+screens the walk left. This note keeps how a DOS game runs and what it
+reached on freely licensed games. No owner's game was run.
+
+## A DOS game is its files
+
+- **A zip, a `.dosz` or a folder.** `capture` and `scan` take any of them. A
+  zip with no other system's game in it is a DOS game when it holds a DOS
+  program (`.exe`, `.com`, `.bat`); `--system dos` says so for any zip. A
+  scan for DOS (`scan DIR --system dos`) also takes each folder that holds a
+  program as one game, without looking inside it for more.
+- **The files as DOS sees them** (`dos.canonical`): names upper-cased, a
+  folder holding everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE`
+  are one game), a Mac's `__MACOSX` and `.DS_Store` left out, 64 MB in all
+  at most.
+- **The hash is the files', not the zip's** (`dos.manifest`, decided
+  2026-12-15 on the task). No public list names a DOS zip: libretro-database's
+  only DOS list, `dat/DOS.dat`, names a game's main program by CRC32 and
+  size, and a zip's bytes change whenever someone packs it again. A DOS
+  dump's sha1 is the sha1 of a line per file (its DOS path, size and sha1,
+  in name order), the same for a zip, the same zip packed again, a `.dosz`
+  and the folder. No list names these sha1s, so a DOS game is unlisted and
+  stays out of a release until the lists question (design.md, Left open) is
+  settled.
+- **The core gets a zip built from the files** (`dos.dosz`): stored, in name
+  order, every file dated 1980-01-01, so the frames hang on the files alone.
+
+## What starts it
+
+DOSBox Pure mounts the zip as drive C: and runs a `DOSBOX.BAT` at its top in
+place of its own start menu. The runner picks what to start
+(`dos.start`) and writes that batch file (`cd` to the program's folder, run
+it):
+
+1. a per-dump script's `start` (`scripts/dos/<sha1>.json`,
+   `{"start": "GAMES\\LW\\LWDOS.EXE -nosound"}`), checked to be in the dump;
+2. the game's own `dosbox.conf` (`dosbox_pure_conf` set to `inside`; not yet
+   tried on a real game);
+3. the game's own `DOSBOX.BAT`;
+4. the one program the rules find. A Windows `.exe` (PE or NE) isn't a DOS
+   program. Setup, install, sound setup, readme viewers, order forms, DOS
+   extenders, drivers and archivers (`NOT_THE_GAME`) are left out, and so is
+   anything in a folder of sources, documents or tools, or a FreeDOS
+   package's `APPINFO` and `BATLINKS`. Of several, a batch file that runs
+   another of them and that none runs (Kiloblaster's `KILO.BAT`); then the
+   ones nearest the top; then the one named as the dump is; then a `START`,
+   `PLAY`, `GO`, `RUN` or `GAME`.
+
+Still several is the `launch` error, listing them: the dump needs a script
+naming one. Liquid War's FreeDOS package (`LWDOS.EXE` and `LWDOSMAP.EXE`)
+stops there. A script that names a start and makes no presses is still
+walked (`batch.walked`). The report and the recipe say what started and why
+(`start`).
+
+## How it runs
+
+- **DOSBox Pure at its pin** (`3436241`), a 16 MB SVGA (S3) machine with a
+  Sound Blaster 16, at a fixed 26,800 cycles: `auto` cycles follow the
+  host's clock, so frames would depend on the machine. Its on-screen
+  keyboard and performance overlay are off, the start menu never shows (the
+  `DOSBOX.BAT` runs in its place, and a game that quits lands at the
+  prompt), and the pad is a plain keyboard (`auto_mapping` off: arrows,
+  Enter, Esc, Space).
+- **Keys** go to the core's keyboard (`k:space`, `k:return`, `k:y`), as for
+  the C64 and Spectrum.
+- **Text mode is drawn 640 by 400** and some games run at 800 by 600, so
+  frames 640 wide or wider are measured at half size (`System.halve`):
+  Senet's walk fell from 48.8 to 17.5 s CPU. Takes keep the whole frame.
+- **States only while a program runs.** DOSBox Pure saves and restores a
+  state only while a program other than its shell runs, so a DOS line keeps
+  no state from power on (`boot_state`), and once a game quits to the prompt
+  (Zmiy, on a key the walk pressed) nothing restores. `Core.restore` then
+  resets the machine, runs up to 30 s until the game is running again and
+  restores (`System.revive`). A game that never runs long enough to save a
+  state (a DJGPP game without `CWSDPMI.EXE`: "Load error: no DPMI") is the
+  `never ran` error, with the screen's last line.
+- **The same frames every run.** DOSBox Pure runs DOS on a thread of its
+  own, and three things made two runs of one game differ:
+  - *The clock.* It starts DOS's date and the BIOS tick count from the
+    host's, and games seed their dice from them. The batch file runs
+    `PDCLOCK.COM` first (`dos.CLOCK`, 23 bytes the runner writes: tick count
+    0, date 1990-01-01). The CMOS clock still reads the host's, so a game
+    that reads it directly isn't pinned.
+  - *A state saved mid-frame.* The core saves wherever its thread has got
+    to, so a line restored from a state ran on from a slightly different
+    place than the line that saved it. A DOS line restores each state as
+    soon as it saves it (`System.reload`), so both go on from the restored
+    one.
+  - *When its thread takes a key or a save.* Before a save, a restore or a
+    change of keys the runner waits for the core's thread to go to sleep
+    (`Core._quiet`, from the thread states in `/proc`).
+  With the three, the six games' fixtures recorded twice came out byte for
+  byte the same.
+
+## The walk
+
+The DOS walk reads the screen's words (below) and answers what they ask
+before trying Space, Return, 1, Y, N, 2 and right in turn:
+
+- **Setup questions.** ZZT's "Game controller: K)eyboard, M)ouse?" and
+  "Video mode: C)olor, M)onochrome?" (the `K)EY` style, and `(K)EY`),
+  preferring the choices that name VGA, colour, the keyboard, the game, play
+  or start. In a numbered menu of graphics or sound cards, the line naming
+  VGA, then the Sound Blaster, then the AdLib (the core has both): Mistral
+  Report's "Select Sound Driver" took 2, "Ad lib Sound Board". A menu of
+  `1)` lines gets 1, then 1 and Return.
+- **Menus.** A line "P  Play" (ZZT's) is the key P. A START GAME or PLAY
+  GAME line gets Return, then down and Return, since a DOS menu's cursor is
+  the keyboard's (`Walk.keyboard`).
+- **The machine's own words** are the DOS prompt, "Bad command or file
+  name", "Abort, Retry, Fail", "Not enough memory", "Load error", DPMI and
+  run-time errors (`DOS_SAID`): a walk that ends there never got its
+  program going.
+- **Pokes** hold right then left only: up and down move a menu's cursor,
+  which isn't play. A screen of words that answers them (a prompt printing
+  the arrow keys, Mistral's sound menu did) isn't play either. A DOS game
+  can take a second or two to redraw, so a poke's effect is looked for over
+  2.5 s (`System.settle`) where the consoles' is over 1.
+
+## The screen's words
+
+A DOS program that writes through the BIOS draws from the VGA card's own
+font: 8 by 16 in text mode, 8 by 14 on an EGA, 8 by 8 at 320 by 200, and the
+same in graphics modes (Mistral Report prints its whole game that way).
+`dos.FONT` keeps a fingerprint of each printable character in DOSBox's three
+fonts (the first 8 hex digits of the sha256 of its rows, never the font), and
+`dos.BOX` of the box-drawing characters. A cell is a letter when its two
+colours make one of them either way round; a box-drawing cell counts for
+neither letters nor picture. A cell of one colour counts for nothing in text
+mode, where it is the page around the words; in a graphics mode it is
+picture unless it is the background's colour (Says Who's board is flat
+squares of colour with letters on them, and isn't a page of words). DOSBox
+Pure's own prompt reads in full, its framed banner 211 letters of 211 cells.
+
+That reading is both the walk's text and the text check (`font = "dos"`): a
+take mostly letters is a page of words, turned down as `text`; a title in
+ANSI art (blocks, shades, lines) or drawn in a game's own font isn't.
+
+## Titles
+
+A DOS game's title follows its setup questions and comes before its menus,
+and which of the screens the walk passed is the title can't be told from the
+presses. So every screen a press left before play (or before the walk's end)
+is looked at as a title, the first ones first, six at most
+(`System.titles_left`, `probe.screens_left`), ahead of the screen the last
+press before play left. Ahead of them all goes a screen that held still
+before the walk's first key (Says Who's logo, which the first Space leaves).
+The rules turn down the pages of words and the blank screens, and the first
+two pictures that pass are kept.
+
+## What it reached
+
+On fifteen freely licensed games (ZZT's MIT release and FreeDOS's games
+packages), walked (90 s each), looked at by eye:
+
+| Game | Title | Gameplay |
+|---|---|---|
+| ZZT 3.2 | the demo world's title board and menu | none: a world starts paused |
+| Queen Tetris | its main menu, then its 1 player menu | play |
+| Kiloblaster | none kept | four takes of play |
+| Mirror Magic II (800 by 600) | its main menu | none |
+| Mistral Report | its main menu, then a suspect's dossier (wrong) | none: turn-based menus |
+| Flappy Bird | the bird over the city, before the first flap | none |
+| Says Who | its S logo, then the board (wrong) | none |
+| Block Drop | its "click to start" page | none: it wants the mouse |
+| Smiley, Senet, Four in a Row, Zmiy | no title page; their first screen of play stands in | none |
+| Empong, Kraptor | `never ran`: "Load error: no DPMI" (no `CWSDPMI.EXE` in the package) | |
+| Liquid War | the `launch` error: two programs | |
+
+Gameplay is the weak part: the walk ends most of these games at a menu, a
+board waiting for a move or a game that looks like its first screen, and
+the `title` rule then turns their play down as the title. Six of them are
+fixtures (ZZT, Says Who, Smiley, Mistral Report, Senet, Zmiy), with their
+misses written into `tests/test_pick.py`.
+
+## Cost
+
+8 to 65 s of CPU for a 90 s run, 25 s at the median (Zmiy the most: the
+walk quits it and the core revives it from the prompt), and as much wall
+time on one core: about 17 s a minute of game, three times the C64's. 140
+to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
+1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Takes are 1 to 34 KB. Not measured on the owner's
+library.
+
+## Tests
+
+ZZT, Says Who, Smiley, Mistral Report, Senet and Zmiy are in `tests/roms/`
+(ZZT under MIT, the others under their own BSD or GPL licences; each SOURCE
+says where it came from), with fixtures (`tests/test_pick.py`) and live
+runs at the pin (`tests/test_cores.py`). `tests/test_dos.py` covers files,
+the hash, the start rules and the clock, the font reading, the walk's
+answers and the core's revive and reload with no core.
+
+## Left open
+
+Filed as tasks on 2026-12-15:
+
+- Naming DOS games by their start program's CRC32 and size in `DOS.dat`.
+- The CMOS clock, still the host's.
+- Games that need the mouse (Block Drop) or a joystick (DOS Defender).
+- Gameplay on games the walk leaves at a menu or a board.
+- Games with a `dosbox.conf`, on disk images or on CDs (none tried).
+- DJGPP packages without `CWSDPMI.EXE`.
+
+The ZX walker's open tasks apply here too: a sparse title judged blank
+(af8583f7), play that only blinks (34322415), and never keeping a crack
+intro as a title (04a34b6d).
