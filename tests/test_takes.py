@@ -73,6 +73,21 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(takes.judge(dict(page, alone=True), "title"), [])
         self.assertEqual(takes.judge(dict(page, alone=False), "title"), ["text"])
 
+    def test_a_crack_intro_is_a_wrong_title(self):
+        """Its words (takes.CRACKED) alone, or PRESENTS or GREETINGS over raster bars in the
+        border; never a publisher's PRESENTS or a credits page's greets on a plain border, nor
+        play that shows such a word (04a34b6d)."""
+        self.assertEqual(takes.intro_words("BERT PROUDLY PRESENTS\nZONE 7\nGREETINGS TO ALL PIRATES! greetings"),
+                         ["PRESENTS", "GREETINGS"])
+        self.assertEqual(takes.intro_words("CRACK DOWN\nPRESENTLY"), [])
+        for words, bars, wrong in ((["CRACKED"], 0, True), (["TRAINER"], 0, True), (["PRESENTS"], 8, True),
+                                   (["GREETINGS"], 5, True), (["PRESENTS"], 2, False), (["PRESENTS"], 0, False),
+                                   (["GREETS"], 1, False), ([], 8, False)):
+            with self.subTest(words=words, bars=bars):
+                facts = dict(TITLE, words=words, bars=bars, alone=True)
+                self.assertEqual(takes.judge(facts, "title"), ["wrong"] if wrong else [])
+        self.assertEqual(self.snap(words=["GREETINGS"], bars=8), [])
+
     def test_reasons_are_one_fixed_list(self):
         self.assertEqual(takes.REASONS, ("blank", "fade", "title", "still", "duplicate", "unstable",
                                          "boot", "text", "story", "wrong", "other"))

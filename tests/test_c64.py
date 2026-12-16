@@ -64,6 +64,9 @@ class C64Test(unittest.TestCase):
         self.assertTrue(c64.clock)
         self.assertTrue(c64.twice)
 
+    def test_its_border_is_read_for_raster_bars(self):
+        self.assertEqual(systems.SYSTEMS["c64"].border, 32)   # VICE's, left and right of the screen
+
 
 if __name__ == "__main__":
     unittest.main()

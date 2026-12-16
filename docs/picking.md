@@ -32,7 +32,8 @@ What it gets wrong or doesn't know:
   the logo rule and the scores are all that stand between it and a pick.
 - **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
   crack intro, an animated title, a level). No C64 game is in
-  `tests/roms/`. A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
+  `tests/roms/`; a made-up one behind a made-up crack intro is built by
+  `tests/c64prog.py` and walked under VICE ([c64.md](c64.md)). A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
   a 60 s walk and its 21 pokes, peak 219 MB; a VICE state is 190 KB.
 - **Libbet's floor is small** on a big grey screen (coverage 21%), the best
   the still fallback has.

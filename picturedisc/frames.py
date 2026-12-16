@@ -285,6 +285,27 @@ def text_page(pixels: list[int], width: int, height: int) -> tuple[int, int]:
     return glyphs, filled
 
 
+STRIPE = 2   # rows a colour has to cover in the border to count as a bar (bars)
+
+
+def bars(pixels: list[int], width: int, height: int, side: int) -> int:
+    """How many colours stripe the border: the colours that fill STRIPE rows or more of
+    the `side` pixels at each edge, each such row one colour across both. A game keeps its
+    border one colour, or two with a split for its panel; a crack intro rolls raster bars
+    through it, a line of colour every few rows. Rows a sprite or a mid-line change cuts
+    across aren't counted. 0 with no border to look at."""
+    if side <= 0 or 2 * side >= width:
+        return 0
+    rows: dict[int, int] = {}
+    for y in range(height):
+        left = pixels[y * width:y * width + side]
+        right = pixels[(y + 1) * width - side:(y + 1) * width]
+        c = left[0]
+        if left.count(c) == side and right.count(c) == side:
+            rows[c] = rows.get(c, 0) + 1
+    return sum(n >= STRIPE for n in rows.values())
+
+
 def screen(pixels: list[int], width: int, height: int) -> str:
     """A screen's coarse signature, for known bad screens (a machine's READY prompt, a
     core's boot logo): the frame shrunk to a 16 by 12 grid of mean colours, three bits a

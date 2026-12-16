@@ -355,5 +355,8 @@ anything a start, a script or an option here reaches, so the task was
 stopped with this written down. The dos system keeps `auto`: a Pentium
 changed nothing for Pong, and pinning one would change every DOS recipe.
 
-The ZX walker's open task of never keeping a crack intro as a title
-(04a34b6d) applies here too.
+A crack intro is never kept as a title here either (04a34b6d): a DOS title
+whose text, read off the screen, says CRACKED or TRAINER is turned down as
+`wrong`. PRESENTS and GREETINGS count only over raster bars in a border,
+which a DOS screen hasn't got, so Mistral Report's credits ("Greets:") stay
+a page of text ([c64.md](c64.md)).

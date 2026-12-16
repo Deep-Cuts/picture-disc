@@ -60,6 +60,13 @@ EXPECTED = {
     "zmiy": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
     # Block Drop: its "click to start" page left, and its stack answering the mouse.
     "blkdrop": ({"line": "walk", "frame": 540, "how": "last screen left"}, {"line": "walk", "frame": 6288}),
+    # The C64 (the pinned vice_x64sc, 120 s, walked), on a made-up game behind a made-up
+    # crack intro (tests/c64prog.py). Space leaves the intro, fire the title: the title is
+    # the last screen left before play, and play is the ball under the falling blocks.
+    "c64-hop": ({"line": "walk", "frame": 576, "how": "last screen left"}, {"line": "walk", "frame": 888}),
+    # The same with the game's title cut: the one-pick rule's title is the crack intro, which
+    # the takes turn down (below).
+    "c64-hopcut": ({"line": "walk", "frame": 462, "how": "last screen left"}, {"line": "walk", "frame": 726}),
 }
 
 
@@ -162,6 +169,15 @@ TAKES = {
     "blkdrop": ([["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"]],
                 [["snap", "walk", 6240, ["duplicate"], "294099184855a4c3"],
                  ["snap", "walk", 3930, ["still"], "a566113177cd069c"]]),
+    # The made-up C64 game: its title (HOP in blocks), the ball under the falling blocks. Play
+    # looks the same all through (VARIETY).
+    "c64-hop": ([["title", 1, "walk", 576, "0da839f3eb2d2dd0"], ["snap", 1, "walk", 888, "0101ba9e0e698fd8"]],
+                [["snap", "walk", 2484, ["duplicate"], "8ab514b52ac77053"]]),
+    # With its title cut, the crack intro is the only title found, and it is turned down as
+    # wrong (CRACKED and GREETINGS, PRESENTS over raster bars): no title (2026-12-16).
+    "c64-hopcut": ([["snap", 1, "walk", 726, "0101ba9e0e698fd8"]],
+                   [["title", "walk", 462, ["wrong"], "e1392a0bd9c1ffcb"],
+                    ["snap", "walk", 2322, ["duplicate"], "8ab514b52ac77053"]]),
 }
 
 
@@ -210,6 +226,22 @@ class FixtureTest(unittest.TestCase):
         r = pick.summary(pick.replay(data, screens=[(menu, "made-up bad screen")]))
         self.assertIn(["title", "landing", 210, ["boot"], "49db4e2819688d5d"], r["rejects"])
         self.assertEqual(r["takes"][0], ["title", 1, "boot", 12, "ee08422ed1f59892"])
+
+    def test_a_crack_intro_is_never_kept_as_a_title(self):
+        # The made-up intro's words, as read from the C64's screen memory, and its raster bars.
+        data = fixture("c64-hopcut")
+        intro = data["looks"]["walk"]["462"]
+        self.assertEqual((intro["words"], intro["bars"]), (["PRESENTS", "CRACKED", "GREETINGS"], 8))
+        # Without the words it would have been kept, as the one title there is.
+        for facts in data["looks"]["walk"].values():
+            facts.pop("words", None)
+        r = pick.summary(pick.replay(data))
+        self.assertEqual(r["takes"][0], ["title", 1, "walk", 462, "e1392a0bd9c1ffcb"])
+        # PRESENTS alone over the bars is enough; PRESENTS on a plain border isn't.
+        intro["words"] = ["PRESENTS"]
+        self.assertNotIn("title", [t[0] for t in pick.summary(pick.replay(data))["takes"]])
+        intro["bars"] = 1
+        self.assertEqual(pick.summary(pick.replay(data))["takes"][0][:4], ["title", 1, "walk", 462])
 
     def test_a_story_panel_doesnt_answer_the_pad(self):
         # Thwaite's tutorial panel ("Move the crosshair...") scores above the missiles,

@@ -388,12 +388,14 @@ class Session:
 
     def look(self, line: Line, frame: int) -> dict:
         """Render a frame as a take and measure what the pixel rules read: its id, whether
-        it rendered the same as its sample (`repeats`), its glyph cells (frames.text_page)
-        and its coarse signature (frames.screen). The pixels are kept for writing."""
+        it rendered the same as its sample (`repeats`), its glyph cells (frames.text_page),
+        its coarse signature (frames.screen), a crack intro's words in its text (`words`,
+        _said) and the colours striping its border (`bars`, frames.bars, when more than
+        one). The pixels are kept for writing."""
         key = (line.name, frame)
         if key not in self.pixels:  # kept as 32-bit words: a Python int list is ten times the size
             r = self.render(line, frame)
-            self.pixels[key] = dict(r, pixels=array("I", r["pixels"]))
+            self.pixels[key] = dict(r, pixels=array("I", r["pixels"]), words=self._said(r))
         r = self.pixels[key]
         px, w, h = r["pixels"], r["width"], r["height"]
         machine = False
@@ -408,8 +410,22 @@ class Session:
             glyphs, filled = frames.text_page(px, w, h)
         facts = {"take": frames.take_id(w, h, px), "width": w, "height": h, "repeats": r["repeats"],
                  "glyphs": glyphs, "filled": filled, "screen": frames.screen(px, w, h),
-                 **({"machine": True} if machine else {})}
+                 **({"machine": True} if machine else {}),
+                 **({"words": r["words"]} if r["words"] else {})}
+        striped = frames.bars(px, w, h, self.system.border)
+        if striped > 1:   # a border of more than one colour: raster bars, or a split for a panel
+            facts["bars"] = striped
         return self._keep("looks", line, frame, facts)
+
+    def _said(self, r: dict) -> list[str]:
+        """The crack intro's words (takes.intro_words) in the text on the screen just rendered,
+        on a system whose walk reads it (walk.Walk.text: the C64's from its memory, DOS's off
+        the screen)."""
+        from .walk import WALKS
+        read = WALKS[self.system.id].text if self.system.id in WALKS else None
+        if read is None:
+            return []
+        return takes.intro_words(read(self.core.ram(), r["width"], r["height"], r["pixels"]))
 
     def render(self, line: Line, frame: int) -> dict:
         """The frame again, as a take: PNG bytes, id, and whether it matched its sample."""

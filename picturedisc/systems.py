@@ -45,6 +45,7 @@ class System:
     joystick: int = 0              # the device plugged into port 1 for a game that needs a joystick (a script's "joystick")
     clicks: tuple[tuple[int, int], ...] = ()  # two spots near the mouse pointer a poke clicks, when no pair answered (pick.Session.poke)
     files: dict[str, str] = field(default_factory=dict)  # written into the core's folder before it loads
+    border: int = 0                # pixels of border each side of the frame, where a crack intro's raster bars show (frames.bars)
     twice: bool = False            # a walk or script is run again from power-on in a fresh process, to check its takes (run.again)
 
 
@@ -84,6 +85,8 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
         "vice_read_vicerc": "enabled",            # reads VICERC below
     }, lists=("Commodore - 64",),
+        # VICE's 384 by 272 picture has 32 pixels of border left and right of the screen.
+        border=32,
         # VICE seeds its random numbers from the host's clock as it starts, and delays every
         # key pressed by up to a frame drawn from them, which no vicerc setting turns off.
         # Pinned, a run after a key press repeats in another process (docs/c64.md).

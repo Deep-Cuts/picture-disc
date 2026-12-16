@@ -15,8 +15,10 @@ picking for a walk or a script runs on a real line too. The Spectrum games
 run 120 s: A World of One-Way and 666 walked (systems.WALKS), Snake by its
 per-dump script (tests/scripts/zx/<sha1>.json, the form a batch reads from
 the work folder's scripts/<system>/<sha1>.json). The DOS games are walked for
-90 s (docs/dos.md). Name fixtures to record
-only those (`scripts/record-fixtures snake oneway`).
+90 s (docs/dos.md). The C64 games are made up and built here
+(tests/c64prog.py: a crack intro, then the game, its title cut from `c64-hopcut`),
+walked for 120 s. Name fixtures to record only those
+(`scripts/record-fixtures snake oneway`).
 """
 
 import argparse
@@ -27,7 +29,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import c64prog  # noqa: E402
 from picturedisc import cli, library, run  # noqa: E402
 
 ROMS = ROOT / "tests" / "roms"
@@ -39,6 +43,7 @@ WALKED = {"snake": "snake/snake-1.01.tzx", "oneway": "oneway/Wow.tap", "666": "6
           "zzt": "zzt/RecOfZZT.zip", "sayswho": "sayswho/sayswho.zip", "smiley": "smiley/smiley.zip",
           "mistral": "mistral/mistral.zip", "senet": "senet/senet.zip", "zmiy": "zmiy/zmiy.zip",
           "blkdrop": "blkdrop/blkdrop.zip"}
+MADE = {"c64-hop": ("hop.prg", c64prog.prg), "c64-hopcut": ("hopcut.prg", lambda: c64prog.prg(title=False))}
 
 
 def say(name: str, r: dict) -> None:
@@ -55,9 +60,17 @@ def main() -> int:
     ap.add_argument("names", nargs="*", help="fixtures to record (default: all)")
     args = ap.parse_args()
     cores = cli.cores_folder(args.cores, cli.work_folder())
-    names = set(args.names) or set(GAMES) | set(WALKED) | {"thwaite-script"}
+    names = set(args.names) or set(GAMES) | set(WALKED) | set(MADE) | {"thwaite-script"}
     FIXTURES.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
+        for name, (file, build) in MADE.items():
+            if name not in names:
+                continue
+            game = Path(tmp) / file
+            game.write_bytes(build())
+            dump = library.read(game)
+            say(name, run.capture(cli.core_path(cores, dump.system), game, Path(tmp) / name,
+                                  seconds=dump.system.seconds, walk=True, timeline=FIXTURES / f"{name}.json"))
         for name, rom in WALKED.items():
             if name not in names:
                 continue

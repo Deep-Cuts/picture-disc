@@ -51,6 +51,13 @@ PINNED_WALKS = {
     "zmiy/zmiy.zip": ((78, "f893a882a72e2a9e"), None),
     "blkdrop/blkdrop.zip": ((462, "8ad84a93adeaa801"), (6288, "f4b98bd5e708e2fa")),
 }
+# The made-up C64 game behind its made-up crack intro (tests/c64prog.py), walked for 120 s
+# under the pinned vice_x64sc: the first title's and gameplay take's (frame, take id). Cut of
+# its title, the intro is turned down and there is none.
+PINNED_MADE = {
+    "c64-hop": ((576, "0da839f3eb2d2dd0"), (888, "0101ba9e0e698fd8")),
+    "c64-hopcut": (None, (726, "0101ba9e0e698fd8")),
+}
 SCRIPTS = ROMS.parent / "scripts"
 SCRIPT = {"note": "Start through the title, then hold right and press A",
           "inputs": [[600, "start", 6], [800, "start", 6], [1000, "start", 6],
@@ -188,6 +195,27 @@ class PinnedFramesTest(unittest.TestCase):
                          for k in ("title", "snap")}
                 self.assertEqual((first["title"], first["snap"]), (title, snap))
                 self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
+
+    def test_pinned_cores_walk_the_made_up_c64_game(self):
+        import c64prog
+        core = cli.core_path(CORES, systems.SYSTEMS["c64"])
+        if not core.is_file() or cores.commit(core) != cores.pins()["vice_x64sc"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        for name, (title, snap) in PINNED_MADE.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                game = Path(tmp) / "hop.prg"
+                game.write_bytes(c64prog.prg(title=name == "c64-hop"))
+                r = run.capture(core, game, Path(tmp) / "frames", seconds=120, walk=True)
+                self.assertTrue(r["ok"], r)
+                fixture = json.loads((ROMS.parent / "fixtures" / f"{name}.json").read_text())
+                self.assertEqual([[t["kind"], t["rank"], t["line"], t["frame"], t["take"]] for t in r["takes"]],
+                                 fixture["takes"]["takes"], "the takes the fixture was recorded with")
+                first = {k: next(((t["frame"], t["take"]) for t in r["takes"] if t["kind"] == k), None)
+                         for k in ("title", "snap")}
+                self.assertEqual((first["title"], first["snap"]), (title, snap))
+                # Run again from power-on in another process, the recipe gives every take.
+                self.assertEqual(r["again"]["agree"], len(r["takes"]), r["again"])
+                self.assertNotIn("may_drift", r["recipe"])
 
     def test_c64_runs_repeat_after_a_key_press(self):
         """The made-up game's intro left by Space and its title by fire, run three times in
