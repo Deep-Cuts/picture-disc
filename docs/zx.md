@@ -45,7 +45,7 @@ freely licensed homebrew. No owner's dump was run.
   Enter compared two menus). Then the number-key joysticks, each pair on
   its own: the cursor keys (8 and 5) and both Sinclair ports (7 and 6, 2
   and 1). A menu reads number keys as its choices, so such a pair answers
-  only when holding the key goes further than tapping it, and neither key,
+  only when holding each key goes further than tapping it, and neither key,
   held or tapped, takes the screen 8% (`probe.LEFT`) from where pressing
   nothing leaves it. On One-Way's menu holding 1 started the game, 45%
   away; on its contest splash any key left for the menu, 19% away. BASIC's own screen answering (its prompt typing P or O)
@@ -61,8 +61,17 @@ freely licensed homebrew. No owner's dump was run.
   while a key is down, so ParaZXland's "Press any key to start" bar cycled
   its colours out of step and its menu drew itself more slowly, and both
   were taken for play. Walked, ParaZXland's snapshot now keeps its intro
-  picture as its title (it had none); its menu still answers, as Up and
-  Down move its cursor, so it is kept as play beside the game.
+  picture as its title (it had none). Nor is a pair play when the attribute
+  cells that differ between its two screens show letters on either more
+  than they show anything else (`zx.changed_words`): letters of the ROM's
+  font, or a game's own when the screen shows one (ten shapes repeating, as
+  `font_text` reads), 2026-12-16. ParaZXland's menu cursor moves over its
+  words, and its drawing menu toggles them ("OFF" to "ON"): neither is kept
+  as play now, and four takes of the game are (a parachutist falling past
+  the cliffs, and a game-over screen wiping in, wrongly). Asking up and
+  down to go on changing once let go, as DOS does (`System.goes_on`), was
+  tried too, but One-Way's play stops when the keys are let go and was
+  lost, so the Spectrum doesn't ask it.
 - **A still screen is poked again, held longer** (`System.poke_longer`,
   2026-12-16): when no pair answered on a screen holding still, the pairs
   are tried again from the state a second further back, so each key is

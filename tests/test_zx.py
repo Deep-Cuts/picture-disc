@@ -329,6 +329,35 @@ class KeyboardTest(unittest.TestCase):
         self.assertEqual(core.control("k:ctrl"), (0, core.DEVICE_KEYBOARD, 306))    # Symbol Shift
 
 
+class ChangedWordsTest(unittest.TestCase):
+    """What a poke changed, by cell: letters (a menu's choice toggled, ParaZXland's) or the rest."""
+
+    page = FontTextTest.screen
+    letter = staticmethod(FontTextTest.letter)
+    WORDS = "the quick brown fox jumps over the lazy dog and runs away from the hen"
+
+    def font_page(self, extra: dict):
+        cells = {(1 + i % 30, 2 + i // 30): self.letter(ord(ch) - 97) for i, ch in enumerate(self.WORDS) if ch != " "}
+        cells.update(extra)
+        return self.page(cells)
+
+    def test_a_choice_toggled_in_the_games_own_font(self):
+        (a, w, h), (b, _, _) = self.font_page({(5, 20): self.letter(3)}), self.font_page({(5, 20): self.letter(4)})
+        self.assertEqual(zx.changed_words(a, b, w, h), (1, 0))
+
+    def test_a_sprite_moving_on_a_screen_without_words(self):
+        man = bytes([0x18, 0x18, 0x7E, 0x18, 0x18, 0x24, 0x42, 0])
+        (a, w, h), (b, _, _) = self.page({(5, 20): man}), self.page({(6, 20): man})
+        words, other = zx.changed_words(a, b, w, h)
+        self.assertEqual((words, other), (0, 2))
+
+    def test_a_character_of_the_roms_font(self):
+        with mock.patch.object(zx, "ROM_FONT", frozenset({zx.glyph(RomTextTest.GLYPH)})):
+            (a, w, h), (b, _, _) = RomTextTest().page(3), RomTextTest().page(4)
+            self.assertEqual(zx.changed_words(a, b, w, h), (1, 0))
+        self.assertEqual(zx.changed_words(a, a, w, h), (0, 0))
+
+
 class ZXSystemTest(unittest.TestCase):
     def test_files(self):
         for name in ("game.tzx", "game.z80", "game.sna", "game.szx"):
