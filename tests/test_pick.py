@@ -39,11 +39,10 @@ EXPECTED = {
     # The Spectrum (the pinned fuse, 120 s). Snake, walked: its menu, and the snake heading
     # off at its first level (it dies about 1.5 s in, so one take).
     "snake": ({"line": "walk", "frame": 546, "how": "last screen left"}, {"line": "walk", "frame": 654}),
-    # 3D Dungeon, walked: a miss. Enter runs the BASIC listing the snapshot holds, the screen
-    # that press left (BASIC's own, turned down), but its dungeon view blinks a few cells
-    # every 1.5 s, too little to move and too much to hold still, so neither the moving
-    # rules nor the still fallback take it.
-    "dungeon": ({"line": "walk", "frame": 564, "how": "last screen left"}, None),
+    # 3D Dungeon, walked: Enter runs the BASIC listing the snapshot holds, the screen that
+    # press left (BASIC's own, turned down: no title). Its dungeon view waits for a key and
+    # blinks its health bars every 1.5 s, which still holds still (takes.steady).
+    "dungeon": ({"line": "walk", "frame": 564, "how": "last screen left"}, {"line": "walk", "frame": 3936}),
     # GLAZX by its per-dump script (tests/scripts/zx): the logo page with its three control
     # icons, and a round late on.
     "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5652}),
@@ -82,8 +81,8 @@ TAKES = {
                ["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
                ["snap", "boot", 2070, ["title", "still"], "3492ba49b4fa2f7a"],
                ["snap", "boot", 72, ["fade", "title", "still"], "3cb0868508a563f2"],
-               ["snap", "played", 204, ["blank", "fade", "still", "text"], "fce7729501bbb092"],
-               ["snap", "played", 408, ["blank", "fade", "still", "text"], "c031e43288e4eba6"]]),
+               ["snap", "played", 204, ["blank", "fade", "text"], "fce7729501bbb092"],
+               ["snap", "played", 408, ["blank", "fade", "text"], "c031e43288e4eba6"]]),
     # The "thwaite" logo menu Start leads to, over the copyright page the probe found (text).
     # Two gameplay takes: missiles over the whole town, and later over what is left of it. The
     # rest of the night looks too like one or the other (VARIETY); the tutorial panel doesn't
@@ -119,11 +118,14 @@ TAKES = {
                ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
                ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
                ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
-    # 3D Dungeon: its BASIC listing is the machine's own screen (boot); its blinking views
-    # are neither moving nor still.
-    "dungeon": ([], [["title", "walk", 564, ["boot"], "81057187c62ea901"],
-                     ["snap", "walk", 3402, ["still"], "7629099c8404b7a0"],
-                     ["snap", "walk", 1218, ["still"], "6f1c8ca674c5ac4f"]]),
+    # 3D Dungeon: its BASIC listing is the machine's own screen (boot). Three dungeon views;
+    # two others didn't answer a second's poke (story).
+    "dungeon": ([["snap", 1, "walk", 3936, "95796789761abc16"], ["snap", 2, "walk", 1374, "75076d38846920d1"],
+                 ["snap", 3, "walk", 2070, "8de3b899e80d32f5"]],
+                [["title", "walk", 564, ["boot"], "81057187c62ea901"],
+                 ["snap", "walk", 3402, ["story"], "7629099c8404b7a0"],
+                 ["snap", "walk", 1218, ["story"], "6f1c8ca674c5ac4f"],
+                 ["snap", "walk", 1464, ["duplicate"], "26ab092d03dcfebc"]]),
     # GLAZX's loading screen first, from the tape; its map menu is turned down as the title.
     # The round kept moved from 5904 to 5652 when blank went by cells (2026-12-16): the same
     # round, the clock at 7 and not 2.
@@ -155,7 +157,7 @@ TAKES = {
     # Smiley has no title page: its play screen stands in as the title, and its later play
     # looks too like it (title, still), so no gameplay.
     "smiley": ([["title", 1, "walk", 78, "d03130abdbcc02c5"]],
-               [["snap", "walk", 1128, ["title", "still"], "fb6d77b40b12e25f"],
+               [["snap", "walk", 1128, ["title"], "fb6d77b40b12e25f"],
                 ["snap", "walk", 1434, ["title", "still"], "e435e56f50effae1"]]),
     # Mistral: its main menu; the second title is a suspect's dossier (a miss). The sound card
     # question is turned down as text. A turn-based game of menus: no gameplay.
@@ -167,7 +169,7 @@ TAKES = {
     # board waits for a throw.
     "senet": ([["title", 1, "walk", 156, "cb40273ccb1271f2"]],
               [["title", "walk", 732, ["duplicate", "text"], "3e73cdd82d4cc42a"],
-               ["snap", "walk", 1026, ["title", "still", "text"], "3980f5ce94dbd8ea"]]),
+               ["snap", "walk", 1026, ["title", "text"], "3980f5ce94dbd8ea"]]),
     # Zmiy has no title page: the snake's start stands in. The walk quits it to the DOS
     # prompt (the core is revived from its state); no gameplay.
     "zmiy": ([["title", 1, "walk", 78, "f893a882a72e2a9e"]],
@@ -312,6 +314,17 @@ class CandidateTest(unittest.TestCase):
         samples = [sample(f, [3] * 10 + [4] * 10 + [(f // 6 + k) % 5 + 5 for k in range(20)] + [0] * 60,
                           diff=0.05) for f in range(6, 600, 6)]
         self.assertEqual(takes.logo(samples, 20, self.FPS), list(range(20)))
+
+    def test_a_blink_now_and_then_holds_still(self):
+        # 3D Dungeon's health bars blink, 5% of the screen every 1.5 s: steady. A screen
+        # changing that much every other sample, or once by a cut, isn't.
+        def around(diffs):
+            return [sample(6 * k, [0], diff=d) for k, d in enumerate(diffs)]
+        blink = [0.0] * 6 + [0.048] + [0.0] * 9
+        self.assertTrue(takes.steady(around(blink)))
+        self.assertTrue(takes.steady(around([0.0] * 16)))
+        self.assertFalse(takes.steady(around([0.0, 0.048] * 8)))
+        self.assertFalse(takes.steady(around([0.0] * 6 + [0.4] + [0.0] * 9)))
 
     def test_still_title_takes_the_longest_detailed_screen(self):
         samples = [sample(f, [1] * 10, detail=0.1, diff=0.0) for f in range(6, 300, 6)]
