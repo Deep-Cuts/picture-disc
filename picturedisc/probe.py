@@ -34,7 +34,7 @@ LEFT = 0.08   # Start (or a press) left the title when the screens differ this m
 
 def best_before(samples: list[Sample], frame: int, fps: int) -> int | None:
     """The most detailed non-blank sample in the second up to `frame`."""
-    window = [i for i, s in enumerate(samples) if frame - fps < s.frame <= frame and not s.blank(0.97)]
+    window = [i for i, s in enumerate(samples) if frame - fps < s.frame <= frame and not s.blank_title()]
     return max(window, key=lambda i: (samples[i].detail, -i)) if window else None
 
 

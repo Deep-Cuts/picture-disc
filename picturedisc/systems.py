@@ -39,6 +39,7 @@ class System:
     reload: bool = False           # restore each state as soon as it is saved (core.Core.reload)
     settle: float = 0.0            # seconds after a press its effect is measured, when longer than probe.AFTER (pick.Session.effect)
     pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds, each buttons joined by + (pick.Session.poke)
+    goes_on: tuple[tuple[str, str], ...] = ()  # pairs of those that answer only when what they changed goes on changing (pick.Session._goes_on)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
     poke_longer: bool = False      # a still screen no pair answered is poked again, held a second longer (pick.Session.poke)
     clock: str = ""                # the day the core's host clock starts at, midnight UTC (core.Core.clock)
@@ -162,9 +163,10 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # 640 by 400 text mode is 80 by 25 cells: read at half size, as 320 by 200 graphics
         # are, so the measures cost what they do elsewhere and the two compare.
         halve=640,
-        # Left and right only: up and down move a menu's cursor, which isn't play (tried on
-        # moving screens only, 2026-12-16, they took Mirror Magic's animated menu for play).
-        pokes=(("right", "left"),), poke_presses=True,
+        # Up and down too, for a game played only on them (NGE Nibbles' snake), but they
+        # move a menu's cursor as well (Mirror Magic's animated menu): they answer only when
+        # what they changed goes on changing by itself (goes_on, 2026-12-16).
+        pokes=(("right", "left"), ("up", "down")), goes_on=(("up", "down"),), poke_presses=True,
         # A DOS game's title follows setup questions and logos and comes before menus:
         # every screen a press left is looked at as a title, the pages of words turned down.
         titles_left=True,

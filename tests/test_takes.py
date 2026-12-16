@@ -28,7 +28,7 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.snap(answers=True, repeats=True, glyphs=20, filled=200), [])
 
     def test_each_rule(self):
-        self.assertEqual(self.snap(bg=0.96), ["blank"])
+        self.assertEqual(self.snap(bg=0.96, colours=2), ["blank"])
         self.assertEqual(self.snap(fade=True), ["fade"])
         self.assertEqual(self.snap(apart=0.2), ["title"])
         self.assertEqual(self.snap(logo=0.8), ["title"])
@@ -38,6 +38,17 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.snap(answers=False), ["story"])
         sig = "123" * 192
         self.assertEqual(takes.judge(dict(SNAP, screen=sig), "snap", [(sig, "READY")]), ["boot"])
+
+    def test_a_sparse_screen_is_not_blank(self):
+        """Nearly all one colour but showing SPARSE colours or more (DOS Defender's ship and
+        stars on grey) is play; a prompt or a black screen shows fewer. A title is blank by
+        its one colour alone (Mirror Magic's loading page of a few words)."""
+        self.assertEqual(self.snap(bg=0.9975, colours=takes.SPARSE), [])
+        self.assertEqual(self.snap(bg=0.9975, colours=takes.SPARSE - 1), ["blank"])
+        self.assertEqual(takes.judge(dict(TITLE, bg=0.98, colours=13), "title"), ["blank"])
+        s = takes.Sample(6, 0.98, 0.01, 13, 0.0, array("I", [0] * 4))
+        self.assertFalse(s.blank())
+        self.assertTrue(s.blank_title())
 
     def test_play_that_stops_moving_after_it(self):
         """A frame of moving play after which the screen holds still (a pause box going up,

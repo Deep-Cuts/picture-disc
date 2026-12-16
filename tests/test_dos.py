@@ -521,7 +521,8 @@ class RunTest(unittest.TestCase):
         s = systems.SYSTEMS["dos"]
         self.assertEqual((s.core, s.content, s.boot_state, s.font), ("dosbox_pure", "game.dosz", False, "dos"))
         self.assertEqual(run.content_name(s, "Keen (1990).zip"), "game.dosz")
-        self.assertEqual(s.pokes, (("right", "left"),))
+        self.assertEqual(s.pokes, (("right", "left"), ("up", "down")))
+        self.assertEqual(s.goes_on, (("up", "down"),))
 
     def test_errors(self):
         e = run._classify(dos.NoStart("2 programs", ["A.EXE", "B.EXE"]))
@@ -597,3 +598,71 @@ class RunTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Upright:
+    """A made-up DOS screen, 320 by 200, with something moving by itself in its top corner:
+    with `snake`, a snake heading right that up and down turn, going on that way when let
+    go (NGE Nibbles'); else a menu whose bar up and down move a row, blinking where it
+    stands (Mirror Magic's, Mistral Report's). Right and left do nothing."""
+
+    def __init__(self, snake: bool):
+        self.s = {"f": 0, "x": 40, "y": 100, "dy": 0, "row": 3, "snake": snake}
+        self.frame = None
+
+    def run(self, frames: int = 1, pressed=frozenset()) -> None:
+        from array import array
+        for _ in range(frames):
+            s = self.s
+            s["f"] += 1
+            if s["snake"]:
+                s["dy"] = -1 if "up" in pressed else 1 if "down" in pressed else s["dy"]
+                if s["dy"]:
+                    s["y"] = min(190, max(2, s["y"] + s["dy"]))
+                else:
+                    s["x"] = min(300, s["x"] + 1)
+            elif s["f"] % 20 == 0:
+                s["row"] = max(0, min(7, s["row"] + ("down" in pressed) - ("up" in pressed)))
+        w, h = 320, 200
+        px = [0] * (w * h)
+        spin = self.s["f"] % 30
+        for y in range(4, 12):
+            px[y * w + 4 + spin:y * w + 12 + spin] = [0xFFFF00] * 8
+        if self.s["snake"]:
+            for y in range(self.s["y"], self.s["y"] + 6):
+                px[y * w + self.s["x"]:y * w + self.s["x"] + 6] = [0x00FF00] * 6
+        else:
+            for r in range(8):
+                for y in range(40 + 20 * r, 52 + 20 * r):
+                    px[y * w + 100:y * w + 220] = [0x0000AA] * 120
+            if self.s["f"] // 8 % 2:
+                top = 40 + 20 * self.s["row"]
+                for y in range(top, top + 12):
+                    px[y * w + 100:y * w + 220] = [0xAA0000] * 120
+        self.frame = mock.Mock(width=w, height=h, pitch=w * 4, format=core.PIXEL_XRGB8888,
+                               data=array("I", px).tobytes())
+
+    def save(self) -> bytes:
+        import json
+        return json.dumps(self.s).encode()
+
+    def restore(self, state: bytes) -> None:
+        import json
+        self.s = json.loads(bytes(state))
+
+
+class GoesOnTest(unittest.TestCase):
+    """Up and down are play on DOS only when what they changed goes on changing (2026-12-16)."""
+
+    def poke(self, snake: bool) -> bool:
+        from picturedisc import pick
+        session = pick.Session(Upright(snake), 60, systems.SYSTEMS["dos"])
+        line = pick.Line("walk")
+        session.extend(line, 300)
+        return session.poke(line, len(line.samples) - 1)
+
+    def test_a_snake_turned_goes_on(self):
+        self.assertTrue(self.poke(snake=True))
+
+    def test_a_menus_bar_stays_where_it_was_left(self):
+        self.assertFalse(self.poke(snake=False))
