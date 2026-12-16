@@ -17,8 +17,9 @@ runner hands it one, built here in memory from the game's files:
   DOS path, its size and its own sha1, in name order (`manifest`). A zip,
   the same zip packed again and the folder it came from have one hash.
 - **What to start** (`start`). A per-dump script's `start` first; else the
-  game's own `dosbox.conf` (DOSBox Pure reads it and runs its autoexec);
-  else a `DOSBOX.BAT` at the top, which DOSBox Pure runs; else the one
+  game's own `dosbox.conf` when its [autoexec] runs something (DOSBox Pure
+  reads it and runs its autoexec, CLOCK put first: `with_clock`); else a
+  `DOSBOX.BAT` at the top, which DOSBox Pure runs; else the one
   program it finds: a DOS `.exe`, `.com` or `.bat` (a Windows program isn't
   one) that isn't a setup, installer, readme viewer, order form, DOS
   extender, driver or archiver (NOT_THE_GAME), and isn't in a folder of
@@ -28,7 +29,15 @@ runner hands it one, built here in memory from the game's files:
   or GAME. Still several is `NoStart`: the dump needs a script naming one.
   The runner then adds a `DOSBOX.BAT` that sets the clock (CLOCK), changes
   to the program's folder and runs it, which DOSBox Pure starts in place of
-  its own menu.
+  its own menu. A `dosbox.conf` with no [autoexec] lines still sets the
+  machine up (its cycles, its sound card) for that start.
+- **Disk images** (`drives`, images.py). A game on its disks (a CD image, a
+  .cue with its tracks, a floppy image), alone or beside its files, has the
+  first CD mounted as D: and the first floppy as A: by IMGMOUNT lines in
+  that `DOSBOX.BAT` (DOSBox Pure mounts a game's images itself only when it
+  shows its own menu). The program is looked for among the game's own files
+  first, then on the CD, then on the floppy, by the same rules; a floppy with
+  no program on it is booted (BOOT), as a game that is its own system.
 
 The screen's text (`text`, `letters`). A DOS program that writes through the
 BIOS draws its characters from the VGA card's own font: 8 by 16 in the 80
@@ -51,6 +60,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import struct
 import zipfile
 import zlib
 from collections import Counter
@@ -94,11 +104,17 @@ class NoStart(ValueError):
 # -- the game's files --------------------------------------------------------------
 
 def unpack(path: str | Path) -> list[tuple[str, bytes]]:
-    """A game's files as (name with / between folders, bytes): a zip's members, or a
-    folder's files. Raises ValueError for anything else, OSError when it can't be read,
-    and ValueError past UNPACKED."""
+    """A game's files as (name with / between folders, bytes): a zip's members, a folder's
+    files, or a disk image on its own (images.ALONE: the game is the image). Raises
+    ValueError for anything else, OSError when it can't be read, and ValueError past
+    UNPACKED."""
+    from .images import ALONE
     path = Path(path)
     out, total = [], 0
+    if path.is_file() and path.suffix.upper() in ALONE:
+        if path.stat().st_size > UNPACKED:
+            raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
+        return [(path.name, path.read_bytes())]
     if path.is_dir():
         for p in sorted(path.rglob("*")):
             if p.is_file():
@@ -202,9 +218,55 @@ def programs(files: dict[str, bytes]) -> list[str]:
 
 
 def program_keys(files: dict[str, bytes]) -> list[str]:
-    """The programs that could start the game (`programs`) as libretro-database's DOS.dat
-    names a game's main program: `<crc32>:<size>`, crc32 in lower case (lists.py)."""
-    return [f"{zlib.crc32(files[p]):08x}:{len(files[p])}" for p in programs(files)]
+    """The programs that could start the game (`programs`), its own and those on its disk
+    images (`drives`), as libretro-database's DOS.dat names a game's main program:
+    `<crc32>:<size>`, crc32 in lower case (lists.py)."""
+    keys = []
+    for _, found in [("C", files)] + [(m.letter, m.files) for m in drives(files)]:
+        keys += [k for k in (f"{zlib.crc32(found[p]):08x}:{len(found[p])}" for p in programs(found))
+                 if k not in keys]
+    return keys
+
+
+@dataclass
+class Mount:
+    """A disk image of the game's mounted for it: `letter` its drive (D for a CD, A for a
+    floppy), `path` the image in the game's files, `kind` IMGMOUNT's type (iso, floppy),
+    `files` what is on it (images.py; empty when it can't be read)."""
+    letter: str
+    path: str
+    kind: str
+    files: dict[str, bytes] = field(default_factory=dict)
+
+
+def drives(files: dict[str, bytes]) -> list[Mount]:
+    """The disk images in a game's files that are mounted for it, as DOSBox Pure mounts a
+    game's own: the first CD image as D: (a .CUE, else an .ISO, in name order; an ISO a cue
+    names isn't another), and the first floppy image as A: (an .IMG or .IMA of a floppy's
+    size, images.floppy). A hard disk image is left alone."""
+    from . import images
+    cues = sorted(n for n in files if n.endswith(".CUE"))
+    named = {f for c in cues for f in images.cue_files(files[c].decode("latin-1"), files,
+                                                       c.rpartition("/")[0] + "/" if "/" in c else "")}
+    cds = cues + sorted(n for n in files if n.endswith(".ISO") and n not in named)
+    disks = sorted(n for n in files if n.endswith(images.DISK) and images.floppy(len(files[n])))
+    out = []
+    for letter, kind, found, read in (("D", "iso", cds, images.cd_files), ("A", "floppy", disks, images.disk_files)):
+        if found:
+            try:
+                inside = read(found[0], files)
+            except (ValueError, struct.error, IndexError):
+                inside = {}
+            out.append(Mount(letter, found[0], kind, inside))
+    return out
+
+
+def startable(files: dict[str, bytes]) -> bool:
+    """Whether a game's files can be started: a DOS program among them or on a disk image
+    of theirs, or a floppy image to boot."""
+    if any(dos_program(n, d) for n, d in files.items() if n.endswith(PROGRAMS)):
+        return True
+    return any(m.kind == "floppy" or programs(m.files) for m in drives(files))
 
 
 def _runs(bat: bytes, others: list[str]) -> set[str]:
@@ -256,37 +318,85 @@ def choose(files: dict[str, bytes], name: str) -> tuple[str, str]:
 
 @dataclass
 class Start:
-    """How the game is started: `how` is script, conf, bat or program; `path` the program
-    (DOS path, backslashes) and `args` its arguments, for script and program; `why` the
-    rule that chose it."""
+    """How the game is started: `how` is script, conf, bat, program or boot; `path` the
+    program (DOS path, backslashes, from the root of its `drive`) and `args` its arguments,
+    for script and program; `why` the rule that chose it; `mounts` the game's disk images
+    mounted first (drives), for script, program and boot."""
     how: str
     path: str = ""
     args: str = ""
     why: str = ""
     options: dict[str, str] = field(default_factory=dict)   # core options it needs
     added: dict[str, str] = field(default_factory=dict)     # files the runner put in (DOS path -> sha1)
+    drive: str = "C"                                        # the drive the program is on
+    mounts: list[Mount] = field(default_factory=list)
 
     def recipe(self) -> dict:
         return {"how": self.how, "path": self.path, "args": self.args,
+                **({"drive": self.drive} if self.drive != "C" else {}),
+                **({"mounts": [[m.letter, m.path.replace("/", "\\"), m.kind] for m in self.mounts]}
+                   if self.mounts else {}),
                 **({"added": dict(sorted(self.added.items()))} if self.added else {})}
+
+
+def autoexec(conf: bytes) -> bool:
+    """Whether a dosbox.conf runs anything: a line in its [autoexec] that DOSBox Pure reads
+    (not empty, not a comment). A conf with none only sets the machine up, and DOSBox Pure
+    then runs the DOSBOX.BAT beside it."""
+    section = None
+    for line in conf.decode("latin-1").splitlines():
+        line = line.strip()
+        if not line or line[0] in "%#":
+            continue
+        if line.startswith("["):
+            section = line[1:line.find("]")].strip().lower() if "]" in line else section
+        elif section == "autoexec":
+            return True
+    return False
 
 
 def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Start:
     """What starts the game: a script's `wanted` ("GAMES\\KILO\\KILO.BAT" with any
-    arguments after it), the game's own dosbox.conf, its own DOSBOX.BAT, or the program
-    `choose` finds. Raises NoStart."""
+    arguments after it, or a program on a disk image, "D:\\GAME.EXE"), the game's own
+    dosbox.conf when it runs something (its [autoexec]), its own DOSBOX.BAT, or the program
+    `choose` finds: among its own files, else on its CD (D:), else on its floppy (A:); else
+    a floppy with no program on it is booted (a game that is its own system). A game's own
+    dosbox.conf that runs nothing still sets the machine up (`autoexec`). Its disk images
+    (drives) are mounted before a program or a script's start. Raises NoStart."""
+    mounts = drives(files)
+    conf = {"dosbox_pure_conf": "inside"} if "DOSBOX.CONF" in files else {}
     if wanted:
         path, _, args = wanted.strip().partition(" ")
-        key = path.replace("\\", "/").lstrip("/").upper()
-        if key not in files:
+        drive, key = "C", path.replace("\\", "/").lstrip("/").upper()
+        if re.match(r"[A-Z]:", key):
+            drive, key = key[0], key[2:].lstrip("/")
+        on = files if drive == "C" else next((m.files for m in mounts if m.letter == drive), {})
+        if key not in on:
             raise NoStart(f"the script's start {path} isn't in the dump", programs(files))
-        return Start("script", key.replace("/", "\\"), args.strip(), "the script")
-    if "DOSBOX.CONF" in files:
-        return Start("conf", why="its own dosbox.conf", options={"dosbox_pure_conf": "inside"})
+        return Start("script", key.replace("/", "\\"), args.strip(), "the script", dict(conf),
+                     drive=drive, mounts=mounts)
+    if conf and autoexec(files["DOSBOX.CONF"]):
+        return Start("conf", why="its own dosbox.conf", options=conf)
     if "DOSBOX.BAT" in files:
-        return Start("bat", "DOSBOX.BAT", why="its own DOSBOX.BAT")
-    path, why = choose(files, name)
-    return Start("program", path.replace("/", "\\"), "", why)
+        return Start("bat", "DOSBOX.BAT", why="its own DOSBOX.BAT", options=conf)
+    settings = "; its own dosbox.conf's settings" if conf else ""
+    try:
+        path, why = choose(files, name)
+        return Start("program", path.replace("/", "\\"), "", why + settings, dict(conf), mounts=mounts)
+    except NoStart as e:
+        if programs(files) or not mounts:
+            raise
+        first = e
+    for m in mounts:
+        if programs(m.files):
+            path, why = choose(m.files, name)
+            return Start("program", path.replace("/", "\\"), "", f"{why}, on its {'CD' if m.kind == 'iso' else 'floppy'}"
+                         + settings, dict(conf), drive=m.letter, mounts=mounts)
+    floppy = next((m for m in mounts if m.kind == "floppy"), None)
+    if floppy is not None:
+        return Start("boot", why="a floppy with no program on it: booted" + settings, options=dict(conf),
+                     drive="A", mounts=[floppy])
+    raise first
 
 
 # The machine's clock, set before the game starts. DOSBox starts its BIOS tick count and
@@ -307,11 +417,20 @@ CLOCK = bytes([
 
 
 def batch(s: Start) -> bytes:
-    """The DOSBOX.BAT that starts a program: set the clock (CLOCK), change to the
-    program's folder, run it."""
+    """The DOSBOX.BAT that starts a program: set the clock (CLOCK), mount the game's disk
+    images (IMGMOUNT, from the zip's own drive C:), go to the program's drive and folder,
+    run it; or boot the floppy (BOOT reads the image itself)."""
+    lines = ["@echo off", f"\\{CLOCK_NAME}"]
+    if s.how == "boot":
+        lines.append(f"BOOT \\{s.mounts[0].path.replace('/', chr(92))}")
+        return ("\r\n".join(lines) + "\r\n").encode("latin-1")
+    for m in s.mounts:
+        lines.append(f"IMGMOUNT {m.letter} \\{m.path.replace('/', chr(92))} -t {m.kind}")
     folder, _, prog = s.path.rpartition("\\")
     call = "call " if prog.endswith(".BAT") else ""
-    lines = ["@echo off", f"\\{CLOCK_NAME}", f"cd \\{folder}", f"{call}{prog}{' ' + s.args if s.args else ''}"]
+    if s.drive != "C":
+        lines.append(f"{s.drive}:")
+    lines += [f"cd \\{folder}", f"{call}{prog}{' ' + s.args if s.args else ''}"]
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")
 
 
@@ -364,20 +483,32 @@ def launch(files: dict[str, bytes], name: str, wanted: str | None = None,
     """The zip the core gets and how it starts the game: the files and CLOCK, with a
     DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or
     CLOCK run first from the game's own, and with `dpmi` (CWSDPMI.EXE) beside each DJGPP
-    program that needs it (dpmi_folders). Raises NoStart. A game's own dosbox.conf runs
-    its autoexec as it is, the clock unset."""
+    program that needs it (dpmi_folders). Raises NoStart. A game's own dosbox.conf that runs
+    something runs its autoexec with CLOCK first (on C:, where its relative paths then
+    point)."""
     s = start(files, name, wanted)
     if dpmi is not None:
         added = {f"{folder}/{DPMI_NAME}".lstrip("/"): dpmi for folder in dpmi_folders(files)}
         if added:
             files = dict(files, **added)
             s.added = {p.replace("/", "\\"): hashlib.sha1(dpmi).hexdigest() for p in added}
-    if s.how in ("script", "program"):
+    if s.how in ("script", "program", "boot"):
         files = dict(files, **{"DOSBOX.BAT": batch(s), CLOCK_NAME: CLOCK})
+    elif s.how == "conf":
+        files = dict(files, **{"DOSBOX.CONF": with_clock(files["DOSBOX.CONF"]), CLOCK_NAME: CLOCK})
     elif s.how == "bat":
         files = dict(files, **{"DOSBOX.BAT": f"@\\{CLOCK_NAME}\r\n".encode() + files["DOSBOX.BAT"],
                                CLOCK_NAME: CLOCK})
     return dosz(files), s
+
+
+def with_clock(conf: bytes) -> bytes:
+    """A dosbox.conf with CLOCK run first in its autoexec, from C: (the game's zip), which it
+    then stays on: a conf written for DOSBox mounts C: itself, which DOSBox Pure has done."""
+    lines = conf.decode("latin-1").splitlines()
+    at = next(i for i, l in enumerate(lines) if l.strip().lower().startswith("[autoexec]"))
+    lines[at + 1:at + 1] = [f"@C:\\{CLOCK_NAME}", "@C:"]
+    return ("\r\n".join(lines) + "\r\n").encode("latin-1")
 
 
 # -- the screen's text ---------------------------------------------------------------

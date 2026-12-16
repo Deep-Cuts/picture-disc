@@ -11,7 +11,8 @@ A DOS game is a zip, a `.dosz` or a folder of files, hashed by its files
 (dos.manifest) rather than by the zip's bytes, and handed to the core as a
 zip built from them (dos.dosz). A zip with no other system's game in it is a
 DOS game when it holds a DOS program; a scan for DOS also takes each folder
-that holds one as a game, without looking inside it for more.
+that holds one (or a disk image) as a game, without looking inside it for more,
+and a CD or floppy image on its own (dos.drives mounts them).
 
 Discs are hashed by their first track (as Liner Notes keys them) once a
 disc system is captured; none is yet.
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import dos, systems
+from .images import ALONE, CD, DISK
 
 READ_LIMIT = 96 * 1024 * 1024       # a file over this is not read
 ZIP_MEMBER_LIMIT = 64 * 1024 * 1024  # nor a zip member over this
@@ -66,7 +68,7 @@ def read(path: str | Path, system: str | None = None) -> Dump:
         raise DumpError(f"can't read: {e.strerror}") from e
     if size > READ_LIMIT:
         raise DumpError(f"over {READ_LIMIT >> 20} MB")
-    if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.lower() == ".zip"):
+    if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.upper() in (".ZIP",) + ALONE):
         return read_dos(path)
     if path.suffix.lower() == ".zip":
         try:
@@ -99,16 +101,18 @@ def read(path: str | Path, system: str | None = None) -> Dump:
 
 
 def read_dos(path: Path, quiet: bool = False) -> Dump:
-    """A DOS game: a zip, a .dosz or a folder. Keyed by its files (dos.manifest); its data
-    is the zip the core gets (dos.dosz), its start chosen later (run.boot). With `quiet`
-    (a zip nobody said was DOS), a zip with no DOS program in it is no game."""
+    """A DOS game: a zip, a .dosz, a folder or a disk image (images.ALONE). Keyed by its
+    files (dos.manifest); its data is the zip the core gets (dos.dosz), its start chosen
+    later (run.boot). It needs a DOS program, among its files or on a disk image of theirs,
+    or a floppy image to boot (dos.startable). With `quiet` (a zip nobody said was DOS), a
+    zip with no DOS program in it is no game."""
     try:
         files = dos.canonical(dos.unpack(path))
     except OSError as e:
         raise DumpError(f"can't read: {e.strerror}") from e
     except ValueError as e:
         raise DumpError(str(e)) from e
-    if not any(dos.dos_program(n, d) for n, d in files.items() if n.endswith(dos.PROGRAMS)):
+    if not dos.startable(files):
         raise (NoGame if quiet else DumpError)("no DOS program in it")
     return Dump(path.name, dos.dosz(files), dos.manifest(files), systems.SYSTEMS["dos"], files)
 
@@ -199,12 +203,15 @@ class Hashes:
 def files(folder: Path, system: str | None = None):
     """Every file under `folder` a system captures (by extension) and every zip, in name order.
     Hidden files and folders are left out. For DOS, a folder under `folder` that holds a
-    program (.exe, .com, .bat) is a game: it is given, and nothing inside it."""
+    program (.exe, .com, .bat) or a disk image (.iso, .cue, .img, .ima) is a game: it is
+    given, and nothing inside it; and so is a CD or disk image on its own (images.ALONE)."""
     exts = set(systems.SYSTEMS[system].extensions) if system else systems.extensions()
+    if system == "dos":
+        exts |= {e.lower() for e in ALONE}
     for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         if system == "dos":
-            games = [d for d in dirs if any(n.upper().endswith(dos.PROGRAMS)
+            games = [d for d in dirs if any(n.upper().endswith(dos.PROGRAMS + CD + DISK)
                                             for n in _names(Path(root) / d))]
             dirs[:] = [d for d in dirs if d not in games]
             for d in games:
