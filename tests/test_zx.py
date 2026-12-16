@@ -353,6 +353,62 @@ class Keyed:
         self.s = json.loads(state)
 
 
+class Drawing:
+    """A made-up compiled-BASIC menu, 256 by 192: it draws itself a row of 8 a step, a step
+    every 6 frames, and its loop runs slower while a key is down (every 8 frames with
+    Right, 10 with Left), as ParaZXland's did. With `play`, a ship Right moves right and
+    Left left."""
+
+    def __init__(self, play: bool = False):
+        self.s = {"rows": 0, "tick": 0, "x": 100, "play": play}
+        self.frame = None
+
+    def run(self, frames: int = 1, pressed=frozenset()) -> None:
+        for _ in range(frames):
+            s = self.s
+            if s["play"]:
+                s["x"] += ("right" in pressed) - ("left" in pressed)
+                continue
+            s["tick"] += 1
+            every = 8 if "right" in pressed else 10 if "left" in pressed else 6
+            if s["tick"] >= every:
+                s["tick"], s["rows"] = 0, min(24, s["rows"] + 1)
+        px = [0] * (256 * 192)
+        for y in range(8 * self.s["rows"]):
+            px[y * 256 + 40:y * 256 + 216:3] = [0xC0C0C0] * len(range(40, 216, 3))
+        if self.s["play"]:
+            for y in range(90, 98):
+                px[y * 256 + self.s["x"]:y * 256 + self.s["x"] + 8] = [0xC0C000] * 8
+        self.frame = mock.Mock(width=256, height=192, pitch=1024, format=core.PIXEL_XRGB8888,
+                               data=array("I", px).tobytes())
+
+    def save(self) -> bytes:
+        return json.dumps(self.s).encode()
+
+    def restore(self, state: bytes) -> None:
+        self.s = json.loads(state)
+
+
+class DrawingPokeTest(unittest.TestCase):
+    """A screen the keys only put out of step with itself doesn't answer (2026-12-16)."""
+
+    def poke(self, play: bool, at: int) -> bool:
+        from picturedisc import pick
+        session = pick.Session(Drawing(play), 50, ZX)
+        line = pick.Line("walk")
+        session.extend(line, at)
+        return session.poke(line, len(line.samples) - 1)
+
+    def test_a_menu_drawing_itself_doesnt_answer(self):
+        # Held from frame 100 to 150, Right has it 22 rows down and Left 21, where pressing
+        # nothing left it full: two screens that differ, both of them screens it drew by
+        # itself on the way.
+        self.assertFalse(self.poke(False, 150))
+
+    def test_play_still_answers(self):
+        self.assertTrue(self.poke(True, 150))
+
+
 class NumberKeyPokeTest(unittest.TestCase):
     """The last poke pairs are the cursor and Sinclair joysticks' number keys, which a menu
     reads as its choices."""

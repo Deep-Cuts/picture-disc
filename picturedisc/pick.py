@@ -252,7 +252,9 @@ class Session:
         prompt typing P or O) isn't play either (`_words`). A number pair is held and tapped
         only after the line's own number keys in the poke's second are let go: Snake's script
         pressed 1 there, the menu read it with the poke's 2, and tapping 2 and holding it
-        differed (2026-12-16).
+        differed (2026-12-16). Nor does a pair whose two screens are both screens the line
+        shows by itself a moment before or after, with nothing held (`_only_timing`): the
+        keys slowed the screen's own drawing or animation, they didn't move anything in it.
 
         On DOS a screen holding still (poked as play may wait for a key: System.waits)
         doesn't answer when the pair takes it to two screens (over OTHER_SCREEN of their
@@ -300,6 +302,8 @@ class Session:
                 if takes.differ(tapped, sigs[0]) == 0 or \
                         any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, tapped)):
                     continue  # a menu's choice: it went the same way tapped or held, or to another screen
+            if self._only_timing(line, t, s, own, screens):
+                continue  # the keys put the screen's own animation out of step, nothing more
             return self._keep("pokes", line, s, not words)
         if self.system.clicks and moves:
             nothing = line.samples[i].sig
@@ -310,6 +314,23 @@ class Session:
             if first.data != second.data and all(takes.differ(x, nothing) < probe.LEFT for x in (a, b)):
                 return self._keep("pokes", line, s, not self._words(first))
         return self._keep("pokes", line, s, False)
+
+    def _only_timing(self, line: Line, t: int, s: int, own: dict, screens: list) -> bool:
+        """Whether a poke's two screens are both screens the line shows by itself, with the
+        keys held for none of it: each is a frame run from state t with only the line's
+        `own` presses, from t on to a second after s. The keys then moved the screen's own
+        animation on or back, not anything in it: a BASIC loop reading the keyboard runs
+        slower while a key is down, so ParaZXland's "Press any key" bar cycled its colours
+        out of step (2026-12-16), and a menu drawing itself draws more slowly. Play puts the
+        player where nothing but the key takes it."""
+        wanted = {screens[0].data, screens[1].data}
+        self.core.restore(line.states[t])
+        for f in range(t + 1, s + self.fps + 1):
+            self._run(1, own.get(f, frozenset()))
+            wanted.discard(self.core.frame.data)
+            if not wanted:
+                return True
+        return False
 
     def _click(self, line: Line, t: int, s: int, own: dict, spot: tuple[int, int]):
         """The frame and signature at frame s from state t with the line's `own` presses, the

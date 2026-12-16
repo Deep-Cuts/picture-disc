@@ -54,7 +54,15 @@ freely licensed homebrew. No owner's dump was run.
   script pressing 1 at frame 300 and Enter at 400, a poke on the menu at 360
   held 2 over the 1, the menu read the 1 while both were down, so tapping
   and holding 2 differed and the menu was taken for play. Now that run
-  keeps the menu as its title and play after Enter.
+  keeps the menu as its title and play after Enter. A pair doesn't answer
+  either when both its screens are screens the line shows by itself, with
+  nothing held, from the poke's state to a second after it
+  (`Session._only_timing`, 2026-12-16): a compiled BASIC loop runs slower
+  while a key is down, so ParaZXland's "Press any key to start" bar cycled
+  its colours out of step and its menu drew itself more slowly, and both
+  were taken for play. Walked, ParaZXland's snapshot now keeps its intro
+  picture as its title (it had none); its menu still answers, as Up and
+  Down move its cursor, so it is kept as play beside the game.
 - **Saved states**: Fuse's state saved before the first frame never
   restores, so a Spectrum line keeps no state 0 and samples from its first
   saved state. Fuse keeps the keyboard and joystick outside its state:
