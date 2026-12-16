@@ -1,0 +1,13 @@
+game: The Mistral Report: Invisible Affairs 1.1, by Daniel Monteiro (Brotherhood of 13h)
+system: dos
+file: mistral.zip, the FreeDOS package (with CWSDPMI.EXE, the DPMI host it needs)
+sha1: 1d2e5c8b6f433529d2240f89fb8dd163d526b723
+from: https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/latest/games/mistral.zip (fetched 2026-12-15)
+site: http://montyontherun.itch.io/the-mistral-report
+licence: GPL-3.0 (LICENSE, the package's GAMES/MISTRAL/GPLV3.TXT; APPINFO/MISTRAL.LSM; its
+  title screen says "Licensed under GPLv3"). CWSDPMI.EXE is Charles W Sandmann's
+  (release 5), redistributable unmodified without its source on the terms in its
+  CWSDPMI.DOC: you have the right to receive its source and binary updates, from
+  http://sandmann.dotster.com/cwsdpmi/ or DJGPP's mirrors (ftp.delorie.com/pub/djgpp).
+  Read on 2026-12-15.
+source: mistral.zip, the package itself: its source is SOURCE/MISTRAL/SOURCES.ZIP in it
