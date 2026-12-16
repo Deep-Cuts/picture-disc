@@ -45,6 +45,7 @@ class System:
     joystick: int = 0              # the device plugged into port 1 for a game that needs a joystick (a script's "joystick")
     clicks: tuple[tuple[int, int], ...] = ()  # two spots near the mouse pointer a poke clicks, when no pair answered (pick.Session.poke)
     files: dict[str, str] = field(default_factory=dict)  # written into the core's folder before it loads
+    twice: bool = False            # a walk or script is run again from power-on in a fresh process, to check its takes (run.again)
 
 
 GAMBATTE = {
@@ -87,6 +88,9 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # key pressed by up to a frame drawn from them, which no vicerc setting turns off.
         # Pinned, a run after a key press repeats in another process (docs/c64.md).
         clock="1990-01-01",
+        # Its states don't hold those random numbers, so a take rendered from one may not
+        # be the frame a run from power-on gives: each walk or script is run again to see.
+        twice=True,
         # Two minutes: a walk waits out the load, then presses through intros and menus (the
         # hand-run walks of 59 games ran this long, 2026-12-15).
         seconds=120.0, files={"vicerc": VICERC}),

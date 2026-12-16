@@ -145,7 +145,58 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--screens", str(Path(screens).resolve())]
     if programs:
         argv += ["--programs", str(Path(programs).resolve())]
-    return supervise(argv, wall_seconds, started)
+    report = supervise(argv, wall_seconds, started)
+    from .systems import SYSTEMS
+    if at or not (walk or script) or not report.get("ok") or not SYSTEMS[report["system"]].twice:
+        return report
+
+    def replay(script_: dict, seconds_: float, frames_: list[int]) -> dict:
+        with tempfile.TemporaryDirectory(prefix="picture-disc-again-") as tmp:
+            path = Path(tmp) / "script.json"
+            path.write_text(json.dumps(script_))
+            return capture(core, rom, Path(tmp) / "frames", system, seconds_, frames_, path,
+                           memory_mb=memory_mb, cpu_seconds=cpu_seconds, wall_seconds=wall_seconds,
+                           started=started, programs=programs)
+    return again(report, replay)
+
+
+def again(first: dict, replay) -> dict:
+    """A capture's walk or script run again from power-on in a fresh process, to see that its
+    recipe gives its takes (systems.System.twice: VICE's states don't hold the random numbers
+    it times keys by, so a take rendered from one may not be what a run from power-on gives).
+    `replay(script, seconds, frames)` runs the recipe's options and inputs as a script and
+    returns that run's report with the frames named. A kept take the second run gives
+    otherwise stays, its facts marked `drifts`, and its recipe `may_drift` (design, settled
+    after the C64 proof of concept: a frame that drifts is still published, marked).
+    `again` in the report says how many agreed; the second run's CPU and wall time are
+    added to the capture's."""
+    kept = first.get("takes") or []
+    if not first.get("ok") or not kept:
+        return first
+    recipe = first["recipe"]
+    frames_ = sorted({t["frame"] for t in kept})
+    script = {"options": recipe["options"], "inputs": recipe.get("inputs", []),
+              "note": "the recipe again, to check its takes"}
+    second = replay(script, frames_[-1] / first["av"]["fps"] + 1, frames_)
+    first["cpu"]["total"] = round(first["cpu"]["total"] + ((second.get("cpu") or {}).get("total") or 0), 3)
+    first["wall"] = round(first.get("wall", 0) + (second.get("wall") or 0), 3)
+    if not second.get("ok"):
+        first["again"] = {"ok": False, "error": second.get("error"), "detail": second.get("detail")}
+        return first
+    got = {f["frame"]: f["take"] for f in second["frames"]}
+    drifted = {t["take"] for t in kept if got.get(t["frame"]) != t["take"]}
+    for t in kept:
+        if t["take"] in drifted:
+            t["facts"]["drifts"] = True
+    for f in first.get("frames", []):
+        if "rank" in f and f["take"] in drifted:
+            f["drifts"] = True
+    first["again"] = {"ok": True, "frames": len(frames_), "agree": len(kept) - sum(t["take"] in drifted for t in kept),
+                      "takes": len(kept)}
+    if drifted:
+        recipe["may_drift"] = True
+        first["recipe_id"] = recipe_id(recipe)
+    return first
 
 
 def supervise(argv: list[str], wall_seconds: float = WALL_SECONDS, started=None) -> dict:
