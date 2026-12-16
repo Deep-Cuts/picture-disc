@@ -106,7 +106,33 @@ Misses: Thwaite has two gameplay takes, not four: the rest of the night
 sky is within 20% of one or the other. Nova has three, for the same reason.
 Libbet's floor looks the same throughout, so one. µCity still has no
 gameplay. Thwaite as a script has no probe, so it keeps the copyright page.
-The `boot` and `unstable` rules turned nothing down on the test ROMs; the
-tests cover them with a made-up known screen and a made-up render. CPU went
+The `unstable` rule turned nothing down on the test ROMs, nor `boot` until
+3D Dungeon's BASIC listing (zx.md); the tests cover them with a made-up
+known screen and a made-up render. CPU went
 up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
 4.8 s).
+
+## Changed 2026-12-16
+
+Three rules changed on every system, for the Spectrum's misses
+([zx.md](zx.md)); the other test ROMs kept their picks and takes:
+
+- **A blink holds still** (`takes.steady`). The still fallback asked every
+  sample within a second of a frame to change no more than 3% of the grid.
+  Now up to a quarter of them may change more, each by 10% at most: 3D
+  Dungeon's view waits for a key and swaps its health bars with a picture
+  of blood every 1.5 s, 5% of the screen, and had no gameplay. A cut or
+  steady motion still isn't still. µCity's save pages and Smiley's and
+  Senet's play lost `still` from their reasons; they are turned down for
+  the others.
+- **Pokes skip a screen that didn't answer** (`probe.first_play`). A sample
+  showing the very screen a poke after an earlier press found not
+  answering isn't poked: the press didn't take. 666's story pages ignore
+  the walk's keys and spent all 24 pokes before its play. The same screen
+  after the same press is still poked again: GLAZX's map menu answers 3 s
+  after the key that showed it, not 1 s.
+- **The title's logo ends at the press that left it** (`takes.logo`'s
+  `end`): on a line with presses its fixed part is taken from the title's
+  own screen only. 666's tutorial page gave way to its ride with no cut,
+  so the cells the two share were all "logo", and the ride still showed
+  the title.
