@@ -111,6 +111,31 @@ def recipe_id(recipe: dict) -> str:
     return hashlib.sha256(canon.encode()).hexdigest()[:12]
 
 
+def take_recipe(report: dict, take: dict) -> dict | None:
+    """The recipe that makes a take: run from power-on with its presses, the take is its frame
+    `frame`. A capture's recipe holds the presses of its main line (the played line, a walk's,
+    a script's), and a take on another line was made with that line's (`lines` in the report:
+    the untouched boot, the screen Start led to from the title). So a take whose line pressed
+    what the main line did up to its frame gets the capture's recipe, and any other the same
+    recipe with its own line's presses. None when its line's presses aren't known: a report
+    from before `lines` was kept, for a take on the line Start led to."""
+    recipe = report.get("recipe") or {}
+    main = recipe.get("inputs") or []
+    line = take.get("line")
+    known = report.get("lines") or {}
+    if line in known:
+        inputs = known[line]
+    elif line == "boot":
+        inputs = []
+    elif line == "landing":
+        return None
+    else:
+        inputs = main   # the main line, or a tape's loading screen caught on it
+    frame = take["frame"]
+    upto = lambda ins: {f: b for f, b in held({"inputs": ins}).items() if f <= frame}
+    return recipe if upto(inputs) == upto(main) else dict(recipe, inputs=inputs)
+
+
 # -- the parent ------------------------------------------------------------------
 
 def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | None = None,
@@ -632,6 +657,10 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs
+    # Every other line's presses from power-on, so a take on it can be made again (take_recipe):
+    # the untouched boot's none, the screen Start led to's press from the title.
+    own = "walk" if walker is not None else "script" if script else "played"
+    others = {n: line.inputs() for n, line in lines.items() if n != own}
     fields = ["frame", "bg", "detail", "colours", "diff"]
     main = next(line for n, line in lines.items() if n not in pick.TITLE_LINES)
     timeline = {"every": SAMPLE, "fields": fields,
@@ -653,7 +682,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
         **({"start": dict(dump.start, why=dump.why)} if dump.start else {}),
         "core": {"name": core.name, "version": core.version, "pixel_format": fmt, "refused": refused,
                  "pins_missed": missed},
-        "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe), "timeline": timeline,
+        "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe), "lines": others, "timeline": timeline,
         "picks": picks, "takes": report_takes, "rejects": report_rejects, "frames": written, "state": states,
         **({"walk": {"ran": walker.ran, "stuck": walker.stuck, "presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3)},

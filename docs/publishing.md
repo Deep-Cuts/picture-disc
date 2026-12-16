@@ -38,11 +38,19 @@ alone: it is never uploaded.
 | `verdict` | Marked bad, or its kind marked none |
 | `unreviewed` | Nobody marked it ok or best: every take is looked at before it goes out |
 | `unpinned` | Its core wasn't built at the pin, or its recipe doesn't match its id |
+| `no line` | Its recipe can't say how to reach it: a title Start led to, captured before reports kept each line's presses (capture it again) |
 | `no frame` | Its PNG isn't in the work folder |
 | `credit` | Its PNG doesn't carry the credit line for its dump |
 
 What's left is ranked again from 1 in each kind, `best` first, and a take the
 rules turned down comes back after the kept ones when it was marked ok or best.
+
+Each take names the recipe that makes it from power-on (`run.take_recipe`):
+the capture's own for a take on its main line (the played line, a walk's, a
+script's), or the same recipe with the presses of the line the take was found
+on: none on the untouched boot, Start from the title on the line Start led to.
+A take whose line pressed what the main line did up to its frame keeps the
+capture's recipe, so most dumps still name one.
 
 ## The release folder
 
@@ -171,10 +179,11 @@ own reader read the unpacked folder and found every take.
 
 Left for later:
 
-- **The index's `frame` doesn't say which line made it.** A title that is
-  the screen Start leads to (Thwaite's, line `landing`) isn't reached by
-  running the recipe's presses to that frame. Verifying a take (phase 12,
-  6b84f0e3) needs the line or the presses that reach it.
+- **Settled in phase 12 (6b84f0e3): the index's `frame` didn't say which
+  line made it.** A title that is the screen Start leads to (Thwaite's, line
+  `landing`) wasn't reached by running the recipe's presses to that frame.
+  Now each take names the recipe with its own line's presses (below), so the
+  index keeps its 13 columns and format 1.
 - **The tars' overhead** above. Gzipping the tar would win most of it back,
   but the design keeps PNGs uncompressed again; worth measuring on the first
   real system.
