@@ -193,7 +193,8 @@ picturedisc/
   library.py     scan a folder: hash files and zip members, match the lists
   batch.py       capture what's missing, paced by CPU time, resumable
   sheet.py       the contact sheet (static HTML, its page in sheet.html)
-  publish.py     build a release: index, recipes, tars, SHA256SUMS; refuse what may not go out
+  publish.py     build a release: index, recipes, tars, credits, SHA256SUMS; refuse what may not go out
+  takedowns.py   the takedown list, and every dump of a game a notice names
   verify.py      reproduce a submitted take from the same hash
   cli.py         `picture-disc <command>`
 cores/
@@ -209,6 +210,8 @@ docs/review.md     how to review takes on the contact sheet
 docs/picking.md    what picking and judging takes built and measured (phases 3 and 4)
 docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
+docs/publishing.md how to build a frames release, what keeps a take out, where uploading stops (phase 7)
+frames-repo/       what goes into Deep-Cuts/picture-disc-frames when the owner creates it (phase 7)
 ```
 
 Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
@@ -227,7 +230,8 @@ experiment's frontend and pickers were about 600 lines (measured).
 | `sheet --system S [--sample N]` | Write a contact sheet of takes to review |
 | `verdicts import FILE` | Read the verdicts a contact sheet saved |
 | `verdicts check FILE...` | Check verdict lists: they parse, one line a take, a file's own system (added in phase 6) |
-| `publish` | Build the next frames release in a folder; `--upload` cuts it on GitHub |
+| `publish` | Build the next frames release in a folder; `--check DIR` checks one; `--own` builds one for your own Liner Notes; `--upload` cuts it on GitHub (waits on the owner) |
+| `takedown --game G --system S --ref R` | Takedown lines for every dump of a game; `--check FILE` checks a list (added in phase 7) |
 | `verify SUBMISSION` | Reproduce a contributed take |
 | `cost [--system S]` | What the batches cost so far, from `runs.tsv` (added in phase 5) |
 
@@ -598,7 +602,8 @@ turn whenever a takedown needs it. Assets:
 |---|---|
 | `index.tsv.gz` | One line per published take |
 | `recipes.tsv.gz` | Recipe id and its JSON |
-| `<system>.tar` | The system's PNGs as `<sha1>/<take>.png`; not compressed again, PNGs already are |
+| `<system>.tar` | The system's PNGs as `<system>/<sha1>/<take>.png` (phase 7 added the system, so the tars untar into Liner Notes' layout); not compressed again, PNGs already are |
+| `CREDITS.md` | The credit line, the cores and dump lists behind the frames, the licence (added in phase 7) |
 | `takedowns.tsv` | A copy of the takedown list the release honoured |
 | `SHA256SUMS` | Every asset |
 
@@ -606,6 +611,11 @@ turn whenever a takedown needs it. Assets:
 releases are deleted, so a frame taken down is gone from GitHub the day the
 next release is cut. Consumers fetch from the stable
 `releases/latest/download/<asset>` URLs.
+
+Phase 7 built this ([publishing.md](publishing.md)): `picture-disc publish`
+builds the folder and checks it, and `--upload` waits on the owner's legal
+question (f75caa64). The release folder also keeps `refused.tsv`, never
+uploaded: every take left out and why.
 
 ### The index
 
@@ -667,7 +677,8 @@ open).
 
   A notice names a game, not a hash, so the owner adds a line for every dump
   of that game the lists hold (`picture-disc takedown --game` lists them from
-  the DATs by clone group).
+  the DATs by title, since libretro-database's DATs carry no clone groups;
+  phase 7).
 - **What happens:** `publish` refuses any take on the list, now and in every
   later release. The owner cuts a release out of turn the same day and the
   old one's assets go with it. Pressings honours the copy of the list in the
@@ -948,6 +959,9 @@ dependencies are in.
   pinobatch/thwaite-nes v0.04 and NovaSquirrel/NovaTheSquirrel v1.0.6a: ROM
   sizes, and the repositories' licence fields (Zlib, none reported, GPL-3.0,
   GPL-3.0), 2026-12-15.
-- GitHub's DMCA policy (a notice disables the named repository and its
-  forks) and its release asset limit (2 GB a file), as generally documented;
-  phase 7 reads the current pages before cutting the first release.
+- GitHub's DMCA takedown policy and "About releases", read 2026-12-15 in
+  phase 7: a notice against a whole repository disables it, otherwise the
+  owner gets about one business day to change the named content, and forks
+  are disabled only when the notice names them (this note said forks went
+  too); a release holds up to 1,000 assets, each under 2 GiB, with no limit
+  on its total size or bandwidth.

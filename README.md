@@ -52,6 +52,16 @@ with a reason, by key or click; nothing needs a server. `make check` then
 says how many of the takes you marked the rules get right.
 [docs/review.md](docs/review.md) has the keys and the rest.
 
+To build a frames release from what you reviewed:
+
+```
+./picture-disc publish --repo ../picture-disc-frames   # a release folder in the work folder, checked
+```
+
+Only listed dumps and takes marked good go in, minus anything taken down,
+each frame with its credit. Uploading it waits on the owner.
+[docs/publishing.md](docs/publishing.md) says what goes out and why.
+
 Each dump is keyed by its sha1, so a copy is captured once and a capture is
 never done twice. A batch runs four captures at a time at idle priority and
 paces itself by the CPU each one took; a dump that fails is tried again a
