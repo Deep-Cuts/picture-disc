@@ -110,8 +110,10 @@ phases don't reopen them.
 Box art is never captured.
 
 A **dump** is one file a public dump list names, by its sha1: a cartridge
-image, a tape or disk image, a disc's first track (as Liner Notes' `dumps`
-table keys discs). A zipped file is hashed by its one game member, as
+image, a tape or disk image, a disc's first data track (as Liner Notes' `dumps`
+table keys discs: libretro-database's Redump DATs give one track a disc, its
+first data track, so a PC Engine CD's Track 02 after the audio warning; built
+2026-12-16 for DOS CDs, [dos.md](dos.md)). A zipped file is hashed by its one game member, as
 Liner Notes' `cartridge.py` does, with its limits (96 MB a file, 64 MB a zip
 member). A **take** is one picked frame of one kind from one dump.
 

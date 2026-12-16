@@ -34,8 +34,10 @@ from the plan in design.md section 12:
   and a scan after a stop reads only what it hadn't. A zip with no game of
   the system asked for is left out quietly; one with two games, or a file
   over the limits, is reported unreadable. The same file is how phase 12
-  finds the owner's copy of a dump from its sha1. Discs by first track wait
-  for the first disc system.
+  finds the owner's copy of a dump from its sha1. A disc is a `.cue` read
+  with its tracks and keyed by its first data track (2026-12-16, DOS's CDs:
+  [dos.md](dos.md)); the tracks a cue names in its folder aren't read again
+  as files of their own.
 - **Batch** captures every dump with no report, listed or not (the owner's
   order in Left open), listed ones first, each dump once however many
   copies the library has. A dump is captured with

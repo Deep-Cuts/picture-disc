@@ -14,8 +14,12 @@ DOS game when it holds a DOS program; a scan for DOS also takes each folder
 that holds one (or a disk image) as a game, without looking inside it for more,
 and a CD or floppy image on its own (dos.drives mounts them).
 
-Discs are hashed by their first track (as Liner Notes keys them) once a
-disc system is captured; none is yet.
+A disc is keyed by its first data track (images.first_data), as Redump's DATs
+in libretro-database name one and Liner Notes keys one: a `.cue` is read with
+the tracks it names beside it, and a scan doesn't read those tracks again as
+files of their own. DOS is the first system with discs: a DOS game that is one
+CD and nothing else is keyed that way (dos.dump_key), whether it comes as the cue,
+its folder or a zip.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import dos, systems
-from .images import ALONE, CD, DISK
+from .images import ALONE, CD, DISK, cue_paths, first_data
 
 READ_LIMIT = 96 * 1024 * 1024       # a file over this is not read
 ZIP_MEMBER_LIMIT = 64 * 1024 * 1024  # nor a zip member over this
@@ -56,6 +60,7 @@ class Dump:
 
 
 DISKS_MOST = 9   # images an .m3u may list
+KEYED = 1        # how DOS dumps are keyed: 1, a game that is one CD by its first data track (dos.dump_key)
 
 
 def read_disks(path: Path, system: str | None = None) -> Dump:
@@ -99,8 +104,10 @@ def read(path: str | Path, system: str | None = None) -> Dump:
         raise DumpError(f"over {READ_LIMIT >> 20} MB")
     if path.suffix.lower() == ".m3u":
         return read_disks(path, system)
-    if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.upper() in (".ZIP",) + ALONE):
+    if path.suffix.lower() == ".dosz" or (want and want.id == "dos" and path.suffix.upper() in (".ZIP", ".CUE") + ALONE):
         return read_dos(path)
+    if path.suffix.lower() == ".cue":
+        return read_disc(path, want)
     if path.suffix.lower() == ".zip":
         try:
             with zipfile.ZipFile(path) as z:
@@ -131,9 +138,31 @@ def read(path: str | Path, system: str | None = None) -> Dump:
     return Dump(name, data, hashlib.sha1(data).hexdigest(), want or found)
 
 
+def read_disc(path: Path, want: systems.System | None) -> Dump:
+    """A disc as its cue sheet and the tracks it names (images.cue_paths), keyed by its first
+    data track's sha1 (images.first_data). Its data is the cue's text: a core that runs discs
+    is handed their files, not one file's bytes. Only DOS runs discs yet, by read_dos, so this
+    gives a disc's key and nothing a core could run; like an ISO, a cue needs --system dos."""
+    try:
+        cue = path.read_bytes()
+        tracks = cue_paths(path)
+        first = first_data(cue.decode("latin-1"))
+        if first is None:
+            raise ValueError("the cue names no tracks")
+        if sum(p.stat().st_size for p in set(tracks.values())) > READ_LIMIT:
+            raise DumpError(f"over {READ_LIMIT >> 20} MB")
+        sha1 = hashlib.sha1(tracks[first].read_bytes()).hexdigest()
+    except OSError as e:
+        raise DumpError(f"can't read: {e.strerror}") from e
+    except ValueError as e:
+        raise DumpError(str(e)) from e
+    return Dump(path.name, cue, sha1, want)
+
+
 def read_dos(path: Path, quiet: bool = False) -> Dump:
-    """A DOS game: a zip, a .dosz, a folder or a disk image (images.ALONE). Keyed by its
-    files (dos.manifest); its data is the zip the core gets (dos.dosz), its start chosen
+    """A DOS game: a zip, a .dosz, a folder, a disk image (images.ALONE) or a cue sheet with its
+    tracks. Keyed by its files (dos.dump_key: by its first data track when it is one CD and nothing
+    else, else dos.manifest); its data is the zip the core gets (dos.dosz), its start chosen
     later (run.boot). It needs a DOS program, among its files or on a disk image of theirs,
     or a floppy image to boot (dos.startable). With `quiet` (a zip nobody said was DOS), a
     zip with no DOS program in it is no game."""
@@ -145,7 +174,7 @@ def read_dos(path: Path, quiet: bool = False) -> Dump:
         raise DumpError(str(e)) from e
     if not dos.startable(files):
         raise (NoGame if quiet else DumpError)("no DOS program in it")
-    return Dump(path.name, dos.dosz(files), dos.manifest(files), systems.SYSTEMS["dos"], files)
+    return Dump(path.name, dos.dosz(files), dos.dump_key(files), systems.SYSTEMS["dos"], files)
 
 
 def headerless(system: systems.System | None, data: bytes) -> str | None:
@@ -171,6 +200,7 @@ class File:
     bytes: int = 0             # the dump's own size (a zip's member)
     error: str | None = None   # unreadable: why; "" for a zip with no game of the system
     programs: list[str] | None = None  # a DOS game's programs as crc32:size, as DOS.dat names them (dos.program_keys)
+    keyed: int = 0             # the KEYED its sha1 was made under (DOS)
 
     def key(self) -> str:
         return f"{self.want}\t{self.path}"
@@ -197,8 +227,8 @@ class Hashes:
 
     def get(self, path: str, want: str, size: int, mtime: int) -> File | None:
         e = self.files.get(f"{want}\t{path}")
-        if e and e.system == "dos" and e.programs is None:
-            return None   # read before DOS games were named by their programs: read again
+        if e and e.system == "dos" and (e.programs is None or e.keyed < KEYED):
+            return None   # read before DOS games were named by their programs, or a CD by its track: read again
         return e if e and e.size == size and e.mtime == mtime else None
 
     def programs(self) -> dict[str, list[str]]:
@@ -235,10 +265,12 @@ def files(folder: Path, system: str | None = None):
     """Every file under `folder` a system captures (by extension) and every zip, in name order.
     Hidden files and folders are left out. For DOS, a folder under `folder` that holds a
     program (.exe, .com, .bat) or a disk image (.iso, .cue, .img, .ima) is a game: it is
-    given, and nothing inside it; and so is a CD or disk image on its own (images.ALONE)."""
+    given, and nothing inside it; and so is a CD or disk image on its own (images.ALONE),
+    and a cue sheet with its tracks. A file a cue sheet in its folder names is a track of
+    that disc, read with it (read_disc), and is never given on its own."""
     exts = set(systems.SYSTEMS[system].extensions) if system else systems.extensions()
     if system == "dos":
-        exts |= {e.lower() for e in ALONE}
+        exts |= {e.lower() for e in ALONE + (".CUE",)}
     for root, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         if system == "dos":
@@ -247,8 +279,16 @@ def files(folder: Path, system: str | None = None):
             dirs[:] = [d for d in dirs if d not in games]
             for d in games:
                 yield Path(root) / d
+        tracks = set()
+        if ".cue" in exts:
+            for n in names:
+                if n.lower().endswith(".cue"):
+                    try:
+                        tracks |= {p.name for p in cue_paths(Path(root) / n).values() if p.parent == Path(root)}
+                    except (OSError, ValueError):
+                        pass   # read_disc says what's wrong with it
         for n in sorted(names):
-            if not n.startswith(".") and Path(n).suffix.lower() in exts | {".zip"}:
+            if not n.startswith(".") and n not in tracks and Path(n).suffix.lower() in exts | {".zip"}:
                 yield Path(root) / n
 
 
@@ -261,10 +301,19 @@ def _names(folder: Path) -> list[str]:
 
 def stat(p: Path) -> tuple[int, int]:
     """(size, modification time in ns) of a file, or of a folder's files together (their
-    sum and the newest), so a DOS game's folder reads again when any file in it changes."""
+    sum and the newest), so a DOS game's folder reads again when any file in it changes; a
+    cue sheet's with its tracks', so a disc reads again when a track changes."""
     if not p.is_dir():
         st = p.stat()
-        return st.st_size, st.st_mtime_ns
+        size, newest = st.st_size, st.st_mtime_ns
+        if p.suffix.lower() == ".cue":
+            try:
+                for q in set(cue_paths(p).values()):
+                    st = q.stat()
+                    size, newest = size + st.st_size, max(newest, st.st_mtime_ns)
+            except ValueError:
+                pass   # read_disc says what's wrong with it
+        return size, newest
     size = newest = 0
     for q in p.rglob("*"):
         if q.is_file():
@@ -297,7 +346,7 @@ def scan(folder: str | Path, work: Path, system: str | None = None, progress=Non
                     e.system = d.system.id if d.system else None
                     e.headerless = headerless(d.system, d.data)
                     if d.files is not None:
-                        e.programs = dos.program_keys(d.files)
+                        e.programs, e.keyed = dos.program_keys(d.files), KEYED
                 except NoGame:
                     e.error = ""
                 except DumpError as x:
