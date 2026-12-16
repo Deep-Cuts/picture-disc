@@ -17,8 +17,11 @@ reached on freely licensed games. No owner's game was run.
   its files or on one of its images, or a floppy to boot (`dos.startable`).
 - **The files as DOS sees them** (`dos.canonical`): names upper-cased, a
   folder holding everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE`
-  are one game), a Mac's `__MACOSX` and `.DS_Store` left out, 64 MB in all
-  at most.
+  are one game), a Mac's `__MACOSX` and `.DS_Store` left out. At most 64 MB
+  is read into memory (`UNPACKED`); a file of 16 MB or more (`BIG`: a CD
+  image, its tracks) on disk, or stored in a zip, stays where it is and is
+  read from there as needed (`dos.OnDisk`), up to 2 GB in all (`ON_DISK`).
+  A big file packed in a zip has to be read, so it counts toward the 64 MB.
 - **The hash is the files', not the zip's** (`dos.manifest`, decided
   2026-12-15 on the task). No public list names a DOS zip: libretro-database's
   only DOS list, `dat/DOS.dat`, names a game's main program by CRC32 and
@@ -115,8 +118,20 @@ images too. No freely licensed DOS game was found on a disk image or with a
 `dosbox.conf` of its own (Floppy Bird has both, but its pictures are Flappy
 Bird's), so `tests/test_cores.py` runs `RTC.COM` from an ISO, a cue and raw
 track, a floppy and two confs, and boots a floppy whose boot sector prints
-BOOTED, all made by `tests/diskimages.py`. A CD over 64 MB (`UNPACKED`) is
-still refused.
+BOOTED, all made by `tests/diskimages.py`.
+
+A CD image is most often bigger than the 64 MB read into memory, and the
+capture child may hold 768 MB at most (`run.MEMORY_MB`). So a big image is
+never read whole (2026-12-16, 845c0baf): its hash is taken a piece at a time,
+its ISO 9660 directories are read from it, a big file on it (a film, a sound
+bank) is left there too (`images.Part`, or an `OnDisk` of its own on an
+`.iso`), and the zip the core gets is written into the child's folder a piece
+at a time (`dos.write_dosz`, the same bytes as before), which DOSBox Pure
+reads from there: it takes its game as a file, so the frontend no longer
+copies it into memory either (`Core.load`). `tests/test_cores.py` runs
+`RTC.COM` from an 800 MB `.iso` (a sparse file: the test CD and nothing after
+it) under the 768 MB cap. The library reads a DOS game's images past its
+96 MB a file (`library.READ_LIMIT`, still the cap on a file read whole).
 
 Still several is the `launch` error, listing them: the dump needs a script
 naming one. Liquid War's FreeDOS package (`LWDOS.EXE` and `LWDOSMAP.EXE`)
@@ -349,7 +364,7 @@ don't tell them apart. NGE Nibbles' play is now turned down as `title`
 against a title that is its own play (apart 0.02): the walk's four pokes
 in its play (4686 to 5076) all failed, holding right then left, so no
 play was found and `play_itself` never ran; a snake heading right may
-answer neither; CD images over 64 MB. A paused take (Block
+answer neither. A paused take (Block
 Drop's) is turned down since 2026-12-16; the walk still presses Space in
 play, as it never decides it is in play (walk.py).
 

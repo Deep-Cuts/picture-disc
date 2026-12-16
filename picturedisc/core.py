@@ -597,10 +597,10 @@ class Core:
         caller has written the ROM to (inside the temporary folder, never the library)."""
         if self.need_fullpath and fullpath is None:
             raise CoreError("core needs the game as a file")
-        self._rom = ctypes.create_string_buffer(rom, len(rom))
         self._game = GameInfo()
         self._game.path = str(fullpath or name).encode()
-        if not self.need_fullpath:
+        if not self.need_fullpath:   # a core that reads the file gets no copy in memory
+            self._rom = ctypes.create_string_buffer(rom, len(rom))
             self._game.data = ctypes.cast(self._rom, c_void_p)
             self._game.size = len(rom)
         if not self.lib.retro_load_game(ctypes.byref(self._game)):

@@ -9,7 +9,10 @@ runner hands it one, built here in memory from the game's files:
   `KEEN1.EXE` are one game), a Mac's `__MACOSX` and `.DS_Store` left out.
   The zip is stored, not compressed, in name order, every file dated
   1980-01-01, so the same files always give the same bytes. UNPACKED caps
-  the whole.
+  what is read into memory. A file of BIG or more (a CD image, its tracks)
+  stays where it is and is read from there as needed (OnDisk), up to
+  ON_DISK in all: the zip is written to the core's folder a piece at a time
+  (write_dosz), and the core reads it from there.
 - **The dump's hash is its files', not its zip's.** No public list names a
   DOS zip (libretro-database's DOS.dat names a game's main program by CRC
   and size), and a zip's bytes change every time someone packs it again. So
@@ -72,7 +75,10 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-UNPACKED = 64 * 1024 * 1024   # the most a game's files may come to (design: the in-memory .dosz)
+UNPACKED = 64 * 1024 * 1024   # the most of a game's files read into memory (design: the in-memory .dosz)
+BIG = 16 * 1024 * 1024        # a file this big or bigger is read from where it lies (OnDisk), not into memory
+ON_DISK = 2048 * 1024 * 1024  # the most a game's files left on disk may come to (two CDs and more)
+CHUNK = 1024 * 1024           # read this much at a time from a file left on disk
 DATE = (1980, 1, 1, 0, 0, 0)  # every file in the zip the core gets: the same files, the same bytes
 PROGRAMS = (".EXE", ".COM", ".BAT")
 JUNK = re.compile(r"(^|/)(__MACOSX/|\.DS_STORE$|THUMBS\.DB$)")
@@ -108,39 +114,139 @@ class NoStart(ValueError):
 
 # -- the game's files --------------------------------------------------------------
 
+class OnDisk:
+    """A file's bytes left where they are: `size` bytes from `at` in the file `path` (a CD
+    image, or one stored in a zip). Slicing reads them; `len` is their size; bytes() reads
+    them all; `chunks` reads them a piece at a time. A CD image is often over UNPACKED,
+    and the zip the core gets is written to its folder, so it is never held in memory
+    (845c0baf, 2026-12-16)."""
+    __slots__ = ("path", "at", "size")
+
+    def __init__(self, path: str | Path, at: int, size: int):
+        self.path, self.at, self.size = str(path), at, size
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __repr__(self) -> str:
+        return f"OnDisk({self.path!r}, {self.at}, {self.size})"
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            got = self[key:key + 1] if key >= 0 else self[self.size + key:self.size + key + 1]
+            if not got:
+                raise IndexError("OnDisk index out of range")
+            return got[0]
+        start, stop, step = key.indices(self.size)
+        if step != 1:
+            return bytes(self)[key]
+        if stop <= start:
+            return b""
+        with open(self.path, "rb") as f:
+            f.seek(self.at + start)
+            return f.read(stop - start)
+
+    def __bytes__(self) -> bytes:
+        return self[:]
+
+    def chunks(self, size: int = CHUNK):
+        with open(self.path, "rb") as f:
+            f.seek(self.at)
+            left = self.size
+            while left > 0:
+                piece = f.read(min(size, left))
+                if not piece:
+                    raise OSError(f"{self.path} ends before its {self.size:,} bytes do")
+                left -= len(piece)
+                yield piece
+
+
+def whole(data) -> bytes:
+    """A file's bytes, read in full when they were left on disk (OnDisk)."""
+    return data if isinstance(data, bytes) else bytes(data)
+
+
+def pieces(data):
+    """A file's bytes a piece at a time: itself, or the chunks of one left on disk (an
+    OnDisk, or a big file on a CD image, images.Part)."""
+    return data.chunks() if hasattr(data, "chunks") else (data,)
+
+
+def sha1_of(data) -> str:
+    h = hashlib.sha1()
+    for piece in pieces(data):
+        h.update(piece)
+    return h.hexdigest()
+
+
+def _stored_at(path: Path, info: zipfile.ZipInfo) -> int:
+    """Where a stored zip member's bytes start in the zip: after its local header."""
+    with open(path, "rb") as f:
+        f.seek(info.header_offset)
+        head = f.read(30)
+    if head[:4] != b"PK\x03\x04":
+        raise ValueError(f"bad zip: no local header for {info.filename}")
+    name, extra = struct.unpack("<HH", head[26:30])
+    return info.header_offset + 30 + name + extra
+
+
+class _Budget:
+    """What a game's files come to: in memory (UNPACKED at most) and left on disk (ON_DISK)."""
+
+    def __init__(self):
+        self.memory = self.disk = 0
+
+    def take(self, path: Path, size: int, at: int = 0, keep: bool = True):
+        """The file's bytes: an OnDisk for one of BIG or more (`keep` false: one that can't
+        be left on disk, a compressed zip member), else None for the caller to read."""
+        if size >= BIG and keep:
+            self.disk += size
+            if self.disk > ON_DISK:
+                raise ValueError(f"over {ON_DISK >> 20} MB of disk images")
+            return OnDisk(path, at, size)
+        self.memory += size
+        if self.memory > UNPACKED:
+            raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
+        return None
+
+
 def unpack(path: str | Path) -> list[tuple[str, bytes]]:
     """A game's files as (name with / between folders, bytes): a zip's members, a folder's
     files, a disk image on its own (images.ALONE: the game is the image), or a cue sheet
-    and the tracks it names beside it (the game is that CD). Raises ValueError for anything
-    else, OSError when it can't be read, and ValueError past UNPACKED."""
+    and the tracks it names beside it (the game is that CD). A file of BIG or more on disk,
+    or stored in a zip, is an OnDisk; the rest are read. Raises ValueError for anything
+    else, OSError when it can't be read, and ValueError past UNPACKED read or ON_DISK left
+    on disk (a compressed zip member counts as read)."""
     from .images import ALONE, cue_paths
     path = Path(path)
-    out, total = [], 0
+    out, budget = [], _Budget()
+
+    def add(name: str, p: Path) -> None:
+        size = p.stat().st_size
+        out.append((name, budget.take(p, size) or p.read_bytes()))
+
     if path.is_file() and path.suffix.upper() in ALONE:
-        if path.stat().st_size > UNPACKED:
-            raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
-        return [(path.name, path.read_bytes())]
+        add(path.name, path)
+        return out
     if path.is_file() and path.suffix.upper() == ".CUE":
         for p in [path, *dict.fromkeys(cue_paths(path).values())]:
-            total += p.stat().st_size
-            if total > UNPACKED:
-                raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
-            out.append((p.relative_to(path.parent).as_posix(), p.read_bytes()))
+            add(p.relative_to(path.parent).as_posix(), p)
         return out
     if path.is_dir():
         for p in sorted(path.rglob("*")):
             if p.is_file():
-                total += p.stat().st_size
-                if total > UNPACKED:
-                    raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
-                out.append((p.relative_to(path).as_posix(), p.read_bytes()))
+                add(p.relative_to(path).as_posix(), p)
         return out
     try:
         with zipfile.ZipFile(path) as z:
-            members = [i for i in z.infolist() if not i.is_dir()]
-            if sum(i.file_size for i in members) > UNPACKED:
-                raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
-            return [(i.filename, z.read(i)) for i in members]
+            for i in z.infolist():
+                if i.is_dir():
+                    continue
+                stored = i.compress_type == zipfile.ZIP_STORED and not i.flag_bits & 1
+                kept = budget.take(path, i.file_size, _stored_at(path, i) if stored and i.file_size >= BIG else 0,
+                                   keep=stored)
+                out.append((i.filename, kept or z.read(i)))
+            return out
     except zipfile.BadZipFile as e:
         raise ValueError(f"bad zip: {e}") from e
 
@@ -172,7 +278,7 @@ def manifest(files: dict[str, bytes]) -> str:
     name order, the path as `canonical` gives it."""
     h = hashlib.sha1()
     for name in sorted(files):
-        h.update(f"{name}\t{len(files[name])}\t{hashlib.sha1(files[name]).hexdigest()}\n".encode())
+        h.update(f"{name}\t{len(files[name])}\t{sha1_of(files[name])}\n".encode())
     return h.hexdigest()
 
 
@@ -185,31 +291,40 @@ def dump_key(files: dict[str, bytes]) -> str:
     if len(files) == 1:
         (name, data), = files.items()
         if name.endswith(".ISO"):
-            return hashlib.sha1(data).hexdigest()
+            return sha1_of(data)
     cues = [n for n in files if n.endswith(".CUE")]
     if len(cues) == 1:
         folder = cues[0].rpartition("/")[0] + "/" if "/" in cues[0] else ""
-        sheet = files[cues[0]].decode("latin-1")
+        sheet = whole(files[cues[0]]).decode("latin-1")
         named = images.cue_files(sheet, files, folder)
         first = images.first_data(sheet)
         track = first and (folder + first.replace("\\", "/")).upper()
         if track in files and set(files) == {cues[0], *named} and \
                 len(named) == len({f for f, _ in images.cue_tracks(sheet)}):
-            return hashlib.sha1(files[track]).hexdigest()
+            return sha1_of(files[track])
     return manifest(files)
 
 
 def dosz(files: dict[str, bytes]) -> bytes:
     """A stored zip of the files, in name order, every one dated DATE: the bytes depend on
-    the files alone."""
+    the files alone (write_dosz, in memory)."""
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+    write_dosz(files, buf)
+    return buf.getvalue()
+
+
+def write_dosz(files: dict[str, bytes], out) -> None:
+    """dosz written to `out` (a file open for writing), a file left on disk (OnDisk) copied a
+    piece at a time, so a CD image is never held in memory. The same bytes as dosz."""
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
         for name in sorted(files):
             info = zipfile.ZipInfo(name, DATE)
             info.create_system = 0
             info.external_attr = 0x20   # the DOS archive bit, nothing else
-            z.writestr(info, files[name])
-    return buf.getvalue()
+            info.file_size = len(files[name])
+            with z.open(info, "w", force_zip64=len(files[name]) >= 1 << 31) as w:
+                for piece in pieces(files[name]):
+                    w.write(piece)
 
 
 def from_dosz(data: bytes) -> dict[str, bytes]:
@@ -281,7 +396,7 @@ def drives(files: dict[str, bytes]) -> list[Mount]:
     size, images.floppy). A hard disk image is left alone."""
     from . import images
     cues = sorted(n for n in files if n.endswith(".CUE"))
-    named = {f for c in cues for f in images.cue_files(files[c].decode("latin-1"), files,
+    named = {f for c in cues for f in images.cue_files(whole(files[c]).decode("latin-1"), files,
                                                        c.rpartition("/")[0] + "/" if "/" in c else "")}
     cds = cues + sorted(n for n in files if n.endswith(".ISO") and n not in named)
     disks = sorted(n for n in files if n.endswith(images.DISK) and images.floppy(len(files[n])))
@@ -306,7 +421,7 @@ def startable(files: dict[str, bytes]) -> bool:
 
 def _runs(bat: bytes, others: list[str]) -> set[str]:
     """Which of `others` a batch file runs: their names as words in its text."""
-    words = set(re.findall(r"[A-Z0-9_~$!#&@^-]+", bat.decode("latin-1").upper()))
+    words = set(re.findall(r"[A-Z0-9_~$!#&@^-]+", whole(bat).decode("latin-1").upper()))
     return {o for o in others if _stem(o) in words}
 
 
@@ -320,7 +435,10 @@ def plain(name: str) -> str:
 
 def key(data: bytes) -> str:
     """A program as DOS.dat names it: `<crc32>:<size>`, crc32 in lower case."""
-    return f"{zlib.crc32(data):08x}:{len(data)}"
+    crc = 0
+    for piece in pieces(data):
+        crc = zlib.crc32(piece, crc)
+    return f"{crc:08x}:{len(data)}"
 
 
 def choose(files: dict[str, bytes], name: str, named: set[str] | frozenset[str] = frozenset()) -> tuple[str, str]:
@@ -391,7 +509,7 @@ def autoexec(conf: bytes) -> bool:
     (not empty, not a comment). A conf with none only sets the machine up, and DOSBox Pure
     then runs the DOSBOX.BAT beside it."""
     section = None
-    for line in conf.decode("latin-1").splitlines():
+    for line in whole(conf).decode("latin-1").splitlines():
         line = line.strip()
         if not line or line[0] in "%#":
             continue
@@ -529,7 +647,14 @@ def dpmi_host(folder: str | Path) -> bytes | None:
 
 def launch(files: dict[str, bytes], name: str, wanted: str | None = None,
            dpmi: bytes | None = None, named: set[str] | frozenset[str] = frozenset()) -> tuple[bytes, Start]:
-    """The zip the core gets and how it starts the game: the files and CLOCK, with a
+    """The zip the core gets (dosz) and how it starts the game, as launch_files gives them."""
+    files, s = launch_files(files, name, wanted, dpmi, named)
+    return dosz(files), s
+
+
+def launch_files(files: dict[str, bytes], name: str, wanted: str | None = None,
+                 dpmi: bytes | None = None, named: set[str] | frozenset[str] = frozenset()) -> tuple[dict, Start]:
+    """The files of the zip the core gets and how it starts the game: the files and CLOCK, with a
     DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or
     CLOCK run first from the game's own, and with `dpmi` (CWSDPMI.EXE) beside each DJGPP
     program that needs it (dpmi_folders). Raises NoStart. A game's own dosbox.conf that runs
@@ -546,15 +671,15 @@ def launch(files: dict[str, bytes], name: str, wanted: str | None = None,
     elif s.how == "conf":
         files = dict(files, **{"DOSBOX.CONF": with_clock(files["DOSBOX.CONF"]), CLOCK_NAME: CLOCK})
     elif s.how == "bat":
-        files = dict(files, **{"DOSBOX.BAT": f"@\\{CLOCK_NAME}\r\n".encode() + files["DOSBOX.BAT"],
+        files = dict(files, **{"DOSBOX.BAT": f"@\\{CLOCK_NAME}\r\n".encode() + whole(files["DOSBOX.BAT"]),
                                CLOCK_NAME: CLOCK})
-    return dosz(files), s
+    return files, s
 
 
 def with_clock(conf: bytes) -> bytes:
     """A dosbox.conf with CLOCK run first in its autoexec, from C: (the game's zip), which it
     then stays on: a conf written for DOSBox mounts C: itself, which DOSBox Pure has done."""
-    lines = conf.decode("latin-1").splitlines()
+    lines = whole(conf).decode("latin-1").splitlines()
     at = next(i for i, l in enumerate(lines) if l.strip().lower().startswith("[autoexec]"))
     lines[at + 1:at + 1] = [f"@C:\\{CLOCK_NAME}", "@C:"]
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")

@@ -944,7 +944,8 @@ the tasks filed with this note.
     autostart and warp, how many of rime's C64 files a list names (and
     whether to read TOSEC's own C64 DATs), measured cost. Depends on 5.
 11. (edd12b72) **DOS title screens.** DOSBox Pure, games with one executable
-    or a `dosbox.conf`, the in-memory `.dosz`, the 90 s boot, and what a
+    or a `dosbox.conf`, the `.dosz` (in memory, or written a piece at a time
+    for a CD image, 2026-12-16), the 90 s boot, and what a
     DOS dump's hash is (a listed zip's). Depends on 5. Built 2026-12-15 on
     the walker; the hash is the files', not a zip's, since no list names a
     DOS zip; see [dos.md](dos.md).
