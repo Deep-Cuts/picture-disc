@@ -145,7 +145,7 @@ class Session:
             # state: a frame before it can't be made again.
             if f % SAMPLE == 0 and self.core.frame is not None and (line.states or self.system.boot_state):
                 px, full, fr = self._screen()
-                m, grid = frames.measures(px, *self.size, line.prev)
+                m, grid = frames.measures(px, *self.size, line.prev, self.system.cells)
                 line.prev = grid
                 line.index[f] = len(line.samples)
                 line.samples.append(takes.Sample(f, m["bg"], m["detail"], m["colours"], m["diff"],
@@ -183,7 +183,7 @@ class Session:
         for f in range(t + 1, frame + 1):
             self._run(1, new.pressed.get(f, frozenset()))
         px, _, _ = self._screen()
-        m, new.prev = frames.measures(px, *self.size)
+        m, new.prev = frames.measures(px, *self.size, cell=self.system.cells)
         new.index[frame] = 0
         new.samples.append(takes.Sample(frame, m["bg"], m["detail"], m["colours"], m["diff"],
                                         takes.signature(px, *self.size, self.palette)))
@@ -217,7 +217,9 @@ class Session:
         cutscenes and a paused game run the same either way. A system may name more pairs
         to try when one doesn't differ (System.pokes: a snake ignores the way it is going
         and the way back), and may keep the line's own presses other than the directions
-        on the way (System.poke_presses: the key that left a menu a moment before)."""
+        on the way (System.poke_presses: the key that left a menu a moment before). The
+        machine's own screen answering (a DOS question printing the arrow keys, BASIC's
+        prompt typing P or O) isn't play (`_words`)."""
         s = line.samples[i].frame
         try:
             t = self._restore(line, s - self.fps)
@@ -240,12 +242,17 @@ class Session:
 
     def _words(self) -> bool:
         """Whether the screen is a page of words in the machine's own font, on a system that
-        reads one (DOS): a setup question or an error answers the arrow keys by printing
-        them, which isn't play."""
+        reads one: on DOS a setup question or an error, which answers the arrow keys by
+        printing them; on the Spectrum BASIC's own screen (zx.basic_screen), whose prompt
+        types the keys a poke holds (3D Dungeon's listing, 2026-12-16). Neither is play."""
+        fr = self.core.frame
+        if self.system.font == "rom":
+            from .zx import basic_screen, rom_text
+            px = frames.to_rgb(fr)
+            return basic_screen(px, *rom_text(px, fr.width, fr.height))
         if self.system.font != "dos":
             return False
         from .dos import letters
-        fr = self.core.frame
         glyphs, filled = letters(frames.to_rgb(fr), fr.width, fr.height)
         return takes.is_text({"glyphs": glyphs, "filled": filled})
 
@@ -290,16 +297,19 @@ class Session:
             self.pixels[key] = dict(r, pixels=array("I", r["pixels"]))
         r = self.pixels[key]
         px, w, h = r["pixels"], r["width"], r["height"]
+        machine = False
         if self.system.font == "rom":
-            from .zx import rom_text
+            from .zx import basic_screen, rom_text
             glyphs, filled = rom_text(px, w, h)
+            machine = basic_screen(px, glyphs, filled)
         elif self.system.font == "dos":
             from .dos import letters
             glyphs, filled = letters(px, w, h)
         else:
             glyphs, filled = frames.text_page(px, w, h)
         facts = {"take": frames.take_id(w, h, px), "width": w, "height": h, "repeats": r["repeats"],
-                 "glyphs": glyphs, "filled": filled, "screen": frames.screen(px, w, h)}
+                 "glyphs": glyphs, "filled": filled, "screen": frames.screen(px, w, h),
+                 **({"machine": True} if machine else {})}
         return self._keep("looks", line, frame, facts)
 
     def render(self, line: Line, frame: int) -> dict:

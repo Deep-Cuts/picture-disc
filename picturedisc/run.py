@@ -343,7 +343,7 @@ def boot(args) -> dict:
                         len(range(0, fr.height, every))
                 else:
                     inner, w, h = frames.inner(px, fr.width, fr.height, system.inner)
-                m, previous = frames.measures(inner, w, h, previous)
+                m, previous = frames.measures(inner, w, h, previous, system.cells)
                 samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
                 if walker:
                     whole = None if px is None or inner is px else frames.grid(px, fr.width, fr.height)

@@ -273,6 +273,22 @@ def glyph(rows: bytes) -> str:
     return hashlib.sha256(rows).hexdigest()[:10]
 
 
+def basic_colour(c: int) -> bool:
+    """Whether a colour is one of BASIC's own: black, or the white (not bright) of its paper
+    and border, a light grey in every palette (Fuse Standard's 0xC6C6C6, 0xC6C3C6 as the
+    core's 16-bit pixels give it)."""
+    r, g, b = c >> 16, (c >> 8) & 0xFF, c & 0xFF
+    return c == 0 or (0xA0 <= r <= 0xE0 and abs(r - g) <= 8 and abs(r - b) <= 8)
+
+
+def basic_screen(pixels: list[int], glyphs: int, filled: int) -> bool:
+    """Whether a frame is the machine's own: nothing but the ROM's font (`glyphs` of the
+    `filled` cells, as rom_text counts them) in BASIC's black on white, border and all. A
+    snapshot of a BASIC program opens on its listing (3D Dungeon's, 87 cells of 87), and a
+    loader prints its "Program:" lines so; a game's own title brings its own colours or font."""
+    return glyphs > 0 and glyphs == filled and all(basic_colour(c) for c in set(pixels))
+
+
 def rom_text(pixels: list[int], width: int, height: int) -> tuple[int, int]:
     """How much of a Spectrum screen is the ROM's own font: (cells showing one of its
     characters, in either colour of their two, and cells with two colours in them), over

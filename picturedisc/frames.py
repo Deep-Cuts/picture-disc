@@ -114,10 +114,12 @@ def inner(pixels: list[int], width: int, height: int, size: tuple[int, int] | No
     return out, w, h
 
 
-def measures(pixels: list[int], width: int, height: int, previous: list[list[int]] | None = None):
+def measures(pixels: list[int], width: int, height: int, previous: list[list[int]] | None = None,
+             cell: int = 0):
     """The per-sample measures (design section 6) and this sample's grid, for the next diff.
 
-    bg: share of the grid in its most common colour (BLANK and up is blank).
+    bg: share of the grid in its most common colour (BLANK and up is blank); with `cell`,
+      the share of the cell-by-cell squares holding nothing but that colour (empty_cells).
     detail: share of neighbouring grid cells, across and down, that differ.
     colours: distinct colours in the whole frame.
     diff: share of grid cells that changed since `previous` (1.0 with none).
@@ -128,6 +130,8 @@ def measures(pixels: list[int], width: int, height: int, previous: list[list[int
     for r in g:
         counts.update(r)
     bg = counts.most_common(1)[0][1] / cells if cells else 1.0
+    if cell and cells:
+        bg = empty_cells(g, counts.most_common(1)[0][0], max(1, cell // GRID))
     pairs = differ = 0
     for i, r in enumerate(g):
         pairs += len(r) - 1
@@ -145,6 +149,21 @@ def measures(pixels: list[int], width: int, height: int, previous: list[list[int
         "colours": len(set(pixels)),
         "diff": round(diff, 4),
     }, g
+
+
+def empty_cells(g: list[list[int]], top: int, k: int) -> float:
+    """The share of the k by k squares of grid `g` that hold only the colour `top`. A
+    Spectrum's menu of a few words on black is 2% ink by pixels, blank by BLANK, and 8 to 12%
+    of its 8 by 8 attribute cells (A World of One-Way's, 2026-12-16)."""
+    rows, cols = len(g) // k, len(g[0]) // k if g else 0
+    if not rows or not cols:
+        return 1.0
+    empty = 0
+    for cy in range(rows):
+        # each column of the band: whether any of its k points shows something
+        band = [any(col) for col in zip(*([v != top for v in r[:cols * k]] for r in g[cy * k:(cy + 1) * k]))]
+        empty += sum(not any(band[cx * k:(cx + 1) * k]) for cx in range(cols))
+    return empty / (rows * cols)
 
 
 # -- identity ------------------------------------------------------------------
