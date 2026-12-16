@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from .takes import MOVE_HIGH, MOVE_LOW, POKES, Sample, differ, near, still_title
+from .takes import APART, MOVE_HIGH, MOVE_LOW, POKES, Sample, differ, near, still_title
 
 PRESS = 6     # frames Start is held for
 AFTER = 84    # frames run after letting go before comparing
@@ -155,7 +155,8 @@ def title_from_presses(samples: list[Sample], presses: list[list], fps: int, pla
     dump often opens on a crack intro, so not `first`: the last screen left before play,
     found from play back. A walk that never reached play stopped on a screen it couldn't
     get past, most likely an animated title: a computer's title is then the screen
-    before its last press."""
+    before its last press. When play came on with no press leaving a screen, the title
+    is the screen before the last press made off play's screen (APART from it)."""
     limit = samples[play].frame if play is not None else None
     before = [p for p in sorted(presses) if limit is None or p[0] < limit]
     press, how = None, "last press"
@@ -166,6 +167,15 @@ def title_from_presses(samples: list[Sample], presses: list[list], fps: int, pla
             e = effect(p)
             if e is not None and e >= LEFT:
                 press, how = p, "first screen left" if first else "last screen left"
+                break
+    if press is None and play is not None:
+        # No press left a screen: play came on by itself (an event loading from disk after
+        # the menu's fire). Presses made in play already aren't the title's: the last press
+        # on a screen APART from play's is (HesGames' event list, not its archer at rest).
+        for p in reversed(before):
+            i = best_before(samples, p[0] - 1, fps)
+            if i is not None and differ(samples[i].sig, samples[play].sig) >= APART:
+                press = p
                 break
     if press is None and before:
         press = before[-1]

@@ -293,6 +293,19 @@ class ProbeTest(unittest.TestCase):
         self.assertGreater(title["frame"], 120)
         self.assertEqual(title["state"] % 60, 0)
 
+    def test_play_that_loads_by_itself_has_the_menu_before_it_for_title(self):
+        # HesGames: fire on the event list starts a load, the event comes up a minute
+        # later, and the script's first presses in it (made before the poke finds play)
+        # barely change its screen. No press left a screen; the menu is the title, not
+        # the archer at rest.
+        menu, event = [3] * 50 + [0] * 50, [4] * 80 + [0] * 20
+        samples = [sample(f, menu if f < 600 else event) for f in range(6, 1201, 6)]
+        presses = [[300, "b", 25], [700, "right", 30]]
+        play = next(i for i, s in enumerate(samples) if s.frame >= 760)
+        title = probe.title_from_presses(samples, presses, self.FPS, play, lambda p: 0.0, False)
+        self.assertLess(title["frame"], 300)
+        self.assertEqual(title["how"], "last press")
+
 
 class CandidateTest(unittest.TestCase):
     FPS = 60
