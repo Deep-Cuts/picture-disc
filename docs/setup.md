@@ -63,7 +63,9 @@ first and fetches CWSDPMI in a later step, so a change to `dos.py` doesn't
 build the cores again.
 
 A build is a heavy job. Give it idle priority on a machine you're using:
-on the owner's desktop that is `lowprio scripts/build-cores`. With four
+on the owner's desktop that is `LOWPRIO_HERE=1 lowprio scripts/build-cores`
+(a plain `lowprio` from this repo runs on a Switchyard place,
+[batches.md](batches.md)). With four
 jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
 (measured 2026-12-15).
 
