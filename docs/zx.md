@@ -93,7 +93,7 @@ not run again):
 
 | Game | File | Title | Gameplay |
 |---|---|---|---|
-| Snake 1.01 | `.tzx` | its menu | the first level (it dies in 1.5 s, so one take) |
+| Snake 1.01 | `.tzx` | its menu | the first level (it dies in 1.5 s, so one take); with its script, the snake grown halfway round the field |
 | Tetris 1.00 | `.tzx` | its menu | play (2026-12-15) |
 | GLAZX 1.0 | `.tap` | the loading screen, then the logo page | none walked; a round with its script |
 | 3D Dungeon | `.z80` | none: its BASIC listing is turned down | three dungeon views |
@@ -119,9 +119,15 @@ too sparse for the blank rule, which now reads cells.
 The misses:
 
 - **GLAZX** needs 1 on its title (keyboard) and 0 on its map menu; the walk
-  presses 1 again there and lands in a menu of modes that wants F. Its
-  per-dump script (`tests/scripts/zx/<sha1>.json`, the form a batch reads
-  from the work folder's `scripts/zx/`) reaches play.
+  presses 1 again there and lands in a menu of modes that wants F. A
+  per-dump script (the form a batch reads from the work folder's
+  `scripts/zx/<sha1>.json`) reached play.
+- **Snake** dies 1.5 s into its first level: the walk starts it at skill 5
+  and doesn't steer. Its script (`tests/scripts/zx/<sha1>.json`) picks
+  level 1, steers round the field for the whole run on the snake's own W, A,
+  S and D (the pad's Down holds A too, which Snake reads as Left) and eats
+  twice. It still keeps one take of play: a small snake on an empty field
+  looks the same all round.
 - **666's second title** is a tutorial page, words in the game's own font
   that the ROM-font text check can't read.
 - **3D Dungeon** keeps three views of play, not four: two others didn't
@@ -138,9 +144,26 @@ Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 
 ## Tests
 
-Snake, GLAZX, 3D Dungeon (MIT; GLAZX's art is CC-BY-SA 3.0, its SOURCE
-says what else is in it), A World of One-Way (Apache-2.0) and 666 (ISC)
-are in `tests/roms/`, with fixtures (`tests/test_pick.py`) and live runs at
-the pin (`tests/test_cores.py`). `tests/test_zx.py` covers tapes, loading
-screens, the font check, BASIC's screen, the keyboard, the number-key
-pokes and the walk with no core.
+Snake (MIT), A World of One-Way (Apache-2.0) and 666 (ISC) are in
+`tests/roms/`, with fixtures (`tests/test_pick.py`) and live runs at the
+pin (`tests/test_cores.py`): One-Way and 666 walked, Snake by its per-dump
+script (`tests/scripts/zx/<sha1>.json`), so a script on a real Spectrum line
+stays covered.
+
+GLAZX and 3D Dungeon were taken out on 2026-12-16 (they stay in git
+history). GLAZX's README credits "tiles from some retro games", a font from
+the NES game "I can remember" and others' music. 3D Dungeon is a demake of
+Eye of the Beholder: its screen, its compass and its party (Dohrum, Tod
+Uphill) are that game's, and its sources keep a `Gif_original` folder of
+the pictures it converted. Neither is clearly the author's own art, so
+neither may be in a public repository. No openly licensed Spectrum game was
+found to take GLAZX's place: ParaZXland (GPL-3.0) built its loading screen
+from Craiyon pictures, No Future's loading screen and tune have
+no stated source, and 7.7.7.7's loading screen is a photograph. What they
+covered is kept by Snake's script and by made-up tests
+(`tests/test_pick.py`): a frame round the screen isn't a logo, and a screen
+is poked again only after the press that showed it. A real `.z80` snapshot
+run went with 3D Dungeon.
+
+`tests/test_zx.py` covers tapes, loading screens, the font check, BASIC's
+screen, the keyboard, the number-key pokes and the walk with no core.
