@@ -203,8 +203,12 @@ scripts/check-verdicts the rules run again over takes with verdicts (make check)
 tests/
   roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
   fixtures/      sampled timelines from test runs, for the pickers (scripts/record-fixtures)
-docs/design.md
-docs/setup.md  which core each system uses, and how to build or bring one
+docs/design.md     this design
+docs/setup.md      which core each system uses, and how to build or bring one
+docs/review.md     how to review takes on the contact sheet
+docs/picking.md    what picking and judging takes built and measured (phases 3 and 4)
+docs/batches.md    what batches built and measured (phase 5)
+docs/c64.md        the C64 walker and what it reached
 ```
 
 Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
@@ -412,42 +416,8 @@ with nothing pressed from that press on differs by 8% or more):
 
 ### Results on the test ROMs
 
-Measured 2026-12-15 with gambatte and fceumm at their pins, on this desktop
-at idle priority. Each take was looked at.
-
-| ROM | Title | Gameplay | CPU, peak memory |
-|---|---|---|---|
-| Libbet | Frame 408: its title page with the story, by the probe | Frame 588: the puzzle floor, by the still fallback (nothing moves on its own) | 1.4 s, 74 MB |
-| µCity | Frame 60: the logo over the city, "PRESS ANY KEY", by the probe | None. The city scrolling behind the logo fails the logo rule, and the menus after Start need choices blind presses don't make | 1.4 s, 82 MB |
-| Thwaite | Frame 12: the "Press Start Button" page, by the probe (phase 4 keeps the logo menu Start leads to instead) | Frame 318: missiles over the town. The tutorial panel scored above it (0.95 against 0.80) and two pokes turned it down | 3.7 s, 107 MB |
-| Nova | Frame 18: the squirrel title, by the probe | Frame 2364: running through the first level | 5.1 s, 156 MB |
-
-What it gets wrong or doesn't know:
-
-- **µCity has no gameplay.** Right by the rules, but a miss for the
-  catalogue; a per-game script is the way in.
-- **Thwaite's gameplay frame carries the game's own instruction line**
-  ("Shoot down incoming missiles"), part of play, but a later frame would
-  look cleaner. Phase 4's variety rule offers others.
-- **Thwaite's title is its copyright page,** the screen that says "Press
-  Start Button". The "thwaite" logo menu after it would make a better
-  picture; the probe takes the first screen Start leaves. Phase 4 keeps the
-  menu: it looks at the screen Start leads to as a title too, and turns
-  down a title that is a page of text when another one passes.
-- **A story page in an attract demo** is not poked (no input made it), so
-  the logo rule and the scores are all that stand between it and a pick.
-- **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
-  crack intro, an animated title, a level). No C64 game is in
-  `tests/roms/`. A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
-  a 60 s walk and its 21 pokes, peak 219 MB; a VICE state is 190 KB.
-- **Libbet's floor is small** on a big grey screen (coverage 21%), the best
-  the still fallback has.
-
-`tests/fixtures/` holds each test ROM's run (every sample's measures and
-signature, and every answer the core gave), recorded by
-`scripts/record-fixtures`; `tests/test_pick.py` decides the picks again from
-them with no core, and `tests/test_cores.py` checks the take ids when the
-pinned cores are there.
+What phase 3 picked on the four test ROMs, and what it gets wrong, is in
+[picking.md](picking.md).
 
 ## 7. Several takes per game
 
@@ -529,71 +499,8 @@ call).
 
 ### Built in phase 4 (df52098b)
 
-What the code does, and where it differs from the plan above:
-
-- **Where titles come from.** The probe's pick (or the presses' on a walk or
-  a script), the screen Start leads to from the title's state, and on an
-  untouched boot the still-run fallback's pick. The screen Start leads to is
-  taken 2.5 s after the press and counts only when it doesn't answer a poke
-  (else it is play). A line with presses gets no still fallback beside its
-  pick: before play it holds menus and tutorials (Thwaite as a script picked
-  its tutorial panel). A title that is a **page of text** is turned down as
-  `text` when another title passes, and kept, one only, when none does:
-  Libbet's only title is a page of text.
-- **Variety by what shows, not by the whole grid.** Thwaite's missiles over
-  a black sky change 2 to 6% of the grid in 40 s of play, so 20% of the
-  grid kept one gameplay take of it. The rule counts only the cells where
-  either screen shows something (not the colour most common across the
-  two): there 20 to 30% (measured). It keeps 20% of that, and 3 s on the
-  same line. The second title is held to the same.
-- **`story` is a failed poke.** A frame on a line with input that doesn't
-  answer the pad is turned down as `story` (Thwaite's tutorial panel).
-  Story pages in an attract demo are still not poked.
-- **`text` on every system, without a font.** Over 8 by 8 cells lined up
-  with the gaps between letters, a glyph cell holds the screen's main
-  colour and one other covering 4 to 40 of its 64 pixels. A page of text
-  has 12 or more glyph cells, and they are half or more of the cells with
-  anything on them, not counting 16 pixels at each edge (Nova's main menu
-  sits in a patterned frame). On the four test ROMs gameplay measured 6 to
-  35% glyphs and the pages of text 63 to 100% (2026-12-15). The ZX ROM-font
-  check stays the plan for phase 9.
-- **Known screens match with a tolerance, not a hash.** A blinking cursor
-  moves its cell's mean colour across a step more often than not, so a hash
-  of the 16 by 12 grid changes with it. The signature is kept whole (576
-  octal digits) and matches a known screen when no more than 4 of its 192
-  cells differ (a made-up READY screen's cursor changed 2). No test ROM
-  shows a known bad screen, so the list starts empty and the owner's `boot`
-  marks fill it (phase 6). Capture reads `<work folder>/screens/<system>.tsv`.
-- **Rejects are reported, a few of each.** Walking down the candidates, a
-  take the rules turn down is rendered, written and listed with all its
-  reasons: at most 2 for each kind and reason, none close to another, none
-  the same picture as a take already listed. The contact sheet can then
-  show what the rules threw away.
-- **Every take carries its facts** (measures, fade, distance from the
-  title, logo share, motion, whether it repeats, glyph cells, coarse
-  signature, poke answer), and `takes.judge` is the only place a rule
-  lives, so `scripts/check-verdicts` (in `make check`) judges the saved
-  facts again. `duplicate` depends on the takes around it and isn't
-  replayed.
-
-What it kept on the test ROMs (2026-12-15, pinned cores, looked at by eye;
-`tests/test_pick.py` holds every take and reject with its id):
-
-| ROM | Titles | Gameplay | Turned down |
-|---|---|---|---|
-| Libbet | The title page of text (its only title) | The puzzle floor | Its fade-in |
-| µCity | The logo over the city | None | The menu Start leads to (text), the city behind the logo (title), save-slot pages (blank) |
-| Thwaite | The logo menu Start leads to | Missiles over the town at frames 318 and 2376 | The copyright page (text), the tutorial (story), two near twins |
-| Nova | The squirrel title | Three stretches of the first level | The main menu (text), story pages, two near twins, a scroll fade |
-
-Misses: Thwaite has two gameplay takes, not four: the rest of the night
-sky is within 20% of one or the other. Nova has three, for the same reason.
-Libbet's floor looks the same throughout, so one. µCity still has no
-gameplay. Thwaite as a script has no probe, so it keeps the copyright page.
-The `boot` and `unstable` rules turned nothing down on the test ROMs; the
-tests cover them with a made-up known screen and a made-up render. CPU went
-up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
-4.8 s).
+What phase 4 built, where it differs from the plan above, and what it kept
+on the test ROMs: [picking.md](picking.md).
 
 ## 8. Human verdicts
 
@@ -796,62 +703,9 @@ open).
 
 ### Built in phase 5 (5d668cb2)
 
-`picture-disc lists update`, `scan DIR`, `batch DIR` and `cost`
-(`lists.py`, `library.py`, `batch.py`). What they do, and where they differ
-from the plan above:
-
-- **Lists.** Each system names its DATs (`systems.System.lists`); `lists
-  update` lists the four libretro-database folders (no-intro, redump, tosec,
-  homebrew: four requests) and fetches a DAT only when its blob sha moved,
-  checking the bytes against that sha. It keeps the DAT's sha1s, nothing
-  else. A dump two lists name counts as the first's, in that order.
-  libretro-database's NES DATs list each dump with its iNES header and
-  without (`.unh`), so a NES file whose header differs from No-Intro's is
-  found by the sha1 of what follows the header; the file's own sha1 stays
-  the key. On 2026-12-15 the four GB, GBC, NES and C64 systems took nine
-  DATs, 37,947 sha1s, in under 3 s. libretro-database's `homebrew` folder
-  is small (57 Game Boy files, mostly fan translations into Chinese, and 10
-  NES games) and holds none of the test ROMs.
-- **The test ROMs against the lists:** µCity 1.3 is in No-Intro's GBC list,
-  Thwaite 0.04 in No-Intro's NES list by its headerless sha1, Nova the
-  Squirrel 1.0.6a in TOSEC's NES list, and Libbet 0.08 in none.
-- **Scan** walks a folder (hidden files and folders left out), reads every
-  file with a system's extension and every zip, and keeps each file's hashes
-  in `hashes.jsonl` by path, size and time, so a folder on rime is read once
-  and a scan after a stop reads only what it hadn't. A zip with no game of
-  the system asked for is left out quietly; one with two games, or a file
-  over the limits, is reported unreadable. The same file is how phase 12
-  finds the owner's copy of a dump from its sha1. Discs by first track wait
-  for the first disc system.
-- **Batch** captures every dump with no report, listed or not (the owner's
-  order in Left open), listed ones first, each dump once however many
-  copies the library has. A dump is captured with
-  `scripts/<system>/<sha1>.json` when there is one (the hand batches kept
-  scripts by game name; keyed by sha1 they survive renames), else the
-  system's walk (C64), else the pad policy. A C64 dump runs 120 s, as the
-  hand-run walks of 59 games did; others the 40 s of phase 1.
-- **State is the work folder.** A dump with a report is done unless its
-  runner is older than `run.RUNNER` or a script newer than the report was
-  added. A failure (crashed, timed out, refused) is tried again a week
-  after the first and a month after each one since. Reports are written
-  whole or not at all. Ctrl-C or SIGTERM kills the running children and
-  throws away their work, so a stopped batch picks up where it was. Each
-  child runs in a session of its own (`run.supervise`), so the batch kills
-  it and a Ctrl-C at the terminal can't land half-way into a report.
-- **Pacing** as planned: after `c` seconds of a capture's CPU a worker waits
-  `c * --pace` (default 1). `--jobs` defaults to 4. Run under `lowprio` on
-  the owner's desktop; it is one heavy job.
-- **`runs.tsv`** has a line per attempt (time, system, sha1, result, tries,
-  CPU, wall, peak memory, bytes read and written, takes, rejects, recipe),
-  and `cost` sums it per system. `batch` uses its median CPU a dump to say
-  how long what's left will take.
-
-Measured 2026-12-15 on the four test ROMs (and a zipped and a renamed
-copy, and a zip with two games), two jobs at pace 1, gambatte and fceumm at
-their pins, under `lowprio`: the takes were the ones `capture` keeps
-(section 7), 1.5 to 6.9 s of CPU a dump, peak memory 52 to 125 MB, about
-90 KB written a dump, most of it the report's timeline. A stop half-way and
-a second batch captured only the dump the stop threw away.
+`picture-disc lists update`, `scan DIR`, `batch DIR` and `cost`. What they
+do, where they differ from the plan above, and what they measured on the
+test ROMs: [batches.md](batches.md).
 
 ## 13. Contributed takes
 
@@ -1047,33 +901,9 @@ dependencies are in.
   twice and keeps the frames that agree; a frame that drifts after a key
   press (VICE did, 1 run in 7) is still published, its recipe marked as one
   that may give a near neighbour rather than the same pixels.
-- **The C64 walker** (`capture --walk`, `picturedisc/walk.py`), from a
-  batch of 8 games scripted by hand. It waits out the reset (3 s), then
-  waits while the screen is the C64's own READY or LOADING screen (VICE's
-  blue and light blue covering 90% of it, each at least a quarter), up to
-  3 minutes, since a key pressed while a tape loads spoils the RUN. Then it
-  presses space, fire held half a second, Return, F1, F7, 1, N and Y in
-  turn, each when the screen settles or after 6 s, starting the list over
-  when a press changes 15% of the screen within 3 s, and stops after 16
-  presses. It doesn't try to tell play from an animated title; frame
-  picking does. Its recipe records the presses as a script's inputs, and on
-  the first 10 games 8 replayed to the same frames (Joe and Zone 7 drift,
-  as before). The report's `walk.ran` says whether the program was seen
-  starting.
-- **What the walker reached on 59 games** (the 49 of the first batch plus
-  the 10 already captured): 35 reached play or the game's own board with no
-  hand work, 2 more showed play only in passing (Joe, Match Point), and 22
-  stuck. Of those, 7 never got past the load: with drive traps only 2
-  (Fallguy, Street Rod) report `ran: false`, since some loaders blank the
-  screen to black or green. True drive emulation rescued 4 of them in a
-  trial, at 70 to 85 s a load, and VICE's autoload warp broke the frames, so
-  traps stay the default. The other 15 want a script: trainer menus (Bad
-  Dudes, Coolworld), name or code entry (Japan Karate, Peter Shilton), a
-  question where N is the wrong answer (Zork II, Ice Palace's sound
-  prompt), a text adventure's typed answer (Streets of London), a menu's
-  own key (Rox64's S, Kung Fu, Games III, Ballgame, Warplay, Super Off
-  Road), fire ignored (Bluemoon) and a crack intro that never ends
-  (Mask III).
+- **The C64 walker** (`capture --walk`, `picturedisc/walk.py`): how it
+  presses through crack intros and menus, and what it reached on 59 games,
+  is in [c64.md](c64.md).
 
 ## Left open
 

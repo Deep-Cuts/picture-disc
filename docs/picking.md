@@ -1,0 +1,112 @@
+# Picking takes: what was built and measured
+
+The plan for picking and judging takes is [design.md](design.md) sections 6
+and 7. This note keeps what each phase built against that plan and what it
+picked on the test ROMs. Section numbers below are design.md's.
+
+## Phase 3 on the test ROMs
+
+Measured 2026-12-15 with gambatte and fceumm at their pins, on this desktop
+at idle priority. Each take was looked at.
+
+| ROM | Title | Gameplay | CPU, peak memory |
+|---|---|---|---|
+| Libbet | Frame 408: its title page with the story, by the probe | Frame 588: the puzzle floor, by the still fallback (nothing moves on its own) | 1.4 s, 74 MB |
+| µCity | Frame 60: the logo over the city, "PRESS ANY KEY", by the probe | None. The city scrolling behind the logo fails the logo rule, and the menus after Start need choices blind presses don't make | 1.4 s, 82 MB |
+| Thwaite | Frame 12: the "Press Start Button" page, by the probe (phase 4 keeps the logo menu Start leads to instead) | Frame 318: missiles over the town. The tutorial panel scored above it (0.95 against 0.80) and two pokes turned it down | 3.7 s, 107 MB |
+| Nova | Frame 18: the squirrel title, by the probe | Frame 2364: running through the first level | 5.1 s, 156 MB |
+
+What it gets wrong or doesn't know:
+
+- **µCity has no gameplay.** Right by the rules, but a miss for the
+  catalogue; a per-game script is the way in.
+- **Thwaite's gameplay frame carries the game's own instruction line**
+  ("Shoot down incoming missiles"), part of play, but a later frame would
+  look cleaner. Phase 4's variety rule offers others.
+- **Thwaite's title is its copyright page,** the screen that says "Press
+  Start Button". The "thwaite" logo menu after it would make a better
+  picture; the probe takes the first screen Start leaves. Phase 4 keeps the
+  menu: it looks at the screen Start leads to as a title too, and turns
+  down a title that is a page of text when another one passes.
+- **A story page in an attract demo** is not poked (no input made it), so
+  the logo rule and the scores are all that stand between it and a pick.
+- **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
+  crack intro, an animated title, a level). No C64 game is in
+  `tests/roms/`. A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
+  a 60 s walk and its 21 pokes, peak 219 MB; a VICE state is 190 KB.
+- **Libbet's floor is small** on a big grey screen (coverage 21%), the best
+  the still fallback has.
+
+`tests/fixtures/` holds each test ROM's run (every sample's measures and
+signature, and every answer the core gave), recorded by
+`scripts/record-fixtures`; `tests/test_pick.py` decides the picks again from
+them with no core, and `tests/test_cores.py` checks the take ids when the
+pinned cores are there.
+
+## Built in phase 4 (df52098b)
+
+What the code does, and where it differs from the plan in design.md section 7:
+
+- **Where titles come from.** The probe's pick (or the presses' on a walk or
+  a script), the screen Start leads to from the title's state, and on an
+  untouched boot the still-run fallback's pick. The screen Start leads to is
+  taken 2.5 s after the press and counts only when it doesn't answer a poke
+  (else it is play). A line with presses gets no still fallback beside its
+  pick: before play it holds menus and tutorials (Thwaite as a script picked
+  its tutorial panel). A title that is a **page of text** is turned down as
+  `text` when another title passes, and kept, one only, when none does:
+  Libbet's only title is a page of text.
+- **Variety by what shows, not by the whole grid.** Thwaite's missiles over
+  a black sky change 2 to 6% of the grid in 40 s of play, so 20% of the
+  grid kept one gameplay take of it. The rule counts only the cells where
+  either screen shows something (not the colour most common across the
+  two): there 20 to 30% (measured). It keeps 20% of that, and 3 s on the
+  same line. The second title is held to the same.
+- **`story` is a failed poke.** A frame on a line with input that doesn't
+  answer the pad is turned down as `story` (Thwaite's tutorial panel).
+  Story pages in an attract demo are still not poked.
+- **`text` on every system, without a font.** Over 8 by 8 cells lined up
+  with the gaps between letters, a glyph cell holds the screen's main
+  colour and one other covering 4 to 40 of its 64 pixels. A page of text
+  has 12 or more glyph cells, and they are half or more of the cells with
+  anything on them, not counting 16 pixels at each edge (Nova's main menu
+  sits in a patterned frame). On the four test ROMs gameplay measured 6 to
+  35% glyphs and the pages of text 63 to 100% (2026-12-15). The ZX ROM-font
+  check stays the plan for phase 9.
+- **Known screens match with a tolerance, not a hash.** A blinking cursor
+  moves its cell's mean colour across a step more often than not, so a hash
+  of the 16 by 12 grid changes with it. The signature is kept whole (576
+  octal digits) and matches a known screen when no more than 4 of its 192
+  cells differ (a made-up READY screen's cursor changed 2). No test ROM
+  shows a known bad screen, so the list starts empty and the owner's `boot`
+  marks fill it (phase 6). Capture reads `<work folder>/screens/<system>.tsv`.
+- **Rejects are reported, a few of each.** Walking down the candidates, a
+  take the rules turn down is rendered, written and listed with all its
+  reasons: at most 2 for each kind and reason, none close to another, none
+  the same picture as a take already listed. The contact sheet can then
+  show what the rules threw away.
+- **Every take carries its facts** (measures, fade, distance from the
+  title, logo share, motion, whether it repeats, glyph cells, coarse
+  signature, poke answer), and `takes.judge` is the only place a rule
+  lives, so `scripts/check-verdicts` (in `make check`) judges the saved
+  facts again. `duplicate` depends on the takes around it and isn't
+  replayed.
+
+What it kept on the test ROMs (2026-12-15, pinned cores, looked at by eye;
+`tests/test_pick.py` holds every take and reject with its id):
+
+| ROM | Titles | Gameplay | Turned down |
+|---|---|---|---|
+| Libbet | The title page of text (its only title) | The puzzle floor | Its fade-in |
+| µCity | The logo over the city | None | The menu Start leads to (text), the city behind the logo (title), save-slot pages (blank) |
+| Thwaite | The logo menu Start leads to | Missiles over the town at frames 318 and 2376 | The copyright page (text), the tutorial (story), two near twins |
+| Nova | The squirrel title | Three stretches of the first level | The main menu (text), story pages, two near twins, a scroll fade |
+
+Misses: Thwaite has two gameplay takes, not four: the rest of the night
+sky is within 20% of one or the other. Nova has three, for the same reason.
+Libbet's floor looks the same throughout, so one. µCity still has no
+gameplay. Thwaite as a script has no probe, so it keeps the copyright page.
+The `boot` and `unstable` rules turned nothing down on the test ROMs; the
+tests cover them with a made-up known screen and a made-up render. CPU went
+up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
+4.8 s).

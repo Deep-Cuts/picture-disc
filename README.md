@@ -26,7 +26,9 @@ menus, recording the presses in the recipe. It needs libretro cores in a
 folder you name with `--cores` or `PICTURE_DISC_CORES`:
 `scripts/build-cores` builds them at their pinned commits, and
 [docs/setup.md](docs/setup.md) says which core each system uses.
-[docs/design.md](docs/design.md) is the plan.
+[docs/design.md](docs/design.md) is the plan; [docs/picking.md](docs/picking.md),
+[docs/batches.md](docs/batches.md) and [docs/c64.md](docs/c64.md) say what
+was built and measured.
 
 To capture a whole library folder:
 
