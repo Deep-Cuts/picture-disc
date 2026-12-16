@@ -47,6 +47,8 @@ LOGO_MIN = 0.02     # a fixed part under this share of the screen is too small t
 FRAME_LINE = 0.5    # a straight run of fixed cells this share of the screen across or down is a frame, no logo
 MOVE_LOW, MOVE_HIGH = 0.002, 0.5   # a moving sample's diff
 STILL = 0.03        # a still sample's diff (the still fallbacks)
+BLINK = 0.10        # a screen holding still may change up to this much now and then (a blink),
+BLINKS = 0.25       # ... in up to this share of the samples around it (steady)
 POKES = 24          # pokes at most, best candidate first; one that fails rules out its second
 BLANK_TITLE = 0.97  # bg at or over this is a blank title
 
@@ -281,7 +283,7 @@ def judged(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]
             facts = {"bg": s.bg, "detail": s.detail, "colours": s.colours, "diff": s.diff,
                      "fade": any(n.blank() for n in around),
                      "moves": round(sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in around) / len(around), 4),
-                     "steady": all(n.diff <= STILL for n in around[1:])}
+                     "steady": steady(around[1:])}
             if title is not None:
                 facts["apart"] = differ(s.sig, title.sig)
                 facts["logo"] = logo_share(s.sig, title.sig, cells)
@@ -304,6 +306,16 @@ def judged(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]
                              tuple(judge(facts, "snap"))))
     out.sort(key=lambda c: (-c.score, c.frame))
     return out
+
+
+def steady(around: list[Sample]) -> bool:
+    """Whether a screen holds still through these samples (the ones within a second of it):
+    no change over STILL, or one over it now and then (BLINKS of them at most), each no more
+    than BLINK. A game waiting for a key often blinks something: 3D Dungeon's health bars
+    swap with a picture of blood every 1.5 s, 5% of the screen, too little and too seldom to
+    move and too much to hold still by STILL alone (2026-12-16)."""
+    changes = [n.diff for n in around if n.diff > STILL]
+    return all(d <= BLINK for d in changes) and len(changes) <= BLINKS * len(around)
 
 
 def candidates(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]], fps: int,

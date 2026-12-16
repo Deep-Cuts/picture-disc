@@ -35,10 +35,10 @@ PINNED_PICKS = {
 }
 # The Spectrum games the same way, walked or run by their per-dump script (tests/scripts),
 # 120 s each under the pinned fuse: the first title's and gameplay take's (frame, take id).
-# GLAZX's first title is its tape's loading screen. 3D Dungeon is a miss (test_pick.py).
+# GLAZX's and 666's first title is the tape's loading screen. 3D Dungeon has no title (test_pick.py).
 PINNED_WALKS = {
     "snake/snake-1.01.tzx": ((546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
-    "dungeon/dungeon_v7.z80": (None, None),
+    "dungeon/dungeon_v7.z80": (None, (3936, "95796789761abc16")),
     "glazx/glazx48.tap": ((3, "dd1d0f6bd063b2a8"), (5652, "984c282c9fee616c")),
     "oneway/Wow.tap": ((1224, "2470d2b0a35e60c7"), (1422, "a1af39f4ba23d0ea")),
     "666/sixsixsixsix.tap": ((5, "40673260a28dd8c8"), (2940, "b699581544dd3db7")),
