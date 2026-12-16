@@ -74,6 +74,7 @@ PATIENCE = 6.0   # seconds without a still screen before pressing anyway
 MOST = 24        # presses at most (a typed answer is one)
 SHOWN = 0.95     # share of the screen's cells its text has to match to be read as shown
 SAME = 0.90      # share of a screen's repeated characters that have to draw the same
+FEW = 6          # the fewest cells of repeated characters a screen is read by (same)
 BLANK = 1.0      # a screen this much one colour is flat (a fast loader blanks it whole),
 STILL = 10.0     # and a walk whose screen stays flat this many seconds is stuck
 FROZEN = 60.0    # seconds of a picture that doesn't change at all, presses and all, to be stuck,
@@ -130,9 +131,72 @@ def c64_text(ram: bytes, width: int, height: int, rgb: list[int]) -> str:
     space is a plain 8x8 cell of the picture and each other character isn't, in
     SHOWN of the cells. Rows end in newlines. Empty when no place matches (a bitmap
     screen, a blank one), so a stale copy, a program's code or a disk directory left in
-    memory is never read as the screen."""
+    memory is never read as the screen. The text is looked for where VICE draws it,
+    moved down by the vertical scrolls, then moved right as far as its letters' blank
+    columns say (scrolled_right): California Games' PLEASE INSERT SIDE 1 is 7 pixels
+    right of the usual place."""
     if ram is None or width != 384 or height != 272 or len(rgb) != width * height:
         return ""
+    tops = (35, 36, 34, 37, 38, 39, 32, 33)  # VICE's text area, then the vertical scrolls
+    for top in tops:
+        text = _text_at(ram, width, rgb, top, 32)
+        if text is not None:
+            return text
+    right = scrolled_right(width, rgb)
+    for top in tops if right else ():
+        text = _text_at(ram, width, rgb, top, 32 + right)
+        if text is not None:
+            return text
+    return ""
+
+
+def scrolled_right(width: int, rgb: list[int]) -> int:
+    """How many pixels (0 to 7) a text screen is moved right of VICE's usual place (the
+    VIC's horizontal scroll): the offset whose cells' first and last columns, where the
+    C64's own letters leave a gap, hold the fewest pixels of anything but the background."""
+    area = [rgb[(35 + y) * width + 32:(35 + y) * width + 359] for y in range(200)]
+    counts: dict[int, int] = {}
+    for row in area[::4]:
+        for v in row[::4]:
+            counts[v] = counts.get(v, 0) + 1
+    back = max(counts, key=counts.get)
+    inked = [sum(row[x] != back for row in area) for x in range(len(area[0]))]
+    if not any(inked):
+        return 0
+    gaps = [sum(inked[x] + inked[x + 7] for x in range(p, p + 312, 8)) for p in range(8)]
+    return min(range(8), key=lambda p: (gaps[p], p))
+
+
+def _text_at(ram: bytes, width: int, rgb: list[int], top: int, left: int) -> str | None:
+    """The screen's text when its 25 rows of 40 cells start at pixel (left, top), or None
+    when no 1 KB of memory matches the picture there (c64_text), or nothing is drawn."""
+    area = [rgb[(top + y) * width + left:(top + y) * width + left + 320] for y in range(200)]
+    counts: dict[int, int] = {}
+    for row in area[::4]:
+        for v in row[::4]:
+            counts[v] = counts.get(v, 0) + 1
+    back = max(counts, key=counts.get)
+    shapes = []  # each cell's ink: which of its 64 pixels aren't the background
+    for r in range(25):
+        for c in range(40):
+            shapes.append(tuple(v != back for y in range(r * 8, r * 8 + 8)
+                                for v in area[y][c * 8:c * 8 + 8]))
+    plain = [not any(sh) and len({area[r * 8 + y][c * 8 + x] for y in range(8) for x in range(8)}) == 1
+             for r in range(25) for c in range(40) for sh in [shapes[r * 40 + c]]]
+    if sum(not p for p in plain) < 10:
+        return None  # next to nothing drawn: nothing to read
+    best, most = None, SHOWN * 1000
+    for base in range(0, 0x10000, 0x400):
+        if 0x1000 <= base < 0x2000 or 0x9000 <= base < 0xA000:  # the VIC sees the font ROM there
+            continue
+        cells = ram[base:base + 1000]
+        n = sum(((ch & 0x7F) in (32, 96)) == p for ch, p in zip(cells, plain))
+        if n > most and same(cells, shapes) >= SAME:
+            best, most = cells, n
+    if best is None:
+        return None
+    return "\n".join("".join(_CODES[ch & 0x7F] for ch in best[r * 40:r * 40 + 40]).rstrip()
+                     for r in range(25))
     for top in (35, 36, 34, 37, 38, 39, 32, 33):  # VICE's text area, then the vertical scrolls
         area = [rgb[(top + y) * width + 32:(top + y) * width + 352] for y in range(200)]
         counts: dict[int, int] = {}
@@ -332,7 +396,9 @@ def t64_boot(data: bytes) -> list[list] | None:
 def same(cells: bytes, shapes: list[tuple]) -> float:
     """Share of the cells showing a character used more than once that draw it as the
     character's commonest shape does: near 1 for the screen, low for memory that only
-    happens to line up with it."""
+    happens to line up with it. A screen of a few words has few such cells: under 10 it
+    must draw each alike in every one, and under FEW it isn't read (California Games'
+    PLEASE INSERT SIDE 1, alone on the screen, repeats its letters in 9)."""
     by: dict[int, dict[tuple, int]] = {}
     for ch, sh in zip(cells, shapes):
         if (ch & 0x7F) not in (32, 96):
@@ -340,7 +406,8 @@ def same(cells: bytes, shapes: list[tuple]) -> float:
             d[sh] = d.get(sh, 0) + 1
     many = [d for d in by.values() if sum(d.values()) > 1]
     total = sum(sum(d.values()) for d in many)
-    return sum(max(d.values()) for d in many) / total if total >= 10 else 0.0
+    alike = sum(max(d.values()) for d in many) / total if total else 0.0
+    return alike if total >= 10 or (total >= FEW and alike == 1.0) else 0.0
 
 
 def reworded(before: str, after: str) -> bool:
