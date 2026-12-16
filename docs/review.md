@@ -27,6 +27,12 @@ Under them, at half size and dimmed, the takes the rules turned down, each
 tagged with its first reason and how many more; hover a take for all its
 facts. A kind with nothing kept shows an empty frame that says so.
 
+Takes a contributor sent, which `picture-disc verify` made again from your
+own copy (design section 13), sit in a group of their own under the kept
+ones, full size, each tagged with the contributor's login. They need a mark
+like the kept takes, and go out only when marked good or keep; keep is how a
+better pick someone sent becomes the first.
+
 The dot by a game's name is hollow before you touch it, amber while some
 kept takes have no mark, green when every kept take (or its kind) has one.
 The bar at the top counts games reviewed; "To review only" hides the

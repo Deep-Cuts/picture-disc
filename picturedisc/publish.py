@@ -67,7 +67,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cores, frames, library, lists, run, systems, takedowns, verdicts
+from . import cores, frames, library, lists, run, systems, takedowns, verdicts, verify
 
 CLEARED = False  # the owner's legal question, Waybill f75caa64; no upload until he says so
 REPO = "Deep-Cuts/picture-disc-frames"
@@ -200,10 +200,15 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
     marks = {(v.system, v.sha1, v.kind, v.take): v.verdict for v in lines}
     pngs: dict[str, dict[str, bytes]] = {}
 
-    for r in reports(work, set(only) if only else None):
-        sid, sha1 = r["system"], r["sha1"]
+    own_reports = {(r["system"], r["sha1"]): r for r in reports(work, set(only) if only else None)}
+    for key in verify.every_contributed(work):
+        if key not in own_reports and (not only or key[0] in only):
+            own_reports[key] = None
+    for (sid, sha1), r in sorted(own_reports.items()):
+        r = verify.merged(work, r, sid, sha1)
+        r.setdefault("_day", day)
         every = [(t["kind"], t["take"]) for t in r.get("takes", [])] + \
-                [(t["kind"], t["take"]) for t in r.get("rejects", [])
+                [(t["kind"], t["take"]) for t in r.get("rejects", []) + r.get("contributed", [])
                  if marks.get((sid, sha1, t["kind"], t["take"])) in ("ok", "best")]
 
         def refuse(kind, take, why):
@@ -216,11 +221,12 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
         if gone.dump(sid, sha1, bare.get(sha1), programs=progs.get(sha1, ())):
             refuse("*", "*", "takedown")
             continue
-        recipe, rid = r.get("recipe") or {}, r.get("recipe_id")
-        pin = pins.get(recipe.get("core"), {}).get("commit")
-        if rid != run.recipe_id(recipe) or (not own and (pin is None or recipe.get("core_commit") != pin)):
-            refuse("*", "*", "unpinned")
-            continue
+        recipe = r.get("recipe")
+        if recipe is not None:   # the owner's capture (a dump may have only contributed takes)
+            pin = pins.get(recipe.get("core"), {}).get("commit")
+            if r.get("recipe_id") != run.recipe_id(recipe) or (not own and (pin is None or recipe.get("core_commit") != pin)):
+                refuse("*", "*", "unpinned")
+                continue
         ranked = verdicts.ranked(r, lines)
         left = {(t["kind"], t["take"]) for t in ranked}
         for kind, take in every:
@@ -235,11 +241,15 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
             if gone.take(sid, sha1, take):
                 refuse(kind, take, "takedown")
                 continue
-            # The recipe that makes this take from power-on: the capture's with the presses of
-            # the line the take is on (run.take_recipe).
-            made = run.take_recipe(r, t)
+            # The recipe that makes this take from power-on: a contributed take's own, else the
+            # capture's with the presses of the line the take is on (run.take_recipe).
+            made = t["recipe"] if t.get("by") else run.take_recipe(r, t)
             if not made:
                 refuse(kind, take, "no line")
+                continue
+            pin = pins.get(made.get("core"), {}).get("commit")
+            if not own and (pin is None or made.get("core_commit") != pin):   # a contributed take's
+                refuse(kind, take, "unpinned")
                 continue
             try:
                 data = (work / "frames" / sid / sha1 / f"{take}.png").read_bytes()
@@ -256,7 +266,8 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
             rel.recipes[rid] = made
             rel.rows.append({"system": sid, "sha1": sha1, "list": lst or "unlisted", "kind": kind,
                              "rank": ranks[kind], "take": take, "width": w, "height": h, "bytes": len(data),
-                             "frame": t["frame"], "recipe": rid, "by": "owner", "day": r["_day"]})
+                             "frame": t["frame"], "recipe": rid, "by": t.get("by") or "owner",
+                             "day": t.get("day") or r["_day"]})
 
     rel.rows.sort(key=lambda t: (t["system"], t["sha1"], verdicts.KINDS.index(t["kind"]), t["rank"]))
     write(rel, pngs, td_path and takedowns.release_text(td_path.read_text(), progs), pins)

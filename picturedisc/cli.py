@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import batch, library, lists, publish, run, sheet, systems, takedowns, verdicts
+from . import batch, library, lists, publish, run, sheet, systems, takedowns, verdicts, verify
 from .walk import WALKS
 
 
@@ -107,7 +107,30 @@ def cmd_capture(args) -> int:
         if not r.get("ok"):
             failed += 1
         print(f"{head}: {said(r)}", file=sys.stdout if r.get("ok") else sys.stderr)
+        if args.share and r.get("ok"):
+            try:
+                out = verify.write_share(work, r, Path(name))
+            except ValueError as e:
+                failed += 1
+                print(f"{head}: nothing to share: {e}", file=sys.stderr)
+                continue
+            print(f"{head}: shared in {out}; paste it into the frames repository's "
+                  "\"Frames for a dump\" form (no picture, file name or path is in it)")
     return 1 if failed else 0
+
+
+def cmd_verify(args) -> int:
+    work = work_folder(args.work)
+    try:
+        sub = verify.parse(Path(args.submission).read_text())
+    except (OSError, UnicodeDecodeError, ValueError) as e:
+        print(f"verify: {args.submission}: {e}", file=sys.stderr)
+        return 2
+    result = verify.verify(work, cores_folder(args.cores, work), sub, args.by, args.ref or "")
+    print(f"verify: {result.state}")
+    for line in result.lines:
+        print(f"- {line}")
+    return {"in": 0, "differs": 1, "refused": 2, "waits": 3}.get(result.state, 4)
 
 
 def cmd_lists(args) -> int:
@@ -381,7 +404,18 @@ def main(argv: list[str] | None = None) -> int:
                    help="hand-written policy: core options to pin and buttons to hold (JSON)")
     c.add_argument("--walk", action="store_true",
                    help="press through intros and menus by what the screen does (C64, Spectrum)")
+    c.add_argument("--share", action="store_true",
+                   help="write a submission of the kept takes (frames and recipes, no picture) to "
+                   "<work>/submissions/ for the frames repository's form")
     c.set_defaults(fn=cmd_capture)
+
+    vf = sub.add_parser("verify", help="make a contributed submission's takes again from your own copy")
+    vf.add_argument("submission", metavar="FILE", help="the submission's JSON, or the issue's text holding it")
+    vf.add_argument("--by", required=True, metavar="LOGIN", help="the contributor's GitHub login, their credit")
+    vf.add_argument("--ref", help="the issue it came by (#12), kept with the takes")
+    vf.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
+    vf.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    vf.set_defaults(fn=cmd_verify)
 
     lp = sub.add_parser("lists", help="the dump lists (libretro-database's DATs)")
     lsub = lp.add_subparsers(dest="action", required=True)

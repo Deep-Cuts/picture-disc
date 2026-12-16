@@ -479,6 +479,11 @@ class FramesRepoTest(unittest.TestCase):
         text = (ROOT / "frames-repo" / ".github" / "ISSUE_TEMPLATE" / "wrong-frame.yml").read_text()
         self.assertEqual(re.findall(r"^\s+id: (\w+)$", text, re.M), ["system", "sha1", "take", "reason", "words"])
 
+    def test_frames_for_a_dump_form_holds_a_submission(self):
+        text = (ROOT / "frames-repo" / ".github" / "ISSUE_TEMPLATE" / "frames-for-a-dump.yml").read_text()
+        self.assertEqual(re.findall(r"^\s+id: (\w+)$", text, re.M), ["system", "sha1", "submission", "checks"])
+        self.assertIn("capture --share", text)
+
     def test_readme_gives_the_credit_line_and_assets(self):
         text = (ROOT / "frames-repo" / "README.md").read_text()
         self.assertIn(publish.NO_RIGHTS, " ".join(text.split()))
