@@ -189,6 +189,30 @@ class PinnedFramesTest(unittest.TestCase):
                 self.assertEqual((first["title"], first["snap"]), (title, snap))
                 self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
 
+    def test_c64_runs_repeat_after_a_key_press(self):
+        """The made-up game's intro left by Space and its title by fire, run three times in
+        three processes a second apart: the same frames after each press. Before the clock
+        was pinned, VICE's random key delays gave two outcomes, 4 runs to 2 (2026-12-16)."""
+        import time
+        import c64prog
+        core = cli.core_path(CORES, systems.SYSTEMS["c64"])
+        if not core.is_file() or cores.commit(core) != cores.pins()["vice_x64sc"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        with tempfile.TemporaryDirectory() as tmp:
+            game, script = Path(tmp) / "hop.prg", Path(tmp) / "script.json"
+            game.write_bytes(c64prog.prg())
+            script.write_text(json.dumps({"inputs": [[463, "k:space", 6], [625, "b", 25]]}))
+            runs = []
+            for n in range(3):
+                if n:
+                    time.sleep(1.1)   # the host's clock on to another second
+                r = run.capture(core, game, Path(tmp) / "frames", seconds=50, at=[700, 1200, 2400], script=script)
+                self.assertTrue(r["ok"], r)
+                runs.append([f["take"] for f in r["frames"]])
+        self.assertEqual(runs[0], runs[1])
+        self.assertEqual(runs[0], runs[2])
+        self.assertEqual(r["recipe"]["clock"], "1990-01-01")
+
     def test_the_dos_clock_is_pinned(self):
         """A program reading the CMOS clock (ports 70h and 71h) reads 1990-01-01 at midnight
         and on by the frames run, not the host's time: RTC.COM prints its date and time
