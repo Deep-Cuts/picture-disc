@@ -1,0 +1,12 @@
+game: Snake 1.01, by David Crespo Tascón, as a .z80 snapshot made here
+system: zx
+file: snake-1.01.z80, made from tests/roms/snake/snake-1.01.tzx (the 1.01 release asset)
+sha1: e77b4f65aa6b01fb63483311600fb943c0caad7d
+repository: https://github.com/dcrespo3d/zx-spectrum-snake
+tag: 1.01 (commit abcee8c59d53dd4d26d530ab0c2104a217e00073)
+licence: MIT (LICENSE)
+source: not kept here; the MIT licence doesn't ask for it
+made: tests/zxsnap.py: the tape run 250 frames under the pinned Fuse (17dc553), to
+  its menu, the core's state (an SZX) rewritten as a 48K .z80, version 3. RAM and
+  registers only, none of the ROM. No openly licensed game shipped as a snapshot
+  was found whose art and music are clearly its author's own (docs/zx.md, Tests).

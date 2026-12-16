@@ -40,6 +40,9 @@ EXPECTED = {
     # its menu, the screen Enter left, and the snake halfway round the field, grown by what
     # it ate.
     "snake": ({"line": "script", "frame": 282, "how": "last screen left"}, {"line": "script", "frame": 2874}),
+    # Snake as a .z80 snapshot made from its tape (tests/zxsnap.py), walked: its menu, the
+    # screen Enter left, and the first level at skill 5.
+    "snakez80": ({"line": "walk", "frame": 546, "how": "last screen left"}, {"line": "walk", "frame": 654}),
     # A World of One-Way, walked: its menu, a few words on black, and its first level.
     "oneway": ({"line": "walk", "frame": 1224, "how": "last screen left"}, {"line": "walk", "frame": 1422}),
     # 666, walked: a page of its tutorial in its own font, the one-pick title (the takes
@@ -118,6 +121,14 @@ TAKES = {
     # round (VARIETY).
     "snake": ([["title", 1, "script", 282, "1e09e34fcb3d8612"], ["snap", 1, "script", 2874, "3beca70e070c03a3"]],
               [["snap", "script", 2898, ["duplicate"], "ed9055c8f82e2e67"]]),
+    # Snake's snapshot, walked: the same menu as the tape's, and the first level. The snake
+    # runs into the wall as the walk doesn't steer: the rest is a game over (still) and the
+    # next level's empty field (still, title).
+    "snakez80": ([["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
+                 [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"],
+                  ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
+                  ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
+                  ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
     # One-Way's menu was blank by pixels (2% ink), and its ASM 2021 contest splash the title.
     # Its menu cycles its title's colours, which no longer counts as a press taking, so the
     # walk gets to 1 (Start) and the first level.

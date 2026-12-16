@@ -258,6 +258,33 @@ class FontTextTest(unittest.TestCase):
         self.assertTrue(zx.letter(self.letter(3), 12))
 
 
+class SnapshotTest(unittest.TestCase):
+    """Snake's test snapshot is an SZX as Fuse saves it, rewritten as a .z80 (tests/zxsnap.py)."""
+
+    def test_szx_to_z80(self):
+        import struct
+        import zlib
+        import zxsnap
+        regs = struct.pack("<12H", 0x1234, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xFF00, 0x8000) + bytes([0x3F, 0x85, 1, 1, 1])
+        block = lambda cid, body: cid + struct.pack("<I", len(body)) + body
+        ram = {n: bytes([n]) * 16384 for n in (0, 2, 5)}
+        szx = b"ZXST\x01\x05\x01\x00" + block(b"Z80R", regs + bytes(8)) + block(b"SPCR", bytes([2, 0, 0, 0]))
+        szx += block(b"RAMP", struct.pack("<HB", 1, 5) + zlib.compress(ram[5]))
+        szx += b"".join(block(b"RAMP", struct.pack("<HB", 0, n) + ram[n]) for n in (2, 0)) + bytes(16)
+        z80 = zxsnap.szx_to_z80(szx)
+        self.assertEqual(z80[:2], b"\x12\x34")                       # A, F
+        self.assertEqual(struct.unpack_from("<H", z80, 6)[0], 0)     # PC 0: version 2 or later
+        self.assertEqual(struct.unpack_from("<H", z80, 8)[0], 0xFF00)  # SP
+        self.assertEqual((z80[11], z80[12]), (0x05, 1 | 2 << 1))     # R's low bits; R's bit 7, border 2
+        self.assertEqual(struct.unpack_from("<HH", z80, 30), (54, 0x8000))   # version 3, PC
+        self.assertEqual(len(z80), 32 + 54 + 3 * (3 + 16384))
+        at = 32 + 54
+        self.assertEqual([z80[at + k * 16387 + 2] for k in range(3)], [8, 4, 5])   # 0x4000, 0x8000, 0xC000
+        self.assertEqual(z80[at + 3:at + 6], bytes([5]) * 3)   # page 5 (the screen) at 0x4000
+        with self.assertRaises(ValueError):
+            zxsnap.szx_to_z80(b"ZXST\x01\x05\x01\x00" + block(b"Z80R", regs))
+
+
 class KeyboardTest(unittest.TestCase):
     """The frontend's answers to a Spectrum core's keyboard and joysticks, on a Core made without a core."""
 
