@@ -29,6 +29,7 @@ class System:
     font: str = "glyphs"           # the text check: any font's glyphs (frames.text_page), "rom" (zx.rom_text) or "dos" (dos.letters)
     tapes: bool = False            # a tape's loading screen is a title (zx.Watch)
     inner: tuple[int, int] | None = None  # the measures read this much of the frame's middle, not its border
+    cells: int = 0                 # blank is read by these square cells, not pixels (frames.empty_cells)
     waits: bool = False            # play may hold still waiting for a key (probe.first_play's still)
     boot_state: bool = True        # a state saved before the first frame restores; else samples wait for one
     content: str | None = None     # the name the core is told the dump has, when it is always one (dos.py's zip)
@@ -92,6 +93,9 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # The measures and signatures read the screen inside the border: a third of the
         # frame is border, one colour, and moved a snake's few cells under the motion rule.
         inner=(256, 192), waits=True,
+        # Blank by the 8 by 8 attribute cells holding nothing: a menu of a few words on black
+        # is 2% ink and was blank by pixels (A World of One-Way's, 2026-12-16).
+        cells=8,
         # Fuse's state before its first frame lacks the tape it is about to load, and one
         # saved while the traps load it lacks the rest: restored, they run another way.
         boot_state=False),

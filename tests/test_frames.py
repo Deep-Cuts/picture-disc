@@ -69,6 +69,16 @@ class MeasuresTest(unittest.TestCase):
         self.assertEqual(m["bg"], 0.5)
         self.assertEqual(m["colours"], 3)
 
+    def test_blank_by_cells(self):
+        # A few words on black: 2 cells of 32 hold a dot each, so by pixels it is blank and
+        # by 8 by 8 cells it isn't.
+        w, h = 64, 32
+        px = [0] * (w * h)
+        px[2 * w + 2] = px[18 * w + 42] = 0xFFFFFF
+        self.assertEqual(frames.measures(px, w, h)[0]["bg"], round(1 - 2 / 512, 4))
+        self.assertEqual(frames.measures(px, w, h, cell=8)[0]["bg"], round(30 / 32, 4))
+        self.assertEqual(frames.measures([0] * (w * h), w, h, cell=8)[0]["bg"], 1.0)
+
     def test_diff_against_the_previous_sample(self):
         a = [0] * 64
         _, ga = frames.measures(a, 8, 8)

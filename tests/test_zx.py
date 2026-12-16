@@ -183,6 +183,18 @@ class RomTextTest(unittest.TestCase):
             self.assertEqual(zx.rom_text(inverse, w, h)[0], 5)   # INVERSE or a flash: either colour is ink
         self.assertEqual(zx.rom_text(*self.page(30)), (0, 30))     # not the ROM's font
 
+    def test_basics_own_screen(self):
+        # A listing: the ROM's font, black on BASIC's white, border and all. A game's page in
+        # the ROM's font but its own colours, or in its own font, isn't the machine's.
+        white = 0xC6C3C6   # Fuse Standard's white in the core's 16-bit pixels
+        listing = [white] * 100 + [0] * 20
+        self.assertTrue(zx.basic_screen(listing, 87, 87))
+        self.assertTrue(zx.basic_screen([0xC6C6C6] * 100 + [0] * 20, 87, 87))
+        self.assertFalse(zx.basic_screen([0xFFFFFF] * 100 + [0] * 20, 87, 87))   # bright white
+        self.assertFalse(zx.basic_screen(listing, 80, 87))
+        self.assertFalse(zx.basic_screen(listing, 0, 0))
+        self.assertFalse(zx.basic_screen([0x0000C6] * 100 + [0] * 20, 87, 87))
+
     def test_the_fingerprints(self):
         self.assertEqual(len(zx.ROM_FONT), 95)
         self.assertTrue(all(len(f) == 10 for f in zx.ROM_FONT))

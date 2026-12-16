@@ -39,14 +39,17 @@ EXPECTED = {
     # The Spectrum (the pinned fuse, 120 s). Snake, walked: its menu, and the snake heading
     # off at its first level (it dies about 1.5 s in, so one take).
     "snake": ({"line": "walk", "frame": 546, "how": "last screen left"}, {"line": "walk", "frame": 654}),
-    # 3D Dungeon, walked: a miss. Enter runs the BASIC listing the snapshot holds, but its
-    # dungeon view blinks a few cells every 1.5 s, too little to move and too much to hold
-    # still, so neither the moving rules nor the still fallback take it, and a BASIC listing
-    # is no title.
-    "dungeon": (None, None),
+    # 3D Dungeon, walked: a miss. Enter runs the BASIC listing the snapshot holds (BASIC's
+    # own screen, no title), but its dungeon view blinks a few cells every 1.5 s, too
+    # little to move and too much to hold still, so neither the moving rules nor the still
+    # fallback take it. With no play found, the last screen pressed stands in as the title.
+    "dungeon": ({"line": "walk", "frame": 4212, "how": "last press"}, None),
     # GLAZX by its per-dump script (tests/scripts/zx): the logo page with its three control
-    # icons, and a round late on, the bonuses out.
-    "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5904}),
+    # icons, and a round late on.
+    "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5652}),
+    # A World of One-Way, walked: its menu, a few words on black. No gameplay: the walk
+    # presses Space into the menu over and over.
+    "oneway": ({"line": "walk", "frame": 3978, "how": "last press"}, None),
     # DOS (the pinned dosbox_pure, 90 s, walked). The one-pick rule takes the last screen a
     # press left, which on these games is a page of words or a board, never gameplay: the
     # takes below are what a run keeps. No DOS run finds gameplay (see docs/dos.md).
@@ -114,14 +117,19 @@ TAKES = {
                ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
                ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
                ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
-    "dungeon": ([], [["snap", "walk", 1218, ["still"], "6f1c8ca674c5ac4f"],
-                     ["snap", "walk", 2718, ["still"], "b45615a856b96214"],
-                     ["snap", "walk", 606, ["fade", "still"], "681b2f19075e290e"]]),
+    # 3D Dungeon: a dungeon view stands in as the title (no play was found); the views after
+    # it look the same and blink (title, still).
+    "dungeon": ([["title", 1, "walk", 4212, "b3e91a57fffe72ac"]],
+                [["snap", "walk", 4290, ["title", "still"], "cb2ca2d3733d146d"]]),
     # GLAZX's loading screen first, from the tape; its map menu is turned down as the title.
+    # The round kept moved from 5904 to 5652 when blank went by cells (2026-12-16): the same
+    # round, the clock at 7 and not 2.
     "glazx": ([["title", 1, "loading", 3, "dd1d0f6bd063b2a8"], ["title", 2, "script", 714, "dea56cd0f07dbfd7"],
-               ["snap", 1, "script", 5904, "fff34a7cf540ffe8"]],
-              [["snap", "script", 5916, ["duplicate"], "bbd98d479802365c"],
+               ["snap", 1, "script", 5652, "984c282c9fee616c"]],
+              [["snap", "script", 5658, ["duplicate"], "b61152f462b0a0b9"],
                ["snap", "script", 918, ["title"], "d1098934f0582c49"]]),
+    # One-Way's menu was blank by pixels (2% ink), and its ASM 2021 contest splash the title.
+    "oneway": ([["title", 1, "walk", 3978, "2470d2b0a35e60c7"]], []),
     # DOS. ZZT: the demo world's title board with its menu. The About page and the board
     # after it are pages of words (text). No gameplay: ZZT starts a world paused.
     "zzt": ([["title", 1, "walk", 1620, "d69b3dd0887ae239"]],

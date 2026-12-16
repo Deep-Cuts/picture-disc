@@ -12,7 +12,7 @@ then look at the new picks before updating the test's expectations.
 
 `thwaite-script` replays Thwaite's pad-policy presses as a script, so the
 picking for a walk or a script runs on a real line too. The Spectrum games
-run 120 s: Snake and 3D Dungeon walked (systems.WALKS), GLAZX by its
+run 120 s: Snake, 3D Dungeon and A World of One-Way walked (systems.WALKS), GLAZX by its
 per-dump script (tests/scripts/zx/<sha1>.json, the form a batch reads from
 the work folder's scripts/<system>/<sha1>.json). The DOS games are walked for
 90 s (docs/dos.md). Name fixtures to record
@@ -36,6 +36,7 @@ SCRIPTS = ROOT / "tests" / "scripts"
 GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc",
          "thwaite": "thwaite/thwaite.nes", "nova": "nova/nova.nes"}
 WALKED = {"snake": "snake/snake-1.01.tzx", "dungeon": "dungeon/dungeon_v7.z80", "glazx": "glazx/glazx48.tap",
+          "oneway": "oneway/Wow.tap",
           "zzt": "zzt/RecOfZZT.zip", "sayswho": "sayswho/sayswho.zip", "smiley": "smiley/smiley.zip",
           "mistral": "mistral/mistral.zip", "senet": "senet/senet.zip", "zmiy": "zmiy/zmiy.zip"}
 

@@ -239,7 +239,7 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
             out.append("still")
     if facts.get("repeats") is False:
         out.append("unstable")
-    if known_screen(facts, screens):
+    if known_screen(facts, screens) or facts.get("machine"):
         out.append("boot")
     if is_text(facts) and (kind == "snap" or not facts.get("alone", False)):
         out.append("text")

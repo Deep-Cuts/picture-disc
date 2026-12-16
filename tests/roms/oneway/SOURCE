@@ -1,0 +1,9 @@
+game: A World of One-Way 0.41, by Serdjuk (for the ASM 2021 contest)
+system: zx
+file: Wow.tap, from the 0.41 release asset A-World-of-One-way_0.41.zip (sha1
+  0f6aa0f82f73e356ee07aba6f8e02f5be1fec017), which also holds an info.txt
+sha1: 8e310e0636f6afdf82ebb333921355236e19db78
+repository: https://github.com/Serdjuk/A-World-of-One-way
+tag: 0.41 (commit 9c5e3142f9f225bbfcca52a4d3c9de89c00753d9)
+licence: Apache-2.0 (LICENSE); the repository has no NOTICE file
+source: not kept here; the Apache licence doesn't ask for it

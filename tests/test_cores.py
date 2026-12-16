@@ -38,8 +38,9 @@ PINNED_PICKS = {
 # GLAZX's first title is its tape's loading screen. 3D Dungeon is a miss (test_pick.py).
 PINNED_WALKS = {
     "snake/snake-1.01.tzx": ((546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
-    "dungeon/dungeon_v7.z80": (None, None),
-    "glazx/glazx48.tap": ((3, "dd1d0f6bd063b2a8"), (5904, "fff34a7cf540ffe8")),
+    "dungeon/dungeon_v7.z80": ((4212, "b3e91a57fffe72ac"), None),
+    "glazx/glazx48.tap": ((3, "dd1d0f6bd063b2a8"), (5652, "984c282c9fee616c")),
+    "oneway/Wow.tap": ((3978, "2470d2b0a35e60c7"), None),
     "zzt/RecOfZZT.zip": ((1620, "d69b3dd0887ae239"), None),
     "sayswho/sayswho.zip": ((90, "7ab77b40261acc15"), None),
     "smiley/smiley.zip": ((78, "d03130abdbcc02c5"), None),
