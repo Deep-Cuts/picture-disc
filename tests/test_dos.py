@@ -146,6 +146,57 @@ class StartTest(unittest.TestCase):
         self.assertNotIn("clock", run.wiring(systems.SYSTEMS["dos"], "x", None, False))
 
 
+class DpmiTest(unittest.TestCase):
+    """CWSDPMI.EXE goes beside a DJGPP program in a dump that has none."""
+    STUB = b"MZ" + bytes(510) + b"go32stub, v 2.05T" + bytes(51) + b"CWSDPMI.EXE" + bytes(100)
+    HOST = b"MZ cwsdpmi"
+
+    def test_djgpp(self):
+        self.assertTrue(dos.djgpp(self.STUB))
+        self.assertFalse(dos.djgpp(EXE))
+        self.assertFalse(dos.djgpp(bytes(3000) + self.STUB))   # only the stub, at the start
+
+    def test_folders(self):
+        files = {"GAMES/EMPONG/EMPONG.EXE": self.STUB, "GAMES/EMPONG/TOOL.EXE": EXE, "PLAY.EXE": self.STUB,
+                 "BATLINKS/EMPONG.BAT": b""}
+        self.assertEqual(dos.dpmi_folders(files), ["", "GAMES/EMPONG"])
+        self.assertEqual(dos.dpmi_folders(dict(files, **{"BIN/CWSDPMI.EXE": self.HOST})), [])
+        self.assertEqual(dos.dpmi_folders({"GAME.EXE": EXE}), [])
+
+    def test_launch_adds_it(self):
+        import hashlib
+        files = {"GAMES/EMPONG/EMPONG.EXE": self.STUB}
+        data, s = dos.launch(files, "empong.zip", dpmi=self.HOST)
+        self.assertEqual(dos.from_dosz(data)["GAMES/EMPONG/CWSDPMI.EXE"], self.HOST)
+        self.assertEqual(s.recipe(), {"how": "program", "path": "GAMES\\EMPONG\\EMPONG.EXE", "args": "",
+                                      "added": {"GAMES\\EMPONG\\CWSDPMI.EXE": hashlib.sha1(self.HOST).hexdigest()}})
+        data, s = dos.launch(files, "empong.zip")   # no host to hand: as it is
+        self.assertNotIn("GAMES/EMPONG/CWSDPMI.EXE", dos.from_dosz(data))
+        self.assertNotIn("added", s.recipe())
+        # A dump that has its own keeps it, and its zip is what it was.
+        own = dict(files, **{"GAMES/EMPONG/CWSDPMI.EXE": b"theirs"})
+        self.assertEqual(dos.launch(own, "x", dpmi=self.HOST)[0], dos.launch(own, "x")[0])
+
+    def test_the_host_in_the_cores_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(dos.dpmi_host(tmp))
+            (Path(tmp) / "CWSDPMI.EXE").write_bytes(self.HOST)
+            self.assertIsNone(dos.dpmi_host(tmp), "not the pinned one")
+            with mock.patch.dict(dos.CWSDPMI, exe_sha1=__import__("hashlib").sha1(self.HOST).hexdigest()):
+                self.assertEqual(dos.dpmi_host(tmp), self.HOST)
+
+    def test_mistral_without_its_host_runs_as_mistral(self):
+        """Mistral's package has CWSDPMI.EXE beside GAME.EXE, as the pinned one: taken out and
+        added back by the runner, the core gets the very zip it got."""
+        rom = HERE / "roms" / "mistral" / "mistral.zip"
+        files = dos.canonical(dos.unpack(rom))
+        host = files.pop("GAMES/MISTRAL/CWSDPMI.EXE")
+        self.assertEqual(__import__("hashlib").sha1(host).hexdigest(), dos.CWSDPMI["exe_sha1"])
+        self.assertEqual(dos.dpmi_folders(files), ["GAMES/MISTRAL"])
+        self.assertEqual(dos.launch(files, "mistral.zip", dpmi=host)[0],
+                         dos.launch(dos.canonical(dos.unpack(rom)), "mistral.zip")[0])
+
+
 class TextTest(unittest.TestCase):
     def setUp(self):
         png = pngread.read((HERE / "fixtures" / "dos-prompt.png").read_bytes())

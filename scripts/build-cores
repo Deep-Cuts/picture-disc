@@ -9,7 +9,9 @@ dosbox_pure). Each core is fetched at its commit alone (no history), built
 with the repo's own makefile, and left in the cores folder as
 `<core>_libretro.so` with its licence (`.LICENSE`) and its build record
 (`.json`: repo, commit, licence, the .so's sha256, compiler), which the
-runner reads to put the commit in every recipe.
+runner reads to put the commit in every recipe. With dosbox_pure it also
+fetches CWSDPMI, the DPMI host DJGPP games need (dos.CWSDPMI), from DJGPP's
+site, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
 
 The cores folder is --out, else PICTURE_DISC_CORES, else <work folder>/cores,
 the same folder `picture-disc capture` reads. `--check` says which cores
@@ -18,6 +20,8 @@ there are built at their pins, and fails when one a system runs isn't.
 
 import argparse
 import datetime
+import hashlib
+import io
 import json
 import os
 import platform
@@ -25,12 +29,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from picturedisc import cli, cores, systems  # noqa: E402
+from picturedisc import cli, cores, dos, systems  # noqa: E402
 
 
 def used() -> list[str]:
@@ -93,6 +99,30 @@ def build(name: str, pin: dict, build_root: Path, out: Path, jobs: int) -> dict:
     return rec
 
 
+def fetch_cwsdpmi(out: Path) -> None:
+    """CWSDPMI.EXE and its terms into the cores folder, from the pinned zip (dos.CWSDPMI)."""
+    pin = dos.CWSDPMI
+    if dos.dpmi_host(out) is not None:
+        print(f"cwsdpmi: {out / dos.DPMI_NAME} already there", flush=True)
+        return
+    print(f"cwsdpmi: fetching {pin['url']}", flush=True)
+    req = urllib.request.Request(pin["url"], headers={"User-Agent": "picture-disc"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        data = r.read()
+    if hashlib.sha256(data).hexdigest() != pin["zip_sha256"]:
+        raise SystemExit(f"error: cwsdpmi: {pin['url']} isn't the pinned zip (sha256 differs)")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        exe, doc = z.read(pin["exe"]), z.read(pin["doc"])
+    if hashlib.sha1(exe).hexdigest() != pin["exe_sha1"]:
+        raise SystemExit("error: cwsdpmi: the zip's CWSDPMI.EXE isn't the pinned one")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "CWSDPMI.DOC").write_bytes(doc)
+    tmp = out / (dos.DPMI_NAME + ".part")
+    tmp.write_bytes(exe)
+    os.replace(tmp, out / dos.DPMI_NAME)
+    print(f"cwsdpmi: {out / dos.DPMI_NAME} ({len(exe):,} bytes); its source: {pin['source']}", flush=True)
+
+
 def check(out: Path) -> int:
     pins, needed = cores.pins(), set(used())
     bad = 0
@@ -109,6 +139,9 @@ def check(out: Path) -> int:
         ok = state == "at its pin"
         bad += name in needed and not ok
         print(f"{name:12} {state}{'' if name in needed else ' (no system runs it yet)'}")
+    dpmi = dos.dpmi_host(out) is not None
+    bad += "dosbox_pure" in needed and not dpmi
+    print(f"{'cwsdpmi':12} {'the pinned one' if dpmi else 'missing'} (for DJGPP games without it)")
     return 1 if bad else 0
 
 
@@ -132,6 +165,8 @@ def main() -> int:
     try:
         for name in names:
             build(name, pins[name], build_root, out, args.jobs)
+        if "dosbox_pure" in names:
+            fetch_cwsdpmi(out)
     finally:
         if not args.build:
             shutil.rmtree(build_root, ignore_errors=True)
