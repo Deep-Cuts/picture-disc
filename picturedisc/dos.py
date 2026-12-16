@@ -1,0 +1,472 @@
+"""DOS: a game is a folder of files, and something in it has to be started.
+
+A DOS game comes as a zip (or DOSBox Pure's `.dosz`, a zip by another
+name) or as the folder itself. DOSBox Pure mounts a zip as drive C:, so the
+runner hands it one, built here in memory from the game's files:
+
+- **The files, as DOS sees them.** Names upper-cased (DOS is blind to case),
+  a folder that holds everything else dropped (`KEEN/KEEN1.EXE` and
+  `KEEN1.EXE` are one game), a Mac's `__MACOSX` and `.DS_Store` left out.
+  The zip is stored, not compressed, in name order, every file dated
+  1980-01-01, so the same files always give the same bytes. UNPACKED caps
+  the whole.
+- **The dump's hash is its files', not its zip's.** No public list names a
+  DOS zip (libretro-database's DOS.dat names a game's main program by CRC
+  and size), and a zip's bytes change every time someone packs it again. So
+  a DOS dump's sha1 is the sha1 of its manifest: a line for each file, its
+  DOS path, its size and its own sha1, in name order (`manifest`). A zip,
+  the same zip packed again and the folder it came from have one hash.
+- **What to start** (`start`). A per-dump script's `start` first; else the
+  game's own `dosbox.conf` (DOSBox Pure reads it and runs its autoexec);
+  else a `DOSBOX.BAT` at the top, which DOSBox Pure runs; else the one
+  program it finds: a DOS `.exe`, `.com` or `.bat` (a Windows program isn't
+  one) that isn't a setup, installer, readme viewer, order form, DOS
+  extender, driver or archiver (NOT_THE_GAME), and isn't in a folder of
+  sources, documents or tools (NOT_IN). Of several, a batch file that runs
+  another of them and that none runs is the way in; then the ones nearest
+  the top; then the one named as the dump is; then a START, PLAY, GO, RUN
+  or GAME. Still several is `NoStart`: the dump needs a script naming one.
+  The runner then adds a `DOSBOX.BAT` that sets the clock (CLOCK), changes
+  to the program's folder and runs it, which DOSBox Pure starts in place of
+  its own menu.
+
+The screen's text (`text`, `letters`). A DOS program that writes through the
+BIOS draws its characters from the VGA card's own font: 8 by 16 in the 80
+by 25 text mode, 8 by 14 on an EGA, 8 by 8 in 320 by 200. DOSBox Pure
+draws text mode 640 pixels wide, so the cells sit on an 8 pixel grid from
+the top left. FONT keeps a fingerprint of each printable character of
+DOSBox's font in those three sizes (never the font: only the first 8 hex
+digits of the sha256 of its rows), so a cell can be read as a letter.
+A page of words (a prompt, a setup menu, a DOS error) is mostly letters; a
+text mode title drawn in blocks, shades and lines (ANSI art) is not, so it
+is kept as a title while the page of words is turned down as `text`. The
+box-drawing characters (BOX) framing a page count for neither, and in text
+mode a cell of one colour for nothing, so a framed dialog on a coloured
+screen still reads as the page of words it is. Games that print through the BIOS in a graphics
+mode use the same font, so their words are read too.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import zipfile
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+UNPACKED = 64 * 1024 * 1024   # the most a game's files may come to (design: the in-memory .dosz)
+DATE = (1980, 1, 1, 0, 0, 0)  # every file in the zip the core gets: the same files, the same bytes
+PROGRAMS = (".EXE", ".COM", ".BAT")
+JUNK = re.compile(r"(^|/)(__MACOSX/|\.DS_STORE$|THUMBS\.DB$)")
+
+# Programs that aren't the way into a game, by name without the extension: setup and
+# install, sound and joystick setup, readme viewers, order forms, DOS extenders, drivers,
+# memory managers and archivers. A name starting with one of PREFIXES counts too.
+NOT_THE_GAME = frozenset("""
+SETUP INSTALL INSTAL INSTALLR UNINSTAL UNINST DEINSTAL CONFIG CONFIGUR CONFIGURE SETSOUND
+SNDSETUP SOUNDSET SETBLAST SETMIDI SETUPSND SETJOY CALIBRAT SETCARD SETMODE SOUND
+README READ READ_ME READTHIS READMOI LIESMICH VIEW VIEWER VIEWDOC SHOWDOC MANUAL HELP HELPME
+INFO ORDER ORDERFRM REGISTER REGISTR CATALOG CATALOGU VENDOR SYSOP BBS UPGRADE PATCH
+DOS4GW DOS32A PMODEW CWSDPMI CWSDSTUB UNIVBE VBEPLUS LOADFIX EMM386 HIMEM SMARTDRV MSCDEX
+MOUSE CTMOUSE GMOUSE GO32 GO32-V2 PKUNZIP PKZIP UNZIP ZIP LHA ARJ RAR UNRAR LZEXE PKLITE DIET
+DEBUG EDIT FORMAT SHARE KEYB MODE CHOICE XCOPY DELTREE DEICE
+""".split())
+PREFIXES = ("SETUP", "INSTAL", "UNINST", "README", "CONFIG")
+# Folders whose programs aren't the way in: sources, documents, a FreeDOS package's
+# APPINFO and BATLINKS (whose batch files run the game from where FreeDOS installs it),
+# tools and drivers.
+NOT_IN = frozenset("SOURCE SOURCES SRC APPINFO BATLINKS LINKS DOC DOCS UTIL UTILS TOOLS "
+                   "DRIVER DRIVERS EXTRAS".split())
+LAUNCHERS = ("START", "PLAY", "GO", "RUN", "GAME")
+
+
+class NoStart(ValueError):
+    """No one program to start: none, or several the rules can't choose between."""
+
+    def __init__(self, message: str, programs: list[str]):
+        super().__init__(message)
+        self.programs = programs
+
+
+# -- the game's files --------------------------------------------------------------
+
+def unpack(path: str | Path) -> list[tuple[str, bytes]]:
+    """A game's files as (name with / between folders, bytes): a zip's members, or a
+    folder's files. Raises ValueError for anything else, OSError when it can't be read,
+    and ValueError past UNPACKED."""
+    path = Path(path)
+    out, total = [], 0
+    if path.is_dir():
+        for p in sorted(path.rglob("*")):
+            if p.is_file():
+                total += p.stat().st_size
+                if total > UNPACKED:
+                    raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
+                out.append((p.relative_to(path).as_posix(), p.read_bytes()))
+        return out
+    try:
+        with zipfile.ZipFile(path) as z:
+            members = [i for i in z.infolist() if not i.is_dir()]
+            if sum(i.file_size for i in members) > UNPACKED:
+                raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
+            return [(i.filename, z.read(i)) for i in members]
+    except zipfile.BadZipFile as e:
+        raise ValueError(f"bad zip: {e}") from e
+
+
+def canonical(entries: list[tuple[str, bytes]]) -> dict[str, bytes]:
+    """The files as DOS sees them: upper case, / between folders, junk left out, and a
+    folder that holds every file dropped. Raises ValueError for two files DOS would see
+    as one, or no files at all."""
+    files: dict[str, bytes] = {}
+    for name, data in entries:
+        name = name.replace("\\", "/").lstrip("/").upper()
+        if not name or name.endswith("/") or JUNK.search(name):
+            continue
+        if name in files:
+            raise ValueError(f"two files named {name}")
+        files[name] = data
+    if not files:
+        raise ValueError("no files")
+    while True:
+        tops = {n.split("/", 1)[0] for n in files}
+        if len(tops) != 1 or not all("/" in n for n in files):
+            break
+        files = {n.split("/", 1)[1]: d for n, d in files.items()}
+    return dict(sorted(files.items()))
+
+
+def manifest(files: dict[str, bytes]) -> str:
+    """The sha1 a DOS dump is keyed by: of a line per file, `path<TAB>size<TAB>sha1`, in
+    name order, the path as `canonical` gives it."""
+    h = hashlib.sha1()
+    for name in sorted(files):
+        h.update(f"{name}\t{len(files[name])}\t{hashlib.sha1(files[name]).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def dosz(files: dict[str, bytes]) -> bytes:
+    """A stored zip of the files, in name order, every one dated DATE: the bytes depend on
+    the files alone."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        for name in sorted(files):
+            info = zipfile.ZipInfo(name, DATE)
+            info.create_system = 0
+            info.external_attr = 0x20   # the DOS archive bit, nothing else
+            z.writestr(info, files[name])
+    return buf.getvalue()
+
+
+def from_dosz(data: bytes) -> dict[str, bytes]:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {i.filename: z.read(i) for i in z.infolist() if not i.is_dir()}
+
+
+# -- what to start -----------------------------------------------------------------
+
+def dos_program(name: str, data: bytes) -> bool:
+    """Whether a file is a DOS program: a .com or .bat, or an .exe that is an MZ program
+    and not a Windows one (its new header PE or NE). A DOS extender's LE or LX is DOS."""
+    ext = name[name.rfind("."):].upper() if "." in name else ""
+    if ext in (".COM", ".BAT"):
+        return True
+    if ext != ".EXE" or data[:2] not in (b"MZ", b"ZM"):
+        return False
+    if len(data) >= 0x40:
+        at = int.from_bytes(data[0x3C:0x40], "little")
+        if 0x40 <= at <= len(data) - 4 and data[at:at + 2] in (b"PE", b"NE"):
+            return False
+    return True
+
+
+def _stem(path: str) -> str:
+    base = path.rsplit("/", 1)[-1]
+    return base.rsplit(".", 1)[0] if "." in base else base
+
+
+def programs(files: dict[str, bytes]) -> list[str]:
+    """The DOS programs that could start the game, by NOT_THE_GAME and NOT_IN."""
+    out = []
+    for name, data in files.items():
+        if not name.endswith(PROGRAMS) or not dos_program(name, data):
+            continue
+        stem, folders = _stem(name), name.split("/")[:-1]
+        if stem in NOT_THE_GAME or stem.startswith(PREFIXES) or any(f in NOT_IN for f in folders):
+            continue
+        out.append(name)
+    return sorted(out)
+
+
+def _runs(bat: bytes, others: list[str]) -> set[str]:
+    """Which of `others` a batch file runs: their names as words in its text."""
+    words = set(re.findall(r"[A-Z0-9_~$!#&@^-]+", bat.decode("latin-1").upper()))
+    return {o for o in others if _stem(o) in words}
+
+
+def plain(name: str) -> str:
+    """A dump's name as a program's might be: its letters and digits, before any tags."""
+    base = Path(name).name
+    base = base[:-5] if base.lower().endswith(".dosz") else base[:-4] if base.lower().endswith(".zip") else base
+    base = re.split(r"[(\[]", base)[0]
+    return re.sub(r"[^A-Z0-9]", "", base.upper())
+
+
+def choose(files: dict[str, bytes], name: str) -> tuple[str, str]:
+    """The program to start and why, by the rules in the module's notes. Raises NoStart."""
+    found = programs(files)
+    if not found:
+        raise NoStart("no DOS program to start", [])
+    if len(found) == 1:
+        return found[0], "the only program"
+    bats = [p for p in found if p.endswith(".BAT")]
+    run_by = {p: set() for p in found}
+    for b in bats:
+        for o in _runs(files[b], [p for p in found if p != b]):
+            run_by[o].add(b)
+    tops = [b for b in bats if not run_by[b] and _runs(files[b], [p for p in found if p != b])]
+    if len(tops) == 1:
+        return tops[0], "the batch file that runs the rest"
+    left = [p for p in found if not run_by[p]] or found
+    depth = min(p.count("/") for p in left)
+    near = [p for p in left if p.count("/") == depth]
+    if len(near) == 1:
+        return near[0], "the only program nearest the top"
+    want = plain(name)
+    if len(want) >= 3:
+        named = [p for p in near if _stem(p) == want[:8] or (len(_stem(p)) >= 3 and want.startswith(_stem(p)))]
+        if len(named) == 1:
+            return named[0], "named as the dump is"
+    for word in LAUNCHERS:
+        hit = [p for p in near if _stem(p) == word]
+        if len(hit) == 1:
+            return hit[0], f"named {word}"
+    raise NoStart(f"{len(near)} programs and no way to choose: {', '.join(near[:8])}"
+                  f"{' ...' if len(near) > 8 else ''}; name one with a script's start", near)
+
+
+@dataclass
+class Start:
+    """How the game is started: `how` is script, conf, bat or program; `path` the program
+    (DOS path, backslashes) and `args` its arguments, for script and program; `why` the
+    rule that chose it."""
+    how: str
+    path: str = ""
+    args: str = ""
+    why: str = ""
+    options: dict[str, str] = field(default_factory=dict)   # core options it needs
+
+    def recipe(self) -> dict:
+        return {"how": self.how, "path": self.path, "args": self.args}
+
+
+def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Start:
+    """What starts the game: a script's `wanted` ("GAMES\\KILO\\KILO.BAT" with any
+    arguments after it), the game's own dosbox.conf, its own DOSBOX.BAT, or the program
+    `choose` finds. Raises NoStart."""
+    if wanted:
+        path, _, args = wanted.strip().partition(" ")
+        key = path.replace("\\", "/").lstrip("/").upper()
+        if key not in files:
+            raise NoStart(f"the script's start {path} isn't in the dump", programs(files))
+        return Start("script", key.replace("/", "\\"), args.strip(), "the script")
+    if "DOSBOX.CONF" in files:
+        return Start("conf", why="its own dosbox.conf", options={"dosbox_pure_conf": "inside"})
+    if "DOSBOX.BAT" in files:
+        return Start("bat", "DOSBOX.BAT", why="its own DOSBOX.BAT")
+    path, why = choose(files, name)
+    return Start("program", path.replace("/", "\\"), "", why)
+
+
+# The machine's clock, set before the game starts. DOSBox starts its BIOS tick count and
+# DOS date from the host's clock, so a game that seeds its random numbers from the timer
+# (SaysWho's sequence) played differently on every run. CLOCK is a 23-byte program the
+# runner adds beside the game: INT 1Ah function 01h sets the tick count to 0 (midnight),
+# INT 21h function 2Bh the date to CLOCK_DATE, and it exits. A game that reads the CMOS
+# clock itself still sees the host's time.
+CLOCK_NAME = "PDCLOCK.COM"
+CLOCK_DATE = (1990, 1, 1)
+CLOCK = bytes([
+    0xB4, 0x01, 0x31, 0xC9, 0x31, 0xD2, 0xCD, 0x1A,        # mov ah,1; xor cx,cx; xor dx,dx; int 1Ah
+    0xB4, 0x2B, 0xB9, *CLOCK_DATE[0].to_bytes(2, "little"),  # mov ah,2Bh; mov cx,year
+    0xBA, CLOCK_DATE[2], CLOCK_DATE[1], 0xCD, 0x21,           # mov dx,month:day; int 21h
+    0xB8, 0x00, 0x4C, 0xCD, 0x21])                          # mov ax,4C00h; int 21h
+
+
+def batch(s: Start) -> bytes:
+    """The DOSBOX.BAT that starts a program: set the clock (CLOCK), change to the
+    program's folder, run it."""
+    folder, _, prog = s.path.rpartition("\\")
+    call = "call " if prog.endswith(".BAT") else ""
+    lines = ["@echo off", f"\\{CLOCK_NAME}", f"cd \\{folder}", f"{call}{prog}{' ' + s.args if s.args else ''}"]
+    return ("\r\n".join(lines) + "\r\n").encode("latin-1")
+
+
+def launch(files: dict[str, bytes], name: str, wanted: str | None = None) -> tuple[bytes, Start]:
+    """The zip the core gets and how it starts the game: the files and CLOCK, with a
+    DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or
+    CLOCK run first from the game's own. Raises NoStart. A game's own dosbox.conf runs
+    its autoexec as it is, the clock unset."""
+    s = start(files, name, wanted)
+    if s.how in ("script", "program"):
+        files = dict(files, **{"DOSBOX.BAT": batch(s), CLOCK_NAME: CLOCK})
+    elif s.how == "bat":
+        files = dict(files, **{"DOSBOX.BAT": f"@\\{CLOCK_NAME}\r\n".encode() + files["DOSBOX.BAT"],
+                               CLOCK_NAME: CLOCK})
+    return dosz(files), s
+
+
+# -- the screen's text ---------------------------------------------------------------
+
+# The first 8 hex digits of the sha256 of each printable character's rows (! to ~, in
+# order) in DOSBox's VGA font, by the font's height; a row is a byte, its top bit the
+# leftmost pixel.
+_PRINTS = {
+    16: """
+147bbcb6 093c66e8 02883b33 5c558178 304d594e fc996dba 0b46291d 12f3e737 0962b5c1
+e50142c6 cbae1129 01434a4b bc1af034 1935cf01 9f70b2c6 c45a06b9 285d11a4 5b1d5220
+57a8a535 e82b8790 51475db1 7bf09439 936bb7af b8591164 2d122d2c 8e4e1d0a 21777f7c
+bf877905 ed27ed5c 710b9976 b539ec31 283bba4c db27b092 d1aba32f 75cb7e76 02ca12bd
+66b6c39b efbf88dd 5eab838d efcc60a1 1e878bb2 9fe2e2fc 81a475b7 9f009d98 1b57a4fc
+cd03fe56 bcbecfeb 1131f55c fb870f30 76df97b0 be0a6510 1881130d 8b509e6d 03597a7d
+2ecd5853 678a2192 6647fc06 b789188a 1248182f caa28681 a881a11e 07f1219f 200b1d8d
+bbbb6e4c 16285526 2a67f8a1 41e8e4f3 9cabcd26 cedde8f2 008edaea c6bbc2d6 feb8a978
+d9e470af d8152f6f 72105a56 0be2541a c5593647 ad3ee273 4b968c6b 10d933ec fb63e75e
+c0e6a6dd 660e054c 6595a07b 5bb2ba9c a3861649 3ad12b10 c6f3439d b24f3204 13b3aa84
+89d599e8 2a4f06f3 5625cc3a 8f406bd3
+""",
+    14: """
+b3a05d2a 240133f8 b3983a16 3073e197 ca2488da 5e124cd8 dac969b2 feb4f37e 51051e4f
+81633250 56d6760f a0831acd fdef798a 7797f2cb e0a46013 638ceef8 27ab91f7 42e81dfb
+852ff5b8 51c0ed0e fefabd14 4b9bc1bf b591c15a 6840de76 e9f2e53b 083eded5 8ecbf2fa
+01188b3a 4dd405c3 5038b40c 881bc179 f22053df 7777ee9b bb346544 d395fadc 35e638ea
+010c8c50 df42aeae 3d064032 eb5bd30c 6f3a10b5 0c223a84 6b5c0719 7899a427 eac18157
+f6222116 f59e2c18 6a52edee 5b8f66c5 04798ab8 e3b3f997 aa315c0a 5b145f55 901e0e18
+c46670a1 9148c34c 9ffc0c3d b4dbd04c 748bcead 397c3e21 44021fc9 4e220f31 7a967643
+343afed8 66760faf dcfdca6c cea36135 c3517cf9 e6901530 e143ddec ff21d8c8 9c0dde1e
+ad7c0558 7830d9af acc3133b 6ea358cd fc33efb9 20504c36 e27ae910 4f47a50c b6f55e86
+f2b97595 023073ef 29471fa4 a31cb623 8380ddb0 df60672d 15916981 dddf1d76 e45fa397
+6e783bb5 cb4a1cdd 6a3ab005 e7716749
+""",
+    8: """
+43fe5744 ed513c9c 24ecb070 5877c03f cef6f610 3bf47dc6 811e61a4 5f5baa59 9e1df79a
+31e48050 55ef4a5c 248c36c5 edcabf2c 9fa505d2 3f589154 02a7d65f 646a48c4 3ad04510
+0d2ae738 39b1250a 79c6ab75 f6155198 63e1118b e9833ea6 41018d2e 46ccb574 8690a975
+c3f64e42 45bfa372 a1b18a5b 0bc2c1c6 6fc4e68e b6df1d9e df20b842 f719b1a9 915b11da
+586de96b 39c041a2 ca649120 c381f4ac 12464c5d 9dec1327 f0c33056 980eba0f fcd1771e
+c2c37afb d16075e6 42a265af 930e3051 30525da3 e347ab5b f959d014 08856ebb 82e0d2c7
+2ab97121 d93c5fe0 8b2b6abd a3f70520 f2a1ede5 e15cc9c5 f367f800 a2212f4d b8862208
+d6ce1033 fdd32172 5077120d f38c0bdf c4a6bd63 64bd8696 2f58db27 0d5ae985 f7452062
+0d3cd6dd 04061413 9712f916 b60b3b9a e556c327 86e9f1a2 9533153e 1af06019 2e0a16ef
+37eba277 83727df3 71918554 c5d8b7bb be4dcf5a a911780b dffd86df c3da57a4 e13e9833
+3cc8693e d07563c7 94d57ff3 2a0fc8e1
+""",
+}
+
+FONT: dict[int, dict[str, str]] = {h: dict(zip(s.split(), map(chr, range(33, 127)))) for h, s in _PRINTS.items()}
+
+# The box-drawing characters, code page 437's 179 to 218 in the same fonts: the frames
+# drawn round a page of text, neither letters nor picture.
+_BOX = {
+    16: """
+dcd40b25 0dba19b8 697a244a c318e0f5 63be0cfd ecdfc984 cedee88a 6d719c54 4ac8a557 20ca0e9d
+945c472d c3ed979f 028cf691 5ea41ccf 5d3d9de2 f0c7c8b4 9da28e72 4f8c41de f43600ff 9686df6d
+59fa0899 2b0d1504 4c341954 a30c7100 8333cec5 e5ac9500 1ea1c436 3a34bfc6 79321268 6002f1af
+e81cba01 ce8f6359 8f1e25bc 6db4287c ffe1b8b8 57d70d4b d7127547 17ef446c b784d395 8ff76eba
+""",
+    14: """
+8e340d05 432d631c 8ac5c2fc 6d19763b 723a296b 48f06582 68fee681 bfccc446 107958f5 de8d23bb
+b1014a9e 478b65bf b2d7b79d b51faaf3 f5883c3f ee06ecbe 7604d757 906df4b7 04d54d71 7a3d8259
+500f4d19 51115017 d9b0c31a 861f8384 de7a347a 4af5a310 cf3605cd 6f4dc977 4f029288 5e8747c8
+c039ba3d fa744ff5 7b03078b a0fafcd1 7f1a613c 481870d1 f7c5bff6 98de73db 4cd3a980 e6658277
+""",
+    8: """
+7c36ddd8 7fd9db32 e0a95329 5a869a5d 7e62a575 80d1ed4c 9cf5562a cf1aa821 1a378a65 6af31b4d
+86f561a3 07a9e033 0f137c89 4e901375 ebd16afb 96c01fe7 2f7cdf05 21c0512c e1f8fa7e f87f1267
+5ad8720e b36917af edcf624a 1f33dd0e d0be2cac 389b75db a287aba4 ae5182bf 95b5b77e e9dd0fba
+8aee96bb b12c76ee 61a4db30 a5a1bcd7 914f2f47 df574ea7 ab8f7554 10e1fffc 97e82c05 01d4d2bd
+""",
+}
+BOX: dict[int, frozenset[str]] = {h: frozenset(s.split()) for h, s in _BOX.items()}
+FEWEST = 4   # letters a screen needs before its text is read at all
+
+
+def glyph(rows: bytes) -> str:
+    """A character cell's fingerprint, as FONT keeps them."""
+    return hashlib.sha256(rows).hexdigest()[:8]
+
+
+def heights(height: int) -> tuple[int, ...]:
+    """The font heights a screen this tall may be written in: 8 by 14 in 350 lines (EGA),
+    8 by 8 in 200 or fewer (CGA, 320 by 200), else 8 by 16 or 8 by 8 (text in 400 lines,
+    80 by 50, the BIOS writing in a graphics mode)."""
+    if height == 350:
+        return (14,)
+    return (8,) if height <= 200 else (16, 8)
+
+
+def read(pixels, width: int, height: int, rows: int) -> tuple[list[str], int, int]:
+    """The screen's text in a font `rows` tall: its lines (a cell that isn't a letter of
+    FONT reads as a space), the cells showing a letter, and the cells showing anything
+    else: two colours or more, not counting the box-drawing characters (BOX) framing a
+    page. In text mode (350 or 400 lines) a cell of one colour is a space on a coloured
+    background and counts for nothing, so a setup screen's coloured bars don't outweigh
+    its words; in a graphics mode one other than the screen's commonest colour is picture
+    (SaysWho's four flat squares). A 720 wide screen (9-dot text) is read 9 pixels a
+    cell, its first 8."""
+    step = 9 if width in (360, 720) else 8
+    font, box = FONT.get(rows, {}), BOX.get(rows, frozenset())
+    back = None
+    if height not in (350, 400):
+        counts = Counter(pixels[::7])
+        back = counts.most_common(1)[0][0] if counts else None
+    lines, letters, filled = [], 0, 0
+    for top in range(0, height - rows + 1, rows):
+        line = []
+        for left in range(0, width - step + 1, step):
+            cell = [pixels[(top + y) * width + left:(top + y) * width + left + 8] for y in range(rows)]
+            colours = {c for r in cell for c in r}
+            ch = " "
+            if len(colours) == 2:
+                for ink in colours:
+                    fp = glyph(bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell))
+                    if fp in font:
+                        ch = font[fp]
+                        letters += 1
+                        break
+                    if fp in box:
+                        ch = None
+                        break
+            if ch is None:
+                ch = " "
+            elif len(colours) > 1 or (back is not None and colours != {back}):
+                filled += 1
+            line.append(ch)
+        lines.append("".join(line).rstrip())
+    return lines, letters, filled
+
+
+def letters(pixels, width: int, height: int) -> tuple[int, int]:
+    """How much of a screen is the VGA font's printable characters: (cells showing one,
+    cells showing anything), in the font size that finds the most. The same two numbers
+    frames.text_page gives, so takes.is_text reads them."""
+    best = (0, 0)
+    for rows in heights(height):
+        _, n, filled = read(pixels, width, height, rows)
+        if n > best[0] or not best[1]:
+            best = (n, filled)
+    return best
+
+
+def text(ram, width: int, height: int, rgb) -> str:
+    """The screen's text for the walker (walk.Walk.text): its lines, in the font size that
+    reads the most letters; empty when fewer than FEWEST read. `ram` is unused: DOSBox Pure
+    doesn't share the machine's memory, and the BIOS font is on the screen anyway."""
+    best, most = "", FEWEST - 1
+    for rows in heights(height):
+        lines, n, _ = read(rgb, width, height, rows)
+        if n > most:
+            best, most = "\n".join(lines).rstrip("\n"), n
+    return best

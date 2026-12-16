@@ -101,10 +101,17 @@ class Session:
         for f in range(t + 1, frame + 1):
             self._run(1, line.pressed.get(f, frozenset()))
 
-    def _screen(self):
+    def _screen(self, whole: bool = False):
         """The frame as pixels: what the measures and signatures read (the screen inside
-        the border, on a system with `inner`), all of it, and the core's frame."""
+        the border, on a system with `inner`; every second pixel of a frame `halve` wide),
+        all of it (None for a halved frame unless `whole`), and the core's frame."""
         fr = self.core.frame
+        every = frames.step(fr.width, self.system.halve)
+        if every > 1:
+            px = frames.to_rgb(fr, every)
+            full = frames.to_rgb(fr) if whole else None
+            self.size = (len(range(0, fr.width, every)), len(range(0, fr.height, every)))
+            return px, full, fr
         full = frames.to_rgb(fr)
         px, w, h = frames.inner(full, fr.width, fr.height, self.system.inner)
         self.size = (w, h)
@@ -116,7 +123,7 @@ class Session:
 
     def _whole(self, px, full, fr):
         """The grid of the whole frame, border and all, when the measures read less of it."""
-        return None if px is full else frames.grid(full, fr.width, fr.height)
+        return None if full is None or px is full else frames.grid(full, fr.width, fr.height)
 
     def extend(self, line: Line, upto: int, observer=None, watch=None) -> None:
         """Run `line` on to frame `upto`, sampling every SAMPLE frames and saving a state
@@ -228,14 +235,27 @@ class Session:
                     self._run(1, own.get(f, frozenset()) | {held})
                 screens.append(self.core.frame.data)
             if screens[0] != screens[1]:
-                return self._keep("pokes", line, s, True)
+                return self._keep("pokes", line, s, not self._words())
         return self._keep("pokes", line, s, False)
+
+    def _words(self) -> bool:
+        """Whether the screen is a page of words in the machine's own font, on a system that
+        reads one (DOS): a setup question or an error answers the arrow keys by printing
+        them, which isn't play."""
+        if self.system.font != "dos":
+            return False
+        from .dos import letters
+        fr = self.core.frame
+        glyphs, filled = letters(frames.to_rgb(fr), fr.width, fr.height)
+        return takes.is_text({"glyphs": glyphs, "filled": filled})
 
     def effect(self, line: Line, press: list) -> float | None:
         """How far the screen a little after `press` is from the screen with nothing
-        pressed from the press on (probe.AFTER frames after letting go, on a sample)."""
+        pressed from the press on (probe.AFTER frames after letting go, or the system's
+        `settle`, on a sample)."""
         p, hold = press[0], press[2]
-        j = -(-(p + hold + probe.AFTER) // SAMPLE) * SAMPLE
+        after = round(self.system.settle * self.fps) if self.system.settle else probe.AFTER
+        j = -(-(p + hold + after) // SAMPLE) * SAMPLE
         if j not in line.index:
             return self._keep("effects", line, p, None)
         t = self._restore(line, p - 1)
@@ -273,6 +293,9 @@ class Session:
         if self.system.font == "rom":
             from .zx import rom_text
             glyphs, filled = rom_text(px, w, h)
+        elif self.system.font == "dos":
+            from .dos import letters
+            glyphs, filled = letters(px, w, h)
         else:
             glyphs, filled = frames.text_page(px, w, h)
         facts = {"take": frames.take_id(w, h, px), "width": w, "height": h, "repeats": r["repeats"],
@@ -282,7 +305,7 @@ class Session:
     def render(self, line: Line, frame: int) -> dict:
         """The frame again, as a take: PNG bytes, id, and whether it matched its sample."""
         self.goto(line, frame)
-        px, full, fr = self._screen()
+        px, full, fr = self._screen(whole=True)
         repeats = takes.signature(px, *self.size, self.palette) == line.samples[line.index[frame]].sig
         if self.system.greys:
             full = frames.snap_greys(full)
@@ -497,15 +520,18 @@ TITLE_LINES = ("landing", "loading")
 
 
 def found_titles(lines: dict[str, list[takes.Sample]], fps: int, title: dict | None, title_line: str,
-                 landing: str | None = None, play: int | None = None) -> list[dict]:
+                 landing: str | None = None, play: int | None = None, left: list[dict] = ()) -> list[dict]:
     """Where titles may be, best first: a tape's loading screen (the `loading` line), the
     pick (probe or presses), the screen Start led to (`landing`, when it didn't answer the
     pad), and on an untouched boot the still fallback's pick. A line with presses gets no
     still fallback beside its pick: before play it holds menus and tutorials (Thwaite's as
-    a script picked its tutorial panel)."""
+    a script picked its tutorial panel). `left` are the other screens presses left before
+    play (probe.screens_left), looked at before the pick: a DOS game's title is most often
+    the first picture a key left, after its setup questions."""
     out = []
     if lines.get("loading"):
         out.append({"line": "loading", "index": 0, "how": "loading screen"})
+    out.extend({"line": title_line, "index": f["index"], "how": f["how"]} for f in left)
     if title:
         out.append({"line": title_line, "index": title["index"], "how": title["how"]})
     if landing:
@@ -543,16 +569,28 @@ def decide_pad(boot: list[takes.Sample], states: list[int], fps: int, probe_at, 
 
 
 def decide_line(name: str, samples: list[takes.Sample], presses: list[list], fps: int, first: bool,
-                poke, effect, look=None, screens=(), loading=None, still=False, width=None) -> dict:
+                poke, effect, look=None, screens=(), loading=None, still=False, width=None,
+                left=False) -> dict:
     """The takes on a line with its own presses (a walk or a script). `loading` is the
     loading screen's line's one sample, when the tape showed one; `still` looks for play
     on still screens too (systems.System.waits); `width` is the signature's, so a frame
-    drawn round the screen isn't taken for the title's logo (takes.frame_lines)."""
+    drawn round the screen isn't taken for the title's logo (takes.frame_lines); `left`
+    looks at every screen a press left before play as a title too (System.titles_left)."""
     play = probe.first_play(samples, presses, fps, lambda i: poke(name, i), still)
     title = probe.title_from_presses(samples, presses, fps, play, effect, first)
     after = samples[play].frame - 1 if play is not None else title["frame"] if title else 0
     lines = {name: samples, **({"loading": loading} if loading else {})}
-    found = found_titles(lines, fps, title, name, play=play) if look is not None else ()
+    others = []
+    if left and look is not None:
+        # The screen that held still before the first key, first: a DOS game's own title
+        # or logo, shown before it asks for anything (SaysWho's).
+        start = min((p[0] for p in presses), default=None)
+        i = takes.still_title([s for s in samples if start is None or s.frame < start], fps)
+        if i is not None and not (title and i == title["index"]):
+            others.append({"index": i, "frame": samples[i].frame, "how": "still before a key"})
+        others += [f for f in probe.screens_left(samples, presses, fps, play, effect, title and title["index"])
+                   if f["index"] != i]
+    found = found_titles(lines, fps, title, name, play=play, left=others) if look is not None else ()
     result = gameplay(lines, fps, title, name, {name: after}, poke, look, found, screens, width)
     result["play"] = samples[play].frame if play is not None else None
     return result
@@ -592,12 +630,15 @@ def walked(session: Session, line: Line, upto: int, observer=None, presses=None,
     lines = {line.name: line}
     if watch is not None and watch.found is not None:
         lines["loading"] = session.catch(line, watch.found, "loading", watch.state)
+    # The signature's width as the line ended: renders while deciding change it when a
+    # game's frames change size (DOS), and the fixture must replay with this one.
+    width = session.sig_width()
     result = decide_line(line.name, line.samples, presses, session.fps, first,
                          lambda name, i: session.poke(lines[name], i), lambda p: session.effect(line, p),
                          lambda name, frame: session.look(lines[name], frame), screens,
                          lines["loading"].samples if "loading" in lines else None, session.system.waits,
-                         session.sig_width())
-    result["lines"] = lines
+                         width, session.system.titles_left)
+    result["lines"], result["width"] = lines, width
     return result
 
 
@@ -611,7 +652,7 @@ def fixture(session: Session, result: dict, policy: str, inputs: list, first: bo
     title, snap = result["title"], result["snap"]
     return {
         "system": session.system.id, "fps": session.fps, "policy": policy, "first": first,
-        **({"width": session.sig_width()} if policy != "play" else {}),
+        **({"width": result.get("width", session.sig_width())} if policy != "play" else {}),
         "inputs": inputs,
         "lines": {n: {"start": l.start, "states": sorted(l.states), "samples": takes.pack(l.samples)}
                   for n, l in lines.items()},
@@ -673,4 +714,4 @@ def replay(data: dict, screens=()) -> dict:
     name = next(n for n in lines if n not in TITLE_LINES)
     return decide_line(name, lines[name], data["inputs"], fps, data["first"], poke,
                        lambda p: data["effects"][name][str(p[0])], look, screens, lines.get("loading"),
-                       SYSTEMS[data["system"]].waits, data.get("width"))
+                       SYSTEMS[data["system"]].waits, data.get("width"), SYSTEMS[data["system"]].titles_left)

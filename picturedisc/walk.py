@@ -93,6 +93,9 @@ class Walk:
     retry_for: tuple[str, ...] = ()  # the dumps (by suffix) those options change anything for
     paper: tuple[int, int, int, int] | None = None
     shown: bool = False   # a press took by what changed of what shows (shown_apart), not of the grid
+    said: str = ""        # the machine's own text (machine_text), when not the C64's
+    keyed: tuple[str, ...] = ("JOYSTICK", "GAME", "PLAY", "START", "BEGIN")  # (K)EY words, best first (prompts)
+    keyboard: bool = False  # a menu's cursor is the keyboard's, never the joystick's (prompts)
 
 
 # The C64's screen codes as letters: 0 is @, 1 to 26 A to Z, 32 to 63 as ASCII; the
@@ -107,7 +110,7 @@ def c64_text(ram: bytes, width: int, height: int, rgb: list[int]) -> str:
     SHOWN of the cells. Rows end in newlines. Empty when no place matches (a bitmap
     screen, a blank one), so a stale copy, a program's code or a disk directory left in
     memory is never read as the screen."""
-    if width != 384 or height != 272 or len(rgb) != width * height:
+    if ram is None or width != 384 or height != 272 or len(rgb) != width * height:
         return ""
     for top in (35, 36, 34, 37, 38, 39, 32, 33):  # VICE's text area, then the vertical scrolls
         area = [rgb[(top + y) * width + 32:(top + y) * width + 352] for y in range(200)]
@@ -159,10 +162,11 @@ def reworded(before: str, after: str) -> bool:
     screen that moves on (a question answered, a page of an adventure) changes too
     few cells of the picture to count by itself."""
     a, b = before.split("\n"), after.split("\n")
+    width = max([40] + [len(r) for r in a + b])  # the C64's 40 columns, DOS's 80
     changed = shown = 0
     for r in range(max(len(a), len(b))):
-        x = a[r].ljust(40) if r < len(a) else " " * 40
-        y = b[r].ljust(40) if r < len(b) else " " * 40
+        x = a[r].ljust(width) if r < len(a) else " " * width
+        y = b[r].ljust(width) if r < len(b) else " " * width
         for p, q in zip(x, y):
             if p != " " or q != " ":
                 shown += 1
@@ -170,11 +174,19 @@ def reworded(before: str, after: str) -> bool:
     return changed >= max(20, REWORDED * shown)
 
 
-def machine_text(text: str) -> bool:
-    """Whether the screen's text is the machine's own: BASIC's READY, a load in
-    progress or failed. A walk that ends there never got its program going."""
-    return bool(re.search(r"\bREADY\.|SEARCHING FOR|^LOADING$|\?LOAD +ERROR|FILE NOT FOUND|"
-                          r"PRESS PLAY ON TAPE|\?SYNTAX +ERROR", text, re.M))
+C64_SAID = (r"\bREADY\.|SEARCHING FOR|^LOADING$|\?LOAD +ERROR|FILE NOT FOUND|"
+            r"PRESS PLAY ON TAPE|\?SYNTAX +ERROR")
+# DOS's own: its prompt, and the errors a program that couldn't start leaves.
+DOS_SAID = (r"^[A-Z]:\\[^>\n]*>|Bad command or file name|Illegal command|cannot be run in DOS mode|"
+            r"Abort, Retry, Fail|Not enough memory|Packed file is corrupt|Abnormal program termination|"
+            r"Runtime error|Load error|DPMI|Program too big")
+
+
+def machine_text(text: str, said: str = "") -> bool:
+    """Whether the screen's text is the machine's own (`said`, else the C64's): BASIC's
+    READY, a load in progress or failed; DOS's prompt or an error. A walk that ends
+    there never got its program going."""
+    return bool(re.search(said or C64_SAID, text, re.M | (re.I if said else 0)))
 
 
 def looker(core) -> Callable[[], tuple | None]:
@@ -182,12 +194,12 @@ def looker(core) -> Callable[[], tuple | None]:
     from .frames import to_rgb
 
     def look():
-        fr, ram = core.frame, core.ram()
-        return (ram, fr.width, fr.height, to_rgb(fr)) if fr and ram else None
+        fr, ram = core.frame, core.ram()  # no memory for DOS: its text is read off the screen
+        return (ram, fr.width, fr.height, to_rgb(fr)) if fr else None
     return look
 
 
-def prompts(text: str) -> list[tuple[str, int]]:
+def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool = False) -> list[tuple[str, int]]:
     """The presses a screen's text asks for, in order, each (buttons, hold) as in
     Walk.moves, where buttons may be a sequence ("k:1,k:return", pressed one after
     the other): a typed answer is its key then Return, since a BASIC program's INPUT
@@ -195,16 +207,19 @@ def prompts(text: str) -> list[tuple[str, int]]:
 
     - a Y/N question: N, then Y; Y first for a question about the drive or the
       sound (a trainer's "unlimited lives?" or a skill code is better left at N);
-    - a key it names: PRESS S TO START, HIT 'P', (J)OYSTICK then (G)AME, F7 TO PLAY, 9: START PLAY;
+    - a key it names: PRESS S TO START, HIT 'P', (J)OYSTICK then (G)AME (`keyed_words`,
+      best first; also K)EYBOARD, and a line "P  PLAY"), F7 TO PLAY, 9: START PLAY;
+    - the choice that names VGA in a menu of graphics cards (DOS): the best picture;
+      the Sound Blaster's, then the AdLib's, in a menu of sound cards (the core has both);
     - fire (or trigger), on either joystick port (port 1 first when the text names
       it); space; Return;
     - a name to enter: AAA and Return;
     - a number asked for (HOW MANY, HOW MUCH): 10 and Return;
-    - a numbered menu: 1 and Return;
+    - a numbered menu: 1 and Return; for a menu of "1)" lines (DOS), 1 alone first;
     - a menu to move through to its START GAME (or COMMENCE PLAY) line: Return
-      (cursor keys) or fire (joystick) where the cursor is, then down and the same, as
-      many times as there are lines above it, a toggle answering with too small a
-      change to count.
+      (cursor keys, or any menu on a `keyboard` machine) or fire (joystick) where the
+      cursor is, then down and the same, as many times as there are lines above it, a
+      toggle answering with too small a change to count.
 
     A move is listed more than once when it is to be tried more than once."""
     t = re.sub(r"[ \t]+", " ", text.upper())
@@ -224,10 +239,18 @@ def prompts(text: str) -> list[tuple[str, int]]:
         if key == "A" and not quoted and after not in ("TO", "FOR"):
             continue  # "press a key"
         add((f"k:{key.lower()}", 6))
-    keyed = {m.group(1) + m.group(2): m.group(1) for m in re.finditer(r"\(([A-Z0-9])\)([A-Z]*)", t)}
-    for word in ("JOYSTICK", "GAME", "PLAY", "START", "BEGIN"):  # (J)OYSTICK, then (G)AME
+    # (J)OYSTICK, or as DOS games often wrote it, K)EYBOARD
+    keyed = {(m.group(1) or m.group(2)) + m.group(3): m.group(1) or m.group(2)
+             for m in re.finditer(r"(?:\(([A-Z0-9])\)|\b([A-Z0-9])\))([A-Z]*)", t)}
+    # or as a line of its own, the key set apart before the word (ZZT's "P  Play")
+    for m in re.finditer(r"^[ \t]*([A-Z0-9])[ \t]{2,}([A-Z]+)\b", text.upper(), re.M):
+        keyed.setdefault(m.group(2), m.group(1))
+    for word in keyed_words:  # (J)OYSTICK, then (G)AME
         if word in keyed:
             add((f"k:{keyed[word].lower()}", 6))
+    for card in (r"VGA", r"SOUND ?BLASTER", r"AD ?LIB"):
+        for m in re.finditer(r"^\s*\(?([1-9A-Z])\s*[).:=-]+\s*.*\b" + card + r"\b", t, re.M):
+            add((f"k:{m.group(1).lower()}", 6))
     for m in re.finditer(r"\b(F[1-8]|\d)\s*(?:TO|FOR|[-=:.)])?\s*(?:START|BEGIN|PLAY\b|COMMENCE)", t):
         add((f"k:{m.group(1).lower()}", 6))
     if re.search(r"\b(?:FIRE|TRIGGER)\b", t):  # the C64's port 1 is pad 2
@@ -240,7 +263,9 @@ def prompts(text: str) -> list[tuple[str, int]]:
         add(("k:a,k:a,k:a,k:return", 6))
     if re.search(r"\bHOW (?:MANY|MUCH)\b", t):
         add(("k:1,k:0,k:return", 6))
-    if re.search(r"\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*1\s*\.", t, re.M):
+    if re.search(r"^\s*\(?1\)", t, re.M):
+        add(("k:1", 6))
+    if re.search(r"\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*\(?1\s*[.)]", t, re.M):
         add(("k:1,k:return", 6))
     rows = [r.strip() for r in t.split("\n")]
     go = next((i for i, r in enumerate(rows) if re.match(r"(?:START|BEGIN|PLAY|COMMENCE)\b.*"
@@ -249,10 +274,15 @@ def prompts(text: str) -> list[tuple[str, int]]:
         above = 0
         while go - above - 1 >= 0 and re.search(r"[A-Z0-9]", rows[go - above - 1]):
             above += 1
-        keys = re.search(r"CRSR|CURSOR|RETURN", t)
+        keys = keyboard or re.search(r"CRSR|CURSOR|RETURN", t)
         add(("k:return", 6) if keys else ("b", 25))  # the cursor may be on it already
         out.extend([("k:down,k:return", 6) if keys else ("down,b", 6)] * min(above, 8))
     return out
+
+
+def _dos_text(ram, width: int, height: int, rgb) -> str:
+    from .dos import text
+    return text(ram, width, height, rgb)
 
 
 WALKS = {
@@ -278,6 +308,16 @@ WALKS = {
     "zx": Walk(moves=(("k:space", 6), ("a", 25), ("k:return", 6), ("k:1", 6), ("k:0", 6),
                       ("k:n", 6), ("k:y", 6), ("k:a", 6), ("k:2", 6)),
                paper=(16, 12, 144, 108), shown=True),
+    # DOS (docs/dos.md): Space and Enter (a title's "press any key", a menu's start), 1 (a
+    # menu's first choice: often no sound, or the keyboard), Y and N, 2, then the right
+    # arrow (ZZT starts a game paused until the player moves). Never Escape, which quits
+    # more games than it skips intros. The text is read off the screen in the VGA card's
+    # font (dos.text), and a prompt it names goes first: (C)OLOR, a menu's VGA.
+    "dos": Walk(moves=(("k:space", 6), ("k:return", 6), ("k:1", 6), ("k:y", 6), ("k:n", 6), ("k:2", 6),
+                       ("k:right", 6)),
+                text=_dos_text, said=DOS_SAID,
+                keyed=("VGA", "COLOR", "COLOUR", "KEYBOARD", "GAME", "PLAY", "START", "BEGIN"),
+                keyboard=True),
 }
 
 
@@ -336,6 +376,7 @@ class Walker:
         self._spent: dict[tuple[tuple, tuple[str, int]], int] = {}
         self._asked: tuple = ()
         self.machine = set(walk.machine)
+        self.said, self.keyed, self.keyboard = walk.said, walk.keyed, walk.keyboard
         self.paper = walk.paper
         self.shown = walk.shown
         self.fps = fps
@@ -450,8 +491,8 @@ class Walker:
         buttons, hold = self.moves[self._next]
         seen = self.look() if self.read else None
         self.text = self.read(*seen) if seen is not None else ""
-        self.machine_said = machine_text(self.text)
-        self._asked = () if self.machine_said else tuple(prompts(self.text))
+        self.machine_said = machine_text(self.text, self.said)
+        self._asked = () if self.machine_said else tuple(prompts(self.text, self.keyed, self.keyboard))
         tries: dict = {}
         for move in self._asked:  # the n-th listing of a move is its n-th try
             n = tries[move] = tries.get(move, 0) + 1

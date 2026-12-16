@@ -71,4 +71,4 @@ licence = "GPL-2.0-or-later"
 licence_file = "LICENSE"
 make = ["make"]
 output = "dosbox_pure_libretro.so"
-note = "Moved from GitHub to Codeberg in 2026-10; libretro's GitHub mirror and buildbot lag behind it. For phase 11; no system uses it yet."
+note = "Moved from GitHub to Codeberg in 2026-10; libretro's GitHub mirror and buildbot lag behind it. The dos system (docs/dos.md)."

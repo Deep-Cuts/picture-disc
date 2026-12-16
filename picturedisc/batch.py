@@ -9,7 +9,9 @@ names the dump, and publishing decides what may go out.
 
 - **What a dump is captured with.** A script at
   `<work>/scripts/<system>/<sha1>.json` when there is one (run.read_script);
-  else the system's walk (the C64's) when it has one; else the pad policy.
+  else the system's walk (the C64's) when it has one; else the pad policy. A
+  script that makes no presses (options, or a DOS game's start) is walked
+  with.
   A script newer than the dump's report captures it again.
 - **Workers.** `--jobs` threads, each running one child at a time
   (run.capture: idle priority, capped memory and CPU, killed at its wall
@@ -128,6 +130,21 @@ def further(report: dict) -> tuple[bool, int]:
     its presses took."""
     w = report.get("walk") or {}
     return (bool(w.get("ran")) and not w.get("stuck"), sum(1 for p in w.get("presses", []) if p.get("took")))
+
+
+def walked(script: Path | None, system: str) -> bool:
+    """Whether a dump is walked: its system has a walk and its script, if any, makes no
+    presses (one that only pins options or names a DOS game's start). A script that
+    can't be read is run as a script, to fail there with its reason."""
+    if system not in WALKS:
+        return False
+    if script is None:
+        return True
+    try:
+        data = json.loads(script.read_text())
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and not data.get("inputs")
 
 
 def script_path(work: Path, system: str, sha1: str) -> Path:
@@ -375,10 +392,10 @@ class Batch:
             shutil.rmtree(left, ignore_errors=True)
         screens = self.work / "screens" / f"{d.system}.tsv"
         screens = screens if screens.is_file() else None
-        seconds, walk = system.seconds if self.seconds is None else self.seconds, script is None and d.system in WALKS
+        seconds, walk = system.seconds if self.seconds is None else self.seconds, walked(script, d.system)
         report = self.capture(self.core(d.system), d.path, out, d.system, seconds, [], script, walk,
                               screens=screens, started=self._started)
-        if walk and not self.stop.is_set():
+        if walk and script is None and not self.stop.is_set():
             report = walk_again(self.work, report, d.path, out, seconds, lambda where, longer, pin: self.capture(
                 self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
                 started=self._started))
