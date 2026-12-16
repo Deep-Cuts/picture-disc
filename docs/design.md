@@ -580,11 +580,16 @@ it is.
 | TOSEC | Computers, older consoles | `metadat/tosec/` | ZX Spectrum 70,447, Apple II 9,227; no C64 file there |
 | MAME | Arcade | MAME's `-listxml`, as Liner Notes reads it | |
 | libretro homebrew | Homebrew | `metadat/homebrew/` | |
+| libretro DOS (`libretro-dos`) | DOS, by a game's main program's CRC32 and size | `dat/DOS.dat` | 21,385 programs (2026-12-16) |
 
 - **Read from libretro-database on `raw.githubusercontent.com`,** the same
   repository and host Liner Notes reads, fetching a DAT only when its blob
   hash changed (one listing request per folder). If the pressings pack ends
   up carrying these lists, Picture Disc reads its copy instead.
+- **A DOS game is named by its programs,** as no list names a DOS dump's
+  files: listed when DOS.dat names one of the programs that could start it.
+  Such a dump may be published like any listed one (decided 2026-12-16 on
+  50868763, for the owner to look over): see [dos.md](dos.md).
 - **The index carries IDs only:** system, sha1 and which list, never a DAT's
   game name. Consumers join names from the lists themselves, as Liner Notes
   does, and the shared corrections list already works this way.

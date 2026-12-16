@@ -21,7 +21,10 @@ from the plan in design.md section 12:
   the key. On 2026-12-15 the four GB, GBC, NES and C64 systems took nine
   DATs, 37,947 sha1s, in under 3 s. libretro-database's `homebrew` folder
   is small (57 Game Boy files, mostly fan translations into Chinese, and 10
-  NES games) and holds none of the test ROMs.
+  NES games) and holds none of the test ROMs. DOS, which no metadat DAT
+  covers, is named by its programs from `dat/DOS.dat` instead (2026-12-16,
+  [dos.md](dos.md)): one more request, and a scan keeps each DOS game's
+  programs in `hashes.jsonl`, reading a game again that it read before then.
 - **The test ROMs against the lists:** µCity 1.3 is in No-Intro's GBC list,
   Thwaite 0.04 in No-Intro's NES list by its headerless sha1, Nova the
   Squirrel 1.0.6a in TOSEC's NES list, and Libbet 0.08 in none.

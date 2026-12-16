@@ -22,11 +22,30 @@ reached on freely licensed games. No owner's game was run.
   size, and a zip's bytes change whenever someone packs it again. A DOS
   dump's sha1 is the sha1 of a line per file (its DOS path, size and sha1,
   in name order), the same for a zip, the same zip packed again, a `.dosz`
-  and the folder. No list names these sha1s, so a DOS game is unlisted and
-  stays out of a release until the lists question (design.md, Left open) is
-  settled.
+  and the folder. No list names these sha1s: a DOS game is named by its
+  programs instead (below).
 - **The core gets a zip built from the files** (`dos.dosz`): stored, in name
   order, every file dated 1980-01-01, so the frames hang on the files alone.
+
+## Named by DOS.dat
+
+libretro-database's `dat/DOS.dat` names each game's main program by CRC32
+and size (21,385 programs on 2026-12-16; its disk images left out). `lists
+update` keeps those as `<crc32>:<size>` keys (`lists.programs`, the list
+`libretro-dos`, fetched only when GitHub's blob sha for the file moved: one
+request when it hasn't), and a scan keeps each DOS game's programs the same
+way (`dos.program_keys`, in `hashes.jsonl`). A DOS dump is listed, as
+`libretro-dos`, when one of the programs that could start it (`dos.programs`:
+setup, drivers and tools left out) is one DOS.dat names. Any of them, not
+only the one the rules start: that covers a batch file's start, a game's own
+`DOSBOX.BAT` and the dumps that need a script. No name from DOS.dat is kept.
+
+Such a dump may go in a release like any listed one (decided 2026-12-16 on
+the task, for the owner to look over): anyone can check which game it is by
+its program, though the rest of its files may differ from the copy DOS.dat
+saw. Of the games tried, Smiley's, Zmiy's and Emeritus Pong's programs are
+in DOS.dat; ZZT's, Says Who's, Mistral's, Senet's, EW Snake's and NGE
+Nibbles' aren't.
 
 ## What starts it
 
@@ -223,22 +242,22 @@ says where it came from), with fixtures (`tests/test_pick.py`) and live
 runs at the pin (`tests/test_cores.py`, with `RTC.COM` for the CMOS clock).
 `tests/test_dos.py` covers files, the hash, the start rules, CWSDPMI and the
 clock, the font reading, the walk's answers and the core's revive, reload
-and pinned clock with no core.
+and pinned clock with no core; `tests/test_lists.py` and
+`tests/test_publish.py` the naming by DOS.dat.
 
 ## Left open
 
 Filed as tasks on 2026-12-15:
 
-- Naming DOS games by their start program's CRC32 and size in `DOS.dat`.
 - Games that need the mouse (Block Drop) or a joystick (DOS Defender).
 - Gameplay on games the walk leaves at a menu or a board.
 - Games with a `dosbox.conf`, on disk images or on CDs (none tried).
 
-Settled on 2026-12-16: the CMOS clock and DJGPP games without CWSDPMI
-(above). Emeritus Pong's General Protection Fault as play starts is new;
-its DOS port times itself by the Pentium's time-stamp counter, which DOSBox
-gives only a Pentium, so a script pinning one (`dosbox_pure_cpu_type`) may
-get it playing (not tried).
+Settled on 2026-12-16: naming DOS games by DOS.dat, the CMOS clock and
+DJGPP games without CWSDPMI (above). Emeritus Pong's General Protection
+Fault as play starts is new; its DOS port times itself by the Pentium's
+time-stamp counter, which DOSBox gives only a Pentium, so a script pinning
+one (`dosbox_pure_cpu_type`) may get it playing (not tried).
 
 The ZX walker's open task of never keeping a crack intro as a title
 (04a34b6d) applies here too. Play that only blinks (34322415) now holds
