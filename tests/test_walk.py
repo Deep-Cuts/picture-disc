@@ -196,6 +196,30 @@ class WalkTest(unittest.TestCase):
         self.assertEqual(w.log[0]["why"], "still")  # no prompt read into BASIC's screen
 
 
+    def test_a_disk_asked_for_is_swapped_in_then_the_screen_answered(self):
+        said = {"text": "PLEASE INSERT SIDE 1"}
+
+        def screen_at(f, presses):
+            if any(b == "d:2" for _, b, _ in presses) and any(b == "k:space" for _, b, _ in presses):
+                said["text"] = ""
+                return shown(GAME)
+            return shown(TITLE)
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: said["text"])
+        w = walk.Walker(rules, FPS, look=lambda: (None,), disks=("3", "1"))
+        drive(w, 20 * FPS, screen_at)
+        self.assertEqual([p["buttons"] for p in w.log[:2]], ["d:2", "k:space"])
+        self.assertEqual((w.log[0]["why"], w.log[0]["took"]), ("prompt", False))
+        self.assertTrue(w.log[1]["took"])
+        self.assertEqual(w.inserted, 2)
+        self.assertNotIn("d:1", [p["buttons"] for p in w.log])   # side 1 stays in
+
+    def test_one_disk_is_never_swapped(self):
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: "PLEASE INSERT SIDE 1")
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 20 * FPS, lambda f, p: shown(TITLE))
+        self.assertFalse(any(b.startswith("d:") for _, b, _ in w.inputs))
+
+
 class PromptTest(unittest.TestCase):
     def test_keys_named(self):
         self.assertEqual(walk.prompts("PRESS S TO START GAME!")[0], ("k:s", 6))
@@ -239,6 +263,27 @@ class PromptTest(unittest.TestCase):
     def test_a_click(self):
         self.assertNotIn(("m:click", 6), walk.prompts("CLICK TO START"))
         self.assertIn(("m:click", 6), walk.prompts("CLICK TO START", mouse=True))
+
+    def test_another_disk(self):
+        two = ("1", "2")
+        self.assertEqual(walk.prompts("INSERT SIDE 2 AND PRESS FIRE", disks=two)[:2], [("d:2", 6), ("b", 25)])
+        self.assertEqual(walk.disk_asked("PLEASE INSERT\nDISK B", two), 2)
+        self.assertEqual(walk.disk_asked("PLEASE TURN THE DISK OVER", two), 2)
+        self.assertEqual(walk.disk_asked("FLIP DISK", two, inserted=2), 1)
+        self.assertEqual(walk.disk_asked("USE SIDE TWO", two), 2)
+        # California Games' boot side is side 3, and asks for side 1: the image that says it is
+        self.assertEqual(walk.disk_asked("PLEASE INSERT SIDE 1", ("3", "1", "2")), 2)
+        self.assertEqual(walk.disk_asked("PLEASE INSERT SIDE 2", ("", "")), 2)   # by place, when none says
+
+    def test_no_disk_asked(self):
+        self.assertEqual(walk.prompts("INSERT SIDE 2 AND PRESS FIRE")[0], ("b", 25))   # one disk only
+        self.assertIsNone(walk.disk_asked("INSERT SIDE 2", ("1", "2"), inserted=2))     # it is in
+        self.assertIsNone(walk.disk_asked("INSERT SIDE 3", ("1", "2")))                 # not in the set
+        self.assertIsNone(walk.disk_asked("PLEASE INSERT SIDE 1", ("3", "")))           # nor here
+        for text in ("F1/NEXT DISK  F7/DISK TURBO ON OFF", "INSERT A DISK AND PRESS RETURN",
+                     "THIS GAME NEEDS A DISK DRIVE", "DARKSIDE", "INSERT COIN", "PRESS FIRE TO PLAY"):
+            with self.subTest(text):
+                self.assertIsNone(walk.disk_asked(text, ("1", "2")))
 
     def test_reworded(self):
         self.assertFalse(walk.reworded("ENTER YOUR NAME :", "ENTER YOUR NAME :AAA"))
@@ -347,6 +392,22 @@ class BootTest(unittest.TestCase):
         presses = drive(w, 12 * FPS, lambda f, p: shown(TITLE))   # not the machine's own screen
         self.assertGreater(presses[0][0], end)
         self.assertEqual(w.inputs[:len(first)], first)
+
+
+    def test_disk_sides(self):
+        from picturedisc.library import Dump
+
+        def d64(name: str, disk: bytes, ident: bytes) -> Dump:
+            img = bytearray(walk.D64_SIZES[0])
+            at = 357 * 256
+            img[at + 0x90:at + 0xA0] = disk.ljust(16, b"\xa0")
+            img[at + 0xA2:at + 0xA4] = ident
+            return Dump(name, bytes(img), "", None)
+        disks = [d64("California Games, Blankscores.d64", b"C.GAMES SIDE 3", b"S3"),
+                 d64("Cal. Games.d64", b"CAL. GAMES", b"S1"), d64("Cal. Games 2.d64", b"CAL. GAMES", b"XY"),
+                 d64("Street Rod (Side 2).d64", b"GAME DISK 2", b"SR"), d64("Other.d64", b"OTHER", b"AB")]
+        self.assertEqual(walk.disk_sides(disks), ("3", "1", "2", "2", ""))
+        self.assertEqual((walk.d64_name(disks[0].data), walk.d64_id(disks[0].data)), ("C.GAMES SIDE 3", "S3"))
 
 
 class TapeBootTest(unittest.TestCase):
