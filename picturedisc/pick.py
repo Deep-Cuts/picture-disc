@@ -427,9 +427,9 @@ class Session:
         px, w, h = r["pixels"], r["width"], r["height"]
         machine = False
         if self.system.font == "rom":
-            from .zx import basic_screen, rom_text
-            glyphs, filled = rom_text(px, w, h)
-            machine = basic_screen(px, glyphs, filled)
+            from .zx import basic_screen, font_text, rom_text
+            glyphs, filled = font_text(px, w, h)
+            machine = basic_screen(px, *rom_text(px, w, h))
         elif self.system.font == "dos":
             from .dos import letters
             glyphs, filled = letters(px, w, h)

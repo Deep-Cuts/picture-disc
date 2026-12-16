@@ -10,9 +10,10 @@ screen shows only for a moment; `Watch` looks at every frame for one of the
 tape's screens, and the frame that shows it is kept as a title, as the core
 drew it, border and all.
 
-The text check (`rom_text`) reads a screen's 8 by 8 cells against the
-characters of the Spectrum's ROM font: a BASIC listing, an error report, a
-loader's "Program:" line or the 128K's menu. Only a fingerprint of each
+The text check (`font_text`) reads a screen's 8 by 8 cells against the
+characters of the Spectrum's ROM font (`rom_text`: a BASIC listing, an error
+report, a loader's "Program:" line or the 128K's menu), and counts a game's
+own font by its letters repeating. Only a fingerprint of each
 character is kept here, never the font: the ROM is Amstrad's, and no ROM
 goes in this repository.
 """
@@ -297,21 +298,24 @@ def basic_screen(pixels: list[int], glyphs: int, filled: int) -> bool:
     return glyphs > 0 and glyphs == filled and all(basic_colour(c) for c in set(pixels))
 
 
-def rom_text(pixels: list[int], width: int, height: int) -> tuple[int, int]:
-    """How much of a Spectrum screen is the ROM's own font: (cells showing one of its
-    characters, in either colour of their two, and cells with two colours in them), over
-    the 768 attribute cells inside the border. The same two numbers frames.text_page
-    gives, so the same rule (takes.is_text) reads them."""
+FONT_SHAPES = 10   # letter shapes, each on two cells or more, a game's own font shows on a page (font_text)
+
+
+def _cells(pixels: list[int], width: int, height: int) -> tuple[int, int, Counter]:
+    """Over the 768 attribute cells inside the border: the cells showing a character of
+    the ROM's font (in either colour of their two), the cells with two colours in them,
+    and how often each letter shape shows among the other two-colour cells (`letter`)."""
+    shapes: Counter = Counter()
     at = paper(width, height)
     if at is None:
-        return 0, 0
+        return 0, 0, shapes
     ox, oy = at
     glyphs = filled = 0
     for cy in range(0, PAPER_H, 8):
         for cx in range(0, PAPER_W, 8):
             cell = [pixels[(oy + cy + y) * width + ox + cx:(oy + cy + y) * width + ox + cx + 8]
                     for y in range(8)]
-            colours = {c for r in cell for c in r}
+            colours = Counter(c for r in cell for c in r)
             if len(colours) != 2:
                 continue
             filled += 1
@@ -321,4 +325,42 @@ def rom_text(pixels: list[int], width: int, height: int) -> tuple[int, int]:
                 if glyph(rows) in ROM_FONT:
                     glyphs += 1
                     break
+            else:
+                ink = min((a, b), key=lambda c: colours[c])   # the colour drawn less: the letter's
+                rows = bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell)
+                if letter(rows, colours[ink]):
+                    shapes[rows] += 1
+    return glyphs, filled, shapes
+
+
+def letter(rows: bytes, ink: int) -> bool:
+    """Whether a cell's ink could be a letter of a font: 4 to 40 of its 64 pixels (as
+    frames.text_page asks), clear of one side column and of the top or bottom row, the
+    gaps a font leaves between letters and lines. Tiles and pictures run on into the
+    cells beside them."""
+    side = not any(r & 0x80 for r in rows) or not any(r & 0x01 for r in rows)
+    return 4 <= ink <= 40 and side and (rows[0] == 0 or rows[7] == 0)
+
+
+def rom_text(pixels: list[int], width: int, height: int) -> tuple[int, int]:
+    """How much of a Spectrum screen is the ROM's own font: (cells showing one of its
+    characters, in either colour of their two, and cells with two colours in them), over
+    the 768 attribute cells inside the border. The same two numbers frames.text_page
+    gives, so the same rule (takes.is_text) reads them."""
+    glyphs, filled, _ = _cells(pixels, width, height)
+    return glyphs, filled
+
+
+def font_text(pixels: list[int], width: int, height: int) -> tuple[int, int]:
+    """How much of a Spectrum screen is words, in the ROM's font or the game's own: as
+    rom_text, with the cells of a game's own font counted as glyphs too. A font isn't
+    known, but its letters repeat: a cell whose letter shape (`letter`) shows on another
+    cell as well counts, when FONT_SHAPES shapes or more do (an alphabet, not a few tiles
+    or pills over and over). 666's tutorial page, in its own Cyrillic font, read 275 of
+    407 cells so and its bike ride 8 of 397; GLAZX's title, attribute graphics the
+    generic glyph check read as text (228 of 355 cells), 3 (2026-12-16)."""
+    glyphs, filled, shapes = _cells(pixels, width, height)
+    repeated = [n for n in shapes.values() if n >= 2]
+    if len(repeated) >= FONT_SHAPES:
+        glyphs += sum(repeated)
     return glyphs, filled

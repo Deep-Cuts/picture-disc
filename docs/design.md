@@ -187,7 +187,7 @@ picturedisc/
   probe.py       the title's Start probe and its still-run fallback; the title on a walk
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
   walk.py        the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
-  zx.py          the Spectrum's tapes, loading screens and ROM-font text check
+  zx.py          the Spectrum's tapes, loading screens and text check (ROM font and own fonts)
   dos.py         a DOS game's files, its hash, what starts it, and the BIOS-font text check
   takes.py       candidates, scores, the rules (judge) and their reasons
   verdicts.py    the verdict list, and the rules run again over its takes

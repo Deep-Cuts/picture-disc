@@ -90,6 +90,17 @@ freely licensed homebrew. No owner's dump was run.
   Spectrum counts only cells showing a character of the 48K ROM's font,
   kept as 95 fingerprints, not the font. A BASIC listing measured 87 of 87
   cells; GLAZX's title 3 of 345, Snake's menu (its own font) 9 of 175.
+- **A game's own font counts by its letters repeating** (`zx.font_text`,
+  2026-12-16). A cell whose ink could be a letter (4 to 40 pixels, clear of
+  one side column and of the top or bottom row, the gaps a font leaves) and
+  whose shape shows on another cell too is a glyph, when 10 shapes or more
+  repeat so: an alphabet, not a few tiles or pills over and over. 666's
+  tutorial page, in its own Cyrillic font, read 275 of 407 cells, and GLAZX's
+  map menu 146 of 255; play read 0 to 19% (GLAZX's round 136 of 723, 3D
+  Dungeon's views 69 to 111 of 600 or so), GLAZX's title 3 of 345, and
+  ParaZXland's menu, a parachute under a few lines, 102 of 209, just under
+  half. Snake's menu, in a narrow font that doesn't sit in the cells, reads
+  9 of 175 still.
 - **A frame round the screen isn't a logo.** GLAZX's logo cycles its
   colours, so the title's fixed part was only the red frame drawn round
   every screen, and every screen of play "still showed the title". Straight
@@ -111,7 +122,7 @@ not run again):
 | GLAZX 1.0 | `.tap` | the loading screen, then the logo page | none walked; a round with its script |
 | 3D Dungeon | `.z80` | none: its BASIC listing is turned down | three dungeon views |
 | A World of One-Way 0.41 | `.tap` | its menu, a few words on black | its first level |
-| 666 Alpha1 | `.tap` | the loading screen, then a tutorial page in its own Cyrillic font | the bike ride |
+| 666 Alpha1 | `.tap` | the loading screen (its tutorial page, in its own Cyrillic font, is turned down as `text` since 2026-12-16) | the bike ride |
 
 On 2026-12-15 3D Dungeon had nothing, One-Way kept its ASM 2021 contest
 splash and no play, and 666 a story page and no play.
@@ -141,8 +152,6 @@ The misses:
   S and D (the pad's Down holds A too, which Snake reads as Left) and eats
   twice. It still keeps one take of play: a small snake on an empty field
   looks the same all round.
-- **666's second title** is a tutorial page, words in the game's own font
-  that the ROM-font text check can't read.
 - **3D Dungeon** keeps three views of play, not four: two others didn't
   answer a second's poke (`story`).
 - **Turbo loaders** longer than 120 s were not met here but will be in a

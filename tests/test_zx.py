@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from picturedisc import core, frames, library, run, systems, walk, zx
+from picturedisc import core, frames, library, run, systems, takes, walk, zx
 
 ZX = systems.SYSTEMS["zx"]
 
@@ -206,6 +206,55 @@ class RomTextTest(unittest.TestCase):
         self.assertTrue(all(len(f) == 10 for f in zx.ROM_FONT))
         self.assertNotIn(zx.glyph(bytes(8)), zx.ROM_FONT)   # space is no character
         self.assertEqual(zx.rom_text([0] * 100, 10, 10), (0, 0))
+
+
+class FontTextTest(unittest.TestCase):
+    """A page of words in a game's own font, which isn't the ROM's, still reads as text."""
+
+    @staticmethod
+    def letter(k: int) -> bytes:
+        # A made-up font: each letter's own two bars, in columns 1 to 6, rows 1 to 6.
+        rows = [0] * 8
+        for y in range(1, 7):
+            rows[y] = 0x40 >> (k % 6) | 0x02 << (k // 6 % 5)
+        rows[1 + k % 5] |= 0x3E
+        return bytes(rows)
+
+    def screen(self, cells: dict):
+        w, h = 320, 240
+        px = [0x0000C0] * (w * h)
+        for cy in range(24):
+            for cx in range(32):
+                rows = cells.get((cx, cy))
+                for y in range(8):
+                    for x in range(8):
+                        on = rows is not None and rows[y] & (128 >> x)
+                        px[(24 + cy * 8 + y) * w + 32 + cx * 8 + x] = 0xC0C000 if on else 0
+        return px, w, h
+
+    def test_a_page_of_words_in_its_own_font(self):
+        words = "the quick brown fox jumps over the lazy dog and runs away from the hen"
+        cells = {}
+        for line in range(4):
+            for i, ch in enumerate(words):
+                if ch != " ":
+                    cells[(1 + i % 30, 2 + 2 * line + i // 30 * 8)] = self.letter(ord(ch) - 97)
+        glyphs, filled = zx.font_text(*self.screen(cells))
+        self.assertEqual(zx.rom_text(*self.screen(cells)), (0, filled))
+        self.assertGreaterEqual(glyphs, 0.9 * filled)
+        self.assertTrue(takes.is_text({"glyphs": glyphs, "filled": filled}))
+
+    def test_tiles_and_pills_arent(self):
+        # A maze: walls that run on into the cells beside them, and the same pill over and over.
+        wall = bytes([0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF])
+        pill = bytes([0, 0, 0, 0x18, 0x18, 0, 0, 0])
+        cells = {(x, y): wall for x in range(32) for y in (0, 23)}
+        cells.update({(x, y): pill for x in range(1, 31) for y in range(2, 22, 2)})
+        glyphs, filled = zx.font_text(*self.screen(cells))
+        self.assertEqual(glyphs, 0)
+        self.assertFalse(takes.is_text({"glyphs": glyphs, "filled": filled}))
+        self.assertFalse(zx.letter(wall, 28))
+        self.assertTrue(zx.letter(self.letter(3), 12))
 
 
 class KeyboardTest(unittest.TestCase):

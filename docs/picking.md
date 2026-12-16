@@ -73,7 +73,8 @@ What the code does, and where it differs from the plan in design.md section 7:
   anything on them, not counting 16 pixels at each edge (Nova's main menu
   sits in a patterned frame). On the four test ROMs gameplay measured 6 to
   35% glyphs and the pages of text 63 to 100% (2026-12-15). The Spectrum
-  counts its ROM font's characters instead ([zx.md](zx.md)).
+  counts its ROM font's characters and a game's own letters that repeat
+  instead ([zx.md](zx.md)).
 - **Known screens match with a tolerance, not a hash.** A blinking cursor
   moves its cell's mean colour across a step more often than not, so a hash
   of the 16 by 12 grid changes with it. The signature is kept whole (576
