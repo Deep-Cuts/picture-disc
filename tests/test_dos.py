@@ -136,6 +136,28 @@ class StartTest(unittest.TestCase):
         with self.assertRaises(dos.NoStart):
             dos.choose({"README.TXT": b""}, "x")
 
+    def test_dos_dat_names_the_start(self):
+        """Of several programs the other rules leave, the one DOS.dat names (by crc32:size) starts;
+        never over an earlier rule, and not when it names two or none."""
+        main, editor = EXE + b"main", EXE + b"map editor"
+        files = {"GAMES/LW/LW.EXE": main, "GAMES/LW/LWMAP.EXE": editor}
+        self.assertEqual(dos.key(main), f"{zlib.crc32(main):08x}:{len(main)}")
+        self.assertEqual(dos.choose(files, "x", {dos.key(main), "00000000:1"}),
+                         ("GAMES/LW/LW.EXE", "the one DOS.dat names"))
+        self.assertEqual(dos.choose(files, "liquid war.zip", {dos.key(main)})[0], "GAMES/LW/LW.EXE")  # a long name
+        for named in (set(), {"00000000:1"}, {dos.key(main), dos.key(editor)}):
+            with self.assertRaises(dos.NoStart):
+                dos.choose(files, "x", named)
+        # Deeper than the rest, still the one it names.
+        deep = {"GAMES/LW/LWMAP.EXE": editor, "GAMES/LW/LWTOOL.EXE": EXE, "GAMES/LW/BIN/LW.EXE": main}
+        self.assertEqual(dos.choose(deep, "x", {dos.key(main)})[0], "GAMES/LW/BIN/LW.EXE")
+        # The earlier rules win: one program nearest the top, a launcher.
+        self.assertEqual(dos.choose({"GAME.EXE": EXE, "BIN/EDIT.EXE": main}, "x", {dos.key(main)})[0], "GAME.EXE")
+        self.assertEqual(dos.choose({"START.BAT": b"", "TOOL.EXE": main}, "x", {dos.key(main)})[1], "named START")
+        data, s = dos.launch(files, "x", named=frozenset({dos.key(main)}))
+        self.assertEqual((s.path, s.why), ("GAMES\\LW\\LW.EXE", "the one DOS.dat names"))
+        self.assertIn(b"LW.EXE\r\n", dos.from_dosz(data)["DOSBOX.BAT"])
+
     def test_start(self):
         files = {"GAMES/LW/LW.EXE": EXE, "GAMES/LW/LWMAP.EXE": EXE}
         s = dos.start(files, "x", "games\\lw\\lw.exe -nosound")

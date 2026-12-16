@@ -78,6 +78,26 @@ class ChildTest(unittest.TestCase):
         r = run.capture(core, rom, self.dir / "out", seconds=1)
         self.assertEqual((r["ok"], r["error"]), (False, "no core"), r)
 
+    def test_dos_dat_list_reaches_the_child(self):
+        """With the kept DOS.dat list the child starts the program it names, where it gave the
+        launch error; it gets as far as loading the core."""
+        import zipfile
+        from picturedisc import dos, lists
+        core = self.dir / "fake_libretro.so"
+        core.write_text("not a library")
+        rom = self.dir / "lw.zip"
+        main = b"MZ" + bytes(62) + b"main"
+        with zipfile.ZipFile(rom, "w") as z:
+            z.writestr("LW/LWDOS.EXE", main)
+            z.writestr("LW/LWDOSMAP.EXE", b"MZ" + bytes(62) + b"map")
+        r = run.capture(core, rom, self.dir / "out", "dos", seconds=1)
+        self.assertEqual((r["ok"], r["error"]), (False, "launch"), r)
+        named = self.dir / "DOS.tsv"
+        named.write_text(lists.PROGRAM_HEADER.format(path="DOS.dat") + "# blob 0\n" + dos.key(main) + "\n")
+        self.assertEqual(lists.read_keys(named), {dos.key(main)})
+        r = run.capture(core, rom, self.dir / "out", "dos", seconds=1, programs=named)
+        self.assertEqual((r["ok"], r["error"]), (False, "no core"), r)
+
     def test_unreadable_dump(self):
         rom = self.dir / "notes.txt"
         rom.write_text("hello")

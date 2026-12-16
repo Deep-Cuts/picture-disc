@@ -26,7 +26,10 @@ runner hands it one, built here in memory from the game's files:
   sources, documents or tools (NOT_IN). Of several, a batch file that runs
   another of them and that none runs is the way in; then the ones nearest
   the top; then the one named as the dump is; then a START, PLAY, GO, RUN
-  or GAME. Still several is `NoStart`: the dump needs a script naming one.
+  or GAME; then the one program libretro-database's DOS.dat names as a
+  game's main program, by its CRC32 and size (`named`, the kept list
+  lists.PROGRAMS). Still several is `NoStart`: the dump needs a script
+  naming one.
   The runner then adds a `DOSBOX.BAT` that sets the clock (CLOCK), changes
   to the program's folder and runs it, which DOSBox Pure starts in place of
   its own menu. A `dosbox.conf` with no [autoexec] lines still sets the
@@ -223,7 +226,7 @@ def program_keys(files: dict[str, bytes]) -> list[str]:
     `<crc32>:<size>`, crc32 in lower case (lists.py)."""
     keys = []
     for _, found in [("C", files)] + [(m.letter, m.files) for m in drives(files)]:
-        keys += [k for k in (f"{zlib.crc32(found[p]):08x}:{len(found[p])}" for p in programs(found))
+        keys += [k for k in (key(found[p]) for p in programs(found))
                  if k not in keys]
     return keys
 
@@ -283,8 +286,15 @@ def plain(name: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", base.upper())
 
 
-def choose(files: dict[str, bytes], name: str) -> tuple[str, str]:
-    """The program to start and why, by the rules in the module's notes. Raises NoStart."""
+def key(data: bytes) -> str:
+    """A program as DOS.dat names it: `<crc32>:<size>`, crc32 in lower case."""
+    return f"{zlib.crc32(data):08x}:{len(data)}"
+
+
+def choose(files: dict[str, bytes], name: str, named: set[str] | frozenset[str] = frozenset()) -> tuple[str, str]:
+    """The program to start and why, by the rules in the module's notes; `named` holds the
+    programs DOS.dat names (`key`), asked only when the other rules leave several. Raises
+    NoStart."""
     found = programs(files)
     if not found:
         raise NoStart("no DOS program to start", [])
@@ -305,13 +315,18 @@ def choose(files: dict[str, bytes], name: str) -> tuple[str, str]:
         return near[0], "the only program nearest the top"
     want = plain(name)
     if len(want) >= 3:
-        named = [p for p in near if _stem(p) == want[:8] or (len(_stem(p)) >= 3 and want.startswith(_stem(p)))]
-        if len(named) == 1:
-            return named[0], "named as the dump is"
+        same = [p for p in near if _stem(p) == want[:8] or (len(_stem(p)) >= 3 and want.startswith(_stem(p)))]
+        if len(same) == 1:
+            return same[0], "named as the dump is"
     for word in LAUNCHERS:
         hit = [p for p in near if _stem(p) == word]
         if len(hit) == 1:
             return hit[0], f"named {word}"
+    if named:
+        for among in (near, left):
+            hit = [p for p in among if key(files[p]) in named]
+            if len(hit) == 1:
+                return hit[0], "the one DOS.dat names"
     raise NoStart(f"{len(near)} programs and no way to choose: {', '.join(near[:8])}"
                   f"{' ...' if len(near) > 8 else ''}; name one with a script's start", near)
 
@@ -355,14 +370,16 @@ def autoexec(conf: bytes) -> bool:
     return False
 
 
-def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Start:
+def start(files: dict[str, bytes], name: str, wanted: str | None = None,
+          named: set[str] | frozenset[str] = frozenset()) -> Start:
     """What starts the game: a script's `wanted` ("GAMES\\KILO\\KILO.BAT" with any
     arguments after it, or a program on a disk image, "D:\\GAME.EXE"), the game's own
     dosbox.conf when it runs something (its [autoexec]), its own DOSBOX.BAT, or the program
     `choose` finds: among its own files, else on its CD (D:), else on its floppy (A:); else
     a floppy with no program on it is booted (a game that is its own system). A game's own
     dosbox.conf that runs nothing still sets the machine up (`autoexec`). Its disk images
-    (drives) are mounted before a program or a script's start. Raises NoStart."""
+    (drives) are mounted before a program or a script's start. `named` is for `choose`.
+    Raises NoStart."""
     mounts = drives(files)
     conf = {"dosbox_pure_conf": "inside"} if "DOSBOX.CONF" in files else {}
     if wanted:
@@ -381,7 +398,7 @@ def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Star
         return Start("bat", "DOSBOX.BAT", why="its own DOSBOX.BAT", options=conf)
     settings = "; its own dosbox.conf's settings" if conf else ""
     try:
-        path, why = choose(files, name)
+        path, why = choose(files, name, named)
         return Start("program", path.replace("/", "\\"), "", why + settings, dict(conf), mounts=mounts)
     except NoStart as e:
         if programs(files) or not mounts:
@@ -389,7 +406,7 @@ def start(files: dict[str, bytes], name: str, wanted: str | None = None) -> Star
         first = e
     for m in mounts:
         if programs(m.files):
-            path, why = choose(m.files, name)
+            path, why = choose(m.files, name, named)
             return Start("program", path.replace("/", "\\"), "", f"{why}, on its {'CD' if m.kind == 'iso' else 'floppy'}"
                          + settings, dict(conf), drive=m.letter, mounts=mounts)
     floppy = next((m for m in mounts if m.kind == "floppy"), None)
@@ -479,14 +496,14 @@ def dpmi_host(folder: str | Path) -> bytes | None:
 
 
 def launch(files: dict[str, bytes], name: str, wanted: str | None = None,
-           dpmi: bytes | None = None) -> tuple[bytes, Start]:
+           dpmi: bytes | None = None, named: set[str] | frozenset[str] = frozenset()) -> tuple[bytes, Start]:
     """The zip the core gets and how it starts the game: the files and CLOCK, with a
     DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or
     CLOCK run first from the game's own, and with `dpmi` (CWSDPMI.EXE) beside each DJGPP
     program that needs it (dpmi_folders). Raises NoStart. A game's own dosbox.conf that runs
     something runs its autoexec with CLOCK first (on C:, where its relative paths then
-    point)."""
-    s = start(files, name, wanted)
+    point). `named` holds the programs DOS.dat names, for `choose`."""
+    s = start(files, name, wanted, named)
     if dpmi is not None:
         added = {f"{folder}/{DPMI_NAME}".lstrip("/"): dpmi for folder in dpmi_folders(files)}
         if added:
