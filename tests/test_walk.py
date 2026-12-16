@@ -343,6 +343,25 @@ class ScreenTextTest(unittest.TestCase):
         ram[0x2000:0x2000 + 1000] = fewer
         self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(fewer, 0, True)), "")
 
+    def test_a_scroller_is_left_out(self):
+        # The scroller's row moved on after the picture was drawn: memory holds it a
+        # character further. The rest of a crack intro is read, that row left blank.
+        shown = self.codes("THE TESTERS\nPROUDLY PRESENTS\nCRACKED BY NOBODY\nGREETINGS TO ALL TESTERS"
+                           + "\n" * 19 + "HELLO TO EVERYONE WHO READS SCROLLERS")
+        moved = bytearray(shown)
+        moved[920:959] = shown[921:960]
+        ram = bytearray(65536)
+        ram[0x400:0x400 + 1000] = moved
+        text = walk.c64_text(bytes(ram), 384, 272, self.draw(shown))
+        self.assertEqual(text.split("\n")[:4], ["THE TESTERS", "PROUDLY PRESENTS", "CRACKED BY NOBODY",
+                                                 "GREETINGS TO ALL TESTERS"])
+        self.assertEqual(text.split("\n")[23], "")
+        # Three rows that don't agree are too many: memory that only lines up, not the screen.
+        for row in (1, 2):
+            moved[row * 40:row * 40 + 39] = shown[row * 40 + 1:row * 40 + 40]
+        ram[0x400:0x400 + 1000] = moved
+        self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(shown)), "")
+
     def test_memory_that_only_lines_up_is_not_read(self):
         import random
         rnd = random.Random(1)

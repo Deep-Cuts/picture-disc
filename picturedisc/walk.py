@@ -73,7 +73,9 @@ JUDGE = 3.0      # seconds after letting go that a press has to show it took
 PATIENCE = 6.0   # seconds without a still screen before pressing anyway
 MOST = 24        # presses at most (a typed answer is one)
 SHOWN = 0.95     # share of the screen's cells its text has to match to be read as shown
-SAME = 0.90      # share of a screen's repeated characters that have to draw the same
+SAME = 0.90      # share of a screen's repeated characters that have to draw the same,
+MOVING = 2       # leaving out at most this many rows that don't (a scroller: moving_rows),
+MOVED = 3        # each with this many characters drawn otherwise or more
 FEW = 6          # the fewest cells of repeated characters a screen is read by (same)
 BLANK = 1.0      # a screen this much one colour is flat (a fast loader blanks it whole),
 STILL = 10.0     # and a walk whose screen stays flat this many seconds is stuck
@@ -185,17 +187,20 @@ def _text_at(ram: bytes, width: int, rgb: list[int], top: int, left: int) -> str
              for r in range(25) for c in range(40) for sh in [shapes[r * 40 + c]]]
     if sum(not p for p in plain) < 10:
         return None  # next to nothing drawn: nothing to read
-    best, most = None, SHOWN * 1000
+    best, most, unread = None, SHOWN * 1000, set()
     for base in range(0, 0x10000, 0x400):
         if 0x1000 <= base < 0x2000 or 0x9000 <= base < 0xA000:  # the VIC sees the font ROM there
             continue
         cells = ram[base:base + 1000]
         n = sum(((ch & 0x7F) in (32, 96)) == p for ch, p in zip(cells, plain))
-        if n > most and same(cells, shapes) >= SAME:
-            best, most = cells, n
+        if n <= most:
+            continue
+        skip = set() if same(cells, shapes) >= SAME else moving_rows(cells, shapes)
+        if len(skip) <= MOVING and same(cells, shapes, skip) >= SAME:
+            best, most, unread = cells, n, skip
     if best is None:
         return None
-    return "\n".join("".join(_CODES[ch & 0x7F] for ch in best[r * 40:r * 40 + 40]).rstrip()
+    return "\n".join("" if r in unread else "".join(_CODES[ch & 0x7F] for ch in best[r * 40:r * 40 + 40]).rstrip()
                      for r in range(25))
     for top in (35, 36, 34, 37, 38, 39, 32, 33):  # VICE's text area, then the vertical scrolls
         area = [rgb[(top + y) * width + 32:(top + y) * width + 352] for y in range(200)]
@@ -393,18 +398,39 @@ def t64_boot(data: bytes) -> list[list] | None:
             [done + 60, "k:space", 6], *typed(done + 120, "RUN\n")]
 
 
-def same(cells: bytes, shapes: list[tuple]) -> float:
-    """Share of the cells showing a character used more than once that draw it as the
-    character's commonest shape does: near 1 for the screen, low for memory that only
-    happens to line up with it. A screen of a few words has few such cells: under 10 it
-    must draw each alike in every one, and under FEW it isn't read (California Games'
-    PLEASE INSERT SIDE 1, alone on the screen, repeats its letters in 9)."""
+def _shapes_of(cells: bytes, shapes: list[tuple], skip=frozenset()) -> dict[int, dict[tuple, int]]:
+    """Each character shown (not a space), with how many cells draw it each way, leaving out
+    the rows in `skip`."""
     by: dict[int, dict[tuple, int]] = {}
-    for ch, sh in zip(cells, shapes):
-        if (ch & 0x7F) not in (32, 96):
+    for i, (ch, sh) in enumerate(zip(cells, shapes)):
+        if (ch & 0x7F) not in (32, 96) and i // 40 not in skip:
             d = by.setdefault(ch, {})
             d[sh] = d.get(sh, 0) + 1
-    many = [d for d in by.values() if sum(d.values()) > 1]
+    return by
+
+
+def moving_rows(cells: bytes, shapes: list[tuple]) -> set[int]:
+    """The rows where MOVED cells or more draw a character other than as it is drawn
+    elsewhere: a scroller, whose row the program moved on after the picture was drawn (or
+    a pixel at a time, smoothly), so memory and picture don't agree there. A crack intro's
+    words stay put around it (2026-12-16)."""
+    by = _shapes_of(cells, shapes)
+    usual = {ch: max(d, key=d.get) for ch, d in by.items() if sum(d.values()) > 1}
+    off: dict[int, int] = {}
+    for i, (ch, sh) in enumerate(zip(cells, shapes)):
+        if ch in usual and sh != usual[ch]:
+            off[i // 40] = off.get(i // 40, 0) + 1
+    return {r for r, n in off.items() if n >= MOVED}
+
+
+def same(cells: bytes, shapes: list[tuple], skip=frozenset()) -> float:
+    """Share of the cells showing a character used more than once that draw it as the
+    character's commonest shape does, leaving out the rows in `skip` (moving_rows): near 1
+    for the screen, low for memory that only happens to line up with it. A screen of a few
+    words has few such cells: under 10 it must draw each alike in every one, and under FEW
+    it isn't read (California Games' PLEASE INSERT SIDE 1, alone on the screen, repeats its
+    letters in 9)."""
+    many = [d for d in _shapes_of(cells, shapes, skip).values() if sum(d.values()) > 1]
     total = sum(sum(d.values()) for d in many)
     alike = sum(max(d.values()) for d in many) / total if total else 0.0
     return alike if total >= 10 or (total >= FEW and alike == 1.0) else 0.0
