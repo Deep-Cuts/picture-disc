@@ -9,5 +9,9 @@ licence: GPL-3.0 (LICENSE, the package's GAMES/MISTRAL/GPLV3.TXT; APPINFO/MISTRA
   (release 5), redistributable unmodified without its source on the terms in its
   CWSDPMI.DOC: you have the right to receive its source and binary updates, from
   http://sandmann.dotster.com/cwsdpmi/ or DJGPP's mirrors (ftp.delorie.com/pub/djgpp).
-  Read on 2026-12-15.
+  Read on 2026-12-15. Its art is its makers' (Credits.txt: Daniel Monteiro and Livia
+  Valle) but for what its source's licenses.txt names: eight photographs from Wikimedia
+  Commons (CC BY 2.5, CC BY 3.0 es, CC BY-SA 2.5 to 4.0, checked on Commons on 2026-12-16),
+  one from needpix.com and some Dungeon Crawl Stone Soup tiles (CC0, OpenGameArt). It plays
+  sound effects, no music.
 source: mistral.zip, the package itself: its source is SOURCE/MISTRAL/SOURCES.ZIP in it
