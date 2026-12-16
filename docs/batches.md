@@ -67,3 +67,59 @@ their pins, under `lowprio`: the takes were the ones `capture` keeps
 (section 7), 1.5 to 6.9 s of CPU a dump, peak memory 52 to 125 MB, about
 90 KB written a dump, most of it the report's timeline. A stop half-way and
 a second batch captured only the dump the stop threw away.
+
+## On a place (2026-12-16)
+
+A batch runs on a Switchyard place, another machine with Docker, instead of
+the owner's desktop. `.yard.toml`'s `[remote]` table opts the repo in, so a
+`yard exec` (or `lowprio`) from a checkout goes to hoarfrost, then rime, and
+waits for one of them when both are full or down; it never runs on the
+desktop. A place needs a live grant of `YARD_SSH_KEY` (`broker request --for
+24h --reason "..." YARD_SSH_KEY`); without one `yard places` shows it down
+with `no_grant`. Every `lowprio` from the repo goes there too, so a job
+that has to run on the desktop (its own cores, `scripts/record-fixtures`, a
+window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
+
+- **The image** is `docker/yard.Dockerfile`: Debian trixie, Python 3.13,
+  and the five cores `scripts/build-cores` builds at their pins, in
+  `/opt/picture-disc/cores` (`PICTURE_DISC_CORES`). No code is in it; the
+  synced tree is mounted at `/src`. Its first build on hoarfrost took 2 min
+  (the cores 36 s of it). It is built again only when the Dockerfile,
+  `cores/cores.toml`, `scripts/build-cores` or `picturedisc/cores.py`
+  changes, or `dos.py`, which only fetches CWSDPMI again. The image is tagged
+  `yard/<folder>`, so run from a folder named `picture-disc` to reuse it.
+- **The work folder** is `work/` in the checkout (`PICTURE_DISC_WORK=work`
+  in the image). It goes to the place with the tree, so a batch picks up
+  where the last one stopped, and comes back when the job ends, failed or
+  stopped ones included. It sits in the tree untracked, so run from a
+  worktree of its own rather than one you commit from.
+- **The dumps** are rime's ROM library, read only at `$YARD_VOLUME_ROMS`
+  (`library/<system>/...`). The variable is the container's, so quote the
+  command for `sh -c`. To run the whole C64 folder:
+
+  ```
+  yard exec --mem 8G -- sh -c './picture-disc batch "$YARD_VOLUME_ROMS/library/c64" --system c64 --jobs 8 --pace 0 --limit 2500'
+  ```
+
+  `--pace 0` because nothing else wants the place's CPU; `--jobs 8`, one
+  per core of hoarfrost's eight, since a child that passes 120 s of CPU is
+  killed and a C64 capture there takes up to 130 s in two children at four
+  jobs. `--limit` cuts a long batch into runs of a few hours, each of which
+  brings its `work/` back; run it again for the next.
+- **Reading a failure.** `yard exec` writes `===== sync =====`,
+  `===== image =====` and `===== output =====` to stderr and leaves stdout
+  the batch's own. A failed image build is in the image section with
+  Docker's log; exit 125 means Switchyard couldn't run it anywhere (the
+  reason is on stderr, often `no_grant`). A capture that failed is in
+  `work/runs.tsv` and its report under `work/takes/`, back here like any
+  other. The run's whole log is in Switchyard's History.
+
+Measured 2026-12-16 on the 59 C64 games of the walk's last rerun (58 dumps
+through `batch`, California Games' three sides through `capture --walk`),
+four jobs, pace 0, the same commit on both: all 59 walks, kept takes and
+turned-down takes were the same, and the 208 PNGs byte for byte, though
+hoarfrost's VICE was built by Debian's GCC 14 (sha256 `3da43885...`, its
+commit in the recipe) and the desktop's by Arch's GCC 16 (`60b85883...`, no
+build record). The desktop took 11.2 min and 37 min of CPU; hoarfrost
+(Ryzen 7 5800XT) 17.0 min and 57 min of CPU, plus 0.6 s to sync the tree,
+2 min to build the image the first time and 0.6 s to bring `work/` back.

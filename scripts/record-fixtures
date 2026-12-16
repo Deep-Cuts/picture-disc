@@ -7,7 +7,8 @@ effects). tests/test_pick.py decides the picks again from them with no core
 and checks them against the picks written there, so a change to a rule is
 judged on real runs. Run it after a change that alters what a run samples or
 asks the core (a new policy, a new signature), with the cores built at their
-pins, at idle priority (on the owner's desktop `lowprio scripts/record-fixtures`),
+pins, at idle priority (on the owner's desktop `LOWPRIO_HERE=1 lowprio
+scripts/record-fixtures`, since a plain `lowprio` from this repo runs on a place),
 then look at the new picks before updating the test's expectations.
 
 `thwaite-script` replays Thwaite's pad-policy presses as a script, so the

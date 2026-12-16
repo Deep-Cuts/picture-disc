@@ -3,7 +3,8 @@
 
 Nothing here ships a core: this builds them on the machine that captures.
 Run it at idle priority; on the owner's desktop that is
-`lowprio scripts/build-cores`. With no names it builds every core a system
+`LOWPRIO_HERE=1 lowprio scripts/build-cores` (a plain `lowprio` from this repo
+runs on a Switchyard place, docs/batches.md). With no names it builds every core a system
 in picturedisc/systems.py runs; name cores to build others (fuse,
 dosbox_pure). Each core is fetched at its commit alone (no history), built
 with the repo's own makefile, and left in the cores folder as

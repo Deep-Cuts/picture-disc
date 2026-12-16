@@ -1,0 +1,7 @@
+# Switchyard (Lamproom/switchyard): `yard exec` and `lowprio` from this repo run
+# on a place, in docker/yard.Dockerfile, with rime's ROM library read only at
+# $YARD_VOLUME_ROMS and the work folder synced back. docs/batches.md, "On a place".
+[remote]
+image = "docker/yard.Dockerfile"
+volumes = ["roms"]
+outputs = ["work"]
