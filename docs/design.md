@@ -184,7 +184,8 @@ picturedisc/
   pick.py        runs the lines of play, asks the core for probes, pokes and renders
   probe.py       the title's Start probe and its still-run fallback; the title on a walk
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
-  walk.py        the C64 walker: presses through crack intros and menus
+  walk.py        the walker (C64, ZX Spectrum): presses through crack intros, loaders and menus
+  zx.py          the Spectrum's tapes, loading screens and ROM-font text check
   takes.py       candidates, scores, the rules (judge) and their reasons
   verdicts.py    the verdict list, and the rules run again over its takes
   systems.py     system ids, cores, pinned options, extensions, excluded systems
@@ -210,6 +211,7 @@ docs/review.md     how to review takes on the contact sheet
 docs/picking.md    what picking and judging takes built and measured (phases 3 and 4)
 docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
+docs/zx.md         the ZX Spectrum: tapes, loading screens, keys, and what it reached (phase 9)
 docs/publishing.md how to build a frames release, what keeps a take out, where uploading stops (phase 7)
 frames-repo/       what goes into Deep-Cuts/picture-disc-frames when the owner creates it (phase 7)
 ```
@@ -320,7 +322,7 @@ The changes:
 |---|---|---|---|---|
 | GB, GBC | gambatte | GPL-2.0-only | `c29be25` | 0.13 to 0.18 s |
 | NES | fceumm | GPL-2.0-or-later | `fb919fb` | 0.37 to 0.50 s |
-| ZX Spectrum | Fuse | GPL-3.0-only | `17dc553` | not measured |
+| ZX Spectrum | Fuse | GPL-3.0-only | `17dc553` | 1.5 to 2 s CPU (2026-12-15, homebrew) |
 | C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2.0-or-later | `cd72607` | about 6 s CPU a game with a minute of play (2026-12-15) |
 | DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | not measured |
 | SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
@@ -871,7 +873,8 @@ the tasks filed with this note.
 9. (3687899d) **ZX Spectrum.** Fuse by the setup guide, a
    keyboard policy (the ten key sequences of the 2026-12-11 run), loading
    screens as titles, the ROM-font `text` check, measured cost, TOSEC
-   matches. Depends on 5.
+   matches. Depends on 5. Built 2026-12-15 on the walker instead of
+   the ten key sequences; see [zx.md](zx.md).
 10. (a3a90a27) **C64.** VICE by the setup guide, scripts for menus and
     crack intros (proof of concept 2026-12-15: Zone 7 and Joe the Whizz Kid),
     autostart and warp, how many of rime's C64 files a list names (and
