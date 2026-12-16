@@ -56,7 +56,7 @@ def read_script(path: str | Path | None) -> dict | None:
     typo fails the capture instead of quietly pressing nothing."""
     if path is None:
         return None
-    from .core import BUTTONS
+    from .core import control
     data = json.loads(Path(path).read_text())
     if not isinstance(data, dict) or set(data) - {"options", "inputs", "note"}:
         raise ValueError("a script has only options, inputs and a note")
@@ -71,9 +71,12 @@ def read_script(path: str | Path | None) -> dict | None:
                 or step[0] < 1 or step[2] < 1):
             raise ValueError(f"an input is [frame, buttons, hold], frame and hold 1 or more: {step!r}")
         buttons = step[1].split("+")
-        unknown = [b for b in buttons if b not in BUTTONS]
-        if unknown:
-            raise ValueError(f"no such button {unknown[0]!r}; buttons are {', '.join(BUTTONS)}")
+        for b in buttons:
+            try:
+                control(b)
+            except KeyError:
+                raise ValueError(f"no such button {b!r}: a RetroPad button (b, start, ...), "
+                                 "2: and one for the second pad, or k: and a key (k:s, k:return)") from None
         inputs.append([step[0], "+".join(buttons), step[2]])
     return {"options": dict(sorted(options.items())), "inputs": inputs,
             "note": str(data.get("note", ""))}
@@ -254,10 +257,10 @@ def boot(args) -> dict:
     options = dict(system.options, **(script["options"] if script else {}))
     walker = None
     if getattr(args, "walk", False):
-        from .walk import WALKS, Walker
-        if script or system.id not in WALKS:
-            raise ValueError("a walk is for a system with moves, and not with a script")
-        options.update(WALKS[system.id].options)
+        from .walk import WALKS, Walker, looker
+        if (script and script["inputs"]) or system.id not in WALKS:
+            raise ValueError("a walk is for a system with moves, and its script only pins options")
+        options = dict(system.options, **WALKS[system.id].options, **(script["options"] if script else {}))
     here = Path.cwd()
     core = Core(args.core, here, options)
     fullpath = None
@@ -267,7 +270,7 @@ def boot(args) -> dict:
     core.load(dump.data, dump.name, fullpath)
     av = core.av_info()
     if walker is None and getattr(args, "walk", False):
-        walker = Walker(WALKS[system.id], av["fps"])
+        walker = Walker(WALKS[system.id], av["fps"], look=looker(core))
     total = max(1, round(args.seconds * av["fps"]))
     if not args.at:
         return picked(args, core, dump, system, script, walker, av, options, cpu0)
@@ -322,7 +325,7 @@ def boot(args) -> dict:
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
-              "options": core.options(), "policy": "script" if script else "walk" if walker else "boot",
+              "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
               "policy_version": 1, "frames": total, "bios": None}
     if script:
         recipe["inputs"] = script["inputs"]
@@ -341,7 +344,7 @@ def boot(args) -> dict:
         "timeline": {"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"],
                      "samples": samples},
         "frames": written, "state": states,
-        **({"walk": {"ran": walker.ran, "presses": walker.log}} if walker else {}),
+        **({"walk": {"ran": walker.ran, "stuck": walker.stuck, "presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3), "emulation": round(emu, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }
@@ -455,7 +458,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
                  "pins_missed": missed},
         "av": av, "recipe": recipe, "recipe_id": recipe_id(recipe), "timeline": timeline,
         "picks": picks, "takes": report_takes, "rejects": report_rejects, "frames": written, "state": states,
-        **({"walk": {"ran": walker.ran, "presses": walker.log}} if walker else {}),
+        **({"walk": {"ran": walker.ran, "stuck": walker.stuck, "presses": walker.log}} if walker else {}),
         "cpu": {"total": round(time.process_time() - cpu0, 3)},
         "peak_mb": round(usage.ru_maxrss / 1024, 1),
     }

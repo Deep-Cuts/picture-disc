@@ -83,6 +83,52 @@ def save_report(work: Path, report: dict) -> Path:
     return dest
 
 
+RETRY_SECONDS = 120  # more for a walk again on slower hardware: a true 1541 loads in a minute or more
+
+
+def walk_again(work: Path, first: dict, path, out: Path, seconds: float, capture) -> dict:
+    """For a walk that never got the program going (it never left the machine's loading
+    screen, or ended stuck: walk.Walker.stuck), walk the dump once more with its
+    system's retry options pinned (walk.Walk.retry, a true 1541 for the C64) for
+    RETRY_SECONDS longer, if it is a kind of dump they matter to (a drive setting does
+    nothing for a cartridge). `capture(folder, seconds, script)` runs that capture
+    into a folder of its own. Returns the report of the walk that got further
+    (`further`), its frames left in `out` and its walk noting how the other ended
+    under "other"; a tie keeps the first, since a still title is stuck on any drive."""
+    rules, w = WALKS.get(first.get("system")), first.get("walk") or {}
+    if not (first.get("ok") and w and rules and rules.retry
+            and Path(path).suffix.lower() in rules.retry_for and (not w.get("ran") or w.get("stuck"))):
+        return first
+    pin = work / "scripts" / f"retry-{first['system']}.json"
+    pin.parent.mkdir(parents=True, exist_ok=True)
+    tmp = pin.with_name(f"{pin.name}.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps({"options": rules.retry, "note": "a walk again: the first never got going"}))
+    os.replace(tmp, pin)  # batch jobs write it side by side
+    side = out.with_name(out.name + ".again")
+    shutil.rmtree(side, ignore_errors=True)
+    again = capture(side, seconds + RETRY_SECONDS, str(pin))
+    if again.get("ok") and again.get("walk") and further(again) > further(first):
+        keep, other = again, first
+        shutil.rmtree(out, ignore_errors=True)
+        if side.is_dir():
+            side.rename(out)
+    else:
+        keep, other = first, again
+        shutil.rmtree(side, ignore_errors=True)
+    ow = other.get("walk") or {}
+    keep["walk"]["other"] = {"ok": bool(other.get("ok")), "ran": ow.get("ran"), "stuck": ow.get("stuck"),
+                             "took": further(other)[1],
+                             "options": (other.get("recipe") or {}).get("options", {})}
+    return keep
+
+
+def further(report: dict) -> tuple[bool, int]:
+    """How far a walk got, to choose between two: not stuck first, then how many of
+    its presses took."""
+    w = report.get("walk") or {}
+    return (bool(w.get("ran")) and not w.get("stuck"), sum(1 for p in w.get("presses", []) if p.get("took")))
+
+
 def script_path(work: Path, system: str, sha1: str) -> Path:
     return work / "scripts" / system / f"{sha1}.json"
 
@@ -324,12 +370,17 @@ class Batch:
         script = script_path(self.work, d.system, d.sha1)
         script = script if script.is_file() else None
         out = self.work / "frames" / d.system / d.sha1
-        shutil.rmtree(out, ignore_errors=True)  # what a stopped or older capture left
+        for left in (out, out.with_name(out.name + ".again")):  # what a stopped or older capture left
+            shutil.rmtree(left, ignore_errors=True)
         screens = self.work / "screens" / f"{d.system}.tsv"
-        report = self.capture(self.core(d.system), d.path, out, d.system,
-                              system.seconds if self.seconds is None else self.seconds, [], script,
-                              script is None and d.system in WALKS,
-                              screens=screens if screens.is_file() else None, started=self._started)
+        screens = screens if screens.is_file() else None
+        seconds, walk = system.seconds if self.seconds is None else self.seconds, script is None and d.system in WALKS
+        report = self.capture(self.core(d.system), d.path, out, d.system, seconds, [], script, walk,
+                              screens=screens, started=self._started)
+        if walk and not self.stop.is_set():
+            report = walk_again(self.work, report, d.path, out, seconds, lambda where, longer, pin: self.capture(
+                self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
+                started=self._started))
         with self.lock:
             self.running.pop(threading.get_ident(), None)
         if self.stop.is_set():

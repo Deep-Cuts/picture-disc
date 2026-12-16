@@ -1,5 +1,6 @@
 """The walker, fed made-up screens; no core is loaded."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,11 @@ def walker() -> walk.Walker:
 TITLE, GAME = 2, 3
 
 
+def shown(v: int) -> list[list[int]]:
+    """A screen of colour v with a band of something drawn on it (a flat screen is a load)."""
+    return screen(v, (10, 14), w=9)
+
+
 def ready() -> list[list[int]]:
     """The C64's READY screen: blue in a light blue border, a line of text."""
     blue, light = walk.WALKS["c64"].machine
@@ -49,13 +55,13 @@ class WalkTest(unittest.TestCase):
 
     def test_a_cartridge_starts_at_once(self):
         w = walker()
-        presses = drive(w, 6 * FPS, lambda f, p: screen(TITLE))
-        self.assertEqual(presses[0][1], "x")
+        presses = drive(w, 6 * FPS, lambda f, p: shown(TITLE))
+        self.assertEqual(presses[0][1], "k:space")
         self.assertLess(presses[0][0], 6 * FPS)  # the reset, then two still seconds
 
     def test_waits_out_the_blank_screen_of_a_reset(self):
         w = walker()
-        presses = drive(w, 15 * FPS, lambda f, p: screen(0) if f < 2 * FPS else ready() if f < 8 * FPS else screen(TITLE))
+        presses = drive(w, 15 * FPS, lambda f, p: screen(0) if f < 2 * FPS else ready() if f < 8 * FPS else shown(TITLE))
         self.assertGreaterEqual(presses[0][0], 10 * FPS)
         self.assertTrue(w.ran)
 
@@ -75,16 +81,16 @@ class WalkTest(unittest.TestCase):
 
     def test_space_first_on_a_still_title(self):
         w = walker()
-        presses = drive(w, 15 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
-        self.assertEqual(presses[0][1:], ["x", 6])
+        presses = drive(w, 15 * FPS, lambda f, p: ready() if f < 5 * FPS else shown(TITLE))
+        self.assertEqual(presses[0][1:], ["k:space", 6])
         self.assertGreaterEqual(presses[0][0], 7 * FPS)  # two seconds after the program ran
         self.assertEqual(w.log[0]["why"], "still")
 
     def test_moves_on_when_a_press_does_nothing(self):
         w = walker()
-        drive(w, 30 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
+        drive(w, 30 * FPS, lambda f, p: ready() if f < 5 * FPS else shown(TITLE))
         buttons = [b for _, b, _ in w.inputs]
-        self.assertEqual(buttons[:4], ["x", "b", "r2", "start"])
+        self.assertEqual(buttons[:4], ["k:space", "b", "k:return", "k:f1"])
         self.assertTrue(all(e["took"] is False for e in w.log[:-1]))
 
     def test_starts_over_after_a_press_takes(self):
@@ -92,10 +98,10 @@ class WalkTest(unittest.TestCase):
             if f < 5 * FPS:
                 return ready()
             fired = [p for p in presses if p[1] == "b"]
-            return screen(GAME) if fired and f > fired[0][0] + 30 else screen(TITLE)
+            return shown(GAME) if fired and f > fired[0][0] + 30 else shown(TITLE)
         w = walker()
         drive(w, 20 * FPS, at)
-        self.assertEqual([b for _, b, _ in w.inputs[:3]], ["x", "b", "x"])
+        self.assertEqual([b for _, b, _ in w.inputs[:3]], ["k:space", "b", "k:space"])
         self.assertTrue(w.log[1]["took"])
 
     def test_patience_on_a_screen_that_never_settles(self):
@@ -110,17 +116,225 @@ class WalkTest(unittest.TestCase):
 
     def test_most_presses(self):
         w = walker()
-        drive(w, 600 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
-        self.assertEqual(len(w.inputs), walk.MOST)
+        drive(w, 600 * FPS, lambda f, p: ready() if f < 5 * FPS else shown(TITLE))
+        self.assertEqual(len(w.log), walk.MOST)
+
+    def test_a_typed_answer_is_one_press(self):
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: "ENTER YOUR NAME")
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 600 * FPS, lambda f, p: shown(TITLE))
+        self.assertEqual(len(w.log), walk.MOST)  # Lemonade ran out of keys, not presses (2026-12-15)
+        self.assertGreater(len(w.inputs), walk.MOST)
 
     def test_presses_read_as_a_script(self):
         w = walker()
-        drive(w, 30 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
+        drive(w, 30 * FPS, lambda f, p: ready() if f < 5 * FPS else shown(TITLE))
         from picturedisc import run
         import json
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump({"options": walk.WALKS["c64"].options, "inputs": w.inputs}, f)
         self.assertEqual(run.read_script(f.name)["inputs"], w.inputs)
+
+    def test_waits_out_a_flat_screen(self):
+        w = walker()
+        presses = drive(w, 40 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
+        self.assertEqual(presses, [])  # a blank screen after the load: more loading
+        self.assertTrue(w.stuck)        # and a walk that ends on it never got going
+        presses = drive(walker(), 80 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE))
+        self.assertTrue(presses)        # but not for ever
+
+    def test_a_picture_that_never_changes_is_stuck(self):
+        w = walker()
+        drive(w, 70 * FPS, lambda f, p: ready() if f < 5 * FPS else shown(TITLE))
+        self.assertTrue(w.frozen)
+        self.assertTrue(w.stuck)
+
+    def test_running_out_of_presses_isnt_stuck(self):
+        w = walker()
+        drive(w, 600 * FPS, lambda f, p: shown(2 + len(p) % 5))  # every press takes
+        self.assertEqual(len(w.log), walk.MOST)
+        self.assertFalse(w.frozen)  # still since, but nothing was pressed into it
+
+    def test_not_stuck_on_a_drawn_screen(self):
+        w = walker()
+        drive(w, 70 * FPS, lambda f, p: ready() if f < 5 * FPS else screen(TITLE, (10, 14), w=f // 50 % 3))
+        self.assertFalse(w.stuck)  # it moves
+
+    def test_what_the_screen_asks_comes_first(self):
+        said = {"text": "PRESS S TO START"}
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: said["text"])
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 15 * FPS, lambda f, p: shown(TITLE))
+        self.assertEqual(w.inputs[0][1], "k:s")
+        self.assertEqual(w.log[0]["why"], "prompt")
+        self.assertEqual(w.log[0]["text"], "PRESS S TO START")
+        self.assertEqual(w.inputs[1][1], "k:space")  # S did nothing: on to the list
+
+    def test_a_typed_answer_is_its_keys_then_return(self):
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: "SKILL LEVEL (1-5)")
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 10 * FPS, lambda f, p: shown(TITLE))
+        (f1, k1, h1), (f2, k2, h2) = w.inputs[:2]
+        self.assertEqual((k1, k2), ("k:1", "k:return"))
+        self.assertEqual(f2, f1 + h1 + walk.GAP)
+        self.assertEqual(w.log[0]["buttons"], "k:1,k:return")
+
+    def test_a_reworded_text_screen_took(self):
+        texts = iter(["DO YOU WANT HINTS (Y/N)"] + ["THE STREETS OF LONDON\nBY ALLEN WEBB AND GRANT PRIVETT"] * 99)
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: next(texts))
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 12 * FPS, lambda f, p: shown(TITLE))  # the picture hardly changes
+        self.assertEqual(w.log[0]["buttons"], "k:n,k:return")
+        self.assertTrue(w.log[0]["took"])
+        self.assertTrue(w.log[0]["reworded"])
+
+    def test_the_machines_own_text_is_stuck(self):
+        rules = walk.Walk(moves=walk.WALKS["c64"].moves, text=lambda *seen: "READY.\nLOAD\n?LOAD  ERROR")
+        w = walk.Walker(rules, FPS, look=lambda: (None,))
+        drive(w, 10 * FPS, lambda f, p: shown(TITLE))
+        self.assertTrue(w.stuck)
+        self.assertEqual(w.log[0]["why"], "still")  # no prompt read into BASIC's screen
+
+
+class PromptTest(unittest.TestCase):
+    def test_keys_named(self):
+        self.assertEqual(walk.prompts("PRESS S TO START GAME!")[0], ("k:s", 6))
+        self.assertEqual(walk.prompts("PRESS F7 TO START")[0], ("k:f7", 6))
+        self.assertEqual(walk.prompts("9:START PLAY\n0:ENGLISH")[0], ("k:9", 6))
+        self.assertEqual(walk.prompts("PRESS A KEY"), [])
+
+    def test_a_key_isnt_read_across_lines(self):
+        self.assertNotIn(("k:5", 6), walk.prompts("4......SEMI-DECENT TYPE\n5......RATHER HEROIC"))
+
+    def test_options_listed_by_function_key_are_left_alone(self):
+        self.assertEqual(walk.prompts("F1 - UNLIMITED LIVES: N\nPRESS SPACE"), [("k:space", 6)])
+
+    def test_yes_or_no(self):
+        self.assertEqual(walk.prompts("UNLIMITED LIVES (Y/N)?")[0], ("k:n,k:return", 6))
+        self.assertEqual(walk.prompts("LOADING FROM A\nCOMMODORE 1541 DISK DRIVE?\n(PRESS Y OR N)")[0],
+                         ("k:y,k:return", 6))
+
+    def test_fire_on_the_port_named(self):
+        self.assertEqual(walk.prompts("PRESS FIRE")[:2], [("b", 25), ("2:b", 25)])
+        self.assertEqual(walk.prompts("JOYSTICK PORT 1\nPRESS FIRE")[:2], [("2:b", 25), ("b", 25)])
+
+    def test_a_name(self):
+        self.assertIn(("k:a,k:a,k:a,k:return", 6), walk.prompts("ENTER YOUR NAME :"))
+
+    def test_a_menu_down_to_its_start(self):
+        moves = walk.prompts("BAD DUDES\n------\nLIVES : OFF\nTIME : OFF\nSTART GAME\n-----\nUSE CRSR UP/DOWN")
+        self.assertEqual(moves, [("k:return", 6), ("k:down,k:return", 6), ("k:down,k:return", 6)])
+        self.assertEqual(walk.prompts("TITLE\n\nSTART GAME\nSELECT JOYSTICK"), [("b", 25)])
+
+    def test_reworded(self):
+        self.assertFalse(walk.reworded("ENTER YOUR NAME :", "ENTER YOUR NAME :AAA"))
+        self.assertTrue(walk.reworded("DO YOU WANT HINTS (Y/N)", "THE STREETS OF LONDON BY ALLEN WEBB"))
+
+
+class ScreenTextTest(unittest.TestCase):
+    """c64_text on a made-up frame: each character a shape of its own, drawn in VICE's
+    384x272 picture with the text area at (32, 35)."""
+
+    @staticmethod
+    def draw(cells: bytes) -> list[int]:
+        rgb = [0] * (384 * 272)
+        for i, ch in enumerate(cells):
+            if (ch & 0x7F) in (32, 96):
+                continue
+            r, c = divmod(i, 40)
+            for y in range(8):
+                for x in range(8):
+                    if (x * 7 + y * 3 + ch) % 5 < 2:
+                        rgb[(35 + r * 8 + y) * 384 + 32 + c * 8 + x] = 1
+        return rgb
+
+    @staticmethod
+    def codes(text: str) -> bytes:
+        rows = [line.ljust(40)[:40] for line in text.split("\n")]
+        rows += [" " * 40] * (25 - len(rows))
+        return bytes(ord(ch) - 64 if "A" <= ch <= "Z" else ord(ch) for ch in "".join(rows))
+
+    def test_reads_the_screen_wherever_it_sits(self):
+        screen_ = self.codes("PRESS S TO START GAME\n\nDEFEND YOUR LUNAR MODULE")
+        ram = bytearray(65536)
+        ram[0x400:0x400 + 1000] = self.codes("READY.\nLOAD")  # a stale BASIC screen
+        ram[0x4400:0x4400 + 1000] = screen_
+        text = walk.c64_text(bytes(ram), 384, 272, self.draw(screen_))
+        self.assertEqual(text.split("\n")[0], "PRESS S TO START GAME")
+
+    def test_memory_that_only_lines_up_is_not_read(self):
+        import random
+        rnd = random.Random(1)
+        screen_ = bytes(rnd.choice(b"ABCDEFGHIJ") for _ in range(1000))
+        ram = bytearray(65536)
+        ram[0x400:0x400 + 1000] = bytes(rnd.randrange(1, 31) for _ in range(1000))  # no spaces, wrong shapes
+        self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(screen_)), "")
+
+
+class ControlTest(unittest.TestCase):
+    def test_names(self):
+        from picturedisc.core import DEVICE_JOYPAD, DEVICE_KEYBOARD, control
+        self.assertEqual(control("b"), (0, DEVICE_JOYPAD, 0))
+        self.assertEqual(control("2:b"), (1, DEVICE_JOYPAD, 0))
+        self.assertEqual(control("k:s"), (0, DEVICE_KEYBOARD, ord("s")))
+        self.assertEqual(control("k:return"), (0, DEVICE_KEYBOARD, 13))
+        self.assertEqual(control("k:f7"), (0, DEVICE_KEYBOARD, 288))
+        with self.assertRaises(KeyError):
+            control("k:nope")
+
+    def test_a_script_takes_keys_and_pad_2(self):
+        import json
+        from picturedisc import run
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"inputs": [[10, "k:s", 6], [20, "2:b+k:return", 6]]}, f)
+        self.assertEqual(len(run.read_script(f.name)["inputs"]), 2)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"inputs": [[10, "k:nope", 6]]}, f)
+        with self.assertRaises(ValueError):
+            run.read_script(f.name)
+
+
+class WalkAgainTest(unittest.TestCase):
+    def report(self, stuck: bool, took: int) -> dict:
+        return {"ok": True, "system": "c64", "sha1": "0" * 40, "recipe": {"options": {}},
+                "walk": {"ran": True, "stuck": stuck, "presses": [{"took": True}] * took}}
+
+    def again(self, work: Path, first: dict, name: str, second: dict) -> tuple[dict, list]:
+        from picturedisc import batch
+        out, calls = work / "frames", []
+
+        def capture(where, seconds, pin):
+            calls.append((where, seconds, json.loads(Path(pin).read_text())["options"]))
+            where.mkdir(parents=True)
+            (where / "again.png").write_bytes(b"")
+            return second
+        out.mkdir()
+        (out / "first.png").write_bytes(b"")
+        return batch.walk_again(work, first, Path(name), out, 60, capture), calls
+
+    def test_a_stuck_disk_is_walked_again_on_a_true_drive(self):
+        with tempfile.TemporaryDirectory() as work:
+            kept, calls = self.again(Path(work), self.report(True, 2), "game.d64", self.report(False, 5))
+            self.assertEqual(calls[0][2], walk.WALKS["c64"].retry)
+            self.assertFalse(kept["walk"]["stuck"])          # the second got further
+            self.assertEqual(kept["walk"]["other"]["took"], 2)
+            self.assertEqual([p.name for p in (Path(work) / "frames").iterdir()], ["again.png"])
+            self.assertFalse((Path(work) / "frames.again").exists())
+
+    def test_a_tie_keeps_the_first_and_its_frames(self):
+        with tempfile.TemporaryDirectory() as work:
+            kept, calls = self.again(Path(work), self.report(True, 2), "game.d64", self.report(True, 2))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual([p.name for p in (Path(work) / "frames").iterdir()], ["first.png"])
+            self.assertFalse((Path(work) / "frames.again").exists())
+
+    def test_not_for_a_cartridge_or_a_walk_that_got_going(self):
+        with tempfile.TemporaryDirectory() as work:
+            _, calls = self.again(Path(work), self.report(True, 2), "game.crt", self.report(False, 5))
+            self.assertEqual(calls, [])
+        with tempfile.TemporaryDirectory() as work:
+            _, calls = self.again(Path(work), self.report(False, 2), "game.d64", self.report(False, 5))
+            self.assertEqual(calls, [])
 
 
 class WalkCommandTest(unittest.TestCase):
@@ -130,6 +344,16 @@ class WalkCommandTest(unittest.TestCase):
             r = cli.capture_one(rom, Path(work), Path(work), None, 1, [], None, walk=True)
         self.assertFalse(r["ok"])
         self.assertEqual(r["error"], "walk")
+
+    def test_a_walks_script_only_pins_options(self):
+        import json
+        rom = next(Path(__file__).parent.joinpath("roms").rglob("*.gb"))
+        with tempfile.TemporaryDirectory() as work:
+            script = Path(work) / "s.json"
+            script.write_text(json.dumps({"inputs": [[10, "k:s", 6]]}))
+            r = cli.capture_one(rom, Path(work), Path(work), "c64", 1, [], str(script), walk=True)
+        self.assertEqual(r["error"], "walk")
+        self.assertIn("only pins options", r["detail"])
 
 
 if __name__ == "__main__":

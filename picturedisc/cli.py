@@ -36,7 +36,8 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
                 seconds: float | None, at: list[int], script: str | None = None, walk: bool = False) -> dict:
     """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
     its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report.
-    With no `seconds`, the system's own length (systems.System.seconds)."""
+    With no `seconds`, the system's own length (systems.System.seconds). A walk that
+    never got going may be walked again (batch.walk_again)."""
     try:
         dump = library.read(path, system)
     except library.DumpError as e:
@@ -46,22 +47,25 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
     sid, sha1 = dump.system.id, dump.sha1
     core = core_path(cores, dump.system)
     try:
-        run.read_script(script)  # a bad script fails here, before a core is started
+        pinned = run.read_script(script)  # a bad script fails here, before a core is started
         bad_script = None
     except (OSError, ValueError) as e:
-        bad_script = str(e)
+        pinned, bad_script = None, str(e)
     if bad_script is not None:
         report = {"ok": False, "error": "script", "detail": bad_script}
-    elif walk and (script or sid not in WALKS):
-        report = {"ok": False, "error": "walk", "detail": "no walk for this system" if not script
-                  else "a walk and a script don't go together"}
+    elif walk and (sid not in WALKS or pinned and pinned["inputs"]):
+        report = {"ok": False, "error": "walk", "detail": "no walk for this system" if sid not in WALKS
+                  else "a walk's script only pins options; the walk makes the presses"}
     elif not core.is_file():
         report = {"ok": False, "error": "no core", "detail": f"{core} isn't there"}
     else:
         screens = work / "screens" / f"{sid}.tsv"
-        report = run.capture(core, path, work / "frames" / sid / sha1, sid,
-                             dump.system.seconds if seconds is None else seconds, at, script, walk,
-                             screens=screens if screens.is_file() else None)
+        screens = screens if screens.is_file() else None
+        out, secs = work / "frames" / sid / sha1, dump.system.seconds if seconds is None else seconds
+        report = run.capture(core, path, out, sid, secs, at, script, walk, screens=screens)
+        if walk and not script:
+            report = batch.walk_again(work, report, path, out, secs, lambda where, longer, pin: run.capture(
+                core, path, where, sid, longer, at, pin, True, screens=screens))
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)
     batch.save_report(work, report)

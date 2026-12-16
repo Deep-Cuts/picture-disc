@@ -17,12 +17,25 @@ such moves, one at a time, reading the screen between them:
   the last press with nothing better to go on (a crack intro scrolls for
   ever).
 - A press took when, within JUDGE of letting go, the screen came to differ
-  from the one before the press in TOOK of the grid or more. Then the list
-  starts over from its first move; when it didn't, the next move is tried.
+  from the one before the press in TOOK of the grid or more, or its text
+  (below) was REWORDED. Then the list starts over from its first move (an N
+  or Y that took is tried first again: a trainer asks one question after
+  another); when it didn't, the next move is tried.
+- It reads the screen's text from the machine's memory (Walk.text: the C64's
+  screen RAM, found by matching it to the picture) and answers what it asks
+  before going down the list (`prompts`): PRESS a key, F1 TO START, FIRE,
+  Y/N, a name, a numbered menu, a START GAME line in a menu. A typed answer
+  is its keys one after another, then Return.
+- A flat screen (one colour) is waited out for LOADING before pressing: a
+  fast loader blanks the screen while it reads the disk.
 - It never decides it is in play: it stops after MOST presses. A press in
   play seldom does harm, while calling a moving title play stopped the walk
   on Zone 7's title (2026-12-15); telling the two apart is frame picking's
   job (design section 6).
+- It is `stuck` when the program never got going: its last read was the
+  machine's own text (READY, a load error), the screen stayed flat for STILL,
+  or the picture froze for FROZEN with IGNORED presses made into it. The
+  capture walks a stuck disk again with Walk.retry (a true 1541 for the C64).
 
 Every press is recorded as a script input (`run.read_script`'s
 [frame, buttons, hold]), so a walk is replayed by its recipe without the
@@ -32,7 +45,9 @@ this is the per-system keyboard policy it leaves to each computer.
 
 from __future__ import annotations
 
+import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 EARLIEST = 3.0   # seconds of the machine's own reset, its screen blank
@@ -43,29 +58,202 @@ SETTLED = 0.08   # a screen changing in no more than this share of the grid is s
 TOOK = 0.15      # a press took when the screen then came to differ this much from before it
 JUDGE = 3.0      # seconds after letting go that a press has to show it took
 PATIENCE = 6.0   # seconds without a still screen before pressing anyway
-MOST = 16        # presses at most
+MOST = 24        # presses at most (a typed answer is one)
+SHOWN = 0.95     # share of the screen's cells its text has to match to be read as shown
+SAME = 0.90      # share of a screen's repeated characters that have to draw the same
+BLANK = 1.0      # a screen this much one colour is flat (a fast loader blanks it whole),
+STILL = 10.0     # and a walk whose screen stays flat this many seconds is stuck
+FROZEN = 60.0    # seconds of a picture that doesn't change at all, presses and all, to be stuck,
+IGNORED = 3      # with at least this many presses made into it
+LOADING = 60.0   # seconds a flat screen is waited out before pressing anyway
+GAP = 6          # frames between the keys of a typed answer
+REWORDED = 0.25  # share of a text screen's characters that change when it moves on
+ANSWERS = ("k:n", "k:y")  # moves tried first again after they took
 
 
 @dataclass(frozen=True)
 class Walk:
     """A system's moves: (buttons, hold in frames), tried in order; the core options
     that make those buttons the keys they stand for; the colours of the machine's own
-    screen, shown while it loads."""
+    screen, shown while it loads; how to read the screen's text from its memory; and
+    the core options to walk a dump again with when it never got going, for the kinds
+    of dump they matter to."""
     moves: tuple[tuple[str, int], ...]
     options: dict[str, str] = field(default_factory=dict)
     machine: tuple[int, ...] = ()
+    text: Callable[..., str] | None = None
+    retry: dict[str, str] = field(default_factory=dict)
+    retry_for: tuple[str, ...] = ()  # the dumps (by suffix) those options change anything for
+
+
+# The C64's screen codes as letters: 0 is @, 1 to 26 A to Z, 32 to 63 as ASCII; the
+# lower-case set puts capitals at 65 to 90; 128 and up are the same, reversed.
+_CODES = "".join("@" if c == 0 else chr(c + 64) if c <= 26 else "[\\]^_"[c - 27] if c <= 31
+                 else chr(c) if c <= 63 else chr(c) if 65 <= c <= 90 else " " for c in range(128))
+def c64_text(ram: bytes, width: int, height: int, rgb: list[int]) -> str:
+    """The text on the C64's screen, read from its memory and checked against the
+    picture. The screen can sit in any 1 KB of memory, and the VIC registers that say
+    which aren't in RAM, so every place is tried: the one shown is the one where each
+    space is a plain 8x8 cell of the picture and each other character isn't, in
+    SHOWN of the cells. Rows end in newlines. Empty when no place matches (a bitmap
+    screen, a blank one), so a stale copy, a program's code or a disk directory left in
+    memory is never read as the screen."""
+    if width != 384 or height != 272 or len(rgb) != width * height:
+        return ""
+    for top in (35, 36, 34, 37, 38, 39, 32, 33):  # VICE's text area, then the vertical scrolls
+        area = [rgb[(top + y) * width + 32:(top + y) * width + 352] for y in range(200)]
+        counts: dict[int, int] = {}
+        for row in area[::4]:
+            for v in row[::4]:
+                counts[v] = counts.get(v, 0) + 1
+        back = max(counts, key=counts.get)
+        shapes = []  # each cell's ink: which of its 64 pixels aren't the background
+        for r in range(25):
+            for c in range(40):
+                shapes.append(tuple(v != back for y in range(r * 8, r * 8 + 8)
+                                    for v in area[y][c * 8:c * 8 + 8]))
+        plain = [not any(sh) and len({area[r * 8 + y][c * 8 + x] for y in range(8) for x in range(8)}) == 1
+                 for r in range(25) for c in range(40) for sh in [shapes[r * 40 + c]]]
+        if sum(not p for p in plain) < 10:
+            return ""  # next to nothing drawn: nothing to read
+        best, most = None, SHOWN * 1000
+        for base in range(0, 0x10000, 0x400):
+            if 0x1000 <= base < 0x2000 or 0x9000 <= base < 0xA000:  # the VIC sees the font ROM there
+                continue
+            cells = ram[base:base + 1000]
+            n = sum(((ch & 0x7F) in (32, 96)) == p for ch, p in zip(cells, plain))
+            if n > most and same(cells, shapes) >= SAME:
+                best, most = cells, n
+        if best is not None:
+            return "\n".join("".join(_CODES[ch & 0x7F] for ch in best[r * 40:r * 40 + 40]).rstrip()
+                             for r in range(25))
+    return ""
+
+
+def same(cells: bytes, shapes: list[tuple]) -> float:
+    """Share of the cells showing a character used more than once that draw it as the
+    character's commonest shape does: near 1 for the screen, low for memory that only
+    happens to line up with it."""
+    by: dict[int, dict[tuple, int]] = {}
+    for ch, sh in zip(cells, shapes):
+        if (ch & 0x7F) not in (32, 96):
+            d = by.setdefault(ch, {})
+            d[sh] = d.get(sh, 0) + 1
+    many = [d for d in by.values() if sum(d.values()) > 1]
+    total = sum(sum(d.values()) for d in many)
+    return sum(max(d.values()) for d in many) / total if total >= 10 else 0.0
+
+
+def reworded(before: str, after: str) -> bool:
+    """Whether a screen's text changed more than typing into it would: in REWORDED of
+    the places either shows a character, and in a few lines' worth at least. A text
+    screen that moves on (a question answered, a page of an adventure) changes too
+    few cells of the picture to count by itself."""
+    a, b = before.split("\n"), after.split("\n")
+    changed = shown = 0
+    for r in range(max(len(a), len(b))):
+        x = a[r].ljust(40) if r < len(a) else " " * 40
+        y = b[r].ljust(40) if r < len(b) else " " * 40
+        for p, q in zip(x, y):
+            if p != " " or q != " ":
+                shown += 1
+                changed += p != q
+    return changed >= max(20, REWORDED * shown)
+
+
+def machine_text(text: str) -> bool:
+    """Whether the screen's text is the machine's own: BASIC's READY, a load in
+    progress or failed. A walk that ends there never got its program going."""
+    return bool(re.search(r"\bREADY\.|SEARCHING FOR|^LOADING$|\?LOAD +ERROR|FILE NOT FOUND|"
+                          r"PRESS PLAY ON TAPE|\?SYNTAX +ERROR", text, re.M))
+
+
+def looker(core) -> Callable[[], tuple | None]:
+    """What a Walker reads the screen from: the core's memory and its last frame."""
+    from .frames import to_rgb
+
+    def look():
+        fr, ram = core.frame, core.ram()
+        return (ram, fr.width, fr.height, to_rgb(fr)) if fr and ram else None
+    return look
+
+
+def prompts(text: str) -> list[tuple[str, int]]:
+    """The presses a screen's text asks for, in order, each (buttons, hold) as in
+    Walk.moves, where buttons may be a sequence ("k:1,k:return", pressed one after
+    the other): a typed answer is its key then Return, since a BASIC program's INPUT
+    waits for Return and a GET takes the key and ignores it. In order:
+
+    - a Y/N question: N, then Y; Y first for a question about the drive or the
+      sound (a trainer's "unlimited lives?" or a skill code is better left at N);
+    - a key it names: PRESS S TO START, HIT 'P', F7 TO PLAY, 9: START PLAY;
+    - fire, on either joystick port (port 1 first when the text names it); space;
+      Return;
+    - a name to enter: AAA and Return;
+    - a numbered menu: 1 and Return;
+    - a menu to move through to its START GAME (or COMMENCE PLAY) line: Return
+      (cursor keys) or fire (joystick) where the cursor is, then down and the same, as
+      many times as there are lines above it, a toggle answering with too small a
+      change to count.
+
+    A move is listed more than once when it is to be tried more than once."""
+    t = re.sub(r"[ \t]+", " ", text.upper())
+    out: list[tuple[str, int]] = []
+
+    def add(*moves):
+        out.extend(m for m in moves if m not in out)
+
+    for m in re.finditer(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)", t):
+        start = t.rfind("\n", 0, t.rfind("\n", 0, t.rfind("\n", 0, m.start()) ) ) + 1
+        line = t[start:m.end()]  # the question's line and the two above it
+        no, yes = ("k:n,k:return", 6), ("k:y,k:return", 6)
+        add(*((yes, no) if re.search(r"DISK|DRIVE|1541|SOUND|MUSIC", line) else (no, yes)))
+    for m in re.finditer(r"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?([\"'<(\[]?)(F[1-8]|[A-Z0-9])"
+                         r"[\"'>)\]]?(?=[ .,!:;)\-]|$)( *\w*)", t):
+        quoted, key, after = m.group(1), m.group(2), m.group(3).strip()
+        if key == "A" and not quoted and after not in ("TO", "FOR"):
+            continue  # "press a key"
+        add((f"k:{key.lower()}", 6))
+    for m in re.finditer(r"\b(F[1-8]|\d)\s*(?:TO|FOR|[-=:.)])?\s*(?:START|BEGIN|PLAY\b|COMMENCE)", t):
+        add((f"k:{m.group(1).lower()}", 6))
+    if re.search(r"\bFIRE\b", t):  # the C64's port 1 is pad 2
+        add(*((("2:b", 25), ("b", 25)) if re.search(r"PORT\s*(?:1|ONE)\b", t) else (("b", 25), ("2:b", 25))))
+    if re.search(r"\bSPACE", t):
+        add(("k:space", 6))
+    if re.search(r"\bRETURN\b", t):
+        add(("k:return", 6))
+    if re.search(r"\b(?:NAME|INITIALS)\b", t) and re.search(r"ENTER|TYPE|YOUR|INPUT", t):
+        add(("k:a,k:a,k:a,k:return", 6))
+    if re.search(r"\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*1\s*\.", t, re.M):
+        add(("k:1,k:return", 6))
+    rows = [r.strip() for r in t.split("\n")]
+    go = next((i for i, r in enumerate(rows) if re.match(r"(?:START|BEGIN|PLAY|COMMENCE)\b.*"
+                                                         r"(?:GAME|PLAY)|START$", r)), None)
+    if go is not None:  # the menu's lines are the ones right above it, up to a gap or a rule
+        above = 0
+        while go - above - 1 >= 0 and re.search(r"[A-Z0-9]", rows[go - above - 1]):
+            above += 1
+        keys = re.search(r"CRSR|CURSOR|RETURN", t)
+        add(("k:return", 6) if keys else ("b", 25))  # the cursor may be on it already
+        out.extend([("k:down,k:return", 6) if keys else ("down,b", 6)] * min(above, 8))
+    return out
 
 
 WALKS = {
-    # vice_mapper_x is Space and r2 Return by the core's defaults; fire (b) is held half a
-    # second because some games (Dirk's Escape) miss a short tap. N comes before Y: a
-    # trainer asks "unlimited lives (Y/N)?", and the game as sold is the one to capture.
-    "c64": Walk(moves=(("x", 6), ("b", 25), ("r2", 6), ("start", 6), ("a", 6), ("y", 6),
-                       ("l", 6), ("r", 6)),
-                options={"vice_mapper_start": "RETROK_F1", "vice_mapper_a": "RETROK_F7",
-                         "vice_mapper_y": "RETROK_1", "vice_mapper_l": "RETROK_n",
-                         "vice_mapper_r": "RETROK_y"},
-                machine=(0x4436A9, 0x8274E8)),  # VICE's blue screen in its light blue border
+    # Fire (b) is held half a second because some games (Dirk's Escape) miss a short tap.
+    # N comes before Y: a trainer asks "unlimited lives (Y/N)?", and the game as sold is
+    # the one to capture. The second joystick (2:b, the C64's port 1), which some games
+    # read, comes last: port 1 shares the keyboard's lines, and its fire dropped Crystal
+    # Castles from play to READY (2026-12-15). A prompt the screen's text names goes
+    # first (prompts).
+    "c64": Walk(moves=(("k:space", 6), ("b", 25), ("k:return", 6), ("k:f1", 6), ("k:f7", 6),
+                       ("k:1", 6), ("k:n", 6), ("k:y", 6), ("2:b", 25)),
+                machine=(0x4436A9, 0x8274E8),  # VICE's blue screen in its light blue border
+                text=c64_text,
+                # A load that never ran or fell back to READY is walked again on a true 1541:
+                # slower (a disk load takes a minute or more), but some fast loaders need it.
+                retry={"vice_drive_true_emulation": "enabled"},
+                retry_for=(".d64", ".g64", ".d71", ".d81")),
 }
 
 
@@ -84,8 +272,22 @@ class Walker:
     seen leaving the machine's own screen (False: it never loaded, or the walk started
     at LATEST anyway)."""
 
-    def __init__(self, walk: Walk, fps: float):
+    def __init__(self, walk: Walk, fps: float, look: Callable[[], tuple | None] | None = None):
         self.moves = walk.moves
+        self.read = walk.text if look else None
+        self.look = look
+        self.text = ""                   # the screen's text at the last press
+        self.machine_said = False        # whether that text was the machine's own (machine_text)
+        self.blank = False               # whether the screen has been flat for STILL seconds
+        self._flat: int | None = None    # the frame the screen went flat
+        self._again = 0                  # times in a row an answer was tried first again
+        self._moved = 0                  # the last frame the picture changed at all
+        self.frozen = False              # whether it hasn't for FROZEN seconds
+        # Prompted presses that didn't take, each with the prompts it was one of: keyed by
+        # the prompts and not the text, since a typed letter changes the text (a name
+        # field filling with As). Cleared when a press takes.
+        self._spent: dict[tuple[tuple, tuple[str, int]], int] = {}
+        self._asked: tuple = ()
         self.machine = set(walk.machine)
         self.fps = fps
         self.inputs: list[list] = []
@@ -126,13 +328,21 @@ class Walker:
         self._seen.append((f, grid))
         while self._seen[0][0] < f - self._frames(3.0):
             self._seen.popleft()
+        cells = [c for r in grid for c in r]
+        flat = cells and max(cells.count(c) for c in set(cells)) >= BLANK * len(cells)
+        self._flat = (self._flat if self._flat is not None else f) if flat else None
+        if one is None or differ(grid, self._seen[-2][1] if len(self._seen) > 1 else grid) > 0:
+            self._moved = f
         if self._start is None:
             if f < self._frames(EARLIEST):
                 return []
             if self.machine and f < self._frames(LATEST) and self._own(grid):
                 return []
             self._start, self.ran = f, f < self._frames(LATEST)
-        if len(self.inputs) >= MOST:
+        self.blank = self._flat is not None and f - self._flat >= self._frames(STILL)
+        self.frozen = f - self._moved >= self._frames(FROZEN) and \
+            sum(1 for p in self.log if p["frame"] > self._moved) >= IGNORED
+        if len(self.log) >= MOST:
             return []
         if self._before is not None:  # a press waiting for its verdict
             if f >= self._from:
@@ -140,19 +350,66 @@ class Walker:
             if f < self._until:
                 return []
             took = self._change >= TOOK
-            self.log[-1].update(took=took, change=round(self._change, 3))
-            self._next = 0 if took else (self._next + 1) % len(self.moves)
+            last = self.log[-1]
+            if not took and self.read and self.text:
+                seen = self.look()
+                now = self.read(*seen) if seen is not None else ""
+                took = reworded(self.text, now)
+                if took:
+                    last["reworded"] = True
+            last.update(took=took, change=round(self._change, 3))
+            if took:
+                # An answer that took is tried first again: a trainer asks its questions
+                # one after another. Anything else starts the list over.
+                answer = last["why"] != "prompt" and last["buttons"] in ANSWERS
+                self._next = self._next if answer and self._again < 2 else 0
+                self._again = self._again + 1 if answer else 0
+                self._spent.clear()
+            elif last["why"] == "prompt":
+                key = (self._asked, (last["buttons"], last["hold"]))
+                self._spent[key] = self._spent.get(key, 0) + 1
+            else:
+                self._next = (self._next + 1) % len(self.moves)
             self._before = None
         since = f - (self._last if self._last is not None else self._start)
         settled = one is not None and two is not None and \
             differ(grid, one) <= SETTLED and differ(grid, two) <= SETTLED
         if not (settled and since >= self._frames(2.0)) and since < self._frames(PATIENCE):
             return []
+        if self._flat is not None and f - self._flat < self._frames(LOADING):
+            return []  # a blank screen is a load more often than a question: wait it out
+        why = "still" if settled else "patience"
         buttons, hold = self.moves[self._next]
-        press = [f + 1, buttons, hold]
-        self.inputs.append(press)
-        self.log.append({"frame": f + 1, "buttons": buttons, "hold": hold,
-                         "why": "still" if settled else "patience", "took": None})
-        self._last, self._before, self._change = f + 1, grid, 0.0
-        self._from, self._until = f + 1 + hold, f + 1 + hold + self._frames(JUDGE)
-        return [press]
+        seen = self.look() if self.read else None
+        self.text = self.read(*seen) if seen is not None else ""
+        self.machine_said = machine_text(self.text)
+        self._asked = () if self.machine_said else tuple(prompts(self.text))
+        tries: dict = {}
+        for move in self._asked:  # the n-th listing of a move is its n-th try
+            n = tries[move] = tries.get(move, 0) + 1
+            if self._spent.get((self._asked, move), 0) < n:
+                (buttons, hold), why = move, "prompt"
+                break
+        made, at = [], f + 1
+        for step in buttons.split(","):
+            made.append([at, step, hold])
+            at += hold + GAP
+        self.inputs.extend(made)
+        said = " / ".join(line.strip() for line in self.text.splitlines() if line.strip())
+        self.log.append({"frame": f + 1, "buttons": buttons, "hold": hold, "why": why, "took": None,
+                         **({"text": said[:240]} if said else {})})
+        end = made[-1][0] + hold
+        self._last, self._before, self._change = end, grid, 0.0
+        self._from, self._until = end, end + self._frames(JUDGE)
+        return made
+
+    @property
+    def stuck(self) -> bool:
+        """Whether the walk ended where a program that never got going would: its last
+        read of the screen was the machine's own text, the screen has been one flat
+        colour for STILL seconds (a fast loader's blank screen, a crash), or the
+        picture hasn't changed at all for FROZEN seconds with IGNORED presses or more
+        made into it (a loader hung on its picture; a still title no key leaves looks
+        the same, and is only walked again for nothing). A walk that ran out of presses
+        on a still screen isn't stuck."""
+        return self.machine_said or self.blank or self.frozen

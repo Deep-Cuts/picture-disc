@@ -2,7 +2,8 @@
 
 Three scenes, drawn in XRGB8888 at 96x64:
 
-- intro: colour bars rolling down, like a crack intro; Space (x) leaves it.
+- intro: colour bars rolling down, like a crack intro; Space (k:space, or x as
+  VICE maps it on the pad) leaves it.
 - title: a fixed logo and a bouncing ball, or with `logo=False` a pattern
   that moves all over; Fire (b) starts the game when `starts`, else nothing
   ever leaves it. It ignores the pad.
@@ -52,8 +53,8 @@ def draw(s: dict, logo: bool) -> list[int]:
                 px[y * W + bx:y * W + bx + 8] = [0xF04040] * 8
         else:  # a demo-like swirl that moves all over and answers nothing
             for y in range(0, H, 2):
-                for x in range((y + t) % 8, W, 8):
-                    px[y * W + x] = 0x40C0F0
+                for x in range((y + t) % 8, W - 1, 8):  # two wide: every sample of the grid sees it
+                    px[y * W + x] = px[y * W + x + 1] = 0x40C0F0
     else:
         for y in range(48, H):
             px[y * W:(y + 1) * W] = [0x30A030] * W
@@ -79,7 +80,7 @@ class FakeCore:
         for _ in range(frames):
             s = self.s
             s["t"] += 1
-            if s["scene"] == "intro" and "x" in pressed:
+            if s["scene"] == "intro" and ("k:space" in pressed or "x" in pressed):
                 s.update(scene="title", t=0)
             elif s["scene"] == "title" and self.starts and "b" in pressed:
                 s.update(scene="play", t=0)
