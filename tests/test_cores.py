@@ -174,6 +174,20 @@ class PinnedFramesTest(unittest.TestCase):
                 self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
                 self.assertEqual(r["recipe"]["policy"], "play")
                 self.assertEqual(r["recipe"]["inputs"][0], [r["timeline"]["played"]["from"] + 1, "start", 6])
+                # Every kept take is its recipe's frame from power-on, a title Start led to too
+                # (Thwaite's, on the landing line): the index's recipe and frame make it again.
+                made = {}
+                for t in r["takes"]:
+                    made.setdefault(run.recipe_id(run.take_recipe(r, t)), (run.take_recipe(r, t), []))[1].append(t)
+                for rid, (recipe, takes) in made.items():
+                    with tempfile.TemporaryDirectory() as out:
+                        script = Path(out) / "script.json"
+                        script.write_text(json.dumps({"options": recipe["options"], "inputs": recipe["inputs"]}))
+                        last = max(t["frame"] for t in takes)
+                        again = run.capture(core, ROMS / rom, Path(out) / "frames", seconds=last / 50 + 1,
+                                            at=[t["frame"] for t in takes], script=script)
+                    self.assertEqual({f["frame"]: f["take"] for f in again["frames"]},
+                                     {t["frame"]: t["take"] for t in takes}, f"recipe {rid}")
 
     def test_pinned_cores_walk_to_the_pinned_takes(self):
         pins = cores.pins()

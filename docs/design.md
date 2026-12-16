@@ -638,7 +638,13 @@ nes	<40 hex>	no-intro	snap	1	<16 hex>	256	240	2886	7322	<12 hex>	owner	2027-01-0
 ```
 
 - `frame` counts frames from power-on under the recipe, so anyone with the
-  dump, the core and the recipe can make the take again.
+  dump, the core and the recipe can make the take again. A take's recipe
+  holds the presses of the line it was found on (phase 12,
+  `run.take_recipe`): a capture's own recipe for a take on its main line,
+  and the same recipe with the untouched boot's presses (none) or the press
+  of Start from the title for a take on those lines. Before phase 12 every
+  take named the capture's recipe, so a title Start led to (Thwaite's) wasn't
+  reached by its presses.
 - `by` is `owner`, or the GitHub login of a contributor whose take was
   reproduced (section 13).
 - Sorted by system, sha1, kind and rank, so a release's diff against the

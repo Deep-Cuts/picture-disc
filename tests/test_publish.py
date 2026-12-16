@@ -231,6 +231,32 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(publish.check(rel.folder), [])
         self.assertEqual((rel.folder / "takedowns.tsv").read_text(), (w.repo / "takedowns.tsv").read_text())
 
+    def test_each_take_names_the_recipe_that_reaches_it(self):
+        w = self.w
+        ids = w.dump("nes", "ab" * 20, ["title", "title", "snap"])
+        path = w.work / "takes" / "nes" / "ab" / f"{'ab' * 20}.json"
+        r = json.loads(path.read_text())
+        r["recipe"]["inputs"] = [[61, "start", 6], [70, "right", 30]]
+        r["recipe_id"] = run.recipe_id(r["recipe"])
+        r["takes"][0].update(line="landing", frame=210)    # the screen Start led to from the title
+        r["takes"][1].update(line="boot", frame=48)        # the untouched boot, before any press
+        r["lines"] = {"boot": [], "landing": [[61, "start", 6]]}
+        path.write_text(json.dumps(r))
+        w.listed("nes", "no-intro", A, BARE, "ab" * 20)
+        for kind, take in (("title", ids["title1"]), ("title", ids["title2"]), ("snap", ids["snap1"])):
+            w.verdict("nes", "ab" * 20, kind, take, "ok")
+        rel = w.build()
+        rows = {t["take"]: t for t in rel.rows if t["sha1"] == "ab" * 20}
+        self.assertEqual(rel.recipes[rows[ids["title1"]]["recipe"]]["inputs"], [[61, "start", 6]])
+        self.assertEqual(rows[ids["title2"]]["recipe"], r["recipe_id"])
+        self.assertEqual(rows[ids["snap1"]]["recipe"], r["recipe_id"])
+        self.assertEqual(publish.check(rel.folder), [])
+        del r["lines"]   # captured before reports kept each line's presses
+        path.write_text(json.dumps(r))
+        rel = w.build()
+        self.assertIn(("nes", "ab" * 20, "title", ids["title1"], "no line"), rel.refused)
+        self.assertIn(ids["title2"], {t["take"] for t in rel.rows})
+
     def test_takedown_by_dump_and_headerless_sha1(self):
         self.w.takedown("nes", f"sha1:{A}")
         self.w.takedown("nes", f"sha1:{BARE}")  # B's file has another header; its headerless sha1 matches

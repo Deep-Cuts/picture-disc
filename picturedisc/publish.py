@@ -35,6 +35,8 @@ written to `refused.tsv` beside the assets (never uploaded) with why:
     unreviewed   nobody marked it ok or best: every take is looked at first
                  (Settled after the C64 proof of concept)
     unpinned     its core wasn't built at the pin (docs/setup.md)
+    no line      its recipe can't say how to reach it: a take on the screen Start led to,
+                 captured before reports kept each line's presses (run.take_recipe)
     no frame     its PNG isn't in the work folder
     credit       its PNG doesn't carry the credit line for its dump
 
@@ -233,6 +235,12 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
             if gone.take(sid, sha1, take):
                 refuse(kind, take, "takedown")
                 continue
+            # The recipe that makes this take from power-on: the capture's with the presses of
+            # the line the take is on (run.take_recipe).
+            made = run.take_recipe(r, t)
+            if not made:
+                refuse(kind, take, "no line")
+                continue
             try:
                 data = (work / "frames" / sid / sha1 / f"{take}.png").read_bytes()
                 w, h, comment = png_info(data)
@@ -244,7 +252,8 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
                 continue
             ranks[kind] = ranks.get(kind, 0) + 1
             pngs.setdefault(sid, {})[f"{sid}/{sha1}/{take}.png"] = data
-            rel.recipes[rid] = recipe
+            rid = run.recipe_id(made)
+            rel.recipes[rid] = made
             rel.rows.append({"system": sid, "sha1": sha1, "list": lst or "unlisted", "kind": kind,
                              "rank": ranks[kind], "take": take, "width": w, "height": h, "bytes": len(data),
                              "frame": t["frame"], "recipe": rid, "by": "owner", "day": r["_day"]})
