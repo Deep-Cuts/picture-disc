@@ -208,6 +208,40 @@ class PinnedFramesTest(unittest.TestCase):
         self.assertIn("90-01-01 00:00:34", dos.text(None, png["width"], png["height"], png["pixels"]))
         self.assertEqual(r["frames"][0]["take"], "a5265ed7db47d154")
 
+    def test_dos_disk_images_and_confs(self):
+        """RTC.COM run from a CD image (an .iso, and a .cue with a raw track), from a floppy
+        image, by a game's own dosbox.conf, and with a conf that only sets the machine up
+        (EGA: 350 lines); and a floppy with no program, booted. Each image made by
+        tests/diskimages.py: no freely licensed DOS game comes on one."""
+        core = cli.core_path(CORES, systems.SYSTEMS["dos"])
+        if not core.is_file() or cores.commit(core) != cores.pins()["dosbox_pure"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        import diskimages
+        cd = diskimages.iso({"RTC.COM": RTC})
+        cases = {
+            "iso": ({"GAME.ISO": cd}, {"how": "program", "drive": "D", "mounts": [["D", "GAME.ISO", "iso"]]}),
+            "cue": ({"GAME.CUE": b'FILE "GAME.BIN" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n',
+                     "GAME.BIN": diskimages.raw_track(cd)}, {"drive": "D", "mounts": [["D", "GAME.CUE", "iso"]]}),
+            "floppy": ({"DISK1.IMG": diskimages.floppy({"RTC.COM": RTC})}, {"drive": "A"}),
+            "boot": ({"BOOT.IMG": diskimages.floppy({}, diskimages.BOOTED)}, {"how": "boot"}),
+            "conf": ({"DOSBOX.CONF": b"[autoexec]\r\nmount c .\r\nc:\r\ncd BIN\r\nRTC.COM\r\n", "BIN/RTC.COM": RTC},
+                     {"how": "conf"}),
+            "settings": ({"DOSBOX.CONF": b"[dosbox]\r\nmachine=ega\r\n", "RTC.COM": RTC}, {"how": "program", "path": "RTC.COM"}),
+        }
+        for name, (files, start) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                game = Path(tmp) / "game"
+                for path, data in files.items():
+                    (game / path).parent.mkdir(parents=True, exist_ok=True)
+                    (game / path).write_bytes(data)
+                r = run.capture(core, game, Path(tmp) / "frames", system="dos", seconds=36, at=[2400])
+                self.assertTrue(r["ok"], r)
+                self.assertEqual({k: r["recipe"]["start"].get(k) for k in start}, start)
+                png = pngread.read((Path(tmp) / "frames" / r["frames"][0]["file"]).read_bytes())
+                text = dos.text(None, png["width"], png["height"], png["pixels"])
+                self.assertRegex(text, "BOOTED$" if name == "boot" else r"90-01-01 00:00:3\d")
+                self.assertEqual(png["height"], 350 if name == "settings" else 400)
+
 
 # RTC.COM: reads the CMOS's year, month, day, hours, minutes and seconds (registers 9, 8, 7,
 # 4, 2, 0) and prints each byte's two BCD digits through INT 21h, then a carriage return,

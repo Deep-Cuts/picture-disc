@@ -6,11 +6,13 @@ import io
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
-from picturedisc import core, dos, library, run, systems, walk
+from picturedisc import core, dos, images, library, run, systems, walk
 
+import diskimages
 import pngread
 
 HERE = Path(__file__).parent
@@ -140,8 +142,12 @@ class StartTest(unittest.TestCase):
         self.assertEqual((s.how, s.path, s.args), ("script", "GAMES\\LW\\LW.EXE", "-nosound"))
         with self.assertRaises(dos.NoStart):
             dos.start(files, "x", "GAMES\\LW\\NONE.EXE")
-        conf = dos.start({"DOSBOX.CONF": b"", "A.EXE": EXE}, "x")
+        conf = dos.start({"DOSBOX.CONF": b"[autoexec]\r\nA.EXE\r\n", "A.EXE": EXE, "B.EXE": EXE}, "x")
         self.assertEqual((conf.how, conf.options), ("conf", {"dosbox_pure_conf": "inside"}))
+        # A conf that runs nothing only sets the machine up: the program is chosen as ever.
+        settings = dos.start({"DOSBOX.CONF": b"[cpu]\r\ncycles=max\r\n[autoexec]\r\n# none\r\n", "A.EXE": EXE}, "x")
+        self.assertEqual((settings.how, settings.path, settings.options),
+                         ("program", "A.EXE", {"dosbox_pure_conf": "inside"}))
         self.assertEqual(dos.start({"DOSBOX.BAT": b"", "A.EXE": EXE, "B.EXE": EXE}, "x").how, "bat")
 
     def test_launch(self):
@@ -154,8 +160,19 @@ class StartTest(unittest.TestCase):
         self.assertEqual(dos.from_dosz(data)["DOSBOX.BAT"], b"@\\PDCLOCK.COM\r\nmine")
         self.assertEqual(dos.batch(dos.Start("program", "GAME.EXE")),
                          b"@echo off\r\n\\PDCLOCK.COM\r\ncd \\\r\nGAME.EXE\r\n")
-        data, s = dos.launch({"DOSBOX.CONF": b"", "A.EXE": EXE}, "x")
-        self.assertNotIn("PDCLOCK.COM", dos.from_dosz(data))
+        data, s = dos.launch({"DOSBOX.CONF": b"[cpu]\ncycles=max\n[autoexec]\nmount c .\nA.EXE\n", "A.EXE": EXE}, "x")
+        self.assertEqual(dos.from_dosz(data)["DOSBOX.CONF"],
+                         b"[cpu]\r\ncycles=max\r\n[autoexec]\r\n@C:\\PDCLOCK.COM\r\n@C:\r\nmount c .\r\nA.EXE\r\n")
+        self.assertEqual(s.recipe(), {"how": "conf", "path": "", "args": ""})
+        data, s = dos.launch({"DOSBOX.CONF": b"[cpu]\ncycles=max\n", "A.EXE": EXE}, "x")
+        self.assertEqual(dos.from_dosz(data)["DOSBOX.BAT"], b"@echo off\r\n\\PDCLOCK.COM\r\ncd \\\r\nA.EXE\r\n")
+        self.assertEqual(dos.from_dosz(data)["DOSBOX.CONF"], b"[cpu]\ncycles=max\n")
+
+    def test_autoexec(self):
+        self.assertTrue(dos.autoexec(b"[autoexec]\r\nGAME\r\n"))
+        self.assertTrue(dos.autoexec(b"[ AUTOEXEC ]\nGAME\n"))
+        self.assertFalse(dos.autoexec(b"[cpu]\ncycles=max\n[autoexec]\n# Lines here run\n\n"))
+        self.assertFalse(dos.autoexec(b"[cpu]\ncore=auto\n"))
 
     def test_clock(self):
         # mov ah,1; xor cx,cx; xor dx,dx; int 1Ah; mov ah,2Bh; mov cx,1990; mov dx,0101h;
@@ -166,6 +183,90 @@ class StartTest(unittest.TestCase):
         self.assertEqual(run.wiring(systems.SYSTEMS["dos"], "x", None, True), {
             "clock": "1990-01-01", "content_name": "game.dosz"})
         self.assertNotIn("clock", run.wiring(systems.SYSTEMS["dos"], "x", None, False))
+
+
+class ImagesTest(unittest.TestCase):
+    """A game on its disk images (images.py, dos.drives): made here by tests/diskimages.py,
+    as no freely licensed DOS game comes on one."""
+
+    def test_iso_and_raw_track(self):
+        cd = diskimages.iso({"GAME.EXE": EXE * 50, "README.TXT": b"hi"})
+        self.assertEqual(images.iso_files(cd), {"GAME.EXE": EXE * 50, "README.TXT": b"hi"})
+        self.assertEqual(images.iso_files(diskimages.raw_track(cd), 2352, 16)["GAME.EXE"], EXE * 50)
+        with self.assertRaises(ValueError):
+            images.iso_files(bytes(40 * 2048))
+
+    def test_cue(self):
+        cue = 'FILE "Game (Track 1).bin" BINARY\n  TRACK 01 MODE1/2352\nFILE "T2.BIN" BINARY\n  TRACK 02 AUDIO\n'
+        self.assertEqual(images.cue_tracks(cue), [("Game (Track 1).bin", "MODE1/2352"), ("T2.BIN", "AUDIO")])
+        files = {"CD/GAME.CUE": cue.encode(), "CD/GAME (TRACK 1).BIN": diskimages.raw_track(diskimages.iso({"A.EXE": EXE})),
+                 "CD/T2.BIN": bytes(2352)}
+        self.assertEqual(images.cue_files(cue, files, "CD/"), ["CD/GAME (TRACK 1).BIN", "CD/T2.BIN"])
+        self.assertEqual(images.cd_files("CD/GAME.CUE", files), {"A.EXE": EXE})
+        with self.assertRaises(ValueError):
+            images.cd_files("CD/GAME.CUE", {"CD/GAME.CUE": cue.encode()})
+
+    def test_floppy(self):
+        disk = diskimages.floppy({"GAME.EXE": EXE * 20, "DATA.DAT": bytes(1500)})
+        self.assertTrue(images.floppy(len(disk)))
+        self.assertFalse(images.floppy(len(disk) + 512))
+        self.assertEqual(images.fat_files(disk), {"DATA.DAT": bytes(1500), "GAME.EXE": EXE * 20})
+        with self.assertRaises(ValueError):
+            images.fat_files(bytes(len(disk)))
+
+    def test_a_program_on_the_cd(self):
+        files = {"GAME.ISO": diskimages.iso({"SETUP.EXE": EXE, "PLAY.EXE": EXE}), "README.TXT": b""}
+        self.assertTrue(dos.startable(files))
+        s = dos.start(files, "x")
+        self.assertEqual((s.how, s.drive, s.path), ("program", "D", "PLAY.EXE"))
+        self.assertEqual(s.recipe(), {"how": "program", "path": "PLAY.EXE", "args": "", "drive": "D",
+                                      "mounts": [["D", "GAME.ISO", "iso"]]})
+        self.assertEqual(dos.batch(s), b"@echo off\r\n\\PDCLOCK.COM\r\nIMGMOUNT D \\GAME.ISO -t iso\r\nD:\r\ncd \\\r\nPLAY.EXE\r\n")
+        self.assertEqual(dos.program_keys(files), [f"{zlib.crc32(EXE):08x}:{len(EXE)}"])
+
+    def test_the_games_own_files_first(self):
+        # An install beside its CD: the installed program starts, the CD mounted for it.
+        files = {"GAME/GAME.EXE": EXE, "GAME/GAME.CFG": b"", "CD/GAME.CUE": b'FILE "GAME.ISO" BINARY\n TRACK 01 MODE1/2048\n',
+                 "CD/GAME.ISO": diskimages.iso({"INSTALL.EXE": EXE})}
+        s = dos.start(files, "x")
+        self.assertEqual((s.drive, s.path, [m.path for m in s.mounts]), ("C", "GAME\\GAME.EXE", ["CD/GAME.CUE"]))
+        self.assertEqual(dos.batch(s).split(b"\r\n")[2:4], [b"IMGMOUNT D \\CD\\GAME.CUE -t iso", b"cd \\GAME"])
+
+    def test_a_floppy(self):
+        files = {"DISK1.IMA": diskimages.floppy({"GAME.EXE": EXE}), "DISK.IMG": bytes(10 * 1024 * 1024)}
+        s = dos.start(files, "x")
+        self.assertEqual((s.drive, s.path, [m.path for m in s.mounts]), ("A", "GAME.EXE", ["DISK1.IMA"]))
+        booter = {"BOOT.IMG": diskimages.floppy({}, diskimages.BOOTED)}
+        s = dos.start(booter, "x")
+        self.assertEqual((s.how, s.recipe()["mounts"]), ("boot", [["A", "BOOT.IMG", "floppy"]]))
+        self.assertEqual(dos.batch(s), b"@echo off\r\n\\PDCLOCK.COM\r\nBOOT \\BOOT.IMG\r\n")
+        self.assertTrue(dos.startable(booter))
+        self.assertFalse(dos.startable({"DISK.IMG": bytes(10 * 1024 * 1024)}))
+
+    def test_a_script_names_a_drive(self):
+        files = {"GAME.ISO": diskimages.iso({"A.EXE": EXE, "B.EXE": EXE})}
+        with self.assertRaises(dos.NoStart):
+            dos.start(files, "x")
+        s = dos.start(files, "x", "d:\\b.exe /nosound")
+        self.assertEqual((s.how, s.drive, s.path, s.args), ("script", "D", "B.EXE", "/nosound"))
+        with self.assertRaises(dos.NoStart):
+            dos.start(files, "x", "D:\\C.EXE")
+
+    def test_an_unreadable_image_is_still_mounted(self):
+        files = {"GAME.EXE": EXE, "GAME.ISO": bytes(40 * 2048)}
+        self.assertEqual([(m.letter, m.files) for m in dos.drives(files)], [("D", {})])
+        self.assertEqual(dos.start(files, "x").path, "GAME.EXE")
+
+    def test_the_library_reads_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            iso = Path(tmp) / "Game.iso"
+            iso.write_bytes(diskimages.iso({"GAME.EXE": EXE}))
+            (Path(tmp) / "inst").mkdir()
+            (Path(tmp) / "inst" / "DISK1.IMG").write_bytes(diskimages.floppy({"GAME.EXE": EXE}))
+            dump = library.read(iso, "dos")
+            self.assertEqual((dump.system.id, sorted(dump.files)), ("dos", ["GAME.ISO"]))
+            self.assertIsNone(library.read(iso).system)   # a CD of any system: it needs --system dos
+            self.assertEqual(sorted(p.name for p in library.files(Path(tmp), "dos")), ["Game.iso", "inst"])
 
 
 class DpmiTest(unittest.TestCase):
