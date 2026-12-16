@@ -48,6 +48,9 @@ ENV_GET_CORE_OPTIONS_VERSION = 52
 ENV_GET_LOG_INTERFACE = 27
 ENV_GET_PERF_INTERFACE = 28
 ENV_GET_CORE_ASSETS_DIRECTORY = 30
+ENV_SET_DISK_CONTROL_INTERFACE = 13
+ENV_GET_DISK_CONTROL_INTERFACE_VERSION = 57
+ENV_SET_DISK_CONTROL_EXT_INTERFACE = 58
 
 PIXEL_0RGB1555, PIXEL_XRGB8888, PIXEL_RGB565 = 0, 1, 2
 PIXEL_FORMATS = {PIXEL_0RGB1555: "0RGB1555", PIXEL_XRGB8888: "XRGB8888", PIXEL_RGB565: "RGB565"}
@@ -71,14 +74,20 @@ KEYS = {**{c: ord(c) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
 MOUSE = {"click": 2, "rclick": 3}
 MOUSE_X, MOUSE_Y = 0, 1
 MOVE_MOST = 4096   # the most a mouse move name may move in one frame
+# A disk swap is held like a button: "d:2" takes the disk out and picks the second image
+# (from 1, as sides are counted) while held, and puts it in on the first frame it isn't
+# (Core.run). Not a libretro device: the core is never asked for it.
+DEVICE_DISK = 0x100
+DISKS_MOST = 99
 
 
 def control(name: str) -> tuple[int, int, int]:
     """What a held name stands for: (port, device, id). A RetroPad button is pad 1's
     ("b"); "2:b" is pad 2's; "k:s" is the keyboard's S key (KEYS); "m:click" and
     "m:rclick" the mouse's left and right buttons. "m:x12" and "m:y-8" move the mouse
-    that far each frame they are held (`moves`), and stand for its X or Y axis. KeyError
-    when the name is none of these."""
+    that far each frame they are held (`moves`), and stand for its X or Y axis. "d:2"
+    swaps in the second disk image (DEVICE_DISK). KeyError when the name is none of
+    these."""
     if name.startswith("k:"):
         return 0, DEVICE_KEYBOARD, KEYS[name[2:]]
     if name.startswith("m:"):
@@ -87,6 +96,10 @@ def control(name: str) -> tuple[int, int, int]:
         return 0, DEVICE_MOUSE, MOUSE_X if move(name)[0] else MOUSE_Y
     if name.startswith("2:"):
         return 1, DEVICE_JOYPAD, BUTTONS[name[2:]]
+    if name.startswith("d:"):
+        if not re.fullmatch(r"[1-9]\d?", name[2:]):
+            raise KeyError(name)
+        return 0, DEVICE_DISK, int(name[2:])
     return 0, DEVICE_JOYPAD, BUTTONS[name]
 
 
@@ -152,6 +165,76 @@ class PerfCallback(Structure):
 
 
 TimeFn = CFUNCTYPE(ctypes.c_int64, c_void_p)
+
+# retro_disk_control_callback and its extended form: how a core with several disk images
+# (a game's sides, from an .m3u) lets the frontend take one out and put another in.
+SetEjectFn = CFUNCTYPE(c_bool, c_bool)
+GetEjectFn = CFUNCTYPE(c_bool)
+GetIndexFn = CFUNCTYPE(c_uint)
+SetIndexFn = CFUNCTYPE(c_bool, c_uint)
+CountFn = CFUNCTYPE(c_uint)
+ReplaceFn = CFUNCTYPE(c_bool, c_uint, c_void_p)
+AddFn = CFUNCTYPE(c_bool)
+InitialFn = CFUNCTYPE(c_bool, c_uint, c_char_p)
+NameFn = CFUNCTYPE(c_bool, c_uint, c_void_p, c_size_t)
+
+
+class DiskControl(Structure):
+    _fields_ = [("set_eject_state", SetEjectFn), ("get_eject_state", GetEjectFn),
+                ("get_image_index", GetIndexFn), ("set_image_index", SetIndexFn),
+                ("get_num_images", CountFn), ("replace_image_index", ReplaceFn),
+                ("add_image_index", AddFn)]
+
+
+class DiskControlExt(Structure):
+    _fields_ = DiskControl._fields_ + [("set_initial_image", InitialFn), ("get_image_path", NameFn),
+                                       ("get_image_label", NameFn)]
+
+
+class Disks:
+    """A core's disk control (libretro's disk control interface, plain or extended), as
+    the core handed it over: which image is in, how many there are, and a swap. The
+    callbacks are the core's own; a copy of the table is kept, since the core may hand
+    over one on its stack."""
+
+    def __init__(self, table: DiskControl | DiskControlExt):
+        self.table = type(table).from_buffer_copy(table)
+        self.out = False   # whether the frontend has the disk out (swap)
+
+    def count(self) -> int:
+        return int(self.table.get_num_images())
+
+    def index(self) -> int:
+        """The image in the drive, or that will go in, from 0."""
+        return int(self.table.get_image_index())
+
+    def label(self, index: int) -> str:
+        """The core's name for an image (the extended table's label, else its path's file
+        name), or "" when it has none."""
+        buf = ctypes.create_string_buffer(512)
+        for name in ("get_image_label", "get_image_path"):
+            fn = getattr(self.table, name, None)
+            if fn and fn(index, ctypes.addressof(buf), len(buf)) and buf.value:
+                return Path(buf.value.decode(errors="replace")).name
+        return ""
+
+    def eject(self, index: int) -> bool:
+        """Take the disk out and pick image `index` (from 0) to go in next. False when
+        there is no such image or the core refused."""
+        if not 0 <= index < self.count():
+            return False
+        if not self.out:
+            if not self.table.set_eject_state(True):
+                return False
+            self.out = True
+        return bool(self.table.set_image_index(index))
+
+    def insert(self) -> bool:
+        """Put the picked image in."""
+        if not self.out:
+            return True
+        self.out = False
+        return bool(self.table.set_eject_state(False))
 
 # -- the core's clock ------------------------------------------------------------
 #
@@ -282,6 +365,7 @@ class Core:
     # every time, so the line runs on as every later restore of it will. And save, restore
     # or send a key only once its thread has finished its frame (_quiet).
     reload = False
+    disks: Disks | None = None   # the core's disk control, when it gives one
     clock: int | None = None   # the pinned clock's moment at power on, once pinned (_pin)
     clock_rate = 60.0          # frames to a second of the pinned clock: run.boot sets the core's own rate
 
@@ -465,6 +549,11 @@ class Core:
             # A computer's core takes typed keys as events (VICE polls only its hotkeys).
             fn = ctypes.cast(data, POINTER(c_void_p))[0]
             self._keyboard = KeyboardEventFn(fn) if fn else None
+        elif cmd == ENV_GET_DISK_CONTROL_INTERFACE_VERSION:
+            ctypes.cast(data, POINTER(c_uint))[0] = 1   # the extended table, with labels
+        elif cmd in (ENV_SET_DISK_CONTROL_INTERFACE, ENV_SET_DISK_CONTROL_EXT_INTERFACE):
+            kind = DiskControlExt if cmd == ENV_SET_DISK_CONTROL_EXT_INTERFACE else DiskControl
+            self.disks = Disks(ctypes.cast(data, POINTER(kind))[0]) if data else None
         elif cmd == ENV_SET_SERIALIZATION_QUIRKS:
             self.quirks = ctypes.cast(data, POINTER(ctypes.c_uint64))[0]
         elif cmd in (ENV_SET_PERFORMANCE_LEVEL, ENV_SET_INPUT_DESCRIPTORS, ENV_SET_SUPPORT_NO_GAME,
@@ -531,9 +620,11 @@ class Core:
     def run(self, frames: int = 1, pressed: set[str] | frozenset[str] = frozenset()) -> None:
         """Run `frames` frames holding `pressed` (names `control` knows), and what the
         wiring holds with them. Pad 1's buttons answer on the ports in `pads`; a mouse
-        move name moves the mouse that far on each of the frames."""
+        move name moves the mouse that far on each of the frames; a disk swap ("d:2")
+        holds the disk out (_swap)."""
         names = {n for b in pressed for n in (b, *self.wiring.get(b, ()))}
         self.pressed = {control(n) for n in names}
+        self._swap()
         steps = [move(n) for n in names if n[:3] in ("m:x", "m:y")]
         moved = (max(-32768, min(32767, sum(x for x, _ in steps))), max(-32768, min(32767, sum(y for _, y in steps))))
         if not self._second and any(p == 1 for p, _, _ in self.pressed):
@@ -570,6 +661,22 @@ class Core:
         self.moved = (0, 0)
 
     _last_buttons: frozenset = frozenset()
+
+    def _swap(self) -> None:
+        """A disk swap held ("d:2", control): the disk is out, the image named picked, for
+        as long as it is held, and goes in on the first frame it isn't. A name past the
+        images there are, or a core with no disk control, swaps nothing. Taken out of
+        `pressed`, since the core is never asked for it."""
+        want = [i for p, d, i in self.pressed if d == DEVICE_DISK]
+        self.pressed = {c for c in self.pressed if c[1] != DEVICE_DISK}
+        if self.disks is None:
+            return
+        if want:
+            if self.disks.out and self.disks.index() == want[0] - 1:
+                return
+            self.disks.eject(want[0] - 1)
+        elif self.disks.out:
+            self.disks.insert()
 
     def _buttons(self) -> frozenset:
         """The pad and mouse buttons held now (not the keys, which go as events)."""

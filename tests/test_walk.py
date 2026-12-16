@@ -429,6 +429,56 @@ class ControlTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             control("m:wheel")
 
+    def test_a_disk_swap(self):
+        from picturedisc import run
+        from picturedisc.core import DEVICE_DISK, control
+        self.assertEqual(control("d:2"), (0, DEVICE_DISK, 2))
+        for bad in ("d:0", "d:x", "d:100", "d:"):
+            with self.subTest(bad), self.assertRaises(KeyError):
+                control(bad)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"inputs": [[5000, "d:2", 25], [6000, "k:space", 6]]}, f)
+        self.assertEqual(run.read_script(f.name)["inputs"][0], [5000, "d:2", 25])
+
+    def test_a_swap_holds_the_disk_out_then_puts_it_in(self):
+        import ctypes
+        from picturedisc import core as c
+        drive = {"out": False, "index": 0, "calls": []}
+
+        def eject(out):
+            drive["out"] = out
+            drive["calls"].append("out" if out else "in")
+            return True
+
+        def pick(i):
+            drive["index"] = i
+            drive["calls"].append(f"pick {i}")
+            return True
+
+        def label(i, buf, size):
+            ctypes.memmove(buf, f"/tmp/side{i + 1}.d64".encode() + b"\0", 15)
+            return True
+        fns = (c.SetEjectFn(eject), c.GetEjectFn(lambda: drive["out"]), c.GetIndexFn(lambda: drive["index"]),
+               c.SetIndexFn(pick), c.CountFn(lambda: 2), c.ReplaceFn(lambda i, info: False),
+               c.AddFn(lambda: False), c.InitialFn(lambda i, path: True), c.NameFn(label), c.NameFn())
+        table = c.DiskControlExt(*fns)
+        core = c.Core.__new__(c.Core)
+        self.assertTrue(core._answer(c.ENV_SET_DISK_CONTROL_EXT_INTERFACE, ctypes.addressof(table)))
+        version = ctypes.c_uint(0)
+        self.assertTrue(core._answer(c.ENV_GET_DISK_CONTROL_INTERFACE_VERSION, ctypes.addressof(version)))
+        self.assertEqual((version.value, core.disks.count(), core.disks.label(1)), (1, 2, "side2.d64"))
+        core.lib = type("Lib", (), {"retro_run": staticmethod(lambda: None)})()
+        core.wiring, core.pads, core._second, core.reload, core._keyboard = {}, (0,), False, False, None
+        core.moved, core.clock = (0, 0), None
+        core.run(3, {"d:2"})
+        self.assertEqual((drive["out"], drive["index"], core.pressed), (True, 1, set()))
+        core.run(1, {"d:2"})   # still held: nothing more
+        core.run(1)
+        self.assertEqual(drive["calls"], ["out", "pick 1", "in"])
+        core.run(1, {"d:3"})   # no third image: the disk stays in
+        self.assertEqual(drive["calls"][-1], "in")
+        self.assertFalse(drive["out"])
+
     def test_the_mouse_moves_only_while_held(self):
         from picturedisc.core import DEVICE_MOUSE, Core, MOUSE_X, MOUSE_Y
         core = Core.__new__(Core)
