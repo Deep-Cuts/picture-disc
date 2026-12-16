@@ -91,6 +91,28 @@ class FilesTest(unittest.TestCase):
             self.assertNotEqual(library.stat(folder), before)
 
 
+class NamedTest(unittest.TestCase):
+    def test_a_scan_keeps_the_programs(self):
+        """A scan keeps a DOS game's programs as DOS.dat names them, and reads again a game
+        it read before it did."""
+        import json
+        import zlib
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "lib").mkdir()
+            (tmp / "lib" / "game.zip").write_bytes(zipped({"GAME.EXE": EXE, "SETUP.EXE": EXE + b"s"}))
+            work = tmp / "work"
+            found = library.scan(tmp / "lib", work, "dos")
+            self.assertEqual(found[0].programs, [f"{zlib.crc32(EXE):08x}:{len(EXE)}"])
+            self.assertEqual(library.Hashes(work).programs(), {found[0].sha1: found[0].programs})
+            path = work / "hashes.jsonl"
+            old = json.loads(path.read_text())
+            del old["programs"]
+            path.write_text(json.dumps(old) + "\n")
+            self.assertIsNone(library.Hashes(work).get(old["path"], "dos", old["size"], old["mtime"]))
+            self.assertEqual(library.scan(tmp / "lib", work, "dos")[0].programs, found[0].programs)
+
+
 class StartTest(unittest.TestCase):
     def test_programs(self):
         files = {"GAME.EXE": EXE, "WIN.EXE": PE, "SETUP.EXE": EXE, "INSTALL.BAT": b"", "README.COM": EXE,

@@ -135,6 +135,7 @@ class File:
     headerless: str | None = None
     bytes: int = 0             # the dump's own size (a zip's member)
     error: str | None = None   # unreadable: why; "" for a zip with no game of the system
+    programs: list[str] | None = None  # a DOS game's programs as crc32:size, as DOS.dat names them (dos.program_keys)
 
     def key(self) -> str:
         return f"{self.want}\t{self.path}"
@@ -161,7 +162,13 @@ class Hashes:
 
     def get(self, path: str, want: str, size: int, mtime: int) -> File | None:
         e = self.files.get(f"{want}\t{path}")
+        if e and e.system == "dos" and e.programs is None:
+            return None   # read before DOS games were named by their programs: read again
         return e if e and e.size == size and e.mtime == mtime else None
+
+    def programs(self) -> dict[str, list[str]]:
+        """sha1 -> a DOS game's programs as crc32:size (dos.program_keys)."""
+        return {e.sha1: e.programs for e in self.files.values() if e.sha1 and e.programs}
 
     def add(self, e: File) -> None:
         if self._out is None:
@@ -251,6 +258,8 @@ def scan(folder: str | Path, work: Path, system: str | None = None, progress=Non
                     e.sha1, e.bytes = d.sha1, len(d.data)
                     e.system = d.system.id if d.system else None
                     e.headerless = headerless(d.system, d.data)
+                    if d.files is not None:
+                        e.programs = dos.program_keys(d.files)
                 except NoGame:
                     e.error = ""
                 except DumpError as x:

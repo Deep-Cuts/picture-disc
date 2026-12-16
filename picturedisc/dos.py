@@ -52,6 +52,7 @@ import hashlib
 import io
 import re
 import zipfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -198,6 +199,12 @@ def programs(files: dict[str, bytes]) -> list[str]:
             continue
         out.append(name)
     return sorted(out)
+
+
+def program_keys(files: dict[str, bytes]) -> list[str]:
+    """The programs that could start the game (`programs`) as libretro-database's DOS.dat
+    names a game's main program: `<crc32>:<size>`, crc32 in lower case (lists.py)."""
+    return [f"{zlib.crc32(files[p]):08x}:{len(files[p])}" for p in programs(files)]
 
 
 def _runs(bat: bytes, others: list[str]) -> set[str]:

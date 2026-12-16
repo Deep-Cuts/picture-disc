@@ -181,7 +181,7 @@ def plan(found: list[library.File], work: Path, kept: lists.Lists, now: float | 
     for f in found:
         if f.error or not f.sha1 or not f.system or (f.system, f.sha1) in out:
             continue
-        d = Dump(f.sha1, f.system, f.path, f.bytes, kept.lookup(f.system, f.sha1, f.headerless))
+        d = Dump(f.sha1, f.system, f.path, f.bytes, kept.lookup(f.system, f.sha1, f.headerless, f.programs or ()))
         d.state, d.tries, d.due = state(work, f.system, f.sha1, now)
         out[(f.system, f.sha1)] = d
     return list(out.values())

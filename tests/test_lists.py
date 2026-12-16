@@ -4,6 +4,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -34,8 +35,15 @@ class GitHub:
                                    for p, b in self.files.items() if p.startswith(lst + "/")]).encode()
         for p, b in self.files.items():
             lst, name = p.split("/", 1)
-            if url == lists.RAW.format(list=lst, name=urllib.parse.quote(name)):
+            if lst == "dat":
+                if url == lists.PROGRAM_FILE.format(name=urllib.parse.quote(name)):
+                    return json.dumps({"name": name, "type": "file", "sha": lists.blob_sha(b), "content": ""}).encode()
+                if url == lists.PROGRAM_RAW.format(name=urllib.parse.quote(name)):
+                    return b
+            elif url == lists.RAW.format(list=lst, name=urllib.parse.quote(name)):
                 return b
+        if url.startswith(lists.PROGRAM_FILE.format(name="")):
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         raise OSError(f"404 {url}")
 
 
@@ -95,6 +103,71 @@ class ListsTest(unittest.TestCase):
         self.assertIsNone(kept.lookup("gb", unknown))
         self.assertEqual(kept.lookup("gb", unknown, headerless=OTHER), "tosec")
         self.assertFalse(kept.read("nes"))
+
+
+DOS_DAT = b"""clrmamepro (
+\tname "DOS"
+)
+
+game (
+\tname "Emeritus Pong"
+\trom ( name "empong.exe" size 249856 crc 2D4F4A0A )
+)
+
+game (
+\tname "Some Game"
+\trom ( name "Disk1.ima" size 368640 crc 05B94499 )
+)
+
+game (
+\tname "Zmiy"
+\trom ( name "ZMIY.EXE" size 10698 crc 7E503DE0 )
+)
+"""
+
+
+class ProgramsTest(unittest.TestCase):
+    """DOS games, named by their programs in libretro-database's dat/DOS.dat."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.work = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_program_keys(self):
+        # Programs only, not disk images; the DAT's names are never kept.
+        self.assertEqual(lists.program_keys(DOS_DAT), ["2d4f4a0a:249856", "7e503de0:10698"])
+
+    def test_update_and_lookup(self):
+        gh = GitHub({"dat/DOS.dat": DOS_DAT})
+        done = lists.update(self.work, ["dos"], get=gh, log=lambda m: None)
+        self.assertEqual(done["fetched"], ["libretro-dos/DOS"])
+        self.assertEqual(len(gh.asked), 2)   # the file's entry and the file; no metadat listing
+        kept = lists.kept(self.work, "libretro-dos", "DOS")
+        self.assertNotIn("Pong", kept.read_text())
+        gh.asked.clear()
+        self.assertEqual(lists.update(self.work, ["dos"], get=gh, log=lambda m: None)["same"], ["libretro-dos/DOS"])
+        self.assertEqual(len(gh.asked), 1)
+        found = lists.Lists(self.work)
+        self.assertTrue(found.read("dos"))
+        self.assertEqual(found.lookup("dos", GAME, programs=["00000000:5", "2d4f4a0a:249856"]), "libretro-dos")
+        self.assertIsNone(found.lookup("dos", GAME, programs=["05b94499:368640"]))
+        self.assertIsNone(found.lookup("gb", GAME, programs=["2d4f4a0a:249856"]), "DOS's list only")
+        del gh.files["dat/DOS.dat"]
+        self.assertEqual(lists.update(self.work, ["dos"], get=gh, log=lambda m: None)["gone"], ["libretro-dos/DOS"])
+        self.assertFalse(kept.exists())
+
+    def test_the_test_games(self):
+        """Two of the six DOS test games' programs are in DOS.dat (2026-12-16): Smiley's and
+        Zmiy's. ZZT's, Says Who's, Mistral's and Senet's aren't."""
+        from picturedisc import dos
+        roms = Path(__file__).resolve().parent / "roms"
+        keys = {g: dos.program_keys(dos.canonical(dos.unpack(roms / g / f"{g}.zip")))
+                for g in ("smiley", "zmiy", "mistral")}
+        self.assertEqual(keys, {"smiley": ["d911d3be:54205"], "zmiy": ["7e503de0:10698"],
+                                "mistral": ["74e1c3f9:299520"]})
 
 
 if __name__ == "__main__":

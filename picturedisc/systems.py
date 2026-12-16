@@ -41,6 +41,7 @@ class System:
     pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds, each buttons joined by + (pick.Session.poke)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
     clock: str = ""                # the day the core's host clock starts at, midnight UTC (core.Core.clock)
+    programs_dat: str = ""         # libretro-database's dat/<it>.dat names its programs by CRC32 and size (lists.programs)
 
 
 GAMBATTE = {
@@ -141,7 +142,9 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         settle=2.5,
         # The machine's real-time clock reads the host's: pinned to the day PDCLOCK.COM sets
         # DOS's date to (dos.CLOCK_DATE), at midnight, as its tick count is.
-        clock="1990-01-01"),
+        clock="1990-01-01",
+        # No dump list names a DOS game's files; DOS.dat names its main program (lists.py).
+        programs_dat="DOS"),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games
