@@ -3,6 +3,7 @@ keys and its wait for a tape. No core is loaded; tapes and screens are made up h
 
 import json
 import tempfile
+from array import array
 import unittest
 import zipfile
 from pathlib import Path
@@ -118,10 +119,15 @@ class WatchTest(unittest.TestCase):
     def test_two_frames_running_and_the_state_before(self):
         w, saves = self.watch(lambda f: self.scr if 10 <= f <= 15 else None)
         self.assertEqual((w.found, w.screen, w.state), (11, 0, b"state 10"))
-        self.assertEqual(saves, [10])
+        self.assertEqual(saves, list(range(1, 12)))   # a state every frame until it is found
 
-    def test_one_frame_is_not_enough(self):
+    def test_one_frame_with_the_state_before_it(self):
+        # 666's loader shows its screen for one frame: the game's code clears it the next.
         w, _ = self.watch(lambda f: self.scr if f in (10, 12) else None)
+        self.assertEqual((w.found, w.screen, w.state), (10, 0, b"state 9"))
+        w = zx.Watch([self.scr], 100)   # no state from the frame before: not kept
+        w.seen(1, Frame(self.scr), lambda: b"s")
+        w.seen(2, Frame(None), lambda: b"s")
         self.assertIsNone(w.found)
 
     def test_another_screen_or_a_late_one_is_not_it(self):
@@ -296,6 +302,70 @@ class ZXSystemTest(unittest.TestCase):
         self.assertIs(frames.inner(px, 200, 100, (256, 192))[0], px)
 
 
+class Keyed:
+    """A made-up Spectrum game read only from number keys, 256 by 192 with no border: a menu
+    where holding 1 for 10 frames starts it and holding 2 opens another page, or with
+    `play`, a ship that 7 moves right and 6 left for as long as they are held."""
+
+    def __init__(self, play: bool):
+        self.s = {"scene": "play" if play else "menu", "x": 100, "held": 0}
+        self.frame = None
+
+    def run(self, frames: int = 1, pressed=frozenset()) -> None:
+        for _ in range(frames):
+            s = self.s
+            if s["scene"] == "play":
+                s["x"] += ("k:7" in pressed) - ("k:6" in pressed)
+            elif s["scene"] == "menu":
+                key = "k:1" if "k:1" in pressed else "k:2" if "k:2" in pressed else None
+                s["held"] = s["held"] + 1 if key else 0
+                if s["held"] >= 10:
+                    s["scene"] = "level" if key == "k:1" else "password"
+        px = [0] * (256 * 192)
+        if self.s["scene"] == "menu":
+            for y in range(40, 60):
+                px[y * 256 + 60:y * 256 + 200] = [0x00C000] * 140
+        elif self.s["scene"] in ("level", "password"):
+            colour = 0xC00000 if self.s["scene"] == "level" else 0x0000C0
+            for y in range(0, 192, 2):
+                px[y * 256:(y + 1) * 256] = [colour] * 256
+        else:
+            for y in range(90, 98):
+                px[y * 256 + self.s["x"]:y * 256 + self.s["x"] + 8] = [0xC0C000] * 8
+        self.frame = mock.Mock(width=256, height=192, pitch=1024, format=core.PIXEL_XRGB8888,
+                               data=array("I", px).tobytes())
+
+    def save(self) -> bytes:
+        return json.dumps(self.s).encode()
+
+    def restore(self, state: bytes) -> None:
+        self.s = json.loads(state)
+
+
+class NumberKeyPokeTest(unittest.TestCase):
+    """The last poke pairs are the cursor and Sinclair joysticks' number keys, which a menu
+    reads as its choices."""
+
+    def poke(self, play: bool) -> bool:
+        from picturedisc import pick
+        session = pick.Session(Keyed(play), 50, ZX)
+        line = pick.Line("walk")
+        session.extend(line, 300)
+        return session.poke(line, len(line.samples) - 1)
+
+    def test_play_on_sinclair_keys_answers(self):
+        self.assertTrue(self.poke(play=True))
+
+    def test_a_menus_number_choices_dont(self):
+        self.assertFalse(self.poke(play=False))
+
+    def test_the_pairs(self):
+        from picturedisc import pick
+        self.assertEqual(ZX.pokes[:2], (("right", "left"), ("up", "down")))
+        self.assertTrue(all(pick.numbers(a) and pick.numbers(b) for a, b in ZX.pokes[2:]))
+        self.assertFalse(pick.numbers("right") or pick.numbers("k:p+k:d"))
+
+
 class SpectrumWalkTest(unittest.TestCase):
     W, H = 160, 120
 
@@ -333,6 +403,28 @@ class SpectrumWalkTest(unittest.TestCase):
         self.assertGreater(walk.shown_apart(title, play), walk.TOOK)
         self.assertEqual(walk.shown_apart(title, title), 0.0)
         self.assertEqual(walk.shown_apart([[0]], [[0]]), 0.0)
+
+    def test_a_menu_cycling_its_colours_takes_no_press(self):
+        # A few words lit a quarter at a time, the light moving on every second, change half
+        # of what shows by themselves: a press there took only when it changes more than that.
+        def menu(f, chosen=False):
+            g = [[0] * 128 for _ in range(96)]
+            for y in range(10, 14):
+                g[y][20:100] = [3 if (x - 20) // 20 == (f // 50) % 4 else 2 for x in range(20, 100)]
+            if chosen:
+                for y in range(40, 90):
+                    g[y][10:118] = [4] * 108
+            return g
+        w = walk.Walker(walk.WALKS["zx"], 50)
+        chose = None
+        for f in range(6, 40 * 50, 6):
+            presses = w.observe(f, menu(f, chose is not None and f > chose), None)
+            if chose is None and any(p[1] == "k:return" for p in presses):
+                chose = presses[0][0]
+        self.assertEqual([p["buttons"] for p in w.log[:3]], ["k:space", "a", "k:return"])
+        self.assertEqual([p["took"] for p in w.log[:3]], [False, False, True])
+        self.assertGreater(w.log[0]["change"], walk.TOOK)
+        self.assertGreaterEqual(w.log[0]["idle"], w.log[0]["change"])
 
     def test_the_moves_are_keys_and_fire(self):
         moves = [m for m, _ in walk.WALKS["zx"].moves]

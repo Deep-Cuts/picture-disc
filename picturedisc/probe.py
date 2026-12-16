@@ -80,19 +80,28 @@ def first_play(samples: list[Sample], presses: list[list], fps: int,
     (and after the start, before any press), at most POKES times, so a long animated
     title costs a few pokes, not one a second. With `still`, the sample one and three
     seconds after is tried whether it moves or not, as long as it isn't blank: a game that
-    waits for a key holds still in play (a 3D dungeon, a puzzle, an adventure)."""
+    waits for a key holds still in play (a 3D dungeon, a puzzle, an adventure). After a
+    press, a sample showing the very screen a poke after an earlier press found not
+    answering isn't poked: the press didn't take, and a walk's presses into a page that
+    ignores them spent all of 666's pokes before its play (2026-12-16). The same screen
+    after the same press is poked again: GLAZX's map menu answers 3 s after the key that
+    showed it, not 1 s."""
     tried: set[int] = set()
+    failed: list = []   # (signature, the press it followed) of each poke that didn't answer
     for begin in sorted({0} | {p[0] + p[2] for p in presses}):
         for offset in (fps, 3 * fps):
             i = next((i for i, s in enumerate(samples) if s.frame >= begin + offset
                       and (not s.blank() if still else moving(samples, i, fps))), None)
             if i is None or i in tried:
                 continue
+            if any(sig == samples[i].sig and after != begin for sig, after in failed):
+                continue  # the very screen an earlier press left, which didn't answer: this press didn't take
             if len(tried) >= POKES:
                 return None
             tried.add(i)
             if poke(i):
                 return i
+            failed.append((samples[i].sig, begin))
     return None
 
 

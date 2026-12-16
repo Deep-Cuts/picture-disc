@@ -33,6 +33,13 @@ from .play import PLAY_SECONDS, Policy
 from .run import SAMPLE
 
 DIRECTIONS = frozenset({"up", "down", "left", "right"})
+TAP = 6   # frames a key is tapped for, against holding it (Session.poke on number keys)
+
+
+def numbers(buttons: str) -> bool:
+    """Whether a poke's buttons are number keys (a Spectrum's cursor or Sinclair joystick),
+    which a menu reads as its choices."""
+    return any(b.startswith("k:") and b[2:].isdigit() for b in buttons.split("+"))
 
 
 class Line:
@@ -216,10 +223,16 @@ class Session:
         frames differ, in any pixel (a crosshair is a few pixels). Titles, story pages,
         cutscenes and a paused game run the same either way. A system may name more pairs
         to try when one doesn't differ (System.pokes: a snake ignores the way it is going
-        and the way back), and may keep the line's own presses other than the directions
-        on the way (System.poke_presses: the key that left a menu a moment before). The
-        machine's own screen answering (a DOS question printing the arrow keys, BASIC's
-        prompt typing P or O) isn't play (`_words`)."""
+        and the way back; a Spectrum game may read only its cursor or Sinclair joystick),
+        and may keep the line's own presses other than the directions on the way
+        (System.poke_presses: the key that left a menu a moment before). A pair of number
+        keys answers only when holding the key goes further than tapping it, and neither
+        key, held or tapped, takes the screen probe.LEFT or more from where pressing nothing
+        leaves it: a menu reads number keys as its choices (Snake's skill levels, One-Way's
+        1 Start and 2 Continue), and a choice goes the same way tapped or held, or to
+        another screen, while play goes on for as long as a key is held, on the same screen.
+        The machine's own screen answering (a DOS question printing the arrow keys, BASIC's
+        prompt typing P or O) isn't play either (`_words`)."""
         s = line.samples[i].frame
         try:
             t = self._restore(line, s - self.fps)
@@ -229,16 +242,39 @@ class Session:
         if self.system.poke_presses:
             own = {f: b - DIRECTIONS for f, b in line.pressed.items() if t < f <= s}
         for k, (one, other) in enumerate(self.system.pokes):
-            screens = []
+            screens, sigs = [], []
             for held in (one, other):
                 if k or screens:
                     self.core.restore(line.states[t])
                 for f in range(t + 1, s + 1):
-                    self._run(1, own.get(f, frozenset()) | {held})
+                    self._run(1, own.get(f, frozenset()) | frozenset(held.split("+")))
                 screens.append(self.core.frame.data)
-            if screens[0] != screens[1]:
-                return self._keep("pokes", line, s, not self._words())
+                if numbers(one):
+                    sigs.append(self._sig())
+            if screens[0] == screens[1]:
+                continue
+            words = self._words()
+            if numbers(one):
+                tapped = self._from(line, t, s, own, one, TAP)
+                nothing = self._from(line, t, s, own)
+                if takes.differ(tapped, sigs[0]) == 0 or \
+                        any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, tapped)):
+                    continue  # a menu's choice: it went the same way tapped or held, or to another screen
+            return self._keep("pokes", line, s, not words)
         return self._keep("pokes", line, s, False)
+
+    def _sig(self):
+        px, _, _ = self._screen()
+        return takes.signature(px, *self.size, self.palette)
+
+    def _from(self, line: Line, t: int, s: int, own: dict, keys: str = "", tap: int = 0):
+        """The signature at frame s from state t with the line's `own` presses and `keys`
+        held for the first `tap` frames (none: nothing more held)."""
+        self.core.restore(line.states[t])
+        extra = frozenset(keys.split("+")) if keys else frozenset()
+        for f in range(t + 1, s + 1):
+            self._run(1, own.get(f, frozenset()) | (extra if f <= t + tap else frozenset()))
+        return self._sig()
 
     def _words(self) -> bool:
         """Whether the screen is a page of words in the machine's own font, on a system that
@@ -506,7 +542,7 @@ def gameplay(lines: dict[str, list[takes.Sample]], fps: int, title: dict | None,
     3's single pick (choose) and no takes."""
     samples = lines[title_line]
     tsample = samples[title["index"]] if title else None
-    cells = takes.logo(samples, title["index"], fps, width) if title else []
+    cells = takes.logo(samples, title["index"], fps, width, title.get("press")) if title else []
     every = takes.judged(tsample, cells, {n: v for n, v in lines.items() if n not in TITLE_LINES}, fps, after)
     ranked = [c for c in every if not c.reasons]
     out = {"title": title, "title_line": title_line if title else None,

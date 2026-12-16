@@ -169,9 +169,12 @@ class Watch:
     """Looks at every frame (`seen`) for one of the tape's loading screens and keeps the
     first frame that shows it whole and showed it the frame before too (`found`), with the
     core's state from that frame before (`state`), so the frame can be made again by
-    running one frame from it. Whole: MATCH of the points agree with the screen under one
-    colour for each of its colour numbers (FLASH cells left out). It looks only up to
-    `until`, and compares a frame only when it changed."""
+    running one frame from it. A screen that shows for one frame only is kept too, with the
+    state from the frame before it: 666's loader puts its screen up and the game's code,
+    loaded by the next trap, clears it the frame after (2026-12-16). So the state is saved
+    on every frame watched, about 0.02 ms each for Fuse's 49 KB. Whole: MATCH of the
+    points agree with the screen under one colour for each of its colour numbers (FLASH
+    cells left out). It looks only up to `until`, and compares a frame only when it changed."""
 
     def __init__(self, screens: list[bytes], until: int):
         self.until = until
@@ -190,7 +193,8 @@ class Watch:
             self._points.append(pts)
         self._last = None
         self._shown: int | None = None
-        self._held: tuple | None = None  # (frame, its state, screen) of a match not yet found twice
+        self._held: tuple | None = None  # (frame, its state, screen, the state before it) of a match not yet found twice
+        self._before: tuple | None = None  # (frame, the state after it) of the last frame watched
 
     def done(self, f: int) -> bool:
         return self.found is not None or f > self.until or not self._points
@@ -211,19 +215,23 @@ class Watch:
 
     def seen(self, f: int, frame, save=None) -> None:
         """Look at frame f as the core handed it over; `save()` gives the core's state now,
-        taken when f shows a screen, for the frame after it."""
+        for the frame after it."""
         if self.done(f) or frame is None:
             return
         if frame.data != self._last:
             self._last, self._shown = frame.data, self.shows(frame)
+        held, before = self._held, self._before
+        now = save() if save else None
+        self._before = (f, now)
         if self._shown is None:
             self._held = None
+            if held is not None and held[0] == f - 1 and held[3] is not None:  # shown for one frame
+                self.found, self.screen, self.state = held[0], held[2], held[3]
             return
-        held = self._held
         if held is not None and held[0] == f - 1 and held[2] == self._shown and held[1] is not None:
             self.found, self.screen, self.state = f, self._shown, held[1]
             return
-        self._held = (f, save() if save else None, self._shown)
+        self._held = (f, now, self._shown, before[1] if before is not None and before[0] == f - 1 else None)
 
 
 def match(points, value) -> bool:
