@@ -47,6 +47,7 @@ LOGO_MIN = 0.02     # a fixed part under this share of the screen is too small t
 FRAME_LINE = 0.5    # a straight run of fixed cells this share of the screen across or down is a frame, no logo
 MOVE_LOW, MOVE_HIGH = 0.002, 0.5   # a moving sample's diff
 STILL = 0.03        # a still sample's diff (the still fallbacks)
+GOES_ON = 0.25      # moving play goes on moving: this share of the samples in the second after it move
 BLINK = 0.10        # a screen holding still may change up to this much now and then (a blink),
 BLINKS = 0.25       # ... in up to this share of the samples around it (steady)
 POKES = 24          # pokes at most, best candidate first; one that fails rules out its second
@@ -243,7 +244,8 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
         logo = facts.get("logo")
         if facts.get("apart") is not None and (facts["apart"] < APART or (logo is not None and logo >= LOGO)):
             out.append("title")
-        if (not facts["steady"]) if facts["fallback"] else facts["moves"] < 0.5:
+        if (not facts["steady"]) if facts["fallback"] else \
+                facts["moves"] < 0.5 or facts.get("goes_on", 1.0) < GOES_ON:
             out.append("still")
     if facts.get("repeats") is False:
         out.append("unstable")
@@ -282,10 +284,13 @@ def judged(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]
             if s.frame <= first:
                 continue
             around = near(samples, i, fps)
+            later = [n for n in around if n.frame > s.frame]
             facts = {"bg": s.bg, "detail": s.detail, "colours": s.colours, "diff": s.diff,
                      "fade": any(n.blank() for n in around),
                      "moves": round(sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in around) / len(around), 4),
-                     "steady": steady(around[1:])}
+                     "steady": steady(around[1:]),
+                     **({"goes_on": round(sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in later) / len(later), 4)}
+                        if later else {})}
             if title is not None:
                 facts["apart"] = differ(s.sig, title.sig)
                 facts["logo"] = logo_share(s.sig, title.sig, cells)

@@ -285,7 +285,7 @@ joystick:
 | Mistral Report | its main menu, then a suspect's dossier (wrong) | none: turn-based menus |
 | Flappy Bird | the bird over the city, before the first flap | none |
 | Says Who | its S logo, then the board (wrong) | none |
-| Block Drop | its "click to start" page | its stack, answering clicks (new); a second take behind its "game paused" box, as the walk's Space pauses it |
+| Block Drop | its "click to start" page | its stack, answering clicks (new); its "game paused" box, as the walk's Space pauses it, turned down as still (docs/picking.md) |
 | Smiley, Senet | none: their first screen is play (new) | play (new); Senet's with the walk's refused move in its bottom line |
 | Four in a Row, Zmiy | no title page; their first screen of play stands in | none: Zmiy's snake is drawn in letters, so its poke reads as words |
 | Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts, a Pentium or not (below) |
@@ -328,8 +328,9 @@ games, games on disk images or with a `dosbox.conf`, a start chosen by
 DOS.dat among several programs and DOS takedowns by program (above). Still open
 (filed as tasks): sparse screens judged blank or like the title (DOS
 Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
-a DOS game has none of); a walk that pauses a game with Space (Block Drop);
-CD images over 64 MB.
+a DOS game has none of); CD images over 64 MB. A paused take (Block
+Drop's) is turned down since 2026-12-16; the walk still presses Space in
+play, as it never decides it is in play (walk.py).
 
 Emeritus Pong's General Protection Fault as play starts (33f6c8d1) isn't
 the time-stamp counter. Looked into on 2026-12-16 at the pin: the fault is

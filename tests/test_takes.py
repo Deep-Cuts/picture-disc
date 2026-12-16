@@ -39,6 +39,20 @@ class JudgeTest(unittest.TestCase):
         sig = "123" * 192
         self.assertEqual(takes.judge(dict(SNAP, screen=sig), "snap", [(sig, "READY")]), ["boot"])
 
+    def test_play_that_stops_moving_after_it(self):
+        """A frame of moving play after which the screen holds still (a pause box going up,
+        Block Drop's on the walk's Space) is still, though it moved before; with no samples
+        after it, or play going on, it passes."""
+        self.assertEqual(self.snap(goes_on=0.1), ["still"])
+        self.assertEqual(self.snap(goes_on=0.3), [])
+        self.assertEqual(self.snap(goes_on=0.0, steady=True, fallback=True), [])  # a still game: its own rule
+        samples = [takes.Sample(f, 0.5, 0.3, 8, 0.05 if f <= 300 else 0.0, array("I", [f % 7] * 4))
+                   for f in range(6, 600, 6)]
+        facts = {c.frame: c.facts for c in takes.judged(None, [], {"walk": samples}, 60)}
+        self.assertEqual(facts[240]["goes_on"], 1.0)
+        self.assertEqual(facts[300]["goes_on"], 0.0)
+        self.assertNotIn("goes_on", facts[594])
+
     def test_the_still_fallback_keeps_still_screens(self):
         self.assertEqual(self.snap(moves=0.1, steady=True, fallback=True), [])
         self.assertEqual(self.snap(moves=0.1, steady=False, fallback=True), ["still"])

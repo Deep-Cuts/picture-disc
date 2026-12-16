@@ -157,12 +157,11 @@ TAKES = {
               ["title", "walk", 954, ["text"], "c980f612e466e36b"],
               ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "0ea12f59d1c00585"]]),
     # Block Drop: its "click to start" page, held still before a key, and its stack answering
-    # clicks (pick.Session._click). The second take is play behind its "game paused" box: the
-    # walk's Space pauses it (a miss).
-    "blkdrop": ([["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"],
-                 ["snap", 2, "walk", 3930, "a566113177cd069c"]],
+    # clicks (pick.Session._click). Its "game paused" box, as the walk's Space pauses it, is
+    # turned down as still: the play stops moving after it (takes.GOES_ON, 2026-12-16).
+    "blkdrop": ([["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"]],
                 [["snap", "walk", 6240, ["duplicate"], "294099184855a4c3"],
-                 ["snap", "walk", 5478, ["still"], "9872afc7ae45f45b"]]),
+                 ["snap", "walk", 3930, ["still"], "a566113177cd069c"]]),
 }
 
 
