@@ -16,7 +16,8 @@ and writes a release folder whose assets are
     index.tsv.gz     one line per published take (index format 1, sorted)
     recipes.tsv.gz   each recipe the index names, by id, as canonical JSON
     <system>.tar     the system's PNGs as <system>/<sha1>/<take>.png
-    takedowns.tsv    the takedown list this release honoured
+    takedowns.tsv    the takedown list this release honoured (a DOS program's line as the
+                     dumps it took down: takedowns.release_text)
     CREDITS.md       the credit line, the cores and lists behind the frames, the licence
     SHA256SUMS       every other asset
 
@@ -210,7 +211,7 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
         if lst is None and not own:
             refuse("*", "*", "unlisted")
             continue
-        if gone.dump(sid, sha1, bare.get(sha1)):
+        if gone.dump(sid, sha1, bare.get(sha1), programs=progs.get(sha1, ())):
             refuse("*", "*", "takedown")
             continue
         recipe, rid = r.get("recipe") or {}, r.get("recipe_id")
@@ -249,7 +250,7 @@ def build(work: Path, out: Path | None = None, repo: Path | None = None, only: l
                              "frame": t["frame"], "recipe": rid, "by": "owner", "day": r["_day"]})
 
     rel.rows.sort(key=lambda t: (t["system"], t["sha1"], verdicts.KINDS.index(t["kind"]), t["rank"]))
-    write(rel, pngs, td_path, pins)
+    write(rel, pngs, td_path and takedowns.release_text(td_path.read_text(), progs), pins)
     return rel
 
 
@@ -318,7 +319,7 @@ def credits(rel: Release, pins: dict[str, dict]) -> str:
     return "\n".join(out)
 
 
-def write(rel: Release, pngs: dict[str, dict[str, bytes]], td_path: Path | None, pins: dict) -> None:
+def write(rel: Release, pngs: dict[str, dict[str, bytes]], td_text: str | None, pins: dict) -> None:
     """Write the release folder whole: into a fresh folder beside it, then moved in place."""
     tmp = rel.folder.with_name(rel.folder.name + ".tmp")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -332,7 +333,7 @@ def write(rel: Release, pngs: dict[str, dict[str, bytes]], td_path: Path | None,
         for rid in sorted(rel.recipes)]) + "\n")
     for sid in sorted(pngs):
         assets[f"{sid}.tar"] = _tar(pngs[sid], when)
-    assets["takedowns.tsv"] = td_path.read_bytes() if td_path else (takedowns.HEADER + "\n").encode()
+    assets["takedowns.tsv"] = (td_text or takedowns.HEADER + "\n").encode()
     assets["CREDITS.md"] = credits(rel, pins).encode()
     for name, data in assets.items():
         (tmp / name).write_bytes(data)

@@ -50,6 +50,12 @@ saw. Of the games tried, Smiley's, Zmiy's and Emeritus Pong's programs are
 in DOS.dat; ZZT's, Says Who's, Mistral's, Senet's, EW Snake's and NGE
 Nibbles' aren't.
 
+A takedown names a DOS game the same way: `takedown --game G --system dos`
+gives a `program:<crc32>:<size>` line for each program DOS.dat lists under
+that title, and `publish` keeps out every dump that one of the programs that
+could start it is (docs/publishing.md). Against DOS.dat on 2026-12-16,
+`--game Zmiy` gave three programs, one of them the test dump's `ZMIY.EXE`.
+
 ## What starts it
 
 DOSBox Pure mounts the zip as drive C: and runs a `DOSBOX.BAT` at its top in

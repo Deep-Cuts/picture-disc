@@ -354,10 +354,11 @@ def cmd_takedown(args) -> int:
     day = args.day or dt.date.today().isoformat()
     found, names = takedowns.game_lines(dats, args.system, args.game, args.ref, day)
     if not found:
-        print(f"takedown: no {args.system} game is titled {args.game!r}"
-              + (f"; titles with those words: {'; '.join(names)}" if names else ""), file=sys.stderr)
+        print(f"takedown: no {args.system} game titled {args.game!r} has a dump to take down"
+              + (f"; entries and titles near it: {'; '.join(names)}" if names else ""), file=sys.stderr)
         return 1
-    print(f"takedown: {len(found)} sha1s from {len(names)} entries: {'; '.join(names)}", file=sys.stderr)
+    what = "programs" if systems.SYSTEMS[args.system].programs_dat else "sha1s"
+    print(f"takedown: {len(found)} {what} from {len(names)} entries: {'; '.join(names)}", file=sys.stderr)
     for t in found:
         print(t.line())
     return 0
@@ -447,7 +448,8 @@ def main(argv: list[str] | None = None) -> int:
     td.add_argument("--system", choices=sorted(systems.SYSTEMS))
     td.add_argument("--ref", help="the issue (#12) or a word (mail) the notice came by")
     td.add_argument("--day", help="YYYY-MM-DD (default today)")
-    td.add_argument("--dat", action="append", metavar="FILE", help="read these DATs instead of fetching the system's")
+    td.add_argument("--dat", action="append", metavar="FILE",
+                    help="read these DATs instead of fetching the system's (DOS: DOS.dat)")
     td.add_argument("--check", nargs="+", metavar="FILE", help="check takedown lists instead")
     td.set_defaults(fn=cmd_takedown)
 
