@@ -327,10 +327,10 @@ class Session:
             if still_dos and _apart(screens[0], screens[1]) > OTHER_SCREEN:
                 continue  # a still screen the two keys took to two screens: a question, not play
             if numbers(one):
-                tapped = self._from(line, t, s, own, one, TAP, lead)
+                taps = [self._from(line, t, s, own, key, TAP, lead) for key in (one, other)]
                 nothing = self._from(line, t, s, own)
-                if takes.differ(tapped, sigs[0]) == 0 or \
-                        any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, tapped)):
+                if any(takes.differ(tap, sig) == 0 for tap, sig in zip(taps, sigs)) or \
+                        any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, *taps)):
                     continue  # a menu's choice: it went the same way tapped or held, or to another screen
             if self._only_timing(line, t, s, own, screens):
                 continue  # the keys put the screen's own animation out of step, nothing more
@@ -434,17 +434,25 @@ class Session:
     def _words(self, other) -> bool:
         """Whether what answered a poke is words in the machine's own font, on a system that
         reads one: on the Spectrum BASIC's own screen (zx.basic_screen), whose prompt types
-        the keys a poke holds (3D Dungeon's listing, 2026-12-16); on DOS the cells that
-        differ between the poke's two screens (the core's frame and `other`) showing words
-        on either more than they show anything else (dos.changed_words): a setup question
-        printing the arrow keys, a menu's bar moving over its words. Neither is play. A
-        player walking a board of words is (ZZT's, whose whole screen reads as a page of
-        words: a poke on it never answered while the screen was asked, 2026-12-16)."""
+        the keys a poke holds (3D Dungeon's listing, 2026-12-16), or the attribute cells
+        that differ between the poke's two screens showing letters, in the ROM's font or the
+        game's own, on either more than anything else (zx.changed_words): a menu's choice
+        toggled, a line of words scrolling out of step (ParaZXland's, 2026-12-16); on DOS
+        the cells that differ between the poke's two screens (the core's frame and `other`)
+        showing words on either more than they show anything else (dos.changed_words): a
+        setup question printing the arrow keys, a menu's bar moving over its words. Neither
+        is play. A player walking a board of words is (ZZT's, whose whole screen reads as a
+        page of words: a poke on it never answered while the screen was asked, 2026-12-16)."""
         fr = self.core.frame
         if self.system.font == "rom":
-            from .zx import basic_screen, rom_text
+            from .zx import basic_screen, changed_words, rom_text
             px = frames.to_rgb(fr)
-            return basic_screen(px, *rom_text(px, fr.width, fr.height))
+            if basic_screen(px, *rom_text(px, fr.width, fr.height)):
+                return True
+            if (other.width, other.height) != (fr.width, fr.height):
+                return False
+            words, rest = changed_words(frames.to_rgb(other), px, fr.width, fr.height)
+            return words > 0 and words >= rest
         if self.system.font != "dos":
             return False
         from .dos import changed_words

@@ -153,3 +153,22 @@ Three rules changed on every system, for the Spectrum's misses
   [zx.md](zx.md)). It runs only when a pair has answered, about 2 to 3 s
   of frames. Every test ROM's fixture recorded the same pokes, and every
   test ROM kept its picks and takes.
+- **A sparse screen isn't blank** (`takes.SPARSE`, later on 2026-12-16).
+  A gameplay take is `blank` only when 95% of it is one colour and it shows
+  under 5 colours: DOS Defender's ship and stars on grey are 99.7% one
+  colour but 5 to 13 colours, the DOS prompt or a black screen 1 or 2. A
+  title stays blank at 97% one colour however many it shows, or Mirror
+  Magic's loading page of a few words would be its title.
+- **A take is set against the title where either shows something**
+  (`takes.apart` for the fact `apart`, as the variety rule does). NGE
+  Nibbles' play is mostly black, as is its title, and the black they share
+  made them 2% apart. Nova's and Snake's snapshot's rejects lost a `title`
+  reason (they stay turned down as still, text or blank); every test ROM
+  kept its takes.
+- **Up and down on DOS answer only when what they changed goes on**
+  (`Session._goes_on`, `System.goes_on`), and a Spectrum poke whose changed
+  cells are mostly letters isn't play (`zx.changed_words`): [dos.md](dos.md)
+  and [zx.md](zx.md). Says Who's board is now its play (it was its second
+  title); every other test ROM kept its takes, and Mistral Report's
+  one-pick title is now the last screen a press left (a dossier, as its
+  second title is) where it was the last press, late in the walk.

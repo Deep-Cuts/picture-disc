@@ -301,36 +301,71 @@ def basic_screen(pixels: list[int], glyphs: int, filled: int) -> bool:
 FONT_SHAPES = 10   # letter shapes, each on two cells or more, a game's own font shows on a page (font_text)
 
 
+def _cell(cell: list[list[int]]) -> tuple[bool, bool, bytes | None]:
+    """One 8 by 8 cell: whether it has two colours, whether it shows a character of the
+    ROM's font (in either colour), and else the letter shape its ink could be (`letter`)."""
+    colours = Counter(c for r in cell for c in r)
+    if len(colours) != 2:
+        return False, False, None
+    a, b = sorted(colours)
+    for ink in (a, b):
+        rows = bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell)
+        if glyph(rows) in ROM_FONT:
+            return True, True, None
+    ink = min((a, b), key=lambda c: colours[c])   # the colour drawn less: the letter's
+    rows = bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell)
+    return True, False, rows if letter(rows, colours[ink]) else None
+
+
+def _grid(pixels: list[int], width: int, height: int) -> list[list[list[int]]]:
+    """The 768 attribute cells inside the border, row by row, each as its 8 rows of pixels;
+    none when the frame has no paper."""
+    at = paper(width, height)
+    if at is None:
+        return []
+    ox, oy = at
+    return [[pixels[(oy + cy + y) * width + ox + cx:(oy + cy + y) * width + ox + cx + 8] for y in range(8)]
+            for cy in range(0, PAPER_H, 8) for cx in range(0, PAPER_W, 8)]
+
+
 def _cells(pixels: list[int], width: int, height: int) -> tuple[int, int, Counter]:
     """Over the 768 attribute cells inside the border: the cells showing a character of
     the ROM's font (in either colour of their two), the cells with two colours in them,
     and how often each letter shape shows among the other two-colour cells (`letter`)."""
     shapes: Counter = Counter()
-    at = paper(width, height)
-    if at is None:
-        return 0, 0, shapes
-    ox, oy = at
     glyphs = filled = 0
-    for cy in range(0, PAPER_H, 8):
-        for cx in range(0, PAPER_W, 8):
-            cell = [pixels[(oy + cy + y) * width + ox + cx:(oy + cy + y) * width + ox + cx + 8]
-                    for y in range(8)]
-            colours = Counter(c for r in cell for c in r)
-            if len(colours) != 2:
-                continue
-            filled += 1
-            a, b = sorted(colours)
-            for ink in (a, b):
-                rows = bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell)
-                if glyph(rows) in ROM_FONT:
-                    glyphs += 1
-                    break
-            else:
-                ink = min((a, b), key=lambda c: colours[c])   # the colour drawn less: the letter's
-                rows = bytes(sum(128 >> x for x, c in enumerate(r) if c == ink) for r in cell)
-                if letter(rows, colours[ink]):
-                    shapes[rows] += 1
+    for cell in _grid(pixels, width, height):
+        two, rom, shape = _cell(cell)
+        filled += two
+        glyphs += rom
+        if shape is not None:
+            shapes[shape] += 1
     return glyphs, filled, shapes
+
+
+def changed_words(a: list[int], b: list[int], width: int, height: int) -> tuple[int, int]:
+    """What changed between two screens of one size, by attribute cell: (cells that changed
+    showing a letter on either screen, and the other cells that changed). A letter is a
+    character of the ROM's font, or a letter shape (`letter`) on a screen that shows a font
+    of its own (FONT_SHAPES shapes repeating, as font_text reads one), whether or not that
+    shape repeats: a menu's choice toggled ("OFF" to "ON"), its cursor moved, or a line of
+    words scrolling out of step changes letters; a parachute moved over a screen with no
+    words changes the rest (ParaZXland, 2026-12-16)."""
+    words = other = 0
+    grids = [_grid(px, width, height) for px in (a, b)]
+    kinds = [[_cell(c) for c in g] for g in grids]
+    font = []
+    for k in kinds:
+        shapes = Counter(shape for _, _, shape in k if shape is not None)
+        font.append(sum(n >= 2 for n in shapes.values()) >= FONT_SHAPES)
+    for ca, cb, ka, kb in zip(*grids, *kinds):
+        if ca == cb:
+            continue
+        if any(rom or (shape is not None and f) for (_, rom, shape), f in ((ka, font[0]), (kb, font[1]))):
+            words += 1
+        else:
+            other += 1
+    return words, other
 
 
 def letter(rows: bytes, ink: int) -> bool:
