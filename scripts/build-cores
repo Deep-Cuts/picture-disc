@@ -11,7 +11,8 @@ with the repo's own makefile, and left in the cores folder as
 (`.json`: repo, commit, licence, the .so's sha256, compiler), which the
 runner reads to put the commit in every recipe. With dosbox_pure it also
 fetches CWSDPMI, the DPMI host DJGPP games need (dos.CWSDPMI), from DJGPP's
-site, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
+site, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`);
+`--no-cwsdpmi` leaves it out, and the name `cwsdpmi` fetches it alone.
 
 The cores folder is --out, else PICTURE_DISC_CORES, else <work folder>/cores,
 the same folder `picture-disc capture` reads. `--check` says which cores
@@ -36,11 +37,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from picturedisc import cli, cores, dos, systems  # noqa: E402
+# Only cores.py (and dos.py for CWSDPMI) at import: docker/yard.Dockerfile builds the
+# cores from these files alone, so the image is built again when a pin changes, not
+# whenever the rest of the code does.
+from picturedisc import cores  # noqa: E402
+
+CWSDPMI = "cwsdpmi"   # not a core: the name that fetches CWSDPMI alone
 
 
 def used() -> list[str]:
     """The cores a system runs today, in the pins file's order."""
+    from picturedisc import systems
     wanted = {s.core for s in systems.SYSTEMS.values()}
     return [name for name in cores.pins() if name in wanted]
 
@@ -101,6 +108,7 @@ def build(name: str, pin: dict, build_root: Path, out: Path, jobs: int) -> dict:
 
 def fetch_cwsdpmi(out: Path) -> None:
     """CWSDPMI.EXE and its terms into the cores folder, from the pinned zip (dos.CWSDPMI)."""
+    from picturedisc import dos
     pin = dos.CWSDPMI
     if dos.dpmi_host(out) is not None:
         print(f"cwsdpmi: {out / dos.DPMI_NAME} already there", flush=True)
@@ -124,6 +132,7 @@ def fetch_cwsdpmi(out: Path) -> None:
 
 
 def check(out: Path) -> int:
+    from picturedisc import dos
     pins, needed = cores.pins(), set(used())
     bad = 0
     for name, pin in pins.items():
@@ -152,20 +161,26 @@ def main() -> int:
     ap.add_argument("--build", help="where to fetch and build (kept); default a temporary folder, removed")
     ap.add_argument("--jobs", type=int, default=4, help="make -j (default 4)")
     ap.add_argument("--check", action="store_true", help="say which cores are built at their pins")
+    ap.add_argument("--no-cwsdpmi", action="store_true", help="build dosbox_pure without fetching CWSDPMI")
     args = ap.parse_args()
-    out = cli.cores_folder(args.out, cli.work_folder())
+    if args.out:
+        out = Path(args.out).expanduser()
+    else:
+        from picturedisc import cli
+        out = cli.cores_folder(None, cli.work_folder())
     if args.check:
         return check(out)
     pins = cores.pins()
     names = args.names or used()
-    unknown = [n for n in names if n not in pins]
+    unknown = [n for n in names if n not in pins and n != CWSDPMI]
     if unknown:
-        ap.error(f"no pin for {', '.join(unknown)}; pinned: {', '.join(pins)}")
+        ap.error(f"no pin for {', '.join(unknown)}; pinned: {', '.join(pins)} (and {CWSDPMI})")
     build_root = Path(args.build) if args.build else Path(tempfile.mkdtemp(prefix="picture-disc-cores-"))
     try:
         for name in names:
-            build(name, pins[name], build_root, out, args.jobs)
-        if "dosbox_pure" in names:
+            if name != CWSDPMI:
+                build(name, pins[name], build_root, out, args.jobs)
+        if CWSDPMI in names or ("dosbox_pure" in names and not args.no_cwsdpmi):
             fetch_cwsdpmi(out)
     finally:
         if not args.build:
