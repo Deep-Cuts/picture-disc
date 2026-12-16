@@ -228,7 +228,9 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
     Facts a take doesn't have yet (a sample not rendered, a frame never poked) pass.
     `duplicate` depends on the other takes, so the walk in pick.py gives it, not this.
     A title that is a page of text is bad only when another title passes (`alone` false):
-    some games' only title is a page of text (Libbet's)."""
+    some games' only title is a page of text (Libbet's). A gameplay take that answered a poke
+    by something other than words moving (`plays`, DOS: pick.Session._words) isn't a page of
+    words, however many it shows: ZZT plays on a board of them."""
     out = []
     if kind == "title":
         if facts["bg"] >= BLANK_TITLE:
@@ -247,7 +249,7 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
         out.append("unstable")
     if known_screen(facts, screens) or facts.get("machine"):
         out.append("boot")
-    if is_text(facts) and (kind == "snap" or not facts.get("alone", False)):
+    if is_text(facts) and (not facts.get("plays") if kind == "snap" else not facts.get("alone", False)):
         out.append("text")
     if kind == "snap" and facts.get("answers") is False:
         out.append("story")

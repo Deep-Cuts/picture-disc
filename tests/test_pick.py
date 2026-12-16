@@ -45,19 +45,21 @@ EXPECTED = {
     # 666, walked: a page of its tutorial in its own font (its loading screen is the first
     # title, below), and the bike ride.
     "666": ({"line": "walk", "frame": 2832, "how": "last screen left"}, {"line": "walk", "frame": 2940}),
-    # DOS (the pinned dosbox_pure, 90 s, walked). The one-pick rule takes the last screen a
-    # press left, which on these games is a page of words or a board, never gameplay: the
-    # takes below are what a run keeps. No DOS run finds gameplay (see docs/dos.md).
-    # ZZT: a page of words, the last screen a press left.
-    "zzt": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
-    # Says Who, Mistral and Senet: the last screen a press left, late in the walk.
+    # DOS (the pinned dosbox_pure, 90 s, walked). The one-pick rule's title is the last
+    # screen a press left; the takes below are what a run keeps (see docs/dos.md).
+    # ZZT: the demo world's title board, and the player on its first board (2026-12-16: a
+    # poke's changed cells are read, not the whole board of words).
+    "zzt": ({"line": "walk", "frame": 1620, "how": "last screen left"}, {"line": "walk", "frame": 3468}),
+    # Says Who and Mistral: the last screen a press left, late in the walk; no play.
     "sayswho": ({"line": "walk", "frame": 5634, "how": "last press"}, None),
-    # Smiley: its play screen holding still (it has no title page).
-    "smiley": ({"line": "walk", "frame": 78, "how": "still"}, None),
+    # Smiley and Senet have no title page: their first screen is play, so no title.
+    "smiley": (None, {"line": "walk", "frame": 426}),
     "mistral": ({"line": "walk", "frame": 6102, "how": "last press"}, None),
-    "senet": ({"line": "walk", "frame": 732, "how": "last press"}, None),
+    "senet": (None, {"line": "walk", "frame": 804}),
     # Zmiy: the last screen a press left, after the walk quit it.
     "zmiy": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
+    # Block Drop: its "click to start" page left, and its stack answering the mouse.
+    "blkdrop": ({"line": "walk", "frame": 540, "how": "last screen left"}, {"line": "walk", "frame": 6288}),
 }
 
 
@@ -119,39 +121,48 @@ TAKES = {
     "666": ([["title", 1, "loading", 5, "40673260a28dd8c8"], ["title", 2, "walk", 2832, "cacc4427063fdf5f"],
              ["snap", 1, "walk", 2940, "b699581544dd3db7"]],
             [["snap", "walk", 2964, ["duplicate"], "ee40f17b83dc2bb7"]]),
-    # DOS. ZZT: the demo world's title board with its menu. The About page and the board
-    # after it are pages of words (text). No gameplay: ZZT starts a world paused.
-    "zzt": ([["title", 1, "walk", 1620, "d69b3dd0887ae239"]],
+    # DOS. ZZT: the demo world's title board with its menu, and the player standing on the
+    # demo's first board, a board of words a poke answered (2026-12-16). The About page is
+    # a page of words (text).
+    "zzt": ([["title", 1, "walk", 1620, "d69b3dd0887ae239"], ["snap", 1, "walk", 3468, "b08e6b3018190e8a"]],
             [["title", "walk", 1398, ["text"], "9a57f3c337ca078a"],
-             ["title", "walk", 5394, ["text"], "cd9aad4b4c66469a"]]),
+             ["snap", "walk", 3498, ["duplicate", "text"], "296b9d7c4dc71bbf"]]),
     # Says Who: the S logo, still before the walk's first key. The second title is the game
     # board, wrongly (a miss); the play after it is taken for the title again.
     "sayswho": ([["title", 1, "walk", 90, "7ab77b40261acc15"], ["title", 2, "walk", 1890, "030fdddc3dd3bdae"]],
                 [["title", "walk", 2082, ["duplicate"], "563f03ddebaf54a4"],
                  ["title", "walk", 3480, ["duplicate"], "38d74508470d1719"],
                  ["snap", "walk", 5640, ["title"], "46cd2383ba31fe47"]]),
-    # Smiley has no title page: its play screen stands in as the title, and its later play
-    # looks too like it (title, still), so no gameplay.
-    "smiley": ([["title", 1, "walk", 78, "d03130abdbcc02c5"]],
-               [["snap", "walk", 1128, ["title"], "fb6d77b40b12e25f"],
-                ["snap", "walk", 1434, ["title", "still"], "e435e56f50effae1"]]),
+    # Smiley has no title page: its play screen holding still was the title, and its later
+    # play was turned down as looking like it. Now the first play drops that title
+    # (pick.decide_line's play_itself) and four takes of play are kept (2026-12-16).
+    "smiley": ([["snap", 1, "walk", 426, "d0c322c5aac9a5cf"], ["snap", 2, "walk", 1176, "5939c173cc413f31"],
+                ["snap", 3, "walk", 1542, "957a14e6356002cd"], ["snap", 4, "walk", 2160, "6446d9cdd4cf4753"]],
+               [["snap", "walk", 432, ["duplicate"], "cb6a381404a54f09"],
+                ["snap", "walk", 1188, ["duplicate"], "063abeda21575721"]]),
     # Mistral: its main menu; the second title is a suspect's dossier (a miss). The sound card
     # question is turned down as text. A turn-based game of menus: no gameplay.
     "mistral": ([["title", 1, "walk", 510, "4f4f649bbdafe77a"], ["title", 2, "walk", 810, "16ca41c7aba92dd4"]],
                 [["title", "walk", 288, ["duplicate", "text"], "16b1275a640cbdb5"],
                  ["title", "walk", 1692, ["duplicate"], "6c3f25e1e8b5586d"],
                  ["snap", "walk", 6108, ["title"], "3a652cf473d4a7c7"]]),
-    # Senet has no title page: the board stands in. Its rules are text; no gameplay, as the
-    # board waits for a throw.
-    "senet": ([["title", 1, "walk", 156, "cb40273ccb1271f2"]],
-              [["title", "walk", 732, ["duplicate", "text"], "3e73cdd82d4cc42a"],
-               ["snap", "walk", 1026, ["title", "text"], "3980f5ce94dbd8ea"]]),
+    # Senet has no title page: the board was the title. Now it is play (its highlight answers
+    # a poke), kept with the walk's refused move in the bottom line (a small miss).
+    "senet": ([["snap", 1, "walk", 804, "3980f5ce94dbd8ea"]],
+              [["snap", "walk", 816, ["duplicate", "unstable", "text"], "0c493d91af18d5ca"]]),
     # Zmiy has no title page: the snake's start stands in. The walk quits it to the DOS
     # prompt (the core is revived from its state); no gameplay.
     "zmiy": ([["title", 1, "walk", 78, "f893a882a72e2a9e"]],
              [["title", "walk", 4284, ["unstable"], "f3049e7f392bb662"],
               ["title", "walk", 954, ["text"], "c980f612e466e36b"],
               ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "0ea12f59d1c00585"]]),
+    # Block Drop: its "click to start" page, held still before a key, and its stack answering
+    # clicks (pick.Session._click). The second take is play behind its "game paused" box: the
+    # walk's Space pauses it (a miss).
+    "blkdrop": ([["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"],
+                 ["snap", 2, "walk", 3930, "a566113177cd069c"]],
+                [["snap", "walk", 6240, ["duplicate"], "294099184855a4c3"],
+                 ["snap", "walk", 5478, ["still"], "9872afc7ae45f45b"]]),
 }
 
 

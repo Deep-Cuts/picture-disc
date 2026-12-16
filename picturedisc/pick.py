@@ -33,7 +33,17 @@ from .play import PLAY_SECONDS, Policy
 from .run import SAMPLE
 
 DIRECTIONS = frozenset({"up", "down", "left", "right"})
-TAP = 6   # frames a key is tapped for, against holding it (Session.poke on number keys)
+TAP = 6   # frames a key is tapped for, against holding it (Session.poke on number keys), and a click held
+GLIDE = 4  # frames the mouse takes to a spot and back (Session._click)
+OTHER_SCREEN = 0.5  # share of pixels that differ between two screens that aren't one (Session.poke)
+
+
+def _apart(a, b) -> float:
+    """The share of pixels that differ between two frames, 1 for two sizes."""
+    if (a.width, a.height) != (b.width, b.height):
+        return 1.0
+    pa, pb = frames.to_rgb(a), frames.to_rgb(b)
+    return sum(x != y for x, y in zip(pa, pb)) / max(1, len(pa))
 
 
 def numbers(buttons: str) -> bool:
@@ -78,9 +88,16 @@ class Line:
         return sorted(out)
 
 
+def pokes(system, joystick: bool = False) -> tuple[tuple[str, str], ...]:
+    """The pairs a poke tries on a system: its own (System.pokes), with the joystick's
+    right and left first when one is plugged in (a game that needs one plays by it)."""
+    return ((("2:right", "2:left"),) if joystick else ()) + system.pokes
+
+
 class Session:
-    def __init__(self, core, fps: float, system):
+    def __init__(self, core, fps: float, system, pairs: tuple[tuple[str, str], ...] | None = None):
         self.core = core
+        self.pairs = system.pokes if pairs is None else pairs
         self.fps = round(fps)
         self.every = SAMPLE * max(1, round(fps / SAMPLE))  # state frames: on a sample, about a second apart
         self.system = system
@@ -232,7 +249,21 @@ class Session:
         1 Start and 2 Continue), and a choice goes the same way tapped or held, or to
         another screen, while play goes on for as long as a key is held, on the same screen.
         The machine's own screen answering (a DOS question printing the arrow keys, BASIC's
-        prompt typing P or O) isn't play either (`_words`)."""
+        prompt typing P or O) isn't play either (`_words`).
+
+        On DOS a screen holding still (poked as play may wait for a key: System.waits)
+        doesn't answer when the pair takes it to two screens (over OTHER_SCREEN of their
+        pixels differ): ZZT's setup question left for its menu sooner or later by the key
+        held (2026-12-16). A snake turned back into itself (Zmiy's) changes far less.
+
+        A system with a mouse (System.clicks) then tries the mouse when no pair answered, on
+        a screen moving by itself (a still dialog's buttons and sliders answer clicks too):
+        a click at one spot near the pointer, then at another, the pointer brought back
+        each time (`_click`). A screen that does the same whatever the click (a "click to
+        start" page, which any click leaves) doesn't answer, nor one the mouse leaves as it
+        was (no pointer, no click read: one run, the line's own sample standing for the
+        screen with nothing done), nor a click that takes the screen probe.LEFT or more
+        from it (a menu's choice); Block Drop's stack does (2026-12-16)."""
         s = line.samples[i].frame
         try:
             t = self._restore(line, s - self.fps)
@@ -241,19 +272,24 @@ class Session:
         own = {}
         if self.system.poke_presses:
             own = {f: b - DIRECTIONS for f, b in line.pressed.items() if t < f <= s}
-        for k, (one, other) in enumerate(self.system.pokes):
+        pairs = self.pairs
+        moves = probe.moving(line.samples, i, self.fps)
+        still_dos = self.system.font == "dos" and not moves
+        for k, (one, other) in enumerate(pairs):
             screens, sigs = [], []
             for held in (one, other):
                 if k or screens:
                     self.core.restore(line.states[t])
                 for f in range(t + 1, s + 1):
                     self._run(1, own.get(f, frozenset()) | frozenset(held.split("+")))
-                screens.append(self.core.frame.data)
+                screens.append(self.core.frame)
                 if numbers(one):
                     sigs.append(self._sig())
-            if screens[0] == screens[1]:
+            if screens[0].data == screens[1].data:
                 continue
-            words = self._words()
+            words = self._words(screens[0])
+            if still_dos and _apart(screens[0], screens[1]) > OTHER_SCREEN:
+                continue  # a still screen the two keys took to two screens: a question, not play
             if numbers(one):
                 tapped = self._from(line, t, s, own, one, TAP)
                 nothing = self._from(line, t, s, own)
@@ -261,7 +297,28 @@ class Session:
                         any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, tapped)):
                     continue  # a menu's choice: it went the same way tapped or held, or to another screen
             return self._keep("pokes", line, s, not words)
+        if self.system.clicks and moves:
+            nothing = line.samples[i].sig
+            first, a = self._click(line, t, s, own, self.system.clicks[0])
+            if takes.differ(a, nothing) == 0:
+                return self._keep("pokes", line, s, False)   # the mouse changed nothing
+            second, b = self._click(line, t, s, own, self.system.clicks[1])
+            if first.data != second.data and all(takes.differ(x, nothing) < probe.LEFT for x in (a, b)):
+                return self._keep("pokes", line, s, not self._words(first))
         return self._keep("pokes", line, s, False)
+
+    def _click(self, line: Line, t: int, s: int, own: dict, spot: tuple[int, int]):
+        """The frame and signature at frame s from state t with the line's `own` presses, the
+        mouse moved by `spot` (its own units, near a pixel each at 320 by 200) over GLIDE
+        frames, its left button clicked for TAP frames, and moved back over GLIDE frames."""
+        self.core.restore(line.states[t])
+        steps = [f"m:x{round(spot[0] / GLIDE)}" if spot[0] else "", f"m:y{round(spot[1] / GLIDE)}" if spot[1] else ""]
+        there = frozenset(n for n in steps if n)
+        back = frozenset(n.replace(":x", ":x-").replace(":y", ":y-").replace("--", "") for n in there)
+        plan = [there] * GLIDE + [frozenset({"m:click"})] * TAP + [back] * GLIDE
+        for n, f in enumerate(range(t + 1, s + 1)):
+            self._run(1, own.get(f, frozenset()) | (plan[n] if n < len(plan) else frozenset()))
+        return self.core.frame, self._sig()
 
     def _sig(self):
         px, _, _ = self._screen()
@@ -276,11 +333,15 @@ class Session:
             self._run(1, own.get(f, frozenset()) | (extra if f <= t + tap else frozenset()))
         return self._sig()
 
-    def _words(self) -> bool:
-        """Whether the screen is a page of words in the machine's own font, on a system that
-        reads one: on DOS a setup question or an error, which answers the arrow keys by
-        printing them; on the Spectrum BASIC's own screen (zx.basic_screen), whose prompt
-        types the keys a poke holds (3D Dungeon's listing, 2026-12-16). Neither is play."""
+    def _words(self, other) -> bool:
+        """Whether what answered a poke is words in the machine's own font, on a system that
+        reads one: on the Spectrum BASIC's own screen (zx.basic_screen), whose prompt types
+        the keys a poke holds (3D Dungeon's listing, 2026-12-16); on DOS the cells that
+        differ between the poke's two screens (the core's frame and `other`) showing words
+        on either more than they show anything else (dos.changed_words): a setup question
+        printing the arrow keys, a menu's bar moving over its words. Neither is play. A
+        player walking a board of words is (ZZT's, whose whole screen reads as a page of
+        words: a poke on it never answered while the screen was asked, 2026-12-16)."""
         fr = self.core.frame
         if self.system.font == "rom":
             from .zx import basic_screen, rom_text
@@ -288,9 +349,11 @@ class Session:
             return basic_screen(px, *rom_text(px, fr.width, fr.height))
         if self.system.font != "dos":
             return False
-        from .dos import letters
-        glyphs, filled = letters(frames.to_rgb(fr), fr.width, fr.height)
-        return takes.is_text({"glyphs": glyphs, "filled": filled})
+        from .dos import changed_words
+        if (other.width, other.height) != (fr.width, fr.height):
+            return False
+        words, rest = changed_words(frames.to_rgb(other), frames.to_rgb(fr), fr.width, fr.height)
+        return words >= rest
 
     def effect(self, line: Line, press: list) -> float | None:
         """How far the screen a little after `press` is from the screen with nothing
@@ -392,8 +455,9 @@ class Walk:
     pad, `look(line, frame)` a rendered take's facts (Session.look), `screens` the known
     bad screens."""
 
-    def __init__(self, lines: dict[str, list[takes.Sample]], fps: int, poke, look, screens=()):
+    def __init__(self, lines: dict[str, list[takes.Sample]], fps: int, poke, look, screens=(), pictures=False):
         self.lines, self.fps, self.poke, self.look, self.screens = lines, fps, poke, look, screens
+        self.pictures = pictures   # a poke that answers found what changed wasn't words (decide_line)
         self.kept: dict[str, list[dict]] = {"title": [], "snap": []}
         self.rejects: list[dict] = []
         self.tried: list[dict] = []
@@ -454,6 +518,8 @@ class Walk:
             if not ok:
                 self.reject(t, ["story"])
                 return
+            if self.pictures:
+                t["facts"]["plays"] = True
         t["facts"].update(self.look(t["line"], t["frame"]))
         reasons = takes.judge(t["facts"], "snap", self.screens)
         if reasons:
@@ -536,7 +602,8 @@ class Walk:
 
 
 def gameplay(lines: dict[str, list[takes.Sample]], fps: int, title: dict | None, title_line: str,
-             after: dict[str, int], poke, look=None, found=(), screens=(), width=None) -> dict:
+             after: dict[str, int], poke, look=None, found=(), screens=(), width=None,
+             pictures=False) -> dict:
     """The takes, given the title: gameplay candidates on every line with their facts and
     reasons, ranked, then walked (Walk); and the titles in `found`. `look` None keeps phase
     3's single pick (choose) and no takes."""
@@ -552,7 +619,7 @@ def gameplay(lines: dict[str, list[takes.Sample]], fps: int, title: dict | None,
     if look is None:
         snap, tried = choose(ranked, fps, poke)
         return dict(out, snap=snap, poked=tried)
-    walk = Walk(lines, fps, poke, look, screens)
+    walk = Walk(lines, fps, poke, look, screens, pictures)
     walk.titles(list(found))
     walk.snaps(every)
     kept = walk.result()
@@ -616,12 +683,16 @@ def decide_pad(boot: list[takes.Sample], states: list[int], fps: int, probe_at, 
 
 def decide_line(name: str, samples: list[takes.Sample], presses: list[list], fps: int, first: bool,
                 poke, effect, look=None, screens=(), loading=None, still=False, width=None,
-                left=False) -> dict:
+                left=False, pictures=False) -> dict:
     """The takes on a line with its own presses (a walk or a script). `loading` is the
     loading screen's line's one sample, when the tape showed one; `still` looks for play
     on still screens too (systems.System.waits); `width` is the signature's, so a frame
     drawn round the screen isn't taken for the title's logo (takes.frame_lines); `left`
-    looks at every screen a press left before play as a title too (System.titles_left)."""
+    looks at every screen a press left before play as a title too (System.titles_left), and
+    there a title that is the first play standing still is dropped (`play_itself`);
+    `pictures` says a poke that answered found what changed wasn't words (Session._words on
+    DOS), so a frame of play that answered isn't turned down as a page of words (takes.judge's
+    `plays`)."""
     play = probe.first_play(samples, presses, fps, lambda i: poke(name, i), still)
     title = probe.title_from_presses(samples, presses, fps, play, effect, first)
     after = samples[play].frame - 1 if play is not None else title["frame"] if title else 0
@@ -637,7 +708,20 @@ def decide_line(name: str, samples: list[takes.Sample], presses: list[list], fps
         others += [f for f in probe.screens_left(samples, presses, fps, play, effect, title and title["index"])
                    if f["index"] != i]
     found = found_titles(lines, fps, title, name, play=play, left=others) if look is not None else ()
-    result = gameplay(lines, fps, title, name, {name: after}, poke, look, found, screens, width)
+    if left and play is not None:
+        # A game with no title page (Smiley, Senet, Zmiy) opens on its play: the screen the
+        # title rules pick is play standing still, and every later frame of play was turned
+        # down as looking like it. A title that looks like the first play (under takes.APART
+        # apart) with no press between that left its screen (probe.LEFT) is play, not a title.
+        def play_itself(index: int) -> bool:
+            if index >= play or takes.differ(samples[index].sig, samples[play].sig) >= takes.APART:
+                return False
+            between = [p for p in presses if samples[index].frame < p[0] <= samples[play].frame]
+            return all((e := effect(p)) is None or e < probe.LEFT for p in between)
+        found = [f for f in found if f["line"] != name or not play_itself(f["index"])]
+        if title and play_itself(title["index"]):
+            title = None
+    result = gameplay(lines, fps, title, name, {name: after}, poke, look, found, screens, width, pictures)
     result["play"] = samples[play].frame if play is not None else None
     return result
 
@@ -683,7 +767,7 @@ def walked(session: Session, line: Line, upto: int, observer=None, presses=None,
                          lambda name, i: session.poke(lines[name], i), lambda p: session.effect(line, p),
                          lambda name, frame: session.look(lines[name], frame), screens,
                          lines["loading"].samples if "loading" in lines else None, session.system.waits,
-                         width, session.system.titles_left)
+                         width, session.system.titles_left, session.system.font == "dos")
     result["lines"], result["width"] = lines, width
     return result
 
@@ -760,4 +844,5 @@ def replay(data: dict, screens=()) -> dict:
     name = next(n for n in lines if n not in TITLE_LINES)
     return decide_line(name, lines[name], data["inputs"], fps, data["first"], poke,
                        lambda p: data["effects"][name][str(p[0])], look, screens, lines.get("loading"),
-                       SYSTEMS[data["system"]].waits, data.get("width"), SYSTEMS[data["system"]].titles_left)
+                       SYSTEMS[data["system"]].waits, data.get("width"), SYSTEMS[data["system"]].titles_left,
+                       SYSTEMS[data["system"]].font == "dos")

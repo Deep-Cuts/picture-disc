@@ -42,6 +42,8 @@ class System:
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
     clock: str = ""                # the day the core's host clock starts at, midnight UTC (core.Core.clock)
     programs_dat: str = ""         # libretro-database's dat/<it>.dat names its programs by CRC32 and size (lists.programs)
+    joystick: int = 0              # the device plugged into port 1 for a game that needs a joystick (a script's "joystick")
+    clicks: tuple[tuple[int, int], ...] = ()  # two spots near the mouse pointer a poke clicks, when no pair answered (pick.Session.poke)
 
 
 GAMBATTE = {
@@ -129,7 +131,8 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # 640 by 400 text mode is 80 by 25 cells: read at half size, as 320 by 200 graphics
         # are, so the measures cost what they do elsewhere and the two compare.
         halve=640,
-        # Left and right only: up and down move a menu's cursor, which isn't play.
+        # Left and right only: up and down move a menu's cursor, which isn't play (tried on
+        # moving screens only, 2026-12-16, they took Mirror Magic's animated menu for play).
         pokes=(("right", "left"),), poke_presses=True,
         # A DOS game's title follows setup questions and logos and comes before menus:
         # every screen a press left is looked at as a title, the pages of words turned down.
@@ -144,7 +147,16 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # DOS's date to (dos.CLOCK_DATE), at midnight, as its tick count is.
         clock="1990-01-01",
         # No dump list names a DOS game's files; DOS.dat names its main program (lists.py).
-        programs_dat="DOS"),
+        programs_dat="DOS",
+        # A game that needs a joystick gets DOSBox Pure's "Basic joystick 1" on port 1 (its
+        # preset 4: the second pad's directions are the stick, b and y its buttons 1 and 2),
+        # plugged in before DOS starts, as games look for one only once. Never otherwise: a
+        # game that finds a joystick may take it over the keyboard (docs/dos.md).
+        joystick=(4 + 1) << 8 | 1,
+        # A game played by the mouse answers a click: below the pointer and to its left, then
+        # to its right (it starts mid-screen; about a pixel a unit at 320 by 200). Block
+        # Drop's falling blocks land there, and its panel is to the right (2026-12-16).
+        clicks=((-48, 64), (48, 64))),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games

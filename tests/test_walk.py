@@ -236,6 +236,10 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(moves, [("k:return", 6), ("k:down,k:return", 6), ("k:down,k:return", 6)])
         self.assertEqual(walk.prompts("TITLE\n\nSTART GAME\nSELECT JOYSTICK"), [("b", 25)])
 
+    def test_a_click(self):
+        self.assertNotIn(("m:click", 6), walk.prompts("CLICK TO START"))
+        self.assertIn(("m:click", 6), walk.prompts("CLICK TO START", mouse=True))
+
     def test_reworded(self):
         self.assertFalse(walk.reworded("ENTER YOUR NAME :", "ENTER YOUR NAME :AAA"))
         self.assertTrue(walk.reworded("DO YOU WANT HINTS (Y/N)", "THE STREETS OF LONDON BY ALLEN WEBB"))
@@ -292,6 +296,36 @@ class ControlTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             control("k:nope")
 
+    def test_the_mouse(self):
+        from picturedisc.core import DEVICE_MOUSE, MOUSE_X, MOUSE_Y, control, move
+        self.assertEqual(control("m:click"), (0, DEVICE_MOUSE, 2))
+        self.assertEqual(control("m:rclick"), (0, DEVICE_MOUSE, 3))
+        self.assertEqual((control("m:x12"), move("m:x12")), ((0, DEVICE_MOUSE, MOUSE_X), (12, 0)))
+        self.assertEqual((control("m:y-8"), move("m:y-8")), ((0, DEVICE_MOUSE, MOUSE_Y), (0, -8)))
+        for bad in ("m:x", "m:x0", "m:z3", "m:x1.5", "m:x99999", "k:x3"):
+            with self.subTest(bad), self.assertRaises(KeyError):
+                move(bad)
+        with self.assertRaises(KeyError):
+            control("m:wheel")
+
+    def test_the_mouse_moves_only_while_held(self):
+        from picturedisc.core import DEVICE_MOUSE, Core, MOUSE_X, MOUSE_Y
+        core = Core.__new__(Core)
+        core.pressed, core.moved, core.devices = {(0, DEVICE_MOUSE, 2)}, (5, -3), {}
+        self.assertEqual((core._input(0, DEVICE_MOUSE, 0, MOUSE_X), core._input(0, DEVICE_MOUSE, 0, MOUSE_Y)), (5, -3))
+        self.assertEqual(core._input(1, DEVICE_MOUSE, 0, MOUSE_X), 0)
+        self.assertEqual(core._input(0, DEVICE_MOUSE, 0, 2), 1)
+
+    def test_a_script_plugs_in_a_joystick(self):
+        from picturedisc import run
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"joystick": True, "inputs": [[10, "m:x4+m:click", 6]]}, f)
+        self.assertTrue(run.read_script(f.name)["joystick"])
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"joystick": "yes"}, f)
+        with self.assertRaises(ValueError):
+            run.read_script(f.name)
+
     def test_a_script_takes_keys_and_pad_2(self):
         import json
         from picturedisc import run
@@ -346,6 +380,49 @@ class WalkAgainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             _, calls = self.again(Path(work), self.report(False, 2), "game.d64", self.report(False, 5))
             self.assertEqual(calls, [])
+
+
+class JoystickTest(unittest.TestCase):
+    """A DOS game that asks for a joystick is walked again with one (batch.joystick_again)."""
+
+    SAID = "A joystick is required to play DOS Defender!"
+
+    def test_the_words(self):
+        for said in (self.SAID, "No joystick detected.", "This game requires a joystick", "Joystick not found"):
+            self.assertTrue(walk.joystick_said(said), said)
+        for said in ("(K)eyboard or (J)oystick?", "Calibrate joystick: move it to the top left", "JOYSTICK PORT 1"):
+            self.assertFalse(walk.joystick_said(said), said)
+
+    def test_a_game_that_never_ran_is_walked_again(self):
+        from picturedisc import batch
+        first = {"ok": False, "error": "never ran", "system": "dos", "text": self.SAID}
+        second = {"ok": True, "system": "dos", "recipe": {"joystick": True}, "walk": {"stuck": False, "presses": []}}
+        with tempfile.TemporaryDirectory() as work:
+            out, calls = Path(work) / "frames", []
+
+            def capture(where, seconds, pin):
+                calls.append(json.loads(Path(pin).read_text()))
+                where.mkdir(parents=True)
+                return second
+            kept = batch.joystick_again(Path(work), first, out, 60, capture)
+            self.assertTrue(calls[0]["joystick"])
+            self.assertIs(kept, second)
+            self.assertEqual(kept["walk"]["other"], {"ok": False, "joystick": False, "error": "never ran"})
+            self.assertTrue(out.is_dir())
+            self.assertFalse(batch.wants_joystick(kept))   # asked once only
+
+    def test_not_for_another_system_or_another_stop(self):
+        from picturedisc import batch
+        self.assertFalse(batch.wants_joystick({"ok": False, "error": "never ran", "system": "c64", "text": self.SAID}))
+        self.assertFalse(batch.wants_joystick({"ok": False, "error": "never ran", "system": "dos", "text": "Out of memory"}))
+        stuck = {"ok": True, "system": "dos", "walk": {"stuck": True, "presses": [{"text": self.SAID}]}}
+        self.assertTrue(batch.wants_joystick(stuck))
+        self.assertFalse(batch.wants_joystick(dict(stuck, walk={"stuck": False, "presses": [{"text": self.SAID}]})))
+
+    def test_the_walk_tries_the_stick_first(self):
+        dos = walk.WALKS["dos"]
+        self.assertEqual(dos.plugged().moves[:len(dos.joystick)], dos.joystick)
+        self.assertEqual(dos.plugged().moves[len(dos.joystick):], dos.moves)
 
 
 class WalkCommandTest(unittest.TestCase):
