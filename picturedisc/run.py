@@ -317,6 +317,8 @@ def boot(args) -> dict:
     if script and script.get("joystick") and not system.joystick:
         raise ValueError(f"a script's joystick is for DOS, not {system.name}")
     devices = {1: system.joystick} if script and script.get("joystick") else {}
+    for fname, text in system.files.items():  # the system's own settings files (VICE's vicerc)
+        (here / fname).write_text(text)
     core = Core(args.core, here, options, system.pads, system.wiring, clock=moment, devices=devices)
     name = content_name(system, dump.name)
     fullpath = None

@@ -44,6 +44,7 @@ class System:
     programs_dat: str = ""         # libretro-database's dat/<it>.dat names its programs by CRC32 and size (lists.programs)
     joystick: int = 0              # the device plugged into port 1 for a game that needs a joystick (a script's "joystick")
     clicks: tuple[tuple[int, int], ...] = ()  # two spots near the mouse pointer a poke clicks, when no pair answered (pick.Session.poke)
+    files: dict[str, str] = field(default_factory=dict)  # written into the core's folder before it loads
 
 
 GAMBATTE = {
@@ -51,6 +52,20 @@ GAMBATTE = {
     "gambatte_gb_hwmode": "Auto",        # the cartridge header decides GB or GBC
     "gambatte_gb_bootloader": "disabled",  # no boot ROM, ever: the frames can't depend on one
 }
+
+# VICE leaves some things to chance on every boot: random bits in the RAM it powers on
+# with, a random delay before it autostarts, and the 1541's speed wobbling at random. The
+# same dump then ran differently from run to run, and on a true 1541 HesGames' loads hung
+# in 2 captures of 4 (2026-12-15), so these are turned off. A vicerc in the core's folder
+# sets them; there are no core options for them.
+VICERC = """[C64SC]
+RAMInitRandomChance=0
+RAMInitStartRandom=0
+RAMInitRepeatRandom=0
+AutostartDelayRandom=0
+Drive8WobbleFrequency=0
+Drive8WobbleAmplitude=0
+"""
 
 SYSTEMS: dict[str, System] = {s.id: s for s in (
     System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True, lists=("Nintendo - Game Boy",)),
@@ -66,10 +81,11 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "vice_autostart": "enabled",
         "vice_drive_true_emulation": "disabled",  # kernal traps: loads fast and the same every run
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
+        "vice_read_vicerc": "enabled",            # reads VICERC below
     }, lists=("Commodore - 64",),
         # Two minutes: a walk waits out the load, then presses through intros and menus (the
         # hand-run walks of 59 games ran this long, 2026-12-15).
-        seconds=120.0),
+        seconds=120.0, files={"vicerc": VICERC}),
     System("zx", "ZX Spectrum", "fuse", (".tap", ".tzx", ".z80", ".sna", ".szx"), {
         # A 48K, as most of the tapes were made for; a TZX whose hardware block names a
         # 128K, and a 128K snapshot, get a 128K. Tapes load through the ROM's traps, in a
