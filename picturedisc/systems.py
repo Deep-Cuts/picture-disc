@@ -40,6 +40,7 @@ class System:
     settle: float = 0.0            # seconds after a press its effect is measured, when longer than probe.AFTER (pick.Session.effect)
     pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds, each buttons joined by + (pick.Session.poke)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
+    poke_longer: bool = False      # a still screen no pair answered is poked again, held a second longer (pick.Session.poke)
     clock: str = ""                # the day the core's host clock starts at, midnight UTC (core.Core.clock)
     programs_dat: str = ""         # libretro-database's dat/<it>.dat names its programs by CRC32 and size (lists.programs)
     joystick: int = 0              # the device plugged into port 1 for a game that needs a joystick (a script's "joystick")
@@ -123,6 +124,9 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         # A poke a second back from a frame just after a walk's Enter keeps the Enter, or it
         # compares the menu with itself, or BASIC's prompt typing P with it typing O.
         poke_presses=True,
+        # 3D Dungeon reads its keys only now and then: two of its views answered no pair held
+        # for a second, so a still screen is poked again for two (2026-12-16).
+        poke_longer=True,
         plain_name=True, font="rom", tapes=True,
         # The measures and signatures read the screen inside the border: a third of the
         # frame is border, one colour, and moved a snake's few cells under the motion rule.

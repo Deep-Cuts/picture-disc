@@ -1,6 +1,7 @@
 """The Spectrum: tapes and loading screens, the ROM font check, the keyboard, the walker's
 keys and its wait for a tape. No core is loaded; tapes and screens are made up here."""
 
+import dataclasses
 import json
 import tempfile
 from array import array
@@ -456,6 +457,52 @@ class DrawingPokeTest(unittest.TestCase):
 
     def test_play_still_answers(self):
         self.assertTrue(self.poke(True, 150))
+
+
+class Rare:
+    """A made-up game that reads its keys only every 1.5 s, 256 by 192, holding still in
+    between: a party that Right moves on a step, Left back, as 3D Dungeon's view did."""
+
+    def __init__(self):
+        self.s = {"f": 0, "x": 100}
+        self.frame = None
+
+    def run(self, frames: int = 1, pressed=frozenset()) -> None:
+        for _ in range(frames):
+            self.s["f"] += 1
+            if self.s["f"] % 75 == 0:
+                self.s["x"] += 8 * (("right" in pressed) - ("left" in pressed))
+        px = [0] * (256 * 192)
+        for y in range(40, 150):
+            px[y * 256 + 40:y * 256 + 216] = [0xC00000] * 176
+        for y in range(90, 98):
+            px[y * 256 + self.s["x"]:y * 256 + self.s["x"] + 8] = [0xC0C000] * 8
+        self.frame = mock.Mock(width=256, height=192, pitch=1024, format=core.PIXEL_XRGB8888,
+                               data=array("I", px).tobytes())
+
+    def save(self) -> bytes:
+        return json.dumps(self.s).encode()
+
+    def restore(self, state: bytes) -> None:
+        self.s = json.loads(state)
+
+
+class LongerPokeTest(unittest.TestCase):
+    """A still screen no pair answered is poked again, held a second longer (2026-12-16)."""
+
+    def poke(self, system) -> bool:
+        from picturedisc import pick
+        session = pick.Session(Rare(), 50, system)
+        line = pick.Line("walk")
+        session.extend(line, 294)
+        # States are 48 frames apart: from the one at 240 to 294 the game never reads its
+        # keys (at 225 and 300); from 144 it does, at 150 and 225.
+        return session.poke(line, len(line.samples) - 1)
+
+    def test_a_game_that_reads_its_keys_now_and_then(self):
+        self.assertTrue(ZX.poke_longer)
+        self.assertTrue(self.poke(ZX))
+        self.assertFalse(self.poke(dataclasses.replace(ZX, poke_longer=False)))
 
 
 class NumberKeyPokeTest(unittest.TestCase):
