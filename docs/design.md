@@ -475,9 +475,9 @@ the contact sheet, the issue form and the verdict list:
 
 | Reason | Rule | From |
 |---|---|---|
-| `blank` | `bg` 0.95 or more (0.97 for titles) | local-capture.md |
+| `blank` | `bg` 0.95 or more and under 5 colours (`takes.SPARSE`: DOS Defender's ship and stars are 99.7% background but 5 to 13 colours); `bg` 0.97 or more for titles, however many colours | local-capture.md |
 | `fade` | a blank sample within a second either side | local-capture.md |
-| `title` | a gameplay take still showing the title's fixed part (70% of its cells) | local-capture.md |
+| `title` | a gameplay take still showing the title's fixed part (70% of its cells), or apart from the title in under 30% of the cells either shows something (`takes.apart`: mostly black play against a mostly black title, NGE Nibbles', isn't close for sharing its black) | local-capture.md |
 | `still` | a gameplay take that doesn't move, outside the still fallback | local-capture.md |
 | `duplicate` | under 20% of the grid from a better take | local-capture.md |
 | `unstable` | rendering again gives another frame | new, section 4 |

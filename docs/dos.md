@@ -243,9 +243,15 @@ before trying Space, Return, 1, Y, N, 2 and right in turn:
   name", "Abort, Retry, Fail", "Not enough memory", "Load error", DPMI and
   run-time errors (`DOS_SAID`): a walk that ends there never got its
   program going.
-- **Pokes** hold right then left only: up and down move a menu's cursor,
-  which isn't play (up and down tried on moving screens took Mirror Magic's
-  animated menu for play). A poke whose changes are mostly words (a prompt
+- **Pokes** hold right then left, then up then down. Up and down move a
+  menu's cursor too, which isn't play (tried alone, they took Mirror Magic's
+  animated menu for play), so they answer only when what they changed goes
+  on changing once let go (`Session._goes_on`): each is held again and then
+  nothing for a second, and of the pixels where the two screens differ
+  then, less those the screen changes by itself, a quarter or more must be
+  new. A snake turned up and one turned down go their ways (NGE Nibbles');
+  a menu's bar stays where it was left, blinking there or not (Mirror
+  Magic's, Mistral Report's). A poke whose changes are mostly words (a prompt
   printing the arrow keys, Mistral's sound menu did; a menu's bar moving)
   isn't play either: the cells that differ between its two screens are read
   (`dos.changed_words`), not the whole screen, so a player walking a board of
@@ -307,7 +313,9 @@ added, on 2026-12-16 (Kraptor and Wing weren't run again, as it isn't
 clear who made their music and sounds). Run again on 2026-12-16 with the
 mouse, the joystick, the poke that reads only what changed and the title
 that is play dropped; and DOS Defender (the Unlicense), which needs a
-joystick:
+joystick. Run again later that day with sparse screens no longer blank,
+up and down poked (above), the states kept on disk and Liquid War started
+by a script:
 
 | Game | Title | Gameplay |
 |---|---|---|
@@ -315,20 +323,22 @@ joystick:
 | Queen Tetris | its main menu, then its 1 player menu | play |
 | Kiloblaster | none kept | four takes of play |
 | Mirror Magic II (800 by 600) | its main menu | none |
-| Mistral Report | its main menu, then a suspect's dossier (wrong) | none: turn-based menus |
+| Mistral Report | its main menu, then a suspect's dossier (wrong) | none: turn-based menus, whose bars up and down move (not play) |
 | Flappy Bird | the bird over the city, before the first flap | none |
-| Says Who | its S logo, then the board (wrong) | none |
+| Says Who | its S logo | the board, "Sequence 1" (new) |
 | Block Drop | its "click to start" page | its stack, answering clicks (new); its "game paused" box, as the walk's Space pauses it, turned down as still (docs/picking.md) |
 | Smiley, Senet | none: their first screen is play (new) | play (new); Senet's with the walk's refused move in its bottom line |
-| Four in a Row, Zmiy | no title page; their first screen of play stands in | none: Zmiy's snake is drawn in letters, so its poke reads as words |
+| Four in a Row, Zmiy | no title page; their first screen of play stands in | none: Zmiy's snake is drawn in letters, so its poke reads as words; Four in a Row's columns are chosen by number keys, which aren't poked |
 | Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts, a Pentium or not (below) |
-| NGE Nibbles | its copyright page, then its logo | none: its play, mostly black, is turned down as looking like the title |
+| NGE Nibbles | its copyright page, then its logo | the snake on its first level (new), on up and down |
 | EW Snake | none | its colour dialog (wrong): the walk never leaves it, and its slider answers right and left |
-| DOS Defender | none | none: with the joystick it calibrates and plays, but its sparse screens (99.7% background) are all turned down as blank |
-| Liquid War | the `launch` error: two programs | |
+| DOS Defender | none | four takes of play (new): its ship and stars, 99.7% background, are sparse, not blank |
+| Liquid War | started by a script naming `LWDOS.EXE`: Allegro's start-up log under DOSBox's banner (wrong) | four takes of play (new); its own two programs are still the `launch` error with no script |
 
 Gameplay went from 2 of 15 games to 6 of 16 (ZZT, Smiley, Senet and Block
-Drop new). Seven of them are fixtures (ZZT, Says Who, Smiley, Mistral
+Drop new), then to 10 of 16 (Says Who, NGE Nibbles, DOS Defender and Liquid
+War new; Mirror Magic's and Mistral's menus, EW Snake's dialog, Zmiy's
+snake in letters and Four in a Row's number keys still miss). Seven of them are fixtures (ZZT, Says Who, Smiley, Mistral
 Report, Senet, Zmiy, Block Drop), with their misses written into
 `tests/test_pick.py`.
 
@@ -358,19 +368,20 @@ and pinned clock with no core; `tests/test_lists.py` and
 
 ## Left open
 
-Settled on 2026-12-16: the mouse and the joystick, gameplay on four more
-games, games on disk images or with a `dosbox.conf`, a start chosen by
-DOS.dat among several programs and DOS takedowns by program (above). Still open
-(filed as tasks): sparse screens judged blank or like the title (DOS
-Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
-a DOS game has none of). Looked at again on 2026-12-16: measured by 8, 16
-and 32 pixel squares as the Spectrum is, DOS Defender's play is still 98,
-96 and 85% empty, as empty as the DOS prompt (98, 96 and 95%), so squares
-don't tell them apart. NGE Nibbles' play is now turned down as `title`
-against a title that is its own play (apart 0.02): the walk's four pokes
-in its play (4686 to 5076) all failed, holding right then left, so no
-play was found and `play_itself` never ran; a snake heading right may
-answer neither. A paused take (Block
+Settled on 2026-12-16: the mouse and the joystick, gameplay on eight more
+games, games on disk images or with a `dosbox.conf`, CD images over 64 MB,
+a start chosen by DOS.dat among several programs, DOS takedowns by program,
+sparse screens (DOS Defender's: measured by 8, 16 and 32 pixel squares its
+play was as empty as the DOS prompt, but it shows 5 to 13 colours to the
+prompt's 1 or 2) and Liquid War's memory (above). Still missing play: a
+menu's bar is never play, so turn-based games played on menus (Mistral
+Report) keep none; Zmiy's snake is drawn in letters; Four in a Row takes
+its columns by number; EW Snake's walk never leaves its colour dialog,
+whose sliders answer right and left, so the dialog is kept as play (wrong);
+Mirror Magic's walk never leaves its main menu.
+Liquid War's walk isn't the same from run to run (two different sets of
+takes in five runs at the same commit), and its title is Allegro's start-up
+log. A paused take (Block
 Drop's) is turned down since 2026-12-16; the walk still presses Space in
 play, as it never decides it is in play (walk.py).
 

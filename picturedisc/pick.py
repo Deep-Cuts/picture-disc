@@ -35,6 +35,7 @@ from .run import SAMPLE
 DIRECTIONS = frozenset({"up", "down", "left", "right"})
 TAP = 6   # frames a key is tapped for, against holding it (Session.poke on number keys), and a click held
 GLIDE = 4  # frames the mouse takes to a spot and back (Session._click)
+MOVED = 0.25        # this much of where a pair's two lines differ a second on is new (Session._goes_on)
 OTHER_SCREEN = 0.5  # share of pixels that differ between two screens that aren't one (Session.poke)
 
 
@@ -333,8 +334,57 @@ class Session:
                     continue  # a menu's choice: it went the same way tapped or held, or to another screen
             if self._only_timing(line, t, s, own, screens):
                 continue  # the keys put the screen's own animation out of step, nothing more
+            if (one, other) in self.system.goes_on and not self._goes_on(line, t, s, own, (one, other), screens):
+                continue  # what the keys changed stayed as they left it: a menu's cursor
             return not words
         return None
+
+    def _goes_on(self, line: Line, t: int, s: int, own: dict, pair: tuple[str, str], screens: list) -> bool:
+        """Whether what a pair changed goes on changing once the keys are let go. Each key is
+        held from state t to frame s again, then nothing for a second. The pixels where the
+        two lines differ then are the pair's doing, less those the line changes by itself
+        with nothing held from t on (its own animation, which a key held can put out of
+        step). The pair goes on when MOVED of those are new: the lines didn't differ there
+        at s. A snake turned up and one turned down go on their ways (NGE Nibbles'); a
+        menu's cursor moved up and one moved down stay where the keys left them, blinking or
+        cycling its colours there or not (Mirror Magic's, Mistral Report's, 2026-12-16)."""
+        after = s + self.fps
+        every = frames.step(screens[0].width, self.system.halve)
+        size = (screens[0].width, screens[0].height)
+
+        def pixels():
+            fr = self.core.frame
+            return frames.to_rgb(fr, every) if (fr.width, fr.height) == size else None
+
+        self.core.restore(line.states[t])
+        moving: set[int] = set()
+        prev = None
+        for f in range(t + 1, after + 1):
+            self._run(1, own.get(f, frozenset()))
+            if (f - t) % SAMPLE == 0 or f == after:
+                px = pixels()
+                if px is None:
+                    return True   # the screen changed its size by itself: no picture to compare
+                if prev is not None:
+                    moving.update(i for i, (x, y) in enumerate(zip(prev, px)) if x != y)
+                prev = px
+        later = []
+        for held in pair:
+            self.core.restore(line.states[t])
+            for f in range(t + 1, s + 1):
+                self._run(1, own.get(f, frozenset()) | frozenset(held.split("+")))
+            self._run(after - s)
+            later.append(pixels())
+        a0, b0 = (frames.to_rgb(f, every) for f in screens)
+        a1, b1 = later
+        if a1 is None or b1 is None or len(b0) != len(a0):
+            return True
+        gap = moved = 0
+        for i, (x0, y0, x1, y1) in enumerate(zip(a0, b0, a1, b1)):
+            if x1 != y1 and i not in moving:
+                gap += 1
+                moved += x0 == y0
+        return bool(gap) and moved >= MOVED * gap
 
     def _only_timing(self, line: Line, t: int, s: int, own: dict, screens: list) -> bool:
         """Whether a poke's two screens are both screens the line shows by itself, with the

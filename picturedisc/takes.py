@@ -52,6 +52,7 @@ BLINK = 0.10        # a screen holding still may change up to this much now and 
 BLINKS = 0.25       # ... in up to this share of the samples around it (steady)
 POKES = 24          # pokes at most, best candidate first; one that fails rules out its second
 BLANK_TITLE = 0.97  # bg at or over this is a blank title
+SPARSE = 5          # ... unless the screen shows this many colours or more (sparse)
 
 # Why a take is bad: one fixed list for the rules, the contact sheet, the issue form and
 # the verdicts (design section 7). other is for people, and wrong too but for a crack intro (judge).
@@ -83,8 +84,23 @@ class Sample:
     diff: float
     sig: array      # colour numbers, row by row (see signature)
 
-    def blank(self, limit: float = BLANK_SNAP) -> bool:
-        return self.bg >= limit
+    def blank(self) -> bool:
+        """Blank as gameplay is (empty): a sparse screen of many colours isn't."""
+        return empty(self.bg, self.colours, BLANK_SNAP)
+
+    def blank_title(self) -> bool:
+        """Blank as a title is: BLANK_TITLE of it one colour, however many others show. A
+        loading page of a few words in a game's own font is sparse, and no title (Mirror
+        Magic's, 2026-12-16)."""
+        return self.bg >= BLANK_TITLE
+
+
+def empty(bg: float, colours: int, limit: float) -> bool:
+    """Whether a screen is blank: `limit` or more of it is its most common colour, and it shows
+    fewer than SPARSE colours. A screen of many colours on a little of it is sparse, not blank:
+    DOS Defender's ship and stars on dark grey are 99.7% one colour and 5 to 13 colours, a DOS
+    prompt or a black screen 1 to 2 (2026-12-16)."""
+    return bg >= limit and colours < SPARSE
 
 
 def signature(pixels: list[int], width: int, height: int, palette: dict[int, int],
@@ -265,7 +281,7 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
         if facts["bg"] >= BLANK_TITLE:
             out.append("blank")
     else:
-        if facts["bg"] >= BLANK_SNAP:
+        if empty(facts["bg"], facts.get("colours", 0), BLANK_SNAP):
             out.append("blank")
         if facts["fade"]:
             out.append("fade")
@@ -322,7 +338,7 @@ def judged(title: Sample | None, cells: list[int], lines: dict[str, list[Sample]
                      **({"goes_on": round(sum(MOVE_LOW <= n.diff <= MOVE_HIGH for n in later) / len(later), 4)}
                         if later else {})}
             if title is not None:
-                facts["apart"] = differ(s.sig, title.sig)
+                facts["apart"] = apart(s.sig, title.sig)
                 facts["logo"] = logo_share(s.sig, title.sig, cells)
             rows.append((name, i, s, facts))
     fallback = not any(not judge(dict(f, fallback=False), "snap") for *_, f in rows)
@@ -371,11 +387,11 @@ def still_title(samples: list[Sample], fps: int, after: int = 0) -> int | None:
     best, best_score = None, 0.0
     i = 0
     while i < len(samples):
-        if samples[i].frame <= after or samples[i].blank(0.97):
+        if samples[i].frame <= after or samples[i].blank_title():
             i += 1
             continue
         j = i
-        while j + 1 < len(samples) and samples[j + 1].diff <= STILL and not samples[j + 1].blank(0.97):
+        while j + 1 < len(samples) and samples[j + 1].diff <= STILL and not samples[j + 1].blank_title():
             j += 1
         length = samples[j].frame - samples[i].frame
         if length >= fps:

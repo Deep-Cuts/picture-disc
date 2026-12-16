@@ -53,11 +53,14 @@ EXPECTED = {
     # ZZT: the demo world's title board, and the player on its first board (2026-12-16: a
     # poke's changed cells are read, not the whole board of words).
     "zzt": ({"line": "walk", "frame": 1620, "how": "last screen left"}, {"line": "walk", "frame": 3468}),
-    # Says Who and Mistral: the last screen a press left, late in the walk; no play.
-    "sayswho": ({"line": "walk", "frame": 5634, "how": "last press"}, None),
+    # Says Who: its S logo holding still, and the board waiting for its first sequence,
+    # which answers right and left (2026-12-16).
+    "sayswho": ({"line": "walk", "frame": 90, "how": "still"}, {"line": "walk", "frame": 942}),
     # Smiley and Senet have no title page: their first screen is play, so no title.
     "smiley": (None, {"line": "walk", "frame": 426}),
-    "mistral": ({"line": "walk", "frame": 6102, "how": "last press"}, None),
+    # Mistral: the last screen a press left before play would be, a suspect's dossier; no
+    # play (its menus' bars, up and down, stay where they are left: pick.Session._goes_on).
+    "mistral": ({"line": "walk", "frame": 810, "how": "last screen left"}, None),
     "senet": (None, {"line": "walk", "frame": 804}),
     # Zmiy: the last screen a press left, after the walk quit it.
     "zmiy": ({"line": "walk", "frame": 5394, "how": "last press"}, None),
@@ -101,16 +104,18 @@ TAKES = {
                  ["snap", "played", 2634, ["duplicate"], "027819593ff109a6"]]),
     # The squirrel title (the main menu after it is a page of words); three stretches of the
     # first level. The story pages before play are turned down as blank (white pages, a few
-    # words) or as showing the title's white.
+    # words), still and text; set against the title only where either shows something
+    # (takes.apart, 2026-12-16), they no longer look like it.
     "nova": ([["title", 1, "boot", 18, "d6ee6bf875df716c"], ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
               ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
              [["title", "landing", 210, ["text"], "18bf7bb17837c3fd"],
               ["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
               ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
               ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
-              ["snap", "played", 102, ["fade", "title", "still", "text"], "4c2b5c66fa6116af"],
-              ["snap", "played", 1092, ["blank", "fade", "title", "still", "text"], "cb6e550fd62093f2"],
-              ["snap", "played", 1590, ["blank", "fade", "title", "still", "text"], "b55ea5599b197d91"]]),
+              ["snap", "played", 102, ["fade", "still", "text"], "4c2b5c66fa6116af"],
+              ["snap", "played", 360, ["still", "text"], "490899eae92785de"],
+              ["snap", "played", 1092, ["blank", "fade", "still", "text"], "cb6e550fd62093f2"],
+              ["snap", "played", 1590, ["blank", "fade", "still", "text"], "b55ea5599b197d91"]]),
     # As a script there is no Start probe to find the logo menu: the copyright page is the one
     # title, kept though it is a page of text.
     "thwaite-script": ([["title", 1, "script", 12, "ee08422ed1f59892"], ["snap", 1, "script", 318, "f98d3090caf063a6"],
@@ -122,13 +127,11 @@ TAKES = {
     "snake": ([["title", 1, "script", 282, "1e09e34fcb3d8612"], ["snap", 1, "script", 2874, "3beca70e070c03a3"]],
               [["snap", "script", 2898, ["duplicate"], "ed9055c8f82e2e67"]]),
     # Snake's snapshot, walked: the same menu as the tape's, and the first level. The snake
-    # runs into the wall as the walk doesn't steer: the rest is a game over (still) and the
-    # next level's empty field (still, title).
+    # runs into the wall as the walk doesn't steer: the rest is a game over (still).
     "snakez80": ([["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
                  [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"],
                   ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
-                  ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
-                  ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
+                  ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"]]),
     # One-Way's menu was blank by pixels (2% ink), and its ASM 2021 contest splash the title.
     # Its menu cycles its title's colours, which no longer counts as a press taking, so the
     # walk gets to 1 (Start) and the first level.
@@ -145,12 +148,13 @@ TAKES = {
     "zzt": ([["title", 1, "walk", 1620, "d69b3dd0887ae239"], ["snap", 1, "walk", 3468, "b08e6b3018190e8a"]],
             [["title", "walk", 1398, ["text"], "9a57f3c337ca078a"],
              ["snap", "walk", 3498, ["duplicate", "text"], "296b9d7c4dc71bbf"]]),
-    # Says Who: the S logo, still before the walk's first key. The second title is the game
-    # board, wrongly (a miss); the play after it is taken for the title again.
-    "sayswho": ([["title", 1, "walk", 90, "7ab77b40261acc15"], ["title", 2, "walk", 1890, "030fdddc3dd3bdae"]],
-                [["title", "walk", 2082, ["duplicate"], "563f03ddebaf54a4"],
-                 ["title", "walk", 3480, ["duplicate"], "38d74508470d1719"],
-                 ["snap", "walk", 5640, ["title"], "46cd2383ba31fe47"]]),
+    # Says Who: the S logo, still before the walk's first key, and the board waiting for
+    # its first sequence (2026-12-16; it was kept as a second title). The board lit or
+    # saying "incorrect" doesn't answer (story).
+    "sayswho": ([["title", 1, "walk", 90, "7ab77b40261acc15"], ["snap", 1, "walk", 942, "5f4a5e638bb9231b"]],
+                [["snap", "walk", 618, ["story"], "34443b677fb61a21"],
+                 ["snap", "walk", 1932, ["story"], "204c9c6ae7d2b8c3"],
+                 ["snap", "walk", 210, ["fade", "still"], "13c5941c91714c6d"]]),
     # Smiley has no title page: its play screen holding still was the title, and its later
     # play was turned down as looking like it. Now the first play drops that title
     # (pick.decide_line's play_itself) and four takes of play are kept (2026-12-16).
@@ -159,15 +163,17 @@ TAKES = {
                [["snap", "walk", 432, ["duplicate"], "cb6a381404a54f09"],
                 ["snap", "walk", 1188, ["duplicate"], "063abeda21575721"]]),
     # Mistral: its main menu; the second title is a suspect's dossier (a miss). The sound card
-    # question is turned down as text. A turn-based game of menus: no gameplay.
+    # question is turned down as text. A turn-based game of menus: no gameplay, as up and
+    # down move their bars, which stay where they are left (pick.Session._goes_on).
     "mistral": ([["title", 1, "walk", 510, "4f4f649bbdafe77a"], ["title", 2, "walk", 810, "16ca41c7aba92dd4"]],
                 [["title", "walk", 288, ["duplicate", "text"], "16b1275a640cbdb5"],
-                 ["title", "walk", 1692, ["duplicate"], "6c3f25e1e8b5586d"],
-                 ["snap", "walk", 6108, ["title"], "3a652cf473d4a7c7"]]),
+                 ["snap", "walk", 1098, ["title"], "6c3f25e1e8b5586d"],
+                 ["snap", "walk", 1320, ["still"], "3a652cf473d4a7c7"],
+                 ["snap", "walk", 1608, ["title", "still"], "d319a55b186b7ea3"]]),
     # Senet has no title page: the board was the title. Now it is play (its highlight answers
     # a poke), kept with the walk's refused move in the bottom line (a small miss).
     "senet": ([["snap", 1, "walk", 804, "3980f5ce94dbd8ea"]],
-              [["snap", "walk", 816, ["duplicate", "unstable", "text"], "0c493d91af18d5ca"]]),
+              [["snap", "walk", 822, ["duplicate", "unstable", "text"], "0c493d91af18d5ca"]]),
     # Zmiy has no title page: the snake's start stands in. The walk quits it to the DOS
     # prompt (the core is revived from its state); no gameplay.
     "zmiy": ([["title", 1, "walk", 78, "f893a882a72e2a9e"]],
@@ -359,7 +365,7 @@ class CandidateTest(unittest.TestCase):
         def moving(frames, head):
             return [sample(f, [head] * 40 + [(f // 6 + k) % 7 for k in range(60)], diff=0.1) for f in frames]
         lines = {"played": moving(range(600, 1201, 6), 5)
-                 + [sample(f, [0] * 100, bg=1.0, diff=0.5) for f in range(1206, 1261, 6)]  # a fade
+                 + [sample(f, [0] * 100, bg=1.0, colours=1, diff=0.5) for f in range(1206, 1261, 6)]  # a fade
                  + moving(range(1266, 1801, 6), 5)
                  + moving(range(1806, 2401, 6), 1)}   # the title's logo back over moving play
         ranked = takes.candidates(title, list(range(40)), lines, self.FPS)
