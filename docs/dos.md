@@ -205,6 +205,9 @@ Filed as tasks on 2026-12-15:
 - Games with a `dosbox.conf`, on disk images or on CDs (none tried).
 - DJGPP packages without `CWSDPMI.EXE`.
 
-The ZX walker's open tasks apply here too: a sparse title judged blank
-(af8583f7), play that only blinks (34322415), and never keeping a crack
-intro as a title (04a34b6d).
+The ZX walker's open task of never keeping a crack intro as a title
+(04a34b6d) applies here too. Play that only blinks (34322415) now holds
+still on every system ([picking.md](picking.md)), but no DOS test game
+gained gameplay by it: Smiley's and Senet's play is still turned down as
+looking like their title. A sparse title judged blank (af8583f7) was fixed
+for the Spectrum only, by its attribute cells; a DOS game has none.

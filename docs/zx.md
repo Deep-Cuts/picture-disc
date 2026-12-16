@@ -21,19 +21,35 @@ freely licensed homebrew. No owner's dump was run.
 - **The pad is a Kempston joystick** on port 1, with Q, A, O, P and W, A, S,
   D held with its directions (`systems.System.wiring`). The cursor and
   Sinclair joysticks are number keys, which menus read as choices (Snake's
-  skill level 1 to 9), so they stay unplugged. Keys go to the core's
-  keyboard on port 2, named as the C64's are (`k:space`, `k:return`,
-  `k:1`; `k:shift` and `k:ctrl` are Caps Shift and Symbol Shift).
+  skill level 1 to 9), so the pad leaves them out; only the pokes try them
+  (below). Keys go to the core's keyboard on port 2, named as the C64's are
+  (`k:space`, `k:return`, `k:1`; `k:shift` and `k:ctrl` are Caps Shift and
+  Symbol Shift).
 - **The walk** waits while the border stripes (a tape loading), then tries
   Space, fire held half a second, Enter, 1, 0, N, Y, A and 2. A press took
   when 15% of what shows changed, not of the whole screen: a Spectrum
   game's first screen of play is mostly black (ZalaXa's Space changed 5% of
-  the grid).
+  the grid). It must also change more than the screen changed by itself in
+  the 3 s before the press (2026-12-16): One-Way's menu cycles its title's
+  colours, 29% of what shows, so every Space "took" and the walk never got
+  to its 1 (Start).
 - **Measures read inside the border.** Motion, signatures and the rules see
   the 256 by 192 screen; takes keep the whole frame, border and all.
+- **Blank is read by cells** (`System.cells`, `frames.empty_cells`, 2026-12-16):
+  bg is the share of the 768 attribute cells holding nothing but the
+  commonest colour, not the share of pixels. A menu of a few words on black
+  is 2% ink, blank by pixels (One-Way's read 0.985), and 10% of the cells
+  (0.897 by cells). It costs about 0.3 ms a sample.
 - **Pokes** hold right then left, and up then down, keeping a walk's other
   keys (Snake ignores a turn back on itself, and a poke that let go of
-  Enter compared two menus).
+  Enter compared two menus). Then the number-key joysticks, each pair on
+  its own: the cursor keys (8 and 5) and both Sinclair ports (7 and 6, 2
+  and 1). A menu reads number keys as its choices, so such a pair answers
+  only when holding the key goes further than tapping it, and neither key,
+  held or tapped, takes the screen 8% (`probe.LEFT`) from where pressing
+  nothing leaves it. On One-Way's menu holding 1 started the game, 45%
+  away; on its contest splash any key left for the menu, 19% away. BASIC's own screen answering (its prompt typing P or O)
+  isn't play.
 - **Saved states**: Fuse's state saved before the first frame never
   restores, so a Spectrum line keeps no state 0 and samples from its first
   saved state. Fuse keeps the keyboard and joystick outside its state:
@@ -46,7 +62,16 @@ freely licensed homebrew. No owner's dump was run.
   bytes is a screen. Every frame up to the walk's first press is compared
   with the tape's screens (every 4th pixel, 99% agreeing, FLASH cells left
   out), and the second frame running that shows one is kept, as the core
-  drew it, as a title of its own line (`loading`). Snapshots have none.
+  drew it, as a title of its own line (`loading`). A screen that shows for
+  one frame only is kept too: 666's loader puts it up and the game's code,
+  loaded by the next trap, clears it the frame after. So the watch saves a
+  state every frame it looks (0.02 ms each), and the line runs one frame
+  from the state before. Snapshots have none.
+- **BASIC's own screen is no title** (`zx.basic_screen`, reason `boot`): a
+  page of nothing but the ROM's font in black on BASIC's white, border and
+  all, as a snapshot's listing or a loader's "Program:" lines show. 3D
+  Dungeon's listing was blank by pixels; by cells it is a page, and it is
+  the screen Enter left.
 - **The ROM-font text check.** The generic glyph check calls attribute
   graphics text (GLAZX's title read 228 of 355 cells as glyphs), so the
   Spectrum counts only cells showing a character of the 48K ROM's font,
@@ -62,19 +87,34 @@ freely licensed homebrew. No owner's dump was run.
 
 ## What it reached
 
-On six freely licensed games, walked (120 s each):
+On six freely licensed games, walked (120 s each) on 2026-12-15, and the
+five in the tests again on 2026-12-16 after the changes above (Tetris was
+not run again):
 
 | Game | File | Title | Gameplay |
 |---|---|---|---|
 | Snake 1.01 | `.tzx` | its menu | the first level (it dies in 1.5 s, so one take) |
-| Tetris 1.00 | `.tzx` | its menu | play |
-| GLAZX 1.0 | `.tap` | the loading screen, then the logo page | none walked; play with its script |
-| 3D Dungeon | `.z80` | none | none |
-| A World of One-Way 0.41 | `.tap` | the ASM 2021 contest splash, not the game's | none |
-| 666 | `.tap` | a story page in its own Cyrillic font | none |
+| Tetris 1.00 | `.tzx` | its menu | play (2026-12-15) |
+| GLAZX 1.0 | `.tap` | the loading screen, then the logo page | none walked; a round with its script |
+| 3D Dungeon | `.z80` | none: its BASIC listing is turned down | three dungeon views |
+| A World of One-Way 0.41 | `.tap` | its menu, a few words on black | its first level |
+| 666 Alpha1 | `.tap` | the loading screen, then a tutorial page in its own Cyrillic font | the bike ride |
 
-ZalaXa (whose engine's licence is unclear, so it is not in the tests) had
-no title: its stars-and-logo title is too sparse for the blank rule.
+On 2026-12-15 3D Dungeon had nothing, One-Way kept its ASM 2021 contest
+splash and no play, and 666 a story page and no play.
+
+What held 666 back was not its keys: its bike ride answers O and P (the
+Kempston's pair). Its story pages ignore the walk's keys, and the pokes
+after each press spent all 24 on them before the ride
+(`probe.first_play` now skips a screen an earlier press left that didn't
+answer), and the tutorial page gave way to the ride with no cut, so the
+title's "logo" was every cell the two share (it now ends at the press that
+left the title). No test game needs the number-key pokes; a made-up one
+covers them (`tests/test_zx.py`).
+
+ZalaXa (whose engine's licence is unclear, so it is not in the tests and
+was not run again) had no title on 2026-12-15: its stars-and-logo title was
+too sparse for the blank rule, which now reads cells.
 
 The misses:
 
@@ -82,25 +122,25 @@ The misses:
   presses 1 again there and lands in a menu of modes that wants F. Its
   per-dump script (`tests/scripts/zx/<sha1>.json`, the form a batch reads
   from the work folder's `scripts/zx/`) reaches play.
-- **3D Dungeon** is a BASIC listing; Enter runs it, but its dungeon view
-  blinks a few cells every 1.5 s, too little for the moving rules and too
-  much for the still fallback.
-- **A World of One-Way**: its menu is a few words on black, blank to the
-  title rules, so the still fallback took the contest splash.
-- **666** reads a Sinclair joystick or 5 to 8, so the pokes never answer.
+- **666's second title** is a tutorial page, words in the game's own font
+  that the ROM-font text check can't read.
+- **3D Dungeon** keeps three views of play, not four: two others didn't
+  answer a second's poke (`story`).
 - **Turbo loaders** longer than 120 s were not met here but will be in a
   library.
 
 ## Cost
 
-About 3 to 4 s of CPU for a 120 s run (1.5 to 2 s a minute of game, a
-quarter of the C64's), 68 MB at its peak, a 49 KB state. Takes are 0.6 to
-2.5 KB. Not measured on the owner's library.
+About 4 to 10 s of CPU for a 120 s run (2 to 5 s a minute of game; 3D
+Dungeon the most, for its pokes and renders), up from 3 to 4 s before
+2026-12-16's pokes and cells, 68 MB at its peak, a 49 KB state. Takes are
+0.6 to 2.5 KB. Not measured on the owner's library.
 
 ## Tests
 
-Snake, GLAZX and 3D Dungeon are in `tests/roms/` (MIT; GLAZX's art is
-CC-BY-SA 3.0, its SOURCE says what else is in it), with fixtures
-(`tests/test_pick.py`) and live runs at the pin (`tests/test_cores.py`).
-`tests/test_zx.py` covers tapes, loading screens, the font check, the
-keyboard and the walk with no core.
+Snake, GLAZX, 3D Dungeon (MIT; GLAZX's art is CC-BY-SA 3.0, its SOURCE
+says what else is in it), A World of One-Way (Apache-2.0) and 666 (ISC)
+are in `tests/roms/`, with fixtures (`tests/test_pick.py`) and live runs at
+the pin (`tests/test_cores.py`). `tests/test_zx.py` covers tapes, loading
+screens, the font check, BASIC's screen, the keyboard, the number-key
+pokes and the walk with no core.
