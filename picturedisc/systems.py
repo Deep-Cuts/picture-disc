@@ -83,6 +83,10 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
         "vice_read_vicerc": "enabled",            # reads VICERC below
     }, lists=("Commodore - 64",),
+        # VICE seeds its random numbers from the host's clock as it starts, and delays every
+        # key pressed by up to a frame drawn from them, which no vicerc setting turns off.
+        # Pinned, a run after a key press repeats in another process (docs/c64.md).
+        clock="1990-01-01",
         # Two minutes: a walk waits out the load, then presses through intros and menus (the
         # hand-run walks of 59 games ran this long, 2026-12-15).
         seconds=120.0, files={"vicerc": VICERC}),

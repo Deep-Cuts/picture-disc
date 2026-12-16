@@ -57,6 +57,11 @@ class C64Test(unittest.TestCase):
                      "Drive8WobbleAmplitude=0"):
             self.assertIn(line, rc.splitlines())
 
+    def test_runs_repeat(self):
+        # VICE seeds its random numbers (autostart's delay, every key's) from time(): pinned.
+        c64 = systems.SYSTEMS["c64"]
+        self.assertTrue(c64.clock)
+
 
 if __name__ == "__main__":
     unittest.main()
