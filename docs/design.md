@@ -184,14 +184,15 @@ picturedisc/
   pick.py        runs the lines of play, asks the core for probes, pokes and renders
   probe.py       the title's Start probe and its still-run fallback; the title on a walk
   play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
-  walk.py        the walker (C64, ZX Spectrum): presses through crack intros, loaders and menus
+  walk.py        the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
   zx.py          the Spectrum's tapes, loading screens and ROM-font text check
+  dos.py         a DOS game's files, its hash, what starts it, and the BIOS-font text check
   takes.py       candidates, scores, the rules (judge) and their reasons
   verdicts.py    the verdict list, and the rules run again over its takes
   systems.py     system ids, cores, pinned options, extensions, excluded systems
   cores.py       the pinned cores, and the build record beside a built core
   lists.py       dump lists: read the DATs, sha1 to (system, list)
-  library.py     scan a folder: hash files and zip members, match the lists
+  library.py     scan a folder: hash files, zip members and DOS games, match the lists
   batch.py       capture what's missing, paced by CPU time, resumable
   sheet.py       the contact sheet (static HTML, its page in sheet.html)
   publish.py     build a release: index, recipes, tars, credits, SHA256SUMS; refuse what may not go out
@@ -212,6 +213,7 @@ docs/picking.md    what picking and judging takes built and measured (phases 3 a
 docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
 docs/zx.md         the ZX Spectrum: tapes, loading screens, keys, and what it reached (phase 9)
+docs/dos.md        DOS: files, hash, start, setup questions, text, and what it reached (phase 11)
 docs/publishing.md how to build a frames release, what keeps a take out, where uploading stops (phase 7)
 frames-repo/       what goes into Deep-Cuts/picture-disc-frames when the owner creates it (phase 7)
 ```
@@ -324,7 +326,7 @@ The changes:
 | NES | fceumm | GPL-2.0-or-later | `fb919fb` | 0.37 to 0.50 s |
 | ZX Spectrum | Fuse | GPL-3.0-only | `17dc553` | 1.5 to 2 s CPU (2026-12-15, homebrew) |
 | C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2.0-or-later | `cd72607` | about 6 s CPU a game with a minute of play (2026-12-15) |
-| DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | not measured |
+| DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | about 17 s CPU, 8 to 65 s for a 90 s walk (2026-12-15, freeware) |
 | SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
 
 Decided: **Picture Disc publishes no binaries at all.**
@@ -881,7 +883,9 @@ the tasks filed with this note.
     whether to read TOSEC's own C64 DATs), measured cost. Depends on 5.
 11. (edd12b72) **DOS title screens.** DOSBox Pure, games with one executable
     or a `dosbox.conf`, the in-memory `.dosz`, the 90 s boot, and what a
-    DOS dump's hash is (a listed zip's). Depends on 5.
+    DOS dump's hash is (a listed zip's). Depends on 5. Built 2026-12-15 on
+    the walker; the hash is the files', not a zip's, since no list names a
+    DOS zip; see [dos.md](dos.md).
 12. (6b84f0e3) **Verify contributed takes by reproducing them.** `capture
     --share`, the submission format, its issue form, `verify`, `by` in the
     index. Depends on 7.
