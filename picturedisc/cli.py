@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import sys
 from pathlib import Path
 
-from . import batch, library, lists, run, sheet, systems, verdicts
+from . import batch, library, lists, publish, run, sheet, systems, takedowns, verdicts
 from .walk import WALKS
 
 
@@ -269,6 +270,91 @@ def cmd_verdicts_check(args) -> int:
     return 1 if failed else 0
 
 
+def frames_repo(arg: str | None) -> Path | None:
+    """--repo, else PICTURE_DISC_FRAMES: a checkout of the frames repository."""
+    value = arg or os.environ.get("PICTURE_DISC_FRAMES")
+    return Path(value).expanduser() if value else None
+
+
+def cmd_publish(args) -> int:
+    if args.check:
+        problems = publish.check(Path(args.check))
+        for p in problems:
+            print(f"publish: {args.check}: {p}", file=sys.stderr)
+        if not problems:
+            print(f"publish: {args.check} checks")
+        return 1 if problems else 0
+    work = work_folder(args.work)
+    repo = frames_repo(args.repo)
+    if repo is not None and not repo.is_dir():
+        print(f"publish: {repo} isn't a folder", file=sys.stderr)
+        return 1
+    try:
+        rel = publish.build(work, Path(args.out) if args.out else None, repo, args.system, args.day, args.tag,
+                            args.own)
+    except ValueError as e:
+        print(f"publish: {e}", file=sys.stderr)
+        return 1
+    dumps = len({(t["system"], t["sha1"]) for t in rel.rows})
+    why = {}
+    for *_, w in rel.refused:
+        why[w] = why.get(w, 0) + 1
+    print(f"publish: {rel.tag}: {len(rel.rows):,} takes of {dumps:,} dumps in {rel.folder}"
+          + (f"; refused {', '.join(f'{n} {w}' for w, n in sorted(why.items()))} (refused.tsv)" if why else ""))
+    if not rel.read_takedowns:
+        print("publish: no takedown list read (name the frames repository with --repo or PICTURE_DISC_FRAMES)",
+              file=sys.stderr)
+    problems = publish.check(rel.folder)
+    for p in problems:
+        print(f"publish: {p}", file=sys.stderr)
+    if problems:
+        return 1
+    if not args.upload:
+        return 0
+    if repo is None or not rel.read_takedowns:
+        print("publish: --upload needs the frames repository's takedown list (--repo)", file=sys.stderr)
+        return 1
+    try:
+        publish.upload(rel.folder)
+    except publish.Refused as e:
+        print(f"publish: {e}", file=sys.stderr)
+        return 1
+    print(f"publish: consumers fetch {publish.LATEST}<asset>")
+    return 0
+
+
+def cmd_takedown(args) -> int:
+    if args.check:
+        failed = 0
+        for name in args.check:
+            try:
+                problems = takedowns.check(takedowns.read(name))
+            except (OSError, ValueError) as e:
+                problems = [str(e)]
+            for p in problems:
+                print(f"{name}: {p}", file=sys.stderr)
+            failed += bool(problems)
+        return 1 if failed else 0
+    if not args.game or not args.system or not args.ref:
+        print("takedown: --game, --system and --ref go together (or --check FILE)", file=sys.stderr)
+        return 2
+    try:
+        dats = [Path(d).read_bytes() for d in args.dat] if args.dat else takedowns.fetch_dats(args.system)
+    except OSError as e:
+        print(f"takedown: can't read the DATs: {e}", file=sys.stderr)
+        return 1
+    day = args.day or dt.date.today().isoformat()
+    found, names = takedowns.game_lines(dats, args.system, args.game, args.ref, day)
+    if not found:
+        print(f"takedown: no {args.system} game is titled {args.game!r}"
+              + (f"; titles with those words: {'; '.join(names)}" if names else ""), file=sys.stderr)
+        return 1
+    print(f"takedown: {len(found)} sha1s from {len(names)} entries: {'; '.join(names)}", file=sys.stderr)
+    for t in found:
+        print(t.line())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
     sub = ap.add_subparsers(dest="command", required=True)
@@ -331,6 +417,31 @@ def main(argv: list[str] | None = None) -> int:
     vc = vsub.add_parser("check", help="check verdict lists: they parse, one line a take, a file's own system")
     vc.add_argument("files", nargs="+", metavar="FILE")
     vc.set_defaults(fn=cmd_verdicts_check)
+
+    pb = sub.add_parser("publish", help="build the next frames release in a folder; check one; upload it")
+    pb.add_argument("--out", metavar="DIR", help="where to build it (default <work>/releases/<tag>)")
+    pb.add_argument("--repo", metavar="DIR", help="checkout of the frames repository: verdicts, takedowns "
+                    "(or PICTURE_DISC_FRAMES)")
+    pb.add_argument("--system", action="append", choices=sorted(systems.SYSTEMS), help="only these (repeatable)")
+    pb.add_argument("--day", help="the release's day, YYYY-MM-DD (default today, UTC)")
+    pb.add_argument("--tag", help="the release's tag (default frames-YYYY.MM)")
+    pb.add_argument("--own", action="store_true",
+                    help="a folder for your own Liner Notes: unlisted and unreviewed takes too; never uploaded")
+    pb.add_argument("--check", metavar="DIR", help="check a release folder instead of building one")
+    pb.add_argument("--upload", action="store_true",
+                    help="cut it on GitHub, then delete older releases' assets (waits on the owner: "
+                    "docs/publishing.md)")
+    pb.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
+    pb.set_defaults(fn=cmd_publish)
+
+    td = sub.add_parser("takedown", help="takedown lines for every dump of a game; check a takedown list")
+    td.add_argument("--game", help="the game's title as the DATs give it, before any ( or [")
+    td.add_argument("--system", choices=sorted(systems.SYSTEMS))
+    td.add_argument("--ref", help="the issue (#12) or a word (mail) the notice came by")
+    td.add_argument("--day", help="YYYY-MM-DD (default today)")
+    td.add_argument("--dat", action="append", metavar="FILE", help="read these DATs instead of fetching the system's")
+    td.add_argument("--check", nargs="+", metavar="FILE", help="check takedown lists instead")
+    td.set_defaults(fn=cmd_takedown)
 
     k = sub.add_parser("cost", help="what the batches cost so far (runs.tsv)")
     k.add_argument("--system", choices=sorted(systems.SYSTEMS))
