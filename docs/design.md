@@ -811,6 +811,10 @@ Recommendation:
   repo's wrong-frame form filled in. The shared counterpart of a `picture`
   correction is Picture Disc's verdict list, not Liner Notes' corrections
   list.
+  As built in Liner Notes (b6092782, its `docs/design/corrections.md`):
+  each take is marked wrong with a reason from `takes.REASONS`, or a kind
+  turned down whole (`*`), and **Report** is the correction's **Share**,
+  which opens this form once a mark, filled in by field id.
 - **Writing into the library** (gamelists) fills screenshots from frames
   after the library's own, and takes a rejected one back out, as
   local-capture.md phase 7 planned.
