@@ -139,6 +139,11 @@ class StartTest(unittest.TestCase):
         # mov ah,1; xor cx,cx; xor dx,dx; int 1Ah; mov ah,2Bh; mov cx,1990; mov dx,0101h;
         # int 21h; mov ax,4C00h; int 21h
         self.assertEqual(dos.CLOCK.hex(" "), "b4 01 31 c9 31 d2 cd 1a b4 2b b9 c6 07 ba 01 01 cd 21 b8 00 4c cd 21")
+        # The core's own clock (the CMOS) is pinned to the same day.
+        self.assertEqual(systems.SYSTEMS["dos"].clock, "%04d-%02d-%02d" % dos.CLOCK_DATE)
+        self.assertEqual(run.wiring(systems.SYSTEMS["dos"], "x", None, True), {
+            "clock": "1990-01-01", "content_name": "game.dosz"})
+        self.assertNotIn("clock", run.wiring(systems.SYSTEMS["dos"], "x", None, False))
 
 
 class TextTest(unittest.TestCase):
@@ -242,6 +247,39 @@ class RunTest(unittest.TestCase):
         c.save()
         c.lib.retro_unserialize.assert_called_once()
         self.assertTrue(systems.SYSTEMS["dos"].reload)
+
+    def test_the_pinned_clock_runs_with_the_frames(self):
+        """The pinned time() moves a second every clock_rate frames, between frames and once
+        the core's thread is quiet; a state takes its frame count with it."""
+        c = core.Core.__new__(core.Core)
+        c.clock = c._now = 631152000
+        c._line, c.clock_rate, c.reload, c._quiet = 0, 70.0, True, mock.Mock()
+        seen = []
+        for line in range(1, 142):
+            c._tick(line)
+            seen.append(c._seconds(None))
+        self.assertEqual((seen[0], seen[69], seen[70], seen[140]), (631152000, 631152000, 631152001, 631152002))
+        self.assertEqual(c._quiet.call_count, 2)
+        out = __import__("ctypes").c_int64()
+        self.assertEqual(c._seconds(__import__("ctypes").addressof(out)), 631152002)
+        self.assertEqual(out.value, 631152002)
+        c.lib = mock.Mock()
+        c.lib.retro_serialize_size.return_value = 4
+        c.lib.retro_serialize.return_value = True
+        c.lib.retro_unserialize.return_value = True
+        state = c.save()
+        self.assertEqual(len(state), 4 + 8)
+        c._tick(1000)
+        c.held = False
+        c.restore(state)
+        self.assertEqual((c._line, c._now), (141, 631152002))
+        self.assertEqual(c.lib.retro_unserialize.call_args[0][1], 4)
+
+    def test_got_slots(self):
+        """The GOT slots of a library's imports, from its ELF file; nothing from anything else."""
+        self.assertEqual(core.got_slots(HERE / "fixtures" / "dos-prompt.png", ("time",)), {})
+        so = core.Path(core.__file__)
+        self.assertEqual(core.got_slots(so, ("time",)), {})
 
     def test_restore_revives(self):
         """A state that won't restore at the prompt does after a reset, once the game runs."""

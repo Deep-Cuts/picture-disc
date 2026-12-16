@@ -127,6 +127,82 @@ class PerfCallback(Structure):
                 ("perf_start", PerfCounterFn), ("perf_stop", PerfCounterFn), ("perf_log", PerfLogFn)]
 
 
+TimeFn = CFUNCTYPE(ctypes.c_int64, c_void_p)
+
+# -- the core's clock ------------------------------------------------------------
+#
+# DOSBox Pure reads the machine's real-time clock (the CMOS, ports 70h and 71h, and INT 1Ah
+# functions 2 and 4 through them) from the host's: libc's time() and localtime() on every
+# read, writes ignored. A game that seeds from it (or names a temporary file by it) runs
+# another way on every run, and nothing inside the machine can set it. So the runner puts
+# its own time() in the core's table of imported functions (its GOT): seconds from a fixed
+# moment, counted in frames run (Core.clock), and gmtime() for localtime(), so the host's
+# time zone stays out too.
+
+ELF_SLOTS = {62: (6, 7), 183: (1025, 1026)}   # x86-64, arm64: GLOB_DAT and JUMP_SLOT relocations
+
+
+def got_slots(path: str | Path, names: tuple[str, ...]) -> dict[str, int]:
+    """Where a shared library's GOT holds the address of each of these imported functions:
+    name -> offset from the library's load address. Read from its ELF file (64-bit, little
+    endian, x86-64 or arm64); empty for anything else."""
+    import struct
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return {}
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1 or len(data) < 64:
+        return {}
+    machine = struct.unpack_from("<H", data, 18)[0]
+    if machine not in ELF_SLOTS:
+        return {}
+    shoff, = struct.unpack_from("<Q", data, 40)
+    shentsize, shnum = struct.unpack_from("<HH", data, 58)
+    sections = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    out = {}
+    for _, kind, _, _, offset, size, link, _, _, entsize in sections:
+        if kind != 4 or not entsize:   # SHT_RELA
+            continue
+        _, _, _, _, symoff, _, strlink, _, _, syment = sections[link]   # its symbols (.dynsym)
+        stroff = sections[strlink][4]
+        for at in range(offset, offset + size, entsize):
+            where, info, _ = struct.unpack_from("<QQq", data, at)
+            if info & 0xFFFFFFFF not in ELF_SLOTS[machine] or not info >> 32:
+                continue
+            name_at = stroff + struct.unpack_from("<I", data, symoff + (info >> 32) * syment)[0]
+            name = data[name_at:data.index(b"\0", name_at)].decode("latin-1")
+            if name in names:
+                out[name] = where
+    return out
+
+
+def load_address(handle: int) -> int | None:
+    """Where the dynamic linker put a library opened with this handle (its link map's
+    l_addr), or None."""
+    for lib in (None, "libdl.so.2"):
+        try:
+            dlinfo = ctypes.CDLL(lib).dlinfo
+        except (OSError, AttributeError):
+            continue
+        dlinfo.argtypes, dlinfo.restype = [c_void_p, ctypes.c_int, c_void_p], ctypes.c_int
+        link_map = c_void_p()
+        if dlinfo(handle, 2, ctypes.byref(link_map)) == 0 and link_map.value:   # RTLD_DI_LINKMAP
+            return ctypes.c_size_t.from_address(link_map.value).value
+    return None
+
+
+def _point(address: int, target: int) -> None:
+    """Write a function's address into a GOT slot, making its page writable first (a
+    library linked with full RELRO has it read-only by now)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mprotect.argtypes, libc.mprotect.restype = [c_void_p, c_size_t, ctypes.c_int], ctypes.c_int
+    page = os.sysconf("SC_PAGE_SIZE")
+    start = address & ~(page - 1)
+    if libc.mprotect(start, address + 8 - start, 3) != 0:   # PROT_READ | PROT_WRITE
+        raise OSError(ctypes.get_errno(), "mprotect refused the GOT")
+    c_void_p.from_address(address).value = target
+
+
 REVIVE_EVERY = 10   # frames between tries at a state after a reset (Core.restore)
 QUIET = 0.002       # seconds of no CPU that say a core's own thread is done (Core._quiet)
 QUIET_MOST = 1.0    # the longest Core._quiet waits
@@ -180,9 +256,15 @@ class Core:
     # every time, so the line runs on as every later restore of it will. And save, restore
     # or send a key only once its thread has finished its frame (_quiet).
     reload = False
+    clock: int | None = None   # the pinned clock's moment at power on, once pinned (_pin)
+    clock_rate = 60.0          # frames to a second of the pinned clock: run.boot sets the core's own rate
 
     def __init__(self, path: str | Path, directory: str | Path, options: dict[str, str] | None = None,
-                 pads: tuple[int, ...] = (0,), wiring: dict[str, tuple[str, ...]] | None = None):
+                 pads: tuple[int, ...] = (0,), wiring: dict[str, tuple[str, ...]] | None = None,
+                 clock: int | None = None):
+        """`clock`, seconds since 1970, pins the clock the core reads from the host (time()
+        and localtime()) to that moment at power on, running on with the frames run. It
+        holds when `self.clock` is set; a core that doesn't import time() keeps the host's."""
         self.path = Path(path)
         self.pinned = dict(options or {})
         self.pads = tuple(pads)
@@ -202,10 +284,14 @@ class Core:
         self._values: dict[str, ctypes.Array] = {}
         self._game: GameInfo | None = None
         self._rom = None
+        self._line = 0                  # frames run on this line: a state keeps its count
+        self._now = 0                   # what the pinned time() answers
         try:
             self.lib = ctypes.CDLL(str(self.path))
         except OSError as e:
             raise CoreError(f"can't load core: {e}") from e
+        if clock is not None:
+            self._pin(clock)
         self._declare()
         if self.lib.retro_api_version() != API_VERSION:
             raise CoreError(f"core speaks libretro API {self.lib.retro_api_version()}")
@@ -230,6 +316,39 @@ class Core:
         self.version = (info.library_version or b"").decode(errors="replace")
         self.need_fullpath = bool(info.need_fullpath)
         self.valid_extensions = (info.valid_extensions or b"").decode(errors="replace")
+
+    def _pin(self, moment: int) -> None:
+        """Point the core's time() at the pinned clock and its localtime() at gmtime()
+        (the module's notes). Nothing changes when the core imports no time() or its
+        GOT can't be found."""
+        slots = got_slots(self.path, ("time", "localtime"))
+        base = load_address(self.lib._handle)
+        if "time" not in slots or base is None or ctypes.sizeof(c_void_p) != 8:
+            return
+        self._time = TimeFn(self._seconds)   # kept alive while the core may call it
+        _point(base + slots["time"], ctypes.cast(self._time, c_void_p).value)
+        if "localtime" in slots:
+            _point(base + slots["localtime"], ctypes.cast(ctypes.CDLL(None).gmtime, c_void_p).value)
+        self.clock = self._now = moment
+
+    def _seconds(self, out: int | None) -> int:
+        """The core's time(): the pinned clock, which `_tick` moves on."""
+        now = self._now
+        if out:
+            ctypes.c_int64.from_address(out).value = now
+        return now
+
+    def _tick(self, line: int) -> None:
+        """The pinned clock before frame `line` of the line runs: whole seconds of frames
+        at `clock_rate`. It moves only between frames, and only once the core's own thread
+        has finished the last one (_quiet), so every run reads the same time on the
+        same frame."""
+        self._line = line
+        now = self.clock + int((line - 1) / self.clock_rate)
+        if now != self._now:
+            if self.reload:
+                self._quiet()
+            self._now = now
 
     def _declare(self) -> None:
         """Declare every function's types. Without them ctypes passes a size_t as a
@@ -401,6 +520,8 @@ class Core:
                 self._keyboard(True, k, k if k < 128 else 0, 0)
             self._down = keys
         for _ in range(frames):
+            if self.clock is not None:
+                self._tick(self._line + 1)
             self.lib.retro_run()
         self.pressed = set()
 
@@ -421,6 +542,8 @@ class Core:
             raise CoreError("core couldn't save a state")
         if self.reload and not self.lib.retro_unserialize(buf, size):
             raise CoreError("core couldn't restore the state it saved")
+        if self.clock is not None:   # the pinned clock goes back with the state (restore)
+            return buf.raw + self._line.to_bytes(8, "little")
         return buf.raw
 
     def _quiet(self) -> None:
@@ -461,18 +584,25 @@ class Core:
         machine, so where the reset got to doesn't matter."""
         if self.held:
             self.run(1)
+        line = None
+        if self.clock is not None:   # save() put the line's frame count after the core's state
+            state, line = state[:-8], int.from_bytes(state[-8:], "little")
         buf = ctypes.create_string_buffer(state, len(state))
         if self.reload:
             self._quiet()
-        if self.lib.retro_unserialize(buf, len(state)):
-            return
-        if self.revive:
+        restored = self.lib.retro_unserialize(buf, len(state))
+        if not restored and self.revive:
             self.lib.retro_reset()
             for f in range(1, self.revive + 1):
                 self.run(1)
                 if f % REVIVE_EVERY == 0 and self.lib.retro_unserialize(buf, len(state)):
-                    return
-        raise CoreError("core couldn't restore a state")
+                    restored = True
+                    break
+        if not restored:
+            raise CoreError("core couldn't restore a state")
+        if line is not None:
+            self._line = line
+            self._now = self.clock + int(max(0, line - 1) / self.clock_rate)
 
     def close(self) -> None:
         if self._game is not None:

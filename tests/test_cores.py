@@ -7,7 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from picturedisc import cli, cores, library, run, systems
+from picturedisc import cli, cores, dos, library, run, systems
+from picturedisc import core as cores_module
+
+import pngread
 
 ROMS = Path(__file__).resolve().parent / "roms"
 CORES = cli.cores_folder(None, cli.work_folder())
@@ -184,6 +187,40 @@ class PinnedFramesTest(unittest.TestCase):
                          for k in ("title", "snap")}
                 self.assertEqual((first["title"], first["snap"]), (title, snap))
                 self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
+
+    def test_the_dos_clock_is_pinned(self):
+        """A program reading the CMOS clock (ports 70h and 71h) reads 1990-01-01 at midnight
+        and on by the frames run, not the host's time: RTC.COM prints its date and time
+        over and over, as YY-MM-DD HH:MM:SS in BCD."""
+        core = cli.core_path(CORES, systems.SYSTEMS["dos"])
+        if not core.is_file() or cores.commit(core) != cores.pins()["dosbox_pure"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        self.assertEqual(set(cores_module.got_slots(core, ("time", "localtime"))), {"time", "localtime"})
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "rtc"
+            game.mkdir()
+            (game / "RTC.COM").write_bytes(RTC)
+            r = run.capture(core, game, Path(tmp) / "frames", system="dos", seconds=36, at=[2400])
+            self.assertTrue(r["ok"], r)
+            png = pngread.read((Path(tmp) / "frames" / r["frames"][0]["file"]).read_bytes())
+        self.assertEqual(r["recipe"]["clock"], "1990-01-01")
+        self.assertIn("90-01-01 00:00:34", dos.text(None, png["width"], png["height"], png["pixels"]))
+        self.assertEqual(r["frames"][0]["take"], "a5265ed7db47d154")
+
+
+# RTC.COM: reads the CMOS's year, month, day, hours, minutes and seconds (registers 9, 8, 7,
+# 4, 2, 0) and prints each byte's two BCD digits through INT 21h, then a carriage return,
+# until a key is down (INT 16h function 1). Assembled from:
+#   start: mov al,9 / call show / mov dl,'-' / call put ... mov al,0 / call show
+#          mov dl,13 / call put / mov ah,1 / int 16h / jz start / mov ax,4C00h / int 21h
+#   show:  out 70h,al / in al,71h / mov ah,al / shr al,4 / call digit / mov al,ah / and al,0Fh
+#   digit: add al,'0' / mov dl,al
+#   put:   push ax / mov ah,2 / int 21h / pop ax / ret
+RTC = bytes.fromhex(
+    "b009e84200b22de85100b008e83800b22de84700b007e82e00b220e83d00b004"
+    "e82400b23ae83300b002e81a00b23ae82900b000e81000b20de81f00b401cd16"
+    "74beb8004ccd21e670e47188c4c0e804e8040088e0240f043088c250b402cd21"
+    "58c3")
 
 
 if __name__ == "__main__":

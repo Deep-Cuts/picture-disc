@@ -40,6 +40,7 @@ class System:
     settle: float = 0.0            # seconds after a press its effect is measured, when longer than probe.AFTER (pick.Session.effect)
     pokes: tuple[tuple[str, str], ...] = (("right", "left"),)  # the pairs a poke holds, each buttons joined by + (pick.Session.poke)
     poke_presses: bool = False     # a poke keeps the line's own presses other than the directions
+    clock: str = ""                # the day the core's host clock starts at, midnight UTC (core.Core.clock)
 
 
 GAMBATTE = {
@@ -137,7 +138,10 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         boot_state=False, revive=30.0, reload=True,
         # A DOS game reads its next screen from disk and draws it slowly: Mistral Report's
         # menu showed its next page 1.5 s after Return, past probe.AFTER.
-        settle=2.5),
+        settle=2.5,
+        # The machine's real-time clock reads the host's: pinned to the day PDCLOCK.COM sets
+        # DOS's date to (dos.CLOCK_DATE), at midnight, as its tick count is.
+        clock="1990-01-01"),
 )}
 
 # Never captured (design, recorded decisions 4 and 9): systems whose games
