@@ -15,7 +15,9 @@ runner hands it one, built here in memory from the game's files:
   and size), and a zip's bytes change every time someone packs it again. So
   a DOS dump's sha1 is the sha1 of its manifest: a line for each file, its
   DOS path, its size and its own sha1, in name order (`manifest`). A zip,
-  the same zip packed again and the folder it came from have one hash.
+  the same zip packed again and the folder it came from have one hash. A
+  game that is one CD and nothing else is keyed by the CD's first data
+  track instead, as a disc is (`dump_key`).
 - **What to start** (`start`). A per-dump script's `start` first; else the
   game's own `dosbox.conf` when its [autoexec] runs something (DOSBox Pure
   reads it and runs its autoexec, CLOCK put first: `with_clock`); else a
@@ -108,16 +110,23 @@ class NoStart(ValueError):
 
 def unpack(path: str | Path) -> list[tuple[str, bytes]]:
     """A game's files as (name with / between folders, bytes): a zip's members, a folder's
-    files, or a disk image on its own (images.ALONE: the game is the image). Raises
-    ValueError for anything else, OSError when it can't be read, and ValueError past
-    UNPACKED."""
-    from .images import ALONE
+    files, a disk image on its own (images.ALONE: the game is the image), or a cue sheet
+    and the tracks it names beside it (the game is that CD). Raises ValueError for anything
+    else, OSError when it can't be read, and ValueError past UNPACKED."""
+    from .images import ALONE, cue_paths
     path = Path(path)
     out, total = [], 0
     if path.is_file() and path.suffix.upper() in ALONE:
         if path.stat().st_size > UNPACKED:
             raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
         return [(path.name, path.read_bytes())]
+    if path.is_file() and path.suffix.upper() == ".CUE":
+        for p in [path, *dict.fromkeys(cue_paths(path).values())]:
+            total += p.stat().st_size
+            if total > UNPACKED:
+                raise ValueError(f"over {UNPACKED >> 20} MB unpacked")
+            out.append((p.relative_to(path.parent).as_posix(), p.read_bytes()))
+        return out
     if path.is_dir():
         for p in sorted(path.rglob("*")):
             if p.is_file():
@@ -165,6 +174,29 @@ def manifest(files: dict[str, bytes]) -> str:
     for name in sorted(files):
         h.update(f"{name}\t{len(files[name])}\t{hashlib.sha1(files[name]).hexdigest()}\n".encode())
     return h.hexdigest()
+
+
+def dump_key(files: dict[str, bytes]) -> str:
+    """The sha1 a DOS dump is keyed by. A game that is one CD and nothing else (an ISO, or a
+    cue sheet and the tracks it names) is keyed as Redump and Liner Notes key a disc: by
+    the sha1 of its first data track (images.first_data), so the same disc has one key
+    however its files are named or packed. Any other game by its files (manifest)."""
+    from . import images
+    if len(files) == 1:
+        (name, data), = files.items()
+        if name.endswith(".ISO"):
+            return hashlib.sha1(data).hexdigest()
+    cues = [n for n in files if n.endswith(".CUE")]
+    if len(cues) == 1:
+        folder = cues[0].rpartition("/")[0] + "/" if "/" in cues[0] else ""
+        sheet = files[cues[0]].decode("latin-1")
+        named = images.cue_files(sheet, files, folder)
+        first = images.first_data(sheet)
+        track = first and (folder + first.replace("\\", "/")).upper()
+        if track in files and set(files) == {cues[0], *named} and \
+                len(named) == len({f for f, _ in images.cue_tracks(sheet)}):
+            return hashlib.sha1(files[track]).hexdigest()
+    return manifest(files)
 
 
 def dosz(files: dict[str, bytes]) -> bytes:

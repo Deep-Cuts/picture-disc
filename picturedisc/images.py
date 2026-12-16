@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 import struct
+from pathlib import Path, PurePosixPath
 
 CD = (".ISO", ".CUE")
 DISK = (".IMG", ".IMA")
@@ -109,6 +110,39 @@ def cue_tracks(cue: str) -> list[tuple[str, str]]:
         m = re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I)
         if m and current is not None:
             out.append((current, m.group(1).upper()))
+    return out
+
+
+def first_data(cue: str) -> str | None:
+    """The file of a cue sheet's first data track (its first track, when every one is audio),
+    as the cue names it; None for a cue with no tracks. A disc is keyed by this track's sha1,
+    as libretro-database's Redump DATs name a disc and Liner Notes keys one: their one entry
+    a disc is its first data track (a PC Engine CD's Track 02, after the audio warning)."""
+    tracks = cue_tracks(cue)
+    data = [f for f, mode in tracks if mode != "AUDIO"] or [f for f, _ in tracks]
+    return data[0] if data else None
+
+
+def cue_paths(cue: Path) -> dict[str, Path]:
+    """The files a cue sheet on disk names, beside it or in a folder under it: {the name as
+    the cue writes it: its path}, each once, in its order. A name that differs only in case
+    from the file's finds it too. Raises ValueError for a file that isn't there or isn't
+    under the cue's folder."""
+    cue = Path(cue)
+    out: dict[str, Path] = {}
+    for name, _ in cue_tracks(cue.read_bytes().decode("latin-1")):
+        rel = PurePosixPath(name.replace("\\", "/"))
+        if rel.is_absolute() or ".." in rel.parts:
+            raise ValueError(f"the cue's {name} isn't beside it")
+        p = cue.parent.joinpath(*rel.parts)
+        if not p.is_file():
+            folder = p.parent
+            same = [q for q in (folder.iterdir() if folder.is_dir() else ())
+                    if q.name.lower() == p.name.lower() and q.is_file()]
+            if len(same) != 1:
+                raise ValueError(f"the cue's {name} isn't there")
+            p = same[0]
+        out[name] = p
     return out
 
 

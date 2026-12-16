@@ -110,3 +110,89 @@ class SidesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiscTest(unittest.TestCase):
+    """A disc is keyed by its first data track, as Redump's DATs and Liner Notes key one. The
+    discs are made up here (tests/diskimages.py) under /tmp."""
+
+    def setUp(self):
+        import diskimages
+        from picturedisc import images
+        self.images = images
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.cd = diskimages.raw_track(diskimages.iso({"GAME.EXE": b"MZ" + bytes(62)}))
+        self.audio = bytes(range(256)) * 40
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def disc(self, folder: Path, data_name="Game (Track 1).bin", audio_name="Game (Track 2).bin",
+             cue_name="Game.cue", on_disk=None) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / (on_disk or data_name)).write_bytes(self.cd)
+        (folder / audio_name).write_bytes(self.audio)
+        cue = folder / cue_name
+        cue.write_text(f'FILE "{data_name}" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+                       f'FILE "{audio_name}" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n')
+        return cue
+
+    def test_first_data_track(self):
+        pce = 'FILE "W.bin" BINARY\n TRACK 01 AUDIO\nFILE "D.bin" BINARY\n TRACK 02 MODE1/2352\n'
+        self.assertEqual(self.images.first_data(pce), "D.bin")
+        self.assertEqual(self.images.first_data('FILE "A.bin" BINARY\n TRACK 01 AUDIO\n'), "A.bin")
+        self.assertIsNone(self.images.first_data("REM nothing\n"))
+
+    def test_a_cue_is_keyed_by_its_first_data_track(self):
+        cue = self.disc(self.dir, on_disk="game (track 1).BIN")   # case differs from the cue's: found
+        d = library.read(cue)
+        self.assertEqual((d.sha1, d.system), (hashlib.sha1(self.cd).hexdigest(), None))
+        (self.dir / "Game (Track 2).bin").unlink()
+        with self.assertRaisesRegex(library.DumpError, "isn't there"):
+            library.read(cue)
+
+    def test_a_dos_cd_has_one_key_however_it_comes(self):
+        want = hashlib.sha1(self.cd).hexdigest()
+        cue = self.disc(self.dir / "loose")
+        renamed = self.disc(self.dir / "renamed", "CD.BIN", "AUDIO.BIN", "CD.CUE")
+        z = self.dir / "Game.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            for p in sorted((self.dir / "loose").iterdir()):
+                f.write(p, f"Game/{p.name}")
+        got = [library.read(p, "dos") for p in (cue, renamed, self.dir / "loose", z)]
+        self.assertEqual([d.sha1 for d in got], [want] * 4)
+        self.assertEqual(got[0].system.id, "dos")
+        self.assertEqual(sorted(got[0].files), ["GAME (TRACK 1).BIN", "GAME (TRACK 2).BIN", "GAME.CUE"])
+        # An install beside the CD makes it a game of its files.
+        (self.dir / "loose" / "GAME.CFG").write_bytes(b"sound=1")
+        from picturedisc import dos
+        d = library.read(self.dir / "loose", "dos")
+        self.assertEqual(d.sha1, dos.manifest(d.files))
+        # An ISO on its own is its one track.
+        import diskimages
+        iso = self.dir / "Game.iso"
+        iso.write_bytes(diskimages.iso({"GAME.EXE": b"MZ" + bytes(62)}))
+        self.assertEqual(library.read(iso, "dos").sha1, hashlib.sha1(iso.read_bytes()).hexdigest())
+
+    def test_a_scan_reads_a_disc_once(self):
+        self.disc(self.dir)
+        (self.dir / "Other.iso").write_bytes(b"\0" * 2048)
+        # A cue naming an .iso track beside it: the track isn't a game of its own.
+        (self.dir / "Two.cue").write_text('FILE "Two.iso" BINARY\n TRACK 01 MODE1/2048\n')
+        (self.dir / "Two.iso").write_bytes(b"\0" * 2048)
+        self.assertEqual([p.name for p in library.files(self.dir, "dos")], ["Game.cue", "Other.iso", "Two.cue"])
+        before = library.stat(self.dir / "Game.cue")
+        (self.dir / "Game (Track 2).bin").write_bytes(self.audio + b"x")
+        self.assertNotEqual(library.stat(self.dir / "Game.cue"), before)
+
+    def test_dos_hashes_from_before_disc_keys_are_read_again(self):
+        work = self.dir / "work"
+        cue = self.disc(self.dir / "lib")
+        found = library.scan(self.dir / "lib", work, "dos")
+        self.assertEqual([(f.path, f.sha1) for f in found], [(str(cue), hashlib.sha1(self.cd).hexdigest())])
+        h = library.Hashes(work)
+        e = h.files[f"dos\t{cue}"]
+        self.assertEqual(h.get(e.path, "dos", e.size, e.mtime), e)
+        e.keyed = 0   # a line written before a CD was keyed by its track
+        self.assertIsNone(h.get(e.path, "dos", e.size, e.mtime))

@@ -27,6 +27,20 @@ reached on freely licensed games. No owner's game was run.
   in name order), the same for a zip, the same zip packed again, a `.dosz`
   and the folder. No list names these sha1s: a DOS game is named by its
   programs instead (below).
+- **A game that is one CD is its first data track** (`dos.dump_key`,
+  2026-12-16). When a game's files are one CD image and nothing else (an
+  `.iso`, or a `.cue` and the tracks it names), its sha1 is that of the
+  CD's first data track, as Redump names a disc and Liner Notes keys one
+  (design section 1). The same disc then has one key whatever its files are
+  called and however it comes: the `.cue` itself (`capture --system dos
+  Game.cue`, read with the tracks beside it), its folder or a zip. An
+  install beside the CD makes it a game of its files again. A cue whose one
+  `.bin` holds every track is keyed by that whole file, which matches no
+  Redump track. A scan for DOS takes a `.cue` on its own too and doesn't
+  read the tracks it names (an `.iso` among them) as games of their own;
+  its earlier lines for DOS games are read again once (`library.KEYED`).
+  libretro-database has no Redump DAT for the PC, so no list names these
+  sha1s yet either.
 - **The core gets a zip built from the files** (`dos.dosz`): stored, in name
   order, every file dated 1980-01-01, so the frames hang on the files alone.
 
