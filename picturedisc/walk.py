@@ -186,10 +186,11 @@ def prompts(text: str) -> list[tuple[str, int]]:
 
     - a Y/N question: N, then Y; Y first for a question about the drive or the
       sound (a trainer's "unlimited lives?" or a skill code is better left at N);
-    - a key it names: PRESS S TO START, HIT 'P', F7 TO PLAY, 9: START PLAY;
-    - fire, on either joystick port (port 1 first when the text names it); space;
-      Return;
+    - a key it names: PRESS S TO START, HIT 'P', (J)OYSTICK then (G)AME, F7 TO PLAY, 9: START PLAY;
+    - fire (or trigger), on either joystick port (port 1 first when the text names
+      it); space; Return;
     - a name to enter: AAA and Return;
+    - a number asked for (HOW MANY, HOW MUCH): 10 and Return;
     - a numbered menu: 1 and Return;
     - a menu to move through to its START GAME (or COMMENCE PLAY) line: Return
       (cursor keys) or fire (joystick) where the cursor is, then down and the same, as
@@ -214,16 +215,22 @@ def prompts(text: str) -> list[tuple[str, int]]:
         if key == "A" and not quoted and after not in ("TO", "FOR"):
             continue  # "press a key"
         add((f"k:{key.lower()}", 6))
+    keyed = {m.group(1) + m.group(2): m.group(1) for m in re.finditer(r"\(([A-Z0-9])\)([A-Z]*)", t)}
+    for word in ("JOYSTICK", "GAME", "PLAY", "START", "BEGIN"):  # (J)OYSTICK, then (G)AME
+        if word in keyed:
+            add((f"k:{keyed[word].lower()}", 6))
     for m in re.finditer(r"\b(F[1-8]|\d)\s*(?:TO|FOR|[-=:.)])?\s*(?:START|BEGIN|PLAY\b|COMMENCE)", t):
         add((f"k:{m.group(1).lower()}", 6))
-    if re.search(r"\bFIRE\b", t):  # the C64's port 1 is pad 2
-        add(*((("2:b", 25), ("b", 25)) if re.search(r"PORT\s*(?:1|ONE)\b", t) else (("b", 25), ("2:b", 25))))
+    if re.search(r"\b(?:FIRE|TRIGGER)\b", t):  # the C64's port 1 is pad 2
+        add(*((("2:b", 25), ("b", 25)) if re.search(r"PORT\s*(?:1(?!\d)|ONE\b)", t) else (("b", 25), ("2:b", 25))))
     if re.search(r"\bSPACE", t):
         add(("k:space", 6))
     if re.search(r"\bRETURN\b", t):
         add(("k:return", 6))
     if re.search(r"\b(?:NAME|INITIALS)\b", t) and re.search(r"ENTER|TYPE|YOUR|INPUT", t):
         add(("k:a,k:a,k:a,k:return", 6))
+    if re.search(r"\bHOW (?:MANY|MUCH)\b", t):
+        add(("k:1,k:0,k:return", 6))
     if re.search(r"\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*1\s*\.", t, re.M):
         add(("k:1,k:return", 6))
     rows = [r.strip() for r in t.split("\n")]

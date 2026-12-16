@@ -218,6 +218,16 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(walk.prompts("PRESS FIRE")[:2], [("b", 25), ("2:b", 25)])
         self.assertEqual(walk.prompts("JOYSTICK PORT 1\nPRESS FIRE")[:2], [("2:b", 25), ("b", 25)])
 
+    def test_a_menu_key_in_brackets(self):
+        self.assertEqual(walk.prompts("(B)RIEFING,\n(I)NSTRUCTIONS OR\n(G)AME\n(K)EYBOARD OR (J)OYSTICK")[:2],
+                         [("k:j", 6), ("k:g", 6)])
+
+    def test_trigger_is_fire(self):
+        self.assertEqual(walk.prompts("GPORT 1H\n** PRESS TRIGGER TO BEGIN **")[0], ("2:b", 25))
+
+    def test_a_number(self):
+        self.assertIn(("k:1,k:0,k:return", 6), walk.prompts("HOW MANY GLASSES OF LEMONADE DO YOU WISH TO MAKE?"))
+
     def test_a_name(self):
         self.assertIn(("k:a,k:a,k:a,k:return", 6), walk.prompts("ENTER YOUR NAME :"))
 
@@ -318,6 +328,7 @@ class WalkAgainTest(unittest.TestCase):
             self.assertEqual(calls[0][2], walk.WALKS["c64"].retry)
             self.assertFalse(kept["walk"]["stuck"])          # the second got further
             self.assertEqual(kept["walk"]["other"]["took"], 2)
+            self.assertEqual(kept["walk"]["other"]["options"], {"vice_drive_true_emulation": None})
             self.assertEqual([p.name for p in (Path(work) / "frames").iterdir()], ["again.png"])
             self.assertFalse((Path(work) / "frames.again").exists())
 

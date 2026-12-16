@@ -118,7 +118,8 @@ def walk_again(work: Path, first: dict, path, out: Path, seconds: float, capture
     ow = other.get("walk") or {}
     keep["walk"]["other"] = {"ok": bool(other.get("ok")), "ran": ow.get("ran"), "stuck": ow.get("stuck"),
                              "took": further(other)[1],
-                             "options": (other.get("recipe") or {}).get("options", {})}
+                             "options": {k: (other.get("recipe") or {}).get("options", {}).get(k)
+                                         for k in rules.retry}}
     return keep
 
 
