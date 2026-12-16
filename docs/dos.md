@@ -288,7 +288,7 @@ joystick:
 | Block Drop | its "click to start" page | its stack, answering clicks (new); a second take behind its "game paused" box, as the walk's Space pauses it |
 | Smiley, Senet | none: their first screen is play (new) | play (new); Senet's with the walk's refused move in its bottom line |
 | Four in a Row, Zmiy | no title page; their first screen of play stands in | none: Zmiy's snake is drawn in letters, so its poke reads as words |
-| Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts |
+| Emeritus Pong | its main menu (with CWSDPMI added) | none: it stops at a General Protection Fault as play starts, a Pentium or not (below) |
 | NGE Nibbles | its copyright page, then its logo | none: its play, mostly black, is turned down as looking like the title |
 | EW Snake | none | its colour dialog (wrong): the walk never leaves it, and its slider answers right and left |
 | DOS Defender | none | none: with the joystick it calibrates and plays, but its sparse screens (99.7% background) are all turned down as blank |
@@ -331,10 +331,21 @@ Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
 a DOS game has none of); a walk that pauses a game with Space (Block Drop);
 CD images over 64 MB.
 
-Emeritus Pong's General Protection Fault as play starts (33f6c8d1); its DOS
-port times itself by the Pentium's time-stamp counter, which DOSBox gives
-only a Pentium, so a script pinning one (`dosbox_pure_cpu_type`) may get it
-playing (not tried).
+Emeritus Pong's General Protection Fault as play starts (33f6c8d1) isn't
+the time-stamp counter. Looked into on 2026-12-16 at the pin: the fault is
+the same, at the same place (`eip=0001fcfb`, `error=60d8`), with the CPU
+pinned to a Pentium (`pentium_slow`, which gives RDTSC), at 2,750, 26,800,
+77,000 and 200,000 cycles, on the simple core, with 64 MB, and with
+CWSDPMI release 5 and its ring 0 build in place of release 7. Read from the
+program: DJGPP's `__dpmi_yield` asks for INT 2Fh function 1680h through DPMI
+function 0300h (a real-mode interrupt, no stack given), and that call comes
+back to where an earlier `__dpmi_int` call of another kind (one that hands
+over a stack of its own) would have returned, which then pops the yield's
+stack as its own and loads a stack address as ES. A host returning to the
+wrong place looks like DOSBox Pure's doing or CWSDPMI's under it, not
+anything a start, a script or an option here reaches, so the task was
+stopped with this written down. The dos system keeps `auto`: a Pentium
+changed nothing for Pong, and pinning one would change every DOS recipe.
 
 The ZX walker's open task of never keeping a crack intro as a title
 (04a34b6d) applies here too.
