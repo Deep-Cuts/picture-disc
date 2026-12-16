@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import os
+import threading
+import time
 from ctypes import (CFUNCTYPE, POINTER, Structure, c_bool, c_char_p, c_double,
                     c_float, c_int16, c_size_t, c_uint, c_void_p)
 from dataclasses import dataclass
@@ -124,6 +127,20 @@ class PerfCallback(Structure):
                 ("perf_start", PerfCounterFn), ("perf_stop", PerfCounterFn), ("perf_log", PerfLogFn)]
 
 
+REVIVE_EVERY = 10   # frames between tries at a state after a reset (Core.restore)
+QUIET = 0.002       # seconds of no CPU that say a core's own thread is done (Core._quiet)
+QUIET_MOST = 1.0    # the longest Core._quiet waits
+
+
+def _runnable(task: str) -> bool:
+    """Whether a thread of this process is running or waiting to run (/proc's R)."""
+    try:
+        with open(f"/proc/self/task/{task}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "R"
+    except (OSError, IndexError):
+        return False
+
+
 class CoreError(Exception):
     """The core could not be loaded, or refused the game or a state."""
 
@@ -156,6 +173,13 @@ class Core:
     held whenever a pad button is (keys a Spectrum game may read for Right,
     such as k:p and k:d).
     """
+
+    revive = 0      # frames to run after a reset when a state won't restore (restore)
+    # Restore each state as soon as it is saved: DOSBox Pure runs on from a restored state
+    # differently than from where it saved one (SaysWho's logo, 36 frames on), the same
+    # every time, so the line runs on as every later restore of it will. And save, restore
+    # or send a key only once its thread has finished its frame (_quiet).
+    reload = False
 
     def __init__(self, path: str | Path, directory: str | Path, options: dict[str, str] | None = None,
                  pads: tuple[int, ...] = (0,), wiring: dict[str, tuple[str, ...]] | None = None):
@@ -227,6 +251,7 @@ class Core:
             "retro_load_game": ([POINTER(GameInfo)], c_bool),
             "retro_unload_game": ([], None),
             "retro_run": ([], None),
+            "retro_reset": ([], None),
             "retro_serialize_size": ([], c_size_t),
             "retro_serialize": ([c_void_p, c_size_t], c_bool),
             "retro_unserialize": ([c_void_p, c_size_t], c_bool),
@@ -366,6 +391,10 @@ class Core:
         self.held = bool(frames and self.pressed)
         if self._keyboard:
             keys = {i for p, d, i in self.pressed if d == DEVICE_KEYBOARD}
+            if self.reload and keys != self._down:
+                # DOSBox Pure's thread takes key events as it runs: let it finish its
+                # frame first, so they land at the next frame's start (_quiet).
+                self._quiet()
             for k in sorted(self._down - keys):
                 self._keyboard(False, k, 0, 0)
             for k in sorted(keys - self._down):
@@ -382,25 +411,68 @@ class Core:
         return ctypes.string_at(data, size) if size and data else None
 
     def save(self) -> bytes:
+        if self.reload:
+            self._quiet()
         size = self.lib.retro_serialize_size()
         if not size:
             raise CoreError("core has no save states")
         buf = ctypes.create_string_buffer(size)
         if not self.lib.retro_serialize(buf, size):
             raise CoreError("core couldn't save a state")
+        if self.reload and not self.lib.retro_unserialize(buf, size):
+            raise CoreError("core couldn't restore the state it saved")
         return buf.raw
+
+    def _quiet(self) -> None:
+        """Wait until the core's own threads are asleep (at most QUIET_MOST seconds): DOSBox
+        Pure emulates a frame on its own thread after retro_run returns, and a state saved
+        while it runs is saved wherever the thread was, which changes with the host's load,
+        and so does every frame run from it. Read from /proc (Linux): a thread runnable,
+        though not running, is still mid-frame. Elsewhere, until the process spends no CPU
+        for QUIET seconds."""
+        end = time.monotonic() + QUIET_MOST
+        me = str(threading.get_native_id())
+        try:
+            tasks = [t for t in os.listdir("/proc/self/task") if t != me]
+        except OSError:
+            tasks = None
+        while time.monotonic() < end:
+            if tasks is not None:
+                if not any(_runnable(t) for t in tasks):
+                    return
+                time.sleep(QUIET / 4)
+                continue
+            cpu = time.process_time()
+            time.sleep(QUIET)
+            if time.process_time() - cpu < QUIET / 10:
+                return
 
     def restore(self, state: bytes) -> None:
         """Go back to a saved state. When the last frame run held anything, one frame with
         nothing held is run first: a core may keep what is held outside its state (Fuse's
         keyboard matrix and joystick, which it changes only when the frontend's answer
         does), so a key down then would stay down after the restore, and the frames run
-        from the state would not be the ones run from it before (GLAZX, 2026-12-15)."""
+        from the state would not be the ones run from it before (GLAZX, 2026-12-15).
+
+        With `revive`, a state that won't restore is tried again after a reset, every
+        REVIVE_EVERY frames of the `revive` run from it: DOSBox Pure restores only while a
+        program runs, so once a game quits to the DOS prompt nothing restores until the
+        machine is started again and the game with it. The state restored is the whole
+        machine, so where the reset got to doesn't matter."""
         if self.held:
             self.run(1)
         buf = ctypes.create_string_buffer(state, len(state))
-        if not self.lib.retro_unserialize(buf, len(state)):
-            raise CoreError("core couldn't restore a state")
+        if self.reload:
+            self._quiet()
+        if self.lib.retro_unserialize(buf, len(state)):
+            return
+        if self.revive:
+            self.lib.retro_reset()
+            for f in range(1, self.revive + 1):
+                self.run(1)
+                if f % REVIVE_EVERY == 0 and self.lib.retro_unserialize(buf, len(state)):
+                    return
+        raise CoreError("core couldn't restore a state")
 
     def close(self) -> None:
         if self._game is not None:
