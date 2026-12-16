@@ -249,7 +249,10 @@ class Session:
         1 Start and 2 Continue), and a choice goes the same way tapped or held, or to
         another screen, while play goes on for as long as a key is held, on the same screen.
         The machine's own screen answering (a DOS question printing the arrow keys, BASIC's
-        prompt typing P or O) isn't play either (`_words`).
+        prompt typing P or O) isn't play either (`_words`). A number pair is held and tapped
+        only after the line's own number keys in the poke's second are let go: Snake's script
+        pressed 1 there, the menu read it with the poke's 2, and tapping 2 and holding it
+        differed (2026-12-16).
 
         On DOS a screen holding still (poked as play may wait for a key: System.waits)
         doesn't answer when the pair takes it to two screens (over OTHER_SCREEN of their
@@ -277,11 +280,12 @@ class Session:
         still_dos = self.system.font == "dos" and not moves
         for k, (one, other) in enumerate(pairs):
             screens, sigs = [], []
+            lead = max((f for f, b in own.items() if numbers("+".join(b))), default=t) if numbers(one) else t
             for held in (one, other):
                 if k or screens:
                     self.core.restore(line.states[t])
                 for f in range(t + 1, s + 1):
-                    self._run(1, own.get(f, frozenset()) | frozenset(held.split("+")))
+                    self._run(1, own.get(f, frozenset()) | (frozenset(held.split("+")) if f > lead else frozenset()))
                 screens.append(self.core.frame)
                 if numbers(one):
                     sigs.append(self._sig())
@@ -291,7 +295,7 @@ class Session:
             if still_dos and _apart(screens[0], screens[1]) > OTHER_SCREEN:
                 continue  # a still screen the two keys took to two screens: a question, not play
             if numbers(one):
-                tapped = self._from(line, t, s, own, one, TAP)
+                tapped = self._from(line, t, s, own, one, TAP, lead)
                 nothing = self._from(line, t, s, own)
                 if takes.differ(tapped, sigs[0]) == 0 or \
                         any(takes.differ(sig, nothing) >= probe.LEFT for sig in (*sigs, tapped)):
@@ -324,13 +328,15 @@ class Session:
         px, _, _ = self._screen()
         return takes.signature(px, *self.size, self.palette)
 
-    def _from(self, line: Line, t: int, s: int, own: dict, keys: str = "", tap: int = 0):
+    def _from(self, line: Line, t: int, s: int, own: dict, keys: str = "", tap: int = 0,
+              lead: int | None = None):
         """The signature at frame s from state t with the line's `own` presses and `keys`
-        held for the first `tap` frames (none: nothing more held)."""
+        held for `tap` frames after frame `lead` (t when None; no tap: nothing more held)."""
         self.core.restore(line.states[t])
         extra = frozenset(keys.split("+")) if keys else frozenset()
+        lead = t if lead is None else lead
         for f in range(t + 1, s + 1):
-            self._run(1, own.get(f, frozenset()) | (extra if f <= t + tap else frozenset()))
+            self._run(1, own.get(f, frozenset()) | (extra if lead < f <= lead + tap else frozenset()))
         return self._sig()
 
     def _words(self, other) -> bool:

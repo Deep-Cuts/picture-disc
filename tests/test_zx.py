@@ -305,16 +305,22 @@ class ZXSystemTest(unittest.TestCase):
 class Keyed:
     """A made-up Spectrum game read only from number keys, 256 by 192 with no border: a menu
     where holding 1 for 10 frames starts it and holding 2 opens another page, or with
-    `play`, a ship that 7 moves right and 6 left for as long as they are held."""
+    `play`, a ship that 7 moves right and 6 left for as long as they are held, or with
+    `skills`, Snake's menu: a number key picks a skill level, the lowest of those down, and
+    a mark shows it."""
 
-    def __init__(self, play: bool):
-        self.s = {"scene": "play" if play else "menu", "x": 100, "held": 0}
+    def __init__(self, play: bool, skills: bool = False):
+        self.s = {"scene": "skills" if skills else "play" if play else "menu", "x": 100, "held": 0}
         self.frame = None
 
     def run(self, frames: int = 1, pressed=frozenset()) -> None:
         for _ in range(frames):
             s = self.s
-            if s["scene"] == "play":
+            if s["scene"] == "skills":
+                down = sorted(int(b[2:]) for b in pressed if b[2:].isdigit() and b[2:] != "0")
+                if down:
+                    s["x"] = 20 * down[0]
+            elif s["scene"] == "play":
                 s["x"] += ("k:7" in pressed) - ("k:6" in pressed)
             elif s["scene"] == "menu":
                 key = "k:1" if "k:1" in pressed else "k:2" if "k:2" in pressed else None
@@ -322,7 +328,12 @@ class Keyed:
                 if s["held"] >= 10:
                     s["scene"] = "level" if key == "k:1" else "password"
         px = [0] * (256 * 192)
-        if self.s["scene"] == "menu":
+        if self.s["scene"] == "skills":
+            for y in range(40, 60):
+                px[y * 256 + 60:y * 256 + 200] = [0x00C000] * 140
+            for y in range(70, 76):
+                px[y * 256 + self.s["x"]:y * 256 + self.s["x"] + 8] = [0xC0C0C0] * 8
+        elif self.s["scene"] == "menu":
             for y in range(40, 60):
                 px[y * 256 + 60:y * 256 + 200] = [0x00C000] * 140
         elif self.s["scene"] in ("level", "password"):
@@ -346,12 +357,21 @@ class NumberKeyPokeTest(unittest.TestCase):
     """The last poke pairs are the cursor and Sinclair joysticks' number keys, which a menu
     reads as its choices."""
 
-    def poke(self, play: bool) -> bool:
+    def poke(self, play: bool, skills: bool = False, presses=()) -> bool:
         from picturedisc import pick
-        session = pick.Session(Keyed(play), 50, ZX)
-        line = pick.Line("walk")
+        session = pick.Session(Keyed(play, skills), 50, ZX)
+        line = pick.Line("script")
+        for p in presses:
+            line.press(*p)
         session.extend(line, 300)
         return session.poke(line, len(line.samples) - 1)
+
+    def test_a_scripts_own_number_key_isnt_held_with_the_pokes(self):
+        # Snake's script pressed 1 (its skill level) in the second before the poke: held
+        # over it, the poke's 2 lost to the 1 while both were down, so tapping 2 and holding
+        # it differed, and the menu answered (2026-12-16). A pair is held after it now.
+        self.assertFalse(self.poke(False, skills=True, presses=[(260, "k:1", 6)]))
+        self.assertFalse(self.poke(False, skills=True))
 
     def test_play_on_sinclair_keys_answers(self):
         self.assertTrue(self.poke(play=True))

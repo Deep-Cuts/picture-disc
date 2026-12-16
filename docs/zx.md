@@ -49,7 +49,12 @@ freely licensed homebrew. No owner's dump was run.
   held or tapped, takes the screen 8% (`probe.LEFT`) from where pressing
   nothing leaves it. On One-Way's menu holding 1 started the game, 45%
   away; on its contest splash any key left for the menu, 19% away. BASIC's own screen answering (its prompt typing P or O)
-  isn't play.
+  isn't play. A number pair is held and tapped only after the line's own
+  number keys in the poke's second are let go (2026-12-16): with Snake's
+  script pressing 1 at frame 300 and Enter at 400, a poke on the menu at 360
+  held 2 over the 1, the menu read the 1 while both were down, so tapping
+  and holding 2 differed and the menu was taken for play. Now that run
+  keeps the menu as its title and play after Enter.
 - **Saved states**: Fuse's state saved before the first frame never
   restores, so a Spectrum line keeps no state 0 and samples from its first
   saved state. Fuse keeps the keyboard and joystick outside its state:
