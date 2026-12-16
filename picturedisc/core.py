@@ -63,7 +63,7 @@ BUTTONS = {"b": 0, "y": 1, "select": 2, "start": 3, "up": 4, "down": 5, "left": 
 # Keyboard keys by name, for computers (libretro's RETROK codes): a letter or digit is
 # its own ASCII code; the rest by name.
 KEYS = {**{c: ord(c) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
-        "return": 13, "space": 32, "escape": 27, "backspace": 8, "up": 273, "down": 274,
+        "return": 13, "space": 32, "comma": 44, "escape": 27, "backspace": 8, "up": 273, "down": 274,
         "right": 275, "left": 276, **{f"f{n}": 281 + n for n in range(1, 9)},
         "shift": 304, "ctrl": 306}   # the left ones: a Spectrum's Caps Shift and Symbol Shift in Fuse
 # The mouse's buttons (libretro's RETRO_DEVICE_ID_MOUSE_*); its moves are names of their own
