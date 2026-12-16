@@ -11,7 +11,11 @@ pins, at idle priority (on the owner's desktop `lowprio scripts/record-fixtures`
 then look at the new picks before updating the test's expectations.
 
 `thwaite-script` replays Thwaite's pad-policy presses as a script, so the
-picking for a walk or a script runs on a real line too.
+picking for a walk or a script runs on a real line too. The Spectrum games
+run 120 s: Snake and 3D Dungeon walked (systems.WALKS), GLAZX by its
+per-dump script (tests/scripts/zx/<sha1>.json, the form a batch reads from
+the work folder's scripts/<system>/<sha1>.json). Name fixtures to record
+only those (`scripts/record-fixtures glazx snake`).
 """
 
 import argparse
@@ -27,8 +31,10 @@ from picturedisc import cli, library, run  # noqa: E402
 
 ROMS = ROOT / "tests" / "roms"
 FIXTURES = ROOT / "tests" / "fixtures"
+SCRIPTS = ROOT / "tests" / "scripts"
 GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc",
          "thwaite": "thwaite/thwaite.nes", "nova": "nova/nova.nes"}
+WALKED = {"snake": "snake/snake-1.01.tzx", "dungeon": "dungeon/dungeon_v7.z80", "glazx": "glazx/glazx48.tap"}
 
 
 def say(name: str, r: dict) -> None:
@@ -42,17 +48,32 @@ def say(name: str, r: dict) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cores", help="folder of cores (or PICTURE_DISC_CORES)")
+    ap.add_argument("names", nargs="*", help="fixtures to record (default: all)")
     args = ap.parse_args()
     cores = cli.cores_folder(args.cores, cli.work_folder())
+    names = set(args.names) or set(GAMES) | set(WALKED) | {"thwaite-script"}
     FIXTURES.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
+        for name, rom in WALKED.items():
+            if name not in names:
+                continue
+            dump = library.read(ROMS / rom)
+            script = SCRIPTS / dump.system.id / f"{dump.sha1}.json"
+            say(name, run.capture(cli.core_path(cores, dump.system), ROMS / rom, Path(tmp) / name,
+                                  seconds=dump.system.seconds, walk=not script.is_file(),
+                                  script=script if script.is_file() else None,
+                                  timeline=FIXTURES / f"{name}.json"))
         reports = {}
         for name, rom in GAMES.items():
+            if name not in names and not (name == "thwaite" and "thwaite-script" in names):
+                continue
             dump = library.read(ROMS / rom)
             r = run.capture(cli.core_path(cores, dump.system), ROMS / rom, Path(tmp) / name,
                             timeline=FIXTURES / f"{name}.json")
             say(name, r)
             reports[name] = r
+        if "thwaite-script" not in names:
+            return 0
         r = reports["thwaite"]
         script = Path(tmp) / "thwaite-script.json"
         script.write_text(json.dumps({"note": "Thwaite's pad-policy presses",

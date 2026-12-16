@@ -1,0 +1,8 @@
+game: Snake 1.01, by David Crespo Tascón
+system: zx
+file: snake-1.01.tzx, the 1.01 release asset
+sha1: b2adff6f744df9d472f3c5903628ebe4d9c5133f
+repository: https://github.com/dcrespo3d/zx-spectrum-snake
+tag: 1.01 (commit abcee8c59d53dd4d26d530ab0c2104a217e00073)
+licence: MIT (LICENSE)
+source: not kept here; the MIT licence doesn't ask for it

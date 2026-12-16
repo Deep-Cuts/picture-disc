@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from picturedisc import cli, cores, run, systems
+from picturedisc import cli, cores, library, run, systems
 
 ROMS = Path(__file__).resolve().parent / "roms"
 CORES = cli.cores_folder(None, cli.work_folder())
@@ -33,6 +33,15 @@ PINNED_PICKS = {
     "thwaite/thwaite.nes": ((210, "49db4e2819688d5d"), (318, "f98d3090caf063a6")),
     "nova/nova.nes": ((18, "d6ee6bf875df716c"), (2364, "9caa0223fc2484a4")),
 }
+# The Spectrum games the same way, walked or run by their per-dump script (tests/scripts),
+# 120 s each under the pinned fuse: the first title's and gameplay take's (frame, take id).
+# GLAZX's first title is its tape's loading screen. 3D Dungeon is a miss (test_pick.py).
+PINNED_WALKS = {
+    "snake/snake-1.01.tzx": ((546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
+    "dungeon/dungeon_v7.z80": (None, None),
+    "glazx/glazx48.tap": ((3, "dd1d0f6bd063b2a8"), (5904, "fff34a7cf540ffe8")),
+}
+SCRIPTS = ROMS.parent / "scripts"
 SCRIPT = {"note": "Start through the title, then hold right and press A",
           "inputs": [[600, "start", 6], [800, "start", 6], [1000, "start", 6],
                      [1100, "right", 300], [1150, "a", 6], [1300, "a", 6]]}
@@ -148,6 +157,27 @@ class PinnedFramesTest(unittest.TestCase):
                 self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
                 self.assertEqual(r["recipe"]["policy"], "play")
                 self.assertEqual(r["recipe"]["inputs"][0], [r["timeline"]["played"]["from"] + 1, "start", 6])
+
+    def test_pinned_cores_walk_to_the_pinned_takes(self):
+        pins = cores.pins()
+        for rom, (title, snap) in PINNED_WALKS.items():
+            dump = library.read(ROMS / rom)
+            core = cli.core_path(CORES, dump.system)
+            with self.subTest(rom):
+                if not core.is_file() or cores.commit(core) != pins[dump.system.core]["commit"]:
+                    self.skipTest(f"no {core.name} built at its pin in {CORES}")
+                script = SCRIPTS / dump.system.id / f"{dump.sha1}.json"
+                with tempfile.TemporaryDirectory() as out:
+                    r = run.capture(core, ROMS / rom, Path(out), seconds=dump.system.seconds,
+                                    walk=not script.is_file(), script=script if script.is_file() else None)
+                    self.assertTrue(r["ok"], r)
+                fixture = json.loads((ROMS.parent / "fixtures" / f"{rom.split('/')[0]}.json").read_text())
+                self.assertEqual([[t["kind"], t["rank"], t["line"], t["frame"], t["take"]] for t in r["takes"]],
+                                 fixture["takes"]["takes"], "the takes the fixture was recorded with")
+                first = {k: next(((t["frame"], t["take"]) for t in r["takes"] if t["kind"] == k), None)
+                         for k in ("title", "snap")}
+                self.assertEqual((first["title"], first["snap"]), (title, snap))
+                self.assertTrue(all(f["repeats"] for f in r["frames"] if "rank" in f), "rendered again, the same frame")
 
 
 if __name__ == "__main__":

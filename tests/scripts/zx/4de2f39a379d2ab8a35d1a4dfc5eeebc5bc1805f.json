@@ -1,0 +1,3 @@
+{"note": "GLAZX: 1 picks the keyboard on its title and 0 begins on the map menu, which the walk can't get past (1 takes it on to a menu of modes that wants F). The menu is held 4 s so the title's fixed part is read from the title alone. Then the glaz walks about.",
+ "inputs": [[760, "k:1", 6], [1010, "k:0", 6], [1150, "down", 50], [1250, "right", 50], [1350, "up", 50],
+            [1450, "left", 50], [1550, "right", 100], [1700, "down", 100]]}
