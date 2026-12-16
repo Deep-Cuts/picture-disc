@@ -88,6 +88,19 @@ def kept(work: Path, lst: str, name: str) -> Path:
     return folder(work) / lst / f"{name}.tsv"
 
 
+def program_list(work: Path, system_id: str) -> Path | None:
+    """The kept list of the programs a system's DAT names (DOS.dat), if it was fetched: what a
+    capture is handed to choose among several programs (dos.choose)."""
+    name = systems.SYSTEMS[system_id].programs_dat
+    path = kept(work, PROGRAMS, name) if name else None
+    return path if path is not None and path.is_file() else None
+
+
+def read_keys(path: str | Path) -> frozenset[str]:
+    """The keys of a kept list, its comment lines left out."""
+    return frozenset(line for line in Path(path).read_text().splitlines() if line and not line.startswith("#"))
+
+
 def blob_of(path: Path) -> str | None:
     """The blob sha a kept list was read from (its second line), or None."""
     try:

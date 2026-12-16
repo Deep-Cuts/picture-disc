@@ -118,8 +118,10 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
             script: str | Path | None = None, walk: bool = False,
             memory_mb: int = MEMORY_MB, cpu_seconds: int = CPU_SECONDS,
             wall_seconds: float = WALL_SECONDS, timeline: str | Path | None = None,
-            screens: str | Path | None = None, started=None) -> dict:
-    """Run one dump in a child process and return its report.
+            screens: str | Path | None = None, started=None, programs: str | Path | None = None) -> dict:
+    """Run one dump in a child process and return its report. `programs` is the kept list of
+    the programs DOS.dat names (lists.program_list), for a DOS game with several to choose
+    among (dos.choose).
 
     The report always has `ok`; when it is false, `error` says why in a few
     words (crashed, cpu limit, killed, timed out, unreadable, no core, load,
@@ -141,6 +143,8 @@ def capture(core: str | Path, rom: str | Path, out: str | Path, system: str | No
         argv += ["--timeline", str(Path(timeline).resolve())]
     if screens:
         argv += ["--screens", str(Path(screens).resolve())]
+    if programs:
+        argv += ["--programs", str(Path(programs).resolve())]
     return supervise(argv, wall_seconds, started)
 
 
@@ -226,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--walk", action="store_true", help="press through intros and menus (walk.py)")
     ap.add_argument("--timeline", help="write what the pickers read and were told here (a test fixture)")
     ap.add_argument("--screens", help="known bad screens of this system (screens/<system>.tsv)")
+    ap.add_argument("--programs", help="the programs DOS.dat names (lists/libretro-dos/DOS.tsv), to choose a start")
     args = ap.parse_args(argv)
     limits = limit(args.memory, args.cpu)
     # Cores print to stdout; keep it for the report and send theirs to stderr.
@@ -293,9 +298,10 @@ def boot(args) -> dict:
     pressed = held(script)
     launched = {}
     if dump.files is not None:  # a DOS game: what to start, in the zip the core gets
-        from . import dos
+        from . import dos, lists
+        named = lists.read_keys(args.programs) if getattr(args, "programs", None) else frozenset()
         dump.data, start = dos.launch(dump.files, dump.name, script.get("start") if script else None,
-                                      dos.dpmi_host(Path(args.core).parent))
+                                      dos.dpmi_host(Path(args.core).parent), named)
         dump.start, launched = start.recipe(), start.options
         dump.why = start.why
     options = dict(system.options, **launched, **(script["options"] if script else {}))

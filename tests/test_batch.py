@@ -121,10 +121,11 @@ class FakeCapture:
         self.results = results or {}  # file name -> function(sha1) -> report
         self.calls = []
 
-    def __call__(self, core, rom, out, system, seconds, at, script, walk, screens=None, started=None):
+    def __call__(self, core, rom, out, system, seconds, at, script, walk, screens=None, started=None,
+                 programs=None):
         name = Path(rom).name
         self.calls.append({"rom": name, "system": system, "seconds": seconds, "script": script, "walk": walk,
-                           "core": Path(core).name})
+                           "core": Path(core).name, **({"programs": programs} if programs else {})})
         if started:
             started(self)
         Path(out).mkdir(parents=True, exist_ok=True)
@@ -174,6 +175,28 @@ class BatchTest(Fixture):
         self.assertEqual(sorted(r["sha1"] for r in runs), sorted([sha1(b"game b"), sha1(b"game a")]))
         self.assertTrue(all(int(r["wrote"]) > 0 for r in runs))
         self.assertEqual(batch.todo(self.plan()), [], "a second batch has nothing to do")
+
+    def test_a_dos_capture_gets_the_dos_dat_list(self):
+        """A DOS capture is handed the kept DOS.dat list, to choose among several programs
+        (dos.choose); a capture of another system isn't, nor one with no list kept."""
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("GAME.EXE", b"MZ" + bytes(62))
+        self.put("game.zip", buf.getvalue())
+        self.put("a.gb", b"game a")
+        fake = FakeCapture()
+        self.batch(fake).run(batch.todo(self.plan()))
+        self.assertEqual([c.get("programs") for c in fake.calls], [None, None])
+        kept = lists.kept(self.work, lists.PROGRAMS, "DOS")
+        lists._write(kept, "DOS.dat", "0" * 40, ["00000000:1"], lists.PROGRAM_HEADER)
+        for p in (self.work / "takes").rglob("*.json"):
+            p.unlink()
+        fake = FakeCapture()
+        self.batch(fake).run(batch.todo(self.plan()))
+        self.assertEqual(sorted((c["system"], c.get("programs")) for c in fake.calls),
+                         [("dos", kept), ("gb", None)])
 
     def test_a_failure_waits_a_week_then_a_month(self):
         self.put("a.gb", b"game a")

@@ -79,7 +79,12 @@ it):
    package's `APPINFO` and `BATLINKS`. Of several, a batch file that runs
    another of them and that none runs (Kiloblaster's `KILO.BAT`); then the
    ones nearest the top; then the one named as the dump is; then a `START`,
-   `PLAY`, `GO`, `RUN` or `GAME`.
+   `PLAY`, `GO`, `RUN` or `GAME`; then the one program DOS.dat names, by its
+   CRC32 and size (among those nearest the top, then among all that are
+   left; its why is "the one DOS.dat names"). The capture child is handed
+   the kept list (`lists.program_list`, `--programs`) when `lists update`
+   has fetched it; without it the rule is skipped. It comes last, so no
+   start the other rules made changes.
 
 A game on its disks (a CD image: an `.iso`, or a `.cue` with its tracks; a
 floppy image: an `.img` or `.ima` of a floppy's size) has them mounted by
@@ -101,7 +106,10 @@ still refused.
 
 Still several is the `launch` error, listing them: the dump needs a script
 naming one. Liquid War's FreeDOS package (`LWDOS.EXE` and `LWDOSMAP.EXE`)
-stops there. A script that names a start and makes no presses is still
+still stops there: DOS.dat names Liquid War 5's `lwdos.exe` of 877,737
+bytes, and FreeDOS's 5.6.4 build is 1,346,056 (checked 2026-12-16). With a
+made-up list naming its `LWDOS.EXE` the rule starts it, and the run then
+stops at the child's 768 MB memory limit. A script that names a start and makes no presses is still
 walked (`batch.walked`). The report and the recipe say what started and why
 (`start`).
 
@@ -316,12 +324,12 @@ and pinned clock with no core; `tests/test_lists.py` and
 ## Left open
 
 Settled on 2026-12-16: the mouse and the joystick, gameplay on four more
-games, and games on disk images or with a `dosbox.conf` (above). Still open
+games, games on disk images or with a `dosbox.conf`, a start chosen by
+DOS.dat among several programs and DOS takedowns by program (above). Still open
 (filed as tasks): sparse screens judged blank or like the title (DOS
 Defender, NGE Nibbles; the Spectrum's fix, af8583f7, reads attribute cells
 a DOS game has none of); a walk that pauses a game with Space (Block Drop);
-CD images over 64 MB; choosing between several programs by DOS.dat
-(78f0bbca, Liquid War).
+CD images over 64 MB.
 
 Emeritus Pong's General Protection Fault as play starts (33f6c8d1); its DOS
 port times itself by the Pentium's time-stamp counter, which DOSBox gives

@@ -435,18 +435,19 @@ class Batch:
             shutil.rmtree(left, ignore_errors=True)
         screens = self.work / "screens" / f"{d.system}.tsv"
         screens = screens if screens.is_file() else None
+        named = {"programs": p} if (p := lists.program_list(self.work, d.system)) else {}
         seconds, walk = system.seconds if self.seconds is None else self.seconds, walked(script, d.system)
         report = self.capture(self.core(d.system), d.path, out, d.system, seconds, [], script, walk,
-                              screens=screens, started=self._started)
+                              screens=screens, started=self._started, **named)
         if walk and script is None and not self.stop.is_set():
             report = walk_again(self.work, report, d.path, out, seconds, lambda where, longer, pin: self.capture(
                 self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
-                started=self._started))
+                started=self._started, **named))
         if walk and script is None and not self.stop.is_set():
             report.setdefault("system", d.system)
             report = joystick_again(self.work, report, out, seconds, lambda where, longer, pin: self.capture(
                 self.core(d.system), d.path, where, d.system, longer, [], pin, True, screens=screens,
-                started=self._started))
+                started=self._started, **named))
         with self.lock:
             self.running.pop(threading.get_ident(), None)
         if self.stop.is_set():

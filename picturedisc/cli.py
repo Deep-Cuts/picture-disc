@@ -62,14 +62,15 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
     else:
         screens = work / "screens" / f"{sid}.tsv"
         screens = screens if screens.is_file() else None
+        named = lists.program_list(work, sid)
         out, secs = work / "frames" / sid / sha1, dump.system.seconds if seconds is None else seconds
-        report = run.capture(core, path, out, sid, secs, at, script, walk, screens=screens)
+        report = run.capture(core, path, out, sid, secs, at, script, walk, screens=screens, programs=named)
         if walk and not script:
             report = batch.walk_again(work, report, path, out, secs, lambda where, longer, pin: run.capture(
-                core, path, where, sid, longer, at, pin, True, screens=screens))
+                core, path, where, sid, longer, at, pin, True, screens=screens, programs=named))
             report.setdefault("system", sid)
             report = batch.joystick_again(work, report, out, secs, lambda where, longer, pin: run.capture(
-                core, path, where, sid, longer, at, pin, True, screens=screens))
+                core, path, where, sid, longer, at, pin, True, screens=screens, programs=named))
     report.setdefault("system", sid)
     report.setdefault("sha1", sha1)
     batch.save_report(work, report)
