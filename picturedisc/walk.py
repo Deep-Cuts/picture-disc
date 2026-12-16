@@ -8,7 +8,9 @@ such moves, one at a time, reading the screen between them:
 - A dump the core would start wrong is started by hand (Walk.boot): a C64
   disk whose first program can't be loaded, which VICE's LOAD"*",8,1 takes,
   gets autostart turned off and the load of the first program that can be
-  typed at READY (c64_boot). The walker doesn't press until that is typed.
+  typed at READY (c64_boot); a tape image whose first program is a picture or
+  an intro before the game gets that program stopped and the game loaded and
+  run (t64_boot). The walker doesn't press until that is typed.
 - It waits until the program runs: for EARLIEST (the screen is blank while
   the machine resets), then while MACHINE of the screen is in the machine's
   own colours and each of them covers EACH of it (the C64's READY and
@@ -81,6 +83,9 @@ GAP = 6          # frames between the keys of a typed answer
 REWORDED = 0.25  # share of a text screen's characters that change when it moves on
 ANSWERS = ("k:n", "k:y")  # moves tried first again after they took
 BOOT = 250       # the frame a load is typed on: READY is up by then on a PAL or an NTSC C64
+# RUN/STOP held over these frames stops the program autostart loads from a tape: its LOAD
+# waits on FOUND from frame 175 and it types RUN at 745 (a PAL C64, 2026-12-15).
+STOPPED = (200, 900)
 
 
 @dataclass(frozen=True)
@@ -223,7 +228,11 @@ def c64_boot(name: str, data: bytes) -> tuple[dict[str, str], list[list]] | None
     it runs from $FFA2 into page zero (2026-12-15). One that loads lower may take over
     on the way (Mfla's first file, 68950 bytes from $02BF, does). Autostart off, and
     LOAD"<the first program that can be loaded>",8,1 typed at READY. None for any other
-    dump, or when that program's name has a key the runner can't type."""
+    dump, or when that program's name has a key the runner can't type. A tape image
+    whose game isn't its first program is started by t64_boot."""
+    if name.lower().endswith(".t64"):
+        inputs = t64_boot(data)
+        return ({}, inputs) if inputs else None
     if not name.lower().endswith(".d64"):
         return None
     programs = d64_programs(data)
@@ -233,6 +242,52 @@ def c64_boot(name: str, data: bytes) -> tuple[dict[str, str], list[list]] | None
     if loads is None or not _TYPEABLE.fullmatch(loads):
         return None
     return {"vice_autostart": "disabled"}, typed(BOOT, f'LOAD"{loads}",8,1\n')
+
+
+def t64_programs(data: bytes) -> list[tuple[str, int, int]]:
+    """The programs on a .t64 tape image, in its directory's order: (name, the address
+    it loads at, how many bytes it loads). Empty for bytes that aren't one."""
+    if not data.startswith(b"C64") or len(data) < 64:
+        return []
+    out = []
+    for i in range(int.from_bytes(data[34:36], "little")):
+        entry = data[64 + 32 * i:96 + 32 * i]
+        if len(entry) < 32 or not entry[0]:  # past the end, or a free slot
+            continue
+        at, end = int.from_bytes(entry[2:4], "little"), int.from_bytes(entry[4:6], "little")
+        out.append((entry[16:32].decode("latin-1").rstrip(" \xa0"), at, (end - at) & 0xFFFF))
+    return out
+
+
+def t64_boot(data: bytes) -> list[list] | None:
+    """How to start a tape image whose first program isn't the game: one of several
+    programs that each start themselves (from $0801, BASIC's start), put on one tape
+    by a cracker, where the first program that is half the size of the biggest or
+    more (the game, or its first part) isn't the first on the tape. The one before it
+    is a picture, docs or an intro; Super Off Road's picture shows for ever, its
+    processor spinning with interrupts off (2026-12-15), and a tape's owner reset the
+    machine and loaded on. With the tape image VICE presses play only for its
+    autostart, so that stays on: RUN/STOP held over STOPPED stops the RUN it types,
+    then LOAD, the next program on the tape (or LOAD"<its name>" when it is further
+    on), Space to end the wait on FOUND and RUN. None for any other tape, or when
+    the game's name can't be typed or names an earlier program too."""
+    programs = t64_programs(data)
+    starts = [(i, size) for i, (_, at, size) in enumerate(programs) if at == 0x0801]
+    if len(starts) < 2:
+        return None
+    biggest = max(size for _, size in starts)
+    game = next(i for i, size in starts if 2 * size >= biggest)
+    if game == 0:
+        return None
+    name = ""
+    if game > 1:
+        name = re.match(r"[A-Z0-9 ]*", programs[game][0]).group().rstrip()
+        if not name or any(n.startswith(name) for n, _, _ in programs[1:game]):
+            return None  # the KERNAL loads the first program whose name starts so
+    load = typed(STOPPED[1] + 50, f'LOAD"{name}"\n' if name else "LOAD\n")
+    done = load[-1][0]
+    return [[STOPPED[0], "k:escape", STOPPED[1] - STOPPED[0]], *load,
+            [done + 60, "k:space", 6], *typed(done + 120, "RUN\n")]
 
 
 def same(cells: bytes, shapes: list[tuple]) -> float:
