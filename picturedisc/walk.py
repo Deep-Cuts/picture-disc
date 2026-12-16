@@ -204,6 +204,45 @@ def d64_programs(data: bytes) -> list[tuple[str, int, int]]:
     return out
 
 
+def d64_name(data: bytes) -> str:
+    """A .d64's own name, from its header (track 18, sector 0): "GAME DISK 2". Empty for
+    an image of another size."""
+    if len(data) not in D64_SIZES:
+        return ""
+    at = 357 * 256   # the sectors of tracks 1 to 17
+    return data[at + 0x90:at + 0xA0].rstrip(b"\xa0").decode("latin-1").strip()
+
+
+def d64_id(data: bytes) -> str:
+    """A .d64's id, the two characters after its name in the header ("S2"). Empty for an
+    image of another size."""
+    if len(data) not in D64_SIZES:
+        return ""
+    at = 357 * 256
+    return data[at + 0xA2:at + 0xA4].decode("latin-1").strip()
+
+
+def disk_sides(disks: list) -> tuple[str, ...]:
+    """Which side or disk of the game each of its images is, as a number ("2"), for
+    disk_asked: from the file's name ("Street Rod (Side 2).d64", library.side_of), else
+    from a .d64's own name ("C.GAMES SIDE 3") or its id (S1, as California Games' sides
+    have it), else from a number that ends the file's name ("Cal. Games 2.d64"), else ""
+    (the image's place decides)."""
+    from .library import side_of
+    out = []
+    for d in disks:
+        got = side_of(d.name)
+        if got is not None:
+            out.append(str(got[1]))
+            continue
+        name, ident = d64_name(d.data).upper(), d64_id(d.data).upper()
+        m = re.search(r"\b(?:SIDE|DISK|DISC)\s*([1-9]|[A-D]|II|I)$", name) or \
+            re.fullmatch(r"S([1-9])", ident) or re.search(r"(?:^|[^0-9])([1-9])$", d.name.rsplit(".", 1)[0])
+        n = side_number(m.group(1)) if m else None
+        out.append(str(n) if n else "")
+    return tuple(out)
+
+
 def typed(at: int, text: str) -> list[list]:
     """Script inputs that type `text` from frame `at`: a newline is Return, a quote 2 with
     Shift held from a frame before (Shift and 2 on one frame typed 2 at times)."""
@@ -358,13 +397,56 @@ def looker(core) -> Callable[[], tuple | None]:
     return look
 
 
+# A screen asking for another disk or side: INSERT SIDE 2, PLEASE INSERT DISK B, USE SIDE
+# ONE; and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK.
+DISK_ASKED = (r"\b(?:INSERT|PUT IN|PLACE|USE|TURN TO|FLIP TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*"
+              r"(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])")
+DISK_TURNED = (r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|"
+               r"\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|"
+               r"\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b")
+SIDES = {"ONE": 1, "TWO": 2, "THREE": 3, "FOUR": 4, "I": 1, "II": 2, "III": 3, "IV": 4,
+         "A": 1, "B": 2, "C": 3, "D": 4}
+
+
+def side_number(word: str) -> int | None:
+    """A side's or disk's name as a number: 2, B, TWO and II are 2. None for anything else."""
+    word = word.strip().upper()
+    if word.isdigit():
+        return int(word) or None
+    return SIDES.get(word)
+
+
+def disk_asked(text: str, disks: tuple[str, ...], inserted: int = 1) -> int | None:
+    """Which of a game's disk images (from 1) a screen's text asks to have put in, when
+    it asks for one that isn't: the image whose side (`disks`, each image's side as a
+    number, or "" when its name doesn't say; disk_sides) is the one named, else the one
+    in that place when none of them says; for TURN THE DISK OVER, the next one. None
+    when it asks for none, for the one in, or for one the game hasn't got."""
+    if len(disks) < 2:
+        return None
+    t = re.sub(r"[ \t]+", " ", text.upper())
+    want = None
+    m = re.search(DISK_ASKED, t, re.S)
+    if m:
+        n = side_number(m.group(1))
+        if n is not None:
+            named = [i for i, side in enumerate(disks, 1) if side == str(n)]
+            want = named[0] if named else n if n <= len(disks) and not disks[n - 1] else None
+    elif re.search(DISK_TURNED, t, re.S):
+        want = inserted % len(disks) + 1
+    return want if want != inserted else None
+
+
 def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool = False,
-            mouse: bool = False) -> list[tuple[str, int]]:
+            mouse: bool = False, disks: tuple[str, ...] = (), inserted: int = 1) -> list[tuple[str, int]]:
     """The presses a screen's text asks for, in order, each (buttons, hold) as in
     Walk.moves, where buttons may be a sequence ("k:1,k:return", pressed one after
     the other): a typed answer is its key then Return, since a BASIC program's INPUT
     waits for Return and a GET takes the key and ignores it. In order:
 
+    - for a game on several disks (`disks`, their sides; `inserted`, the one in), a
+      screen asking for another (disk_asked): that disk swapped in ("d:2"), then what
+      else the screen asks for (PRESS FIRE, RETURN), which the next presses give;
     - a Y/N question: N, then Y; Y first for a question about the drive or the
       sound (a trainer's "unlimited lives?" or a skill code is better left at N);
     - a key it names: PRESS S TO START, HIT 'P', (J)OYSTICK then (G)AME (`keyed_words`,
@@ -388,6 +470,9 @@ def prompts(text: str, keyed_words: tuple[str, ...] = Walk.keyed, keyboard: bool
     def add(*moves):
         out.extend(m for m in moves if m not in out)
 
+    swap = disk_asked(text, disks, inserted)
+    if swap is not None:
+        add((f"d:{swap}", 6))
     for m in re.finditer(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)", t):
         start = t.rfind("\n", 0, t.rfind("\n", 0, t.rfind("\n", 0, m.start()) ) ) + 1
         line = t[start:m.end()]  # the question's line and the two above it
@@ -461,7 +546,7 @@ WALKS = {
                 # A load that never ran or fell back to READY is walked again on a true 1541:
                 # slower (a disk load takes a minute or more), but some fast loaders need it.
                 retry={"vice_drive_true_emulation": "enabled"},
-                retry_for=(".d64", ".g64", ".d71", ".d81"),
+                retry_for=(".d64", ".g64", ".d71", ".d81", ".m3u"),
                 boot=c64_boot),
     # The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
     # half a second (the Kempston's, on the pad's A: Fuse makes B Up), Enter (a menu's start,
@@ -528,8 +613,12 @@ class Walker:
     at LATEST anyway)."""
 
     def __init__(self, walk: Walk, fps: float, look: Callable[[], tuple | None] | None = None,
-                 first: list[list] | None = None):
+                 first: list[list] | None = None, disks: tuple[str, ...] = ()):
+        """`disks` are the sides of a game's disk images, in their order (disk_sides), when
+        it has several: a screen asking for another gets it swapped in (prompts)."""
         self.moves = walk.moves
+        self.disks = tuple(disks)
+        self.inserted = 1                # the disk image in the drive, from 1
         self.read = walk.text if look else None
         self.look = look
         self.text = ""                   # the screen's text at the last press
@@ -664,7 +753,8 @@ class Walker:
         seen = self.look() if self.read else None
         self.text = self.read(*seen) if seen is not None else ""
         self.machine_said = machine_text(self.text, self.said)
-        self._asked = () if self.machine_said else tuple(prompts(self.text, self.keyed, self.keyboard, self.mouse))
+        self._asked = () if self.machine_said else tuple(prompts(self.text, self.keyed, self.keyboard, self.mouse,
+                                                                 self.disks, self.inserted))
         tries: dict = {}
         for move in self._asked:  # the n-th listing of a move is its n-th try
             n = tries[move] = tries.get(move, 0) + 1
@@ -675,6 +765,7 @@ class Walker:
         for step in buttons.split(","):
             made.append([at, step, hold])
             at += hold + GAP
+            self.inserted = next((int(b[2:]) for b in step.split("+") if b.startswith("d:")), self.inserted)
         self.inputs.extend(made)
         said = " / ".join(line.strip() for line in self.text.splitlines() if line.strip())
         self.log.append({"frame": f + 1, "buttons": buttons, "hold": hold, "why": why, "took": None,

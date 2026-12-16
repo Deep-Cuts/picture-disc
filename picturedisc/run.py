@@ -308,7 +308,7 @@ def boot(args) -> dict:
     walker = None
     started: list[list] = []  # the inputs a walk starts its dump with (Walk.boot)
     if getattr(args, "walk", False):
-        from .walk import WALKS, Walker, looker
+        from .walk import WALKS, Walker, disk_sides, looker
         if (script and script["inputs"]) or system.id not in WALKS:
             raise ValueError("a walk is for a system with moves, and its script only pins options")
         how = WALKS[system.id].boot and WALKS[system.id].boot(dump.name, dump.data)
@@ -326,16 +326,19 @@ def boot(args) -> dict:
     core = Core(args.core, here, options, system.pads, system.wiring, clock=moment, devices=devices)
     name = content_name(system, dump.name)
     fullpath = None
-    if core.need_fullpath:  # a copy in the temporary folder, never the library's file
+    if dump.disks:
+        name = fullpath = playlist(here, system, dump.disks, core.need_fullpath)
+    elif core.need_fullpath:  # a copy in the temporary folder, never the library's file
         fullpath = here / name
         fullpath.write_bytes(dump.data)
-    core.load(dump.data, name, fullpath)
+    core.load(dump.data, str(name), fullpath)
     av = core.av_info()
     core.revive, core.reload = round(system.revive * av["fps"]), system.reload
     core.clock_rate = av["fps"]
     if walker is None and getattr(args, "walk", False):
         rules = WALKS[system.id].plugged() if core.devices else WALKS[system.id]
-        walker = Walker(rules, av["fps"], look=looker(core), first=started)
+        walker = Walker(rules, av["fps"], look=looker(core), first=started,
+                        disks=disk_sides(dump.disks) if dump.disks else ())
     total = max(1, round(args.seconds * av["fps"]))
     if not args.at:
         return picked(args, core, dump, system, script, walker, av, options, cpu0)
@@ -399,7 +402,7 @@ def boot(args) -> dict:
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
               "policy_version": 1, "frames": total, "bios": None,
-              **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices))}
+              **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices), dump.disks)}
     if script:
         recipe["inputs"] = script["inputs"]
     if walker:
@@ -424,6 +427,26 @@ def boot(args) -> dict:
     }
 
 
+def playlist(here: Path, system, disks: list, fullpath: bool) -> Path:
+    """Write a game's disks into the temporary folder, each under the name the core is
+    told it has (content_name; a second disk of the same name gets its place in front),
+    and an .m3u naming them in order, the first disk's name with .m3u: the core loads
+    them all from it and swaps between them (core.Disks). CoreError for a core that
+    takes its games from memory, which can't be handed several."""
+    from .core import CoreError
+    if not fullpath:
+        raise CoreError("core takes one game from memory, not several disks")
+    names: list[str] = []
+    for i, d in enumerate(disks, 1):
+        n = content_name(system, d.name)
+        n = f"{i}-{n}" if n in names or n.lower().endswith(".m3u") else n
+        (here / n).write_bytes(d.data)
+        names.append(n)
+    m3u = here / (Path(names[0]).stem + ".m3u")
+    m3u.write_text("".join(n + "\n" for n in names))
+    return m3u
+
+
 def content_name(system, name: str) -> str:
     """The name the core is told the dump has: its own, or for a system with `plain_name`
     game.<its extension> (or its `content`, a DOS game's game.dosz), so a file renamed in a
@@ -433,13 +456,17 @@ def content_name(system, name: str) -> str:
     return system.content or "game" + Path(name).suffix.lower()
 
 
-def wiring(system, name: str, start: dict | None = None, clock: bool = False, joystick: bool = False) -> dict:
+def wiring(system, name: str, start: dict | None = None, clock: bool = False, joystick: bool = False,
+           disks: list | None = None) -> dict:
     """What a recipe says beyond the core's options about how the game was run, for the
     systems that need it: the ports the pad answers on, the keys held with its buttons,
     the name the core saw, what a DOS game started, the day its clock was pinned to
-    (`clock`, when the core took the pin) and a joystick plugged in. Nothing for the
-    others, so their recipes keep their ids."""
+    (`clock`, when the core took the pin), a joystick plugged in and the sha1s of a game's
+    disks, when it has several (library.read_disks). Nothing for the others, so their
+    recipes keep their ids."""
     out = {}
+    if disks:
+        out["disks"] = [d.sha1 for d in disks]
     if start is not None:
         out["start"] = start
     if clock and system.clock:
@@ -550,7 +577,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
-              "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices))}
+              "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices), dump.disks)}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \
         lines["played"].inputs()
     recipe["inputs"] = inputs
