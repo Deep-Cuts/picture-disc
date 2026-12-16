@@ -1,9 +1,0 @@
-game: 3D Dungeon (dungeon_v7), by DW0RKiN
-system: zx
-file: dungeon_v7.z80, a snapshot kept in the repository (no releases)
-sha1: 9b69b78b6a4721926149ffdb274f7e464180d30e
-repository: https://github.com/DW0RKiN/3D-Dungeon (since moved to
-  https://codeberg.org/DW0RKiN/3D-Dungeon)
-commit: e40b3112c9155846d7b0fc0cf9f929b620abd44f (master, 2023-09-11)
-licence: MIT (LICENSE; its copyright line names no one)
-source: not kept here; the MIT licence doesn't ask for it
