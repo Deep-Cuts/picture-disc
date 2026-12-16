@@ -347,7 +347,10 @@ def pack(samples: list[Sample]) -> dict:
     width = 1 if top < 1 << 8 else 2 if top < 1 << 16 else 4
     raw = b"".join(b"".join(c.to_bytes(width, "big") for c in s.sig) for s in samples)
     rows = [[s.frame, s.bg, s.detail, s.colours, s.diff] for s in samples]
-    return {"cells": len(samples[0].sig) if samples else 0, "width": width,
+    lens = [len(s.sig) for s in samples]
+    return {"cells": lens[0] if samples else 0, "width": width,
+            # a DOS game's frames change size (text mode, graphics), and so its signatures
+            **({"lens": lens} if len(set(lens)) > 1 else {}),
             "measures": _squeeze(json.dumps(rows, separators=(",", ":")).encode()),
             "sigs": _squeeze(raw)}
 
@@ -356,9 +359,11 @@ def unpack(data: dict) -> list[Sample]:
     width, n = data["width"], data["cells"]
     rows = json.loads(lzma.decompress(base64.b64decode(data["measures"])))
     raw = lzma.decompress(base64.b64decode(data["sigs"]))
-    out = []
-    for k, (frame, bg, detail, colours, diff) in enumerate(rows):
-        chunk = raw[k * n * width:(k + 1) * n * width]
-        sig = array("I", (int.from_bytes(chunk[c * width:(c + 1) * width], "big") for c in range(n)))
+    lens = data.get("lens") or [n] * len(rows)
+    out, at = [], 0
+    for (frame, bg, detail, colours, diff), m in zip(rows, lens):
+        chunk = raw[at:at + m * width]
+        at += m * width
+        sig = array("I", (int.from_bytes(chunk[c * width:(c + 1) * width], "big") for c in range(m)))
         out.append(Sample(frame, bg, detail, colours, diff, sig))
     return out
