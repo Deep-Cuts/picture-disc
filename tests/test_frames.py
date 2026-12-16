@@ -206,6 +206,31 @@ class TextPageTest(unittest.TestCase):
         self.assertEqual(glyphs, filled)
 
 
+class BarsTest(unittest.TestCase):
+    """Raster bars in the border (frames.bars), on a 64 by 40 frame with 8 pixels of border."""
+
+    @staticmethod
+    def frame(border) -> list[int]:
+        px = []
+        for y in range(40):
+            row = [border(y)] * 64
+            row[8:56] = [0x000000] * 48
+            px += row
+        return px
+
+    def test_one_colour_and_a_split_are_no_bars(self):
+        self.assertEqual(frames.bars(self.frame(lambda y: 0x6C5EB5), 64, 40, 8), 1)
+        self.assertEqual(frames.bars(self.frame(lambda y: 0x6C5EB5 if y < 30 else 0x352879), 64, 40, 8), 2)
+
+    def test_bars_rolling_through(self):
+        colours = (0x352879, 0x6C5EB5, 0x70A4B2, 0xFFFFFF, 0x9A6759, 0xB8C76F)
+        px = self.frame(lambda y: colours[(y // 3) % len(colours)])
+        self.assertEqual(frames.bars(px, 64, 40, 8), 6)
+        px[5 * 64 + 2] = 0x123456  # a row a change cuts across isn't counted
+        self.assertEqual(frames.bars(px, 64, 40, 8), 6)
+        self.assertEqual(frames.bars(px, 64, 40, 0), 0)
+
+
 class ScreenTest(unittest.TestCase):
     def test_a_blinking_cursor_stays_the_same_screen(self):
         # The C64's READY prompt with its cursor on and off. The cursor's cell moves its mean

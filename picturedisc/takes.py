@@ -54,7 +54,7 @@ POKES = 24          # pokes at most, best candidate first; one that fails rules 
 BLANK_TITLE = 0.97  # bg at or over this is a blank title
 
 # Why a take is bad: one fixed list for the rules, the contact sheet, the issue form and
-# the verdicts (design section 7). wrong and other are for people; no rule gives them.
+# the verdicts (design section 7). other is for people, and wrong too but for a crack intro (judge).
 REASONS = ("blank", "fade", "title", "still", "duplicate", "unstable", "boot", "text", "story",
            "wrong", "other")
 TITLES, SNAPS = 2, 4    # takes kept per dump: titles, gameplay
@@ -65,6 +65,13 @@ REJECTS = 2             # rejected takes reported per kind and reason
 TEXT_SHARE = 0.5        # a page of text: this share or more of its filled cells are glyphs
 TEXT_MIN = 12           # ... and at least this many glyph cells (a few words)
 SCREEN_CELLS = 4        # a known bad screen matches with up to this many of 192 cells different
+# A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
+# game's own screens (a publisher presents, a homebrew game's credits greet: Mistral
+# Report's "Greets:") over raster bars rolling through the border (frames.bars), which a
+# game's own title may have by themselves too.
+CRACKED = ("CRACKED", "CRACKER", "CRACKERS", "CRACKING", "TRAINED", "TRAINER", "TRAINERS")
+PRESENTED = ("PRESENTS", "PRESENT", "GREETINGS", "GREETS", "GREETZ")
+BARS = 5                # colours striping the border that make raster bars
 
 
 @dataclass(frozen=True)
@@ -214,6 +221,25 @@ def is_text(facts: dict) -> bool:
     return glyphs is not None and glyphs >= TEXT_MIN and glyphs >= TEXT_SHARE * filled
 
 
+def intro_words(text: str) -> list[str]:
+    """The words of a crack intro (CRACKED and PRESENTED) a screen's text says, in order,
+    each once: what a take's `words` fact holds."""
+    import re
+    out: list[str] = []
+    for m in re.finditer(r"[A-Z]+", text.upper()):
+        if m.group() in CRACKED + PRESENTED and m.group() not in out:
+            out.append(m.group())
+    return out
+
+
+def crack_intro(facts: dict) -> bool:
+    """Whether a take is a crack intro: its text says a word of CRACKED, or one of PRESENTED
+    over raster bars of BARS colours or more in the border."""
+    words = facts.get("words") or ()
+    return any(w in CRACKED for w in words) or \
+        (facts.get("bars", 0) >= BARS and any(w in PRESENTED for w in words))
+
+
 def known_screen(facts: dict, screens) -> str | None:
     """The name of the known bad screen this take matches, if any. `screens` is
     [(signature, name)], as read from screens/<system>.tsv."""
@@ -231,7 +257,9 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
     A title that is a page of text is bad only when another title passes (`alone` false):
     some games' only title is a page of text (Libbet's). A gameplay take that answered a poke
     by something other than words moving (`plays`, DOS: pick.Session._words) isn't a page of
-    words, however many it shows: ZZT plays on a board of them."""
+    words, however many it shows: ZZT plays on a board of them. A title that is a crack
+    intro (crack_intro) is `wrong`, even when it is the only one: a cracked dump's intro is
+    never the game's title. A gameplay take can't be one, as an intro ignores the pad."""
     out = []
     if kind == "title":
         if facts["bg"] >= BLANK_TITLE:
@@ -255,6 +283,8 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
         out.append("text")
     if kind == "snap" and facts.get("answers") is False:
         out.append("story")
+    if kind == "title" and crack_intro(facts):
+        out.append("wrong")
     return out
 
 

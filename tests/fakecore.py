@@ -97,3 +97,6 @@ class FakeCore:
 
     def restore(self, state: bytes) -> None:
         self.s = pickle.loads(state)
+
+    def ram(self) -> None:
+        return None   # no memory to read the screen's text from
