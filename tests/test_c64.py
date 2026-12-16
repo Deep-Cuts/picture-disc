@@ -45,6 +45,18 @@ class C64Test(unittest.TestCase):
             self.assertEqual(systems.by_extension(name).id, "c64", name)
         self.assertEqual(systems.SYSTEMS["c64"].core, "vice_x64sc")
 
+    def test_vice_leaves_nothing_to_chance(self):
+        """Random RAM bits, a random autostart delay and a wobbling drive made one dump run
+        differently each time (HesGames' loads hung in 2 captures of 4): VICE reads its
+        vicerc from the core's folder, which the capture writes."""
+        c64 = systems.SYSTEMS["c64"]
+        self.assertEqual(c64.options["vice_read_vicerc"], "enabled")
+        rc = c64.files["vicerc"]
+        self.assertTrue(rc.startswith("[C64SC]\n"))
+        for line in ("RAMInitRandomChance=0", "AutostartDelayRandom=0", "Drive8WobbleFrequency=0",
+                     "Drive8WobbleAmplitude=0"):
+            self.assertIn(line, rc.splitlines())
+
 
 if __name__ == "__main__":
     unittest.main()
