@@ -295,16 +295,18 @@ class ScreenTextTest(unittest.TestCase):
     384x272 picture with the text area at (32, 35)."""
 
     @staticmethod
-    def draw(cells: bytes) -> list[int]:
+    def draw(cells: bytes, right: int = 0, gaps: bool = False) -> list[int]:
+        """The picture of these cells, moved `right` pixels; with `gaps`, each letter's first
+        and last columns left blank, as the C64's own letters leave them."""
         rgb = [0] * (384 * 272)
         for i, ch in enumerate(cells):
             if (ch & 0x7F) in (32, 96):
                 continue
             r, c = divmod(i, 40)
             for y in range(8):
-                for x in range(8):
+                for x in range(1, 7) if gaps else range(8):
                     if (x * 7 + y * 3 + ch) % 5 < 2:
-                        rgb[(35 + r * 8 + y) * 384 + 32 + c * 8 + x] = 1
+                        rgb[(35 + r * 8 + y) * 384 + 32 + right + c * 8 + x] = 1
         return rgb
 
     @staticmethod
@@ -320,6 +322,24 @@ class ScreenTextTest(unittest.TestCase):
         ram[0x4400:0x4400 + 1000] = screen_
         text = walk.c64_text(bytes(ram), 384, 272, self.draw(screen_))
         self.assertEqual(text.split("\n")[0], "PRESS S TO START GAME")
+
+    def test_a_few_words_moved_right(self):
+        # California Games' request for side 1, alone on the screen 7 pixels right of the
+        # usual place, repeats its letters in 9 cells
+        screen_ = self.codes("\n" * 10 + "          PLEASE INSERT SIDE 1")
+        ram = bytearray(65536)
+        ram[0x2000:0x2000 + 1000] = screen_
+        self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(screen_, 7, True)).strip(),
+                         "PLEASE INSERT SIDE 1")
+        self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(screen_, 0, True)).strip(),
+                         "PLEASE INSERT SIDE 1")
+        self.assertEqual(walk.scrolled_right(384, self.draw(screen_, 7, True)), 7)
+        few = self.codes("\n" * 10 + "          PRESS FIRE NOW")   # 6 repeated cells, drawn alike
+        ram[0x2000:0x2000 + 1000] = few
+        self.assertIn("PRESS FIRE NOW", walk.c64_text(bytes(ram), 384, 272, self.draw(few, 0, True)))
+        fewer = self.codes("\n" * 10 + "          INSERT DISK")       # 4 repeated cells: too few
+        ram[0x2000:0x2000 + 1000] = fewer
+        self.assertEqual(walk.c64_text(bytes(ram), 384, 272, self.draw(fewer, 0, True)), "")
 
     def test_memory_that_only_lines_up_is_not_read(self):
         import random
