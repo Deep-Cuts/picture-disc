@@ -181,9 +181,10 @@ Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 
 Snake (MIT), A World of One-Way (Apache-2.0) and 666 (ISC) are in
 `tests/roms/`, with fixtures (`tests/test_pick.py`) and live runs at the
-pin (`tests/test_cores.py`): One-Way and 666 walked, Snake by its per-dump
-script (`tests/scripts/zx/<sha1>.json`), so a script on a real Spectrum line
-stays covered.
+pin (`tests/test_cores.py`): One-Way, 666 and Snake's `.z80` snapshot
+(below) walked, Snake's tape by its per-dump script
+(`tests/scripts/zx/<sha1>.json`), so a script on a real Spectrum line stays
+covered.
 
 GLAZX and 3D Dungeon were taken out on 2026-12-16 (they stay in git
 history). GLAZX's README credits "tiles from some retro games", a font from
@@ -197,8 +198,18 @@ from Craiyon pictures, No Future's loading screen and tune have
 no stated source, and 7.7.7.7's loading screen is a photograph. What they
 covered is kept by Snake's script and by made-up tests
 (`tests/test_pick.py`): a frame round the screen isn't a logo, and a screen
-is poked again only after the press that showed it. A real `.z80` snapshot
-run went with 3D Dungeon.
+is poked again only after the press that showed it.
+
+A real `.z80` snapshot run went with 3D Dungeon. No openly licensed game
+shipped as a snapshot was found to take its place, so Snake's tape is made
+into one (`tests/zxsnap.py`, `tests/roms/snakez80`, 2026-12-16): run 250
+frames under the pinned Fuse to its menu, the core's state (Fuse saves an
+SZX snapshot) rewritten as a 48K `.z80` version 3, RAM and registers only.
+It is made again byte for byte at the pin. Walked, it keeps the same menu
+as the tape (the same take id) and its first level at skill 5. It opens on
+the game, not on BASIC, so BASIC's own screen (`boot`) is met on a real
+run no more; `tests/test_zx.py` covers it with no core.
 
 `tests/test_zx.py` covers tapes, loading screens, the font check, BASIC's
-screen, the keyboard, the number-key pokes and the walk with no core.
+screen, the keyboard, the number-key pokes, the snapshot's rewriting and
+the walk with no core.
