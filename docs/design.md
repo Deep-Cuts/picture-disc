@@ -289,7 +289,10 @@ As local-capture.md section 2, with the package renamed and two changes.
   `RLIMIT_CPU` 120 s, a 180 s wall-clock timeout then `SIGKILL`, a fresh
   temporary folder as working, system and save directory, the ROM handed
   over as data. Mesen segfaulted in the experiment and took only its own
-  process down (measured).
+  process down (measured). The states a line keeps, one a second, go to an
+  unnamed temporary file once they are a megabyte or more (`core.Spill`):
+  Liquid War's 11 MB DOSBox states (675 MB in 90 s) had run it out of the
+  cap (2026-12-16).
 - **Pinned options per system,** in `systems.py`: fceumm overscan 0 and 0
   (256x240), gambatte colourisation off, hardware mode Auto and its boot
   ROM option off (the core's default is on; with an empty system folder it

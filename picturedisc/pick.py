@@ -28,7 +28,7 @@ from __future__ import annotations
 from array import array
 
 from . import frames, probe, takes
-from .core import CoreError
+from .core import CoreError, Spill
 from .play import PLAY_SECONDS, Policy
 from .run import SAMPLE
 
@@ -105,6 +105,7 @@ class Session:
         self.size = None
         self.palette: dict[int, int] = {}   # colour -> its number in signatures
         self.pixels: dict[tuple[str, int], dict] = {}   # what `look` rendered, for writing PNGs
+        self.spill = Spill()   # the lines' big states, on disk (core.Spill)
 
     # -- running -----------------------------------------------------------------
 
@@ -157,7 +158,7 @@ class Session:
         line's first press (zx.Watch looking for a loading screen)."""
         if line.at == 0 and 0 not in line.states and self.system.boot_state:
             try:
-                line.states[0] = self.core.save()
+                line.states[0] = self.spill.keep(self.core.save())
             except CoreError:
                 pass
         first = min(line.pressed, default=None)
@@ -180,7 +181,7 @@ class Session:
                         first = start if first is None else min(first, start)
             if f % self.every == 0:
                 try:
-                    line.states[f] = self.core.save()
+                    line.states[f] = self.spill.keep(self.core.save())
                     line.grids[f] = line.prev
                 except CoreError:
                     pass
