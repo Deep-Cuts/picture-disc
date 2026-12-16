@@ -349,6 +349,63 @@ class BootTest(unittest.TestCase):
         self.assertEqual(w.inputs[:len(first)], first)
 
 
+class TapeBootTest(unittest.TestCase):
+    """A tape image whose first program isn't the game (walk.t64_boot)."""
+
+    @staticmethod
+    def tape(files: list[tuple[str, int, int]]) -> bytes:
+        """A .t64 holding programs (name, load address, bytes loaded), in that order in
+        its directory, with a free slot after them."""
+        slots = len(files) + 1
+        head = b"C64S tape image file".ljust(32, b"\0") + bytes([0, 1, slots, 0, len(files), 0, 0, 0])
+        head = head.ljust(64, b"\0")
+        entries, body, off = b"", b"", 64 + 32 * slots
+        for name, at, size in files:
+            entries += (bytes([1, 0x82]) + at.to_bytes(2, "little") + (at + size).to_bytes(2, "little")
+                        + b"\0\0" + (off + len(body)).to_bytes(4, "little") + b"\0" * 4
+                        + name.encode().ljust(16, b" "))
+            body += bytes(size)
+        return head + entries + b"\0" * 32 + body
+
+    def keys(self, inputs: list[list]) -> str:
+        return "".join(b[2:] if len(b) == 3 else {"k:space": " ", "k:return": "\n", "k:escape": "^"}.get(b, "")
+                       for _, b, _ in inputs)
+
+    def test_programs_in_directory_order(self):
+        img = self.tape([("OFF ROAD P./3532", 0x0801, 6073), ("S. OFF ROAD/3532", 0x0801, 36958)])
+        self.assertEqual(walk.t64_programs(img), [("OFF ROAD P./3532", 0x0801, 6073), ("S. OFF ROAD/3532", 0x0801, 36958)])
+        self.assertEqual(walk.t64_programs(b"\0" * 1000), [])
+
+    def test_a_picture_before_the_game_is_stopped(self):
+        img = self.tape([("OFF ROAD P./3532", 0x0801, 6073), ("S. OFF ROAD/3532", 0x0801, 36958)])
+        pins, inputs = walk.c64_boot("Super Off Road Racer.t64", img)
+        self.assertEqual(pins, {})  # autostart stays on: VICE presses play for it only
+        self.assertEqual(inputs[0], [walk.STOPPED[0], "k:escape", walk.STOPPED[1] - walk.STOPPED[0]])
+        self.assertGreater(inputs[1][0], walk.STOPPED[1])
+        self.assertEqual(self.keys(inputs), "^load\n run\n")  # the next program on the tape
+        self.assertEqual([f for f, _, _ in inputs], sorted(f for f, _, _ in inputs))
+
+    def test_a_game_further_on_is_loaded_by_name(self):
+        img = self.tape([("PHANTIS PIC.", 0x0801, 10917), ("NOTE", 0x0801, 900),
+                         ("PHANTIS 1", 0x0801, 37999), ("PHANTIS 2", 0x0801, 40061)])
+        self.assertEqual(self.keys(walk.c64_boot("Phantis 1.t64", img)[1]), "^load2phantis 12\n run\n")
+        # the first big one, not the biggest: part 1 of two
+        clash = self.tape([("INTRO", 0x0801, 5000), ("GAME DOCS", 0x0801, 900), ("GAME", 0x0801, 40000)])
+        self.assertIsNone(walk.c64_boot("game.t64", clash))  # LOAD"GAME" would load the docs
+        odd = self.tape([("INTRO", 0x0801, 5000), ("NOTE", 0x0801, 900), ("!GAME", 0x0801, 40000)])
+        self.assertIsNone(walk.c64_boot("game.t64", odd))  # no key for !
+
+    def test_left_alone(self):
+        self.assertIsNone(walk.c64_boot("game.t64", self.tape([("GAME", 0x0801, 30000)])))
+        # the game first, then its intro or notes; two parts of one game
+        self.assertIsNone(walk.c64_boot("game.t64", self.tape([("GAME", 0x0801, 30000), ("INTRO", 0x0801, 9000)])))
+        self.assertIsNone(walk.c64_boot("game.t64", self.tape([("BATMAN P.1", 0x0801, 41388), ("BATMAN P.2", 0x0801, 45338)])))
+        # a game and its high scores, which load elsewhere
+        self.assertIsNone(walk.c64_boot("game.t64", self.tape([("BATTY", 0x0801, 37061), ("SCORES", 0xBF82, 160)])))
+        pic = self.tape([("PIC", 0x0801, 6000), ("GAME", 0x0801, 36000)])
+        self.assertIsNone(walk.c64_boot("game.tap", pic))  # a tape of pulses: no directory to read
+
+
 class ControlTest(unittest.TestCase):
     def test_names(self):
         from picturedisc.core import DEVICE_JOYPAD, DEVICE_KEYBOARD, control
