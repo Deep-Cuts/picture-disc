@@ -35,6 +35,17 @@ EXPECTED = {
     # Thwaite again as a script (the pad policy's own presses), picked as a walk is.
     "thwaite-script": ({"line": "script", "frame": 12, "how": "first screen left"},
                        {"line": "script", "frame": 318}),
+    # The Spectrum (the pinned fuse, 120 s). Snake, walked: its menu, and the snake heading
+    # off at its first level (it dies about 1.5 s in, so one take).
+    "snake": ({"line": "walk", "frame": 546, "how": "last screen left"}, {"line": "walk", "frame": 654}),
+    # 3D Dungeon, walked: a miss. Enter runs the BASIC listing the snapshot holds, but its
+    # dungeon view blinks a few cells every 1.5 s, too little to move and too much to hold
+    # still, so neither the moving rules nor the still fallback take it, and a BASIC listing
+    # is no title.
+    "dungeon": (None, None),
+    # GLAZX by its per-dump script (tests/scripts/zx): the logo page with its three control
+    # icons, and a round late on, the bonuses out.
+    "glazx": ({"line": "script", "frame": 714, "how": "last screen left"}, {"line": "script", "frame": 5904}),
 }
 
 
@@ -82,6 +93,21 @@ TAKES = {
                         ["snap", 2, "script", 2376, "efa0e73e774c44f6"]],
                        [["snap", "script", 312, ["duplicate"], "2d2158b02c1b9c3a"],
                         ["snap", "script", 2634, ["duplicate"], "027819593ff109a6"]]),
+    # Snake's play right after the menu is the only stretch before it dies; its game-over
+    # pages hold still (still), one with the menu's frame (title).
+    "snake": ([["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
+              [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"],
+               ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
+               ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
+               ["snap", "walk", 1932, ["title", "still"], "352a2870af55a994"]]),
+    "dungeon": ([], [["snap", "walk", 1218, ["still"], "6f1c8ca674c5ac4f"],
+                     ["snap", "walk", 2718, ["still"], "b45615a856b96214"],
+                     ["snap", "walk", 606, ["fade", "still"], "681b2f19075e290e"]]),
+    # GLAZX's loading screen first, from the tape; its map menu is turned down as the title.
+    "glazx": ([["title", 1, "loading", 3, "dd1d0f6bd063b2a8"], ["title", 2, "script", 714, "dea56cd0f07dbfd7"],
+               ["snap", 1, "script", 5904, "fff34a7cf540ffe8"]],
+              [["snap", "script", 5916, ["duplicate"], "bbd98d479802365c"],
+               ["snap", "script", 918, ["title"], "d1098934f0582c49"]]),
 }
 
 

@@ -1,0 +1,12 @@
+game: GLAZX 1.0 (the 48K build), by Eugeny Novikov
+system: zx
+file: glazx48.tap, the v1.0 release asset
+sha1: 4de2f39a379d2ab8a35d1a4dfc5eeebc5bc1805f
+repository: https://github.com/EugenyN/GLAZX
+tag: v1.0 (commit 7d13ee25953bc3526dbf819a5611671384058011)
+licence: MIT for the code (LICENSE); its README: "Art under CC-BY-SA 3.0". The README's
+  credits name others' work in it: icons by Lorc and Delapouite, a font from the NES
+  game "I can remember", "tiles from some retro games", the beeper title music
+  "Grandstand Theme" by Chris Cowley and some sound effects by Shiru. Kept here only
+  to test the runner. Read from LICENSE and README.md on 2026-12-15.
+source: not kept here; the MIT licence doesn't ask for it
