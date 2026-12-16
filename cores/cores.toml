@@ -60,7 +60,7 @@ licence = "GPL-3.0-only"
 licence_file = "LICENSE"
 make = ["make", "-f", "Makefile.libretro"]
 output = "fuse_libretro.so"
-note = "The libretro glue is GPL-3.0 (its README); the Fuse and libspectrum sources inside are GPL-2.0-or-later. Carries the Spectrum's own ROMs inside the core. For phase 9; no system uses it yet."
+note = "The libretro glue is GPL-3.0 (its README); the Fuse and libspectrum sources inside are GPL-2.0-or-later. Carries the Spectrum's own ROMs inside the core. The zx system (docs/zx.md)."
 
 [dosbox_pure]
 systems = ["dos"]

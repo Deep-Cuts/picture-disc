@@ -16,7 +16,7 @@ core's commit and the sha256 of its `.so`.
 | GB, GBC (`gb`, `gbc`) | gambatte | `c29be25` (2026-12-15) | GPL-2.0-only | https://github.com/libretro/gambatte-libretro |
 | NES (`nes`) | fceumm | `fb919fb` (2026-11-22) | GPL-2.0-or-later | https://github.com/libretro/libretro-fceumm |
 | C64 (`c64`) | vice_x64sc | `cd72607` (2026-12-14) | GPL-2.0-or-later | https://github.com/libretro/vice-libretro |
-| ZX Spectrum, later (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
+| ZX Spectrum (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
 | DOS, later (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
 
 `cores.toml` has the full commits, the build command for each and notes.
