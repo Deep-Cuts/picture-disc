@@ -615,17 +615,6 @@ it is.
   libretro-database carries no TOSEC C64 list. How many of rime's C64 files
   are listed is unknown until phase 10 hashes them. If few are, reading
   TOSEC's own C64 DATs from tosecdev.org is the next step (left open).
-- **Hasheous can measure that before anything is built** (noted
-  2026-12-17). hasheous.org gathers No-Intro, TOSEC, Redump and MAME DATs
-  with ScreenScraper and RetroAchievements hashes, maps them to IGDB and
-  other catalogues, and serves a zip per platform
-  (`/api/v1/Dumps/platforms/Commodore 64.zip`) and a keyless lookup by
-  sha1. Once phase 10 has hashed rime's C64 files, checking them against
-  that zip once, counting only the DAT sources, shows how many TOSEC would
-  name and so whether a TOSEC reader is worth writing. It is not a list
-  source: it copies the lists rather than being one, its ScreenScraper
-  hashes are user-submitted and unchecked, its data has no stated licence,
-  and names and catalogue links are Liner Notes' job, not the index's.
 
 ## 10. The frames dataset
 
@@ -1055,12 +1044,6 @@ dependencies are in.
   `metadat/homebrew` on GitHub, listed and counted 2026-12-15 (`game (`
   entries with a sha1): No-Intro C64 3,512, No-Intro Amiga 3,142, TOSEC ZX
   Spectrum 70,447, TOSEC Apple II 9,227.
-- Hasheous (hasheous.org), read 2026-12-17: its swagger
-  (`/swagger/v1/swagger.json`) for the lookup and dump endpoints, the
-  platform dump list (C64, ZX Spectrum and DOS present), game 240 (Epyx's
-  Jumpman, C64: 8 DAT entries, links to IGDB, RetroAchievements and
-  ScreenScraper), and gaseous-project/hasheous on GitHub (AGPL-3.0 code, no
-  data licence found).
 - GitHub releases of pinobatch/libbet v0.08, AntonioND/ucity v1.3,
   pinobatch/thwaite-nes v0.04 and NovaSquirrel/NovaTheSquirrel v1.0.6a: ROM
   sizes, and the repositories' licence fields (Zlib, none reported, GPL-3.0,
