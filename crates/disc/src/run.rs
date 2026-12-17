@@ -598,17 +598,20 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let mut state_frame: Option<String> = None;
     let mut emu = 0.0;
     for f in 1..=total {
-        let t = retro::sys::process_cpu();
-        core.run(1, pressed.get(&f).unwrap_or(&none))?;
-        emu += retro::sys::process_cpu() - t;
-        if f == check_at {
-            state = core.save().ok();
-        }
         let sample = f % SAMPLE == 0;
         let want = wanted.contains(&f);
         let check = f == check_at + STATE_CHECK;
         let look = trace.as_ref().is_some_and(|t| want || t.looks_at(f));
-        if !(sample || want || check || look) {
+        let read = sample || want || check || look;
+        let t = retro::sys::process_cpu();
+        let keys = pressed.get(&f).unwrap_or(&none);
+        let ran = if read { core.run(1, keys) } else { core.pass(1, keys) };
+        ran?;
+        emu += retro::sys::process_cpu() - t;
+        if f == check_at {
+            state = core.save().ok();
+        }
+        if !read {
             continue;
         }
         let wants_whole = sample && walker.as_ref().is_some_and(pick::Observer::wants_whole);
@@ -776,6 +779,13 @@ impl pick::Machine for Timed {
     fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
         let t = retro::sys::process_cpu();
         let r = self.core.run(frames, pressed);
+        self.emu += retro::sys::process_cpu() - t;
+        r
+    }
+
+    fn pass(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        let t = retro::sys::process_cpu();
+        let r = self.core.pass(frames, pressed);
         self.emu += retro::sys::process_cpu() - t;
         r
     }
@@ -1054,7 +1064,9 @@ pub fn state_repeats(core: &mut Core, state: &[u8], pressed: &BTreeMap<u64, BTre
     core.restore(state)?;
     let none = BTreeSet::new();
     for f in check_at + 1..=check_at + STATE_CHECK {
-        core.run(1, pressed.get(&f).unwrap_or(&none))?;
+        let keys = pressed.get(&f).unwrap_or(&none);
+        let ran = if f == check_at + STATE_CHECK { core.run(1, keys) } else { core.pass(1, keys) };
+        ran?;
     }
     let got = core.with_frame(|fr| pixels::to_rgb(fr, 1).map(|px| pixels::take_id(fr.width, fr.height, &px)));
     match got {

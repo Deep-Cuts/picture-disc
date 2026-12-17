@@ -24,6 +24,8 @@ pub const ENV_SET_SYSTEM_AV_INFO: c_uint = 32;
 pub const ENV_SET_CONTROLLER_INFO: c_uint = 35;
 pub const ENV_SET_GEOMETRY: c_uint = 37;
 pub const ENV_SET_SERIALIZATION_QUIRKS: c_uint = 44;
+/// Experimental (0x10000): whether the frontend wants the next frame's picture (bit 0) and sound (bit 1).
+pub const ENV_GET_AUDIO_VIDEO_ENABLE: c_uint = 47 | 0x10000;
 pub const ENV_GET_CORE_OPTIONS_VERSION: c_uint = 52;
 pub const ENV_GET_DISK_CONTROL_INTERFACE_VERSION: c_uint = 57;
 pub const ENV_SET_DISK_CONTROL_EXT_INTERFACE: c_uint = 58;
