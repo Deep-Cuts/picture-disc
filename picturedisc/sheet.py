@@ -9,6 +9,10 @@ browser's storage until **Save verdicts** downloads them as a verdict list
 server: `picture-disc verdicts import` reads the download into the work folder's
 verdicts.tsv, where `make check` and publishing read them.
 
+The page opens in a quick view, one game at a time (G marks its kept takes
+good, B bad, and it moves on), and draws the whole sheet only as it scrolls,
+so a whole system's sheet opens at once (docs/review.md).
+
 The frames stay where capture wrote them; the page names them by relative path,
 so it opens from the work folder and stays small for a whole library. The
 verdicts already in verdicts.tsv are written into the page, so a sheet opens
