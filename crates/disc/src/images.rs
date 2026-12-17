@@ -1,7 +1,305 @@
-//! Disk images (images.py): so far the cue sheet's tracks, which a scan reads to key a disc
-//! by its first data track. ISO 9660 and FAT come with the DOS port (task bd3c3826).
+//! The files on a DOS game's disk images (images.py): a CD's ISO 9660 and a floppy's FAT,
+//! and a cue sheet's tracks. DOSBox Pure mounts the images; the start rules need to know
+//! what is on them. Read with no tool: the ISO 9660 directories of a CD's data track (2048
+//! bytes a sector, or 2352 with 16 or 24 bytes before each sector's data on a raw track),
+//! and the FAT12 or FAT16 directories of a floppy (or of the first partition of a hard disk
+//! image). Anything else is an Error::Value: the image is mounted all the same, and only
+//! its files go unread.
 
+use std::collections::{BTreeSet, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::dos::{Data, Error, Files, BIG};
+
+/// The floppy sizes DOSBox mounts as a floppy (its DiskGeometryList, in KB): 160K to 2.88M.
+const FLOPPY_KB: [u64; 15] = [160, 180, 200, 320, 360, 400, 640, 720, 800, 1200, 1440, 1680, 1722, 1840, 2880];
+/// Files read from one image at most: a bad directory can't loop for ever.
+const MOST_FILES: usize = 4096;
+
+fn value<T>(why: impl Into<String>) -> Result<T, Error> {
+    Err(Error::Value(why.into()))
+}
+
+/// Whether an image this many bytes is a floppy by its size, as DOSBox takes one, also
+/// with a spare 1 KB at the end.
+pub fn floppy(size: u64) -> bool {
+    FLOPPY_KB.iter().any(|kb| size == kb * 1024 || size == kb * 1024 + 1024)
+}
+
+/// A name on an image as DOS sees it.
+fn dos_name(raw: &[u8]) -> String {
+    latin1(raw).to_uppercase()
+}
+
+fn le16(b: &[u8], at: usize) -> Result<u16, Error> {
+    match b.get(at..at + 2) {
+        Some(x) => Ok(u16::from_le_bytes([x[0], x[1]])),
+        None => value("the image's tables end early"),
+    }
+}
+
+fn le32(b: &[u8], at: usize) -> Result<u32, Error> {
+    Ok(le16(b, at)? as u32 | (le16(b, at + 2)? as u32) << 16)
+}
+
+// -- CDs --------------------------------------------------------------------------------
+
+/// A data track's 2048-byte sectors: an ISO's own, or a raw track's (`size` 2352 bytes a
+/// sector, the data `skip` bytes in).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Track {
+    data: Data,
+    size: u64,
+    skip: u64,
+}
+
+impl Track {
+    /// `length` bytes of the track's data from sector `lba` on; InvalidData when the image
+    /// ends before they do.
+    pub fn read(&self, lba: u64, length: u64) -> io::Result<Vec<u8>> {
+        let out = if self.size == 2048 {
+            self.data.slice(lba * 2048, lba * 2048 + length)?
+        } else {
+            let count = length.div_ceil(2048);
+            let block = self.data.slice(lba * self.size, (lba + count) * self.size)?; // one read, then its sectors' data
+            let mut out = Vec::with_capacity((count * 2048) as usize);
+            for n in 0..count {
+                let at = ((n * self.size + self.skip) as usize).min(block.len());
+                out.extend_from_slice(&block[at..(at + 2048).min(block.len())]);
+            }
+            out.truncate(length as usize);
+            out
+        };
+        if out.len() as u64 != length {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the image ends before a file does"));
+        }
+        Ok(out)
+    }
+
+    fn take(&self, lba: u64, length: u64) -> Result<Vec<u8>, Error> {
+        self.read(lba, length).map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => Error::Value(e.to_string()),
+            _ => Error::Io(e),
+        })
+    }
+}
+
+/// A file on the track: its bytes, or for one of BIG or more a stand-in that reads them as
+/// needed (an ISO's left on disk is a Data::OnDisk of its own, any other a Data::Part), so a
+/// CD's films and sounds aren't read to find its programs.
+fn part(track: &Arc<Track>, lba: u64, length: u64) -> Result<Data, Error> {
+    if length < BIG {
+        return Ok(Data::Bytes(track.take(lba, length)?));
+    }
+    if let (2048, Data::OnDisk { path, at, size }) = (track.size, &track.data) {
+        if lba * 2048 + length > *size {
+            return value("the image ends before a file does");
+        }
+        return Ok(Data::OnDisk { path: path.clone(), at: at + lba * 2048, size: length });
+    }
+    Ok(Data::Part { track: track.clone(), lba, size: length })
+}
+
+/// The files of an ISO 9660 data track by their DOS paths: an ISO's whole bytes, or a raw
+/// track's with its sector `size` and the `skip` before each sector's data. An Error::Value
+/// when there is no ISO 9660 volume.
+pub fn iso_files(data: &Data, size: u64, skip: u64) -> Result<Files, Error> {
+    let track = Arc::new(Track { data: data.clone(), size, skip });
+    let pvd = track.take(16, 2048)?;
+    if &pvd[1..6] != b"CD001" || pvd[0] != 1 {
+        return value("no ISO 9660 volume");
+    }
+    let root = &pvd[156..190];
+    let mut out = Files::new();
+    let mut todo = vec![(String::new(), le32(root, 2)? as u64, le32(root, 10)? as u64)];
+    let mut seen = BTreeSet::new();
+    while let Some((folder, lba, length)) = todo.pop() {
+        if !seen.insert(lba) {
+            continue;
+        }
+        let block = track.take(lba, length)?;
+        let mut at = 0;
+        while at < block.len() {
+            let n = block[at] as usize;
+            if n == 0 {
+                at = (at / 2048 + 1) * 2048; // records don't cross a sector: the rest of this one is empty
+                continue;
+            }
+            let rec = &block[at..(at + n).min(block.len())];
+            at += n;
+            if rec.len() < 34 {
+                break;
+            }
+            let name = &rec[33..(33 + rec[32] as usize).min(rec.len())];
+            if name == b"\x00" || name == b"\x01" {
+                continue;
+            }
+            let name = dos_name(name);
+            let path = format!("{folder}{}", name.split(';').next().unwrap_or("").trim_end_matches('.'));
+            let (extent, length) = (le32(rec, 2)? as u64, le32(rec, 10)? as u64);
+            if rec[25] & 2 != 0 {
+                todo.push((path + "/", extent, length));
+            } else {
+                out.insert(path, part(&track, extent, length)?);
+            }
+            if out.len() > MOST_FILES {
+                return value(format!("over {MOST_FILES} files"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The path in a game's files of one a cue sheet in `folder` names, as DOS sees it.
+pub fn named_path(folder: &str, name: &str) -> String {
+    format!("{folder}{}", name.replace('\\', "/")).to_uppercase()
+}
+
+/// The folder a path is in, with its / ("" at the top).
+pub fn folder_of(path: &str) -> &str {
+    path.rfind('/').map_or("", |at| &path[..at + 1])
+}
+
+/// The files a cue sheet in `folder` names, as the dump's paths, each once.
+pub fn cue_files(cue: &str, files: &Files, folder: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (f, _) in cue_tracks(cue) {
+        let path = named_path(folder, &f);
+        if files.contains_key(&path) && !names.contains(&path) {
+            names.push(path);
+        }
+    }
+    names
+}
+
+/// The files on a CD image in a game's files: an .ISO, or a .CUE's first data track.
+pub fn cd_files(path: &str, files: &Files) -> Result<Files, Error> {
+    if path.ends_with(".ISO") {
+        return iso_files(&files[path], 2048, 0);
+    }
+    for (f, mode) in cue_tracks(&latin1(&files[path].whole()?)) {
+        if mode == "AUDIO" {
+            continue;
+        }
+        let Some(track) = files.get(&named_path(folder_of(path), &f)) else { return value(format!("the cue's {f} isn't there")) };
+        return match mode.as_str() {
+            "MODE1/2048" | "MODE2/2048" => iso_files(track, 2048, 0),
+            "MODE1/2352" => iso_files(track, 2352, 16),
+            "MODE2/2352" => iso_files(track, 2352, 24),
+            _ => value(format!("a {mode} track")),
+        };
+    }
+    value("no data track")
+}
+
+// -- floppies and hard disks ------------------------------------------------------------
+
+/// Whether a boot sector holds a FAT BIOS parameter block fat_files can read.
+fn bpb(data: &[u8]) -> bool {
+    if data.len() < 512 {
+        return false;
+    }
+    let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
+    [512, 1024, 2048, 4096].contains(&word(11))
+        && data[13].is_power_of_two()
+        && word(14) >= 1
+        && [1, 2].contains(&data[16])
+        && word(22) >= 1
+        && word(17) >= 16
+}
+
+/// The files of a FAT12 or FAT16 image by their DOS paths: a floppy, or a hard disk's first
+/// partition. An Error::Value for anything else (a booter's own format).
+pub fn fat_files(data: &[u8]) -> Result<Files, Error> {
+    let mut base = 0usize;
+    if !bpb(data) {
+        if data.get(510..512) != Some(b"\x55\xaa") {
+            return value("no FAT volume");
+        }
+        for e in 0..4 {
+            // a hard disk: its partitions, FAT12 and FAT16 ones
+            let entry = &data[446 + 16 * e..462 + 16 * e];
+            if [0x01, 0x04, 0x06, 0x0E].contains(&entry[4]) {
+                base = le32(entry, 8)? as usize * 512;
+                break;
+            }
+        }
+        if base == 0 || !bpb(data.get(base..).unwrap_or(&[])) {
+            return value("no FAT volume");
+        }
+    }
+    let vol = &data[base..];
+    let clip = |from: usize, to: usize| &vol[from.min(vol.len())..to.min(vol.len()).max(from.min(vol.len()))];
+    let (bps, spc, reserved) = (le16(vol, 11)? as usize, vol[13] as usize, le16(vol, 14)? as usize);
+    let (fats, roots, total16, spf) = (vol[16] as usize, le16(vol, 17)? as usize, le16(vol, 19)? as usize, le16(vol, 22)? as usize);
+    let total = if total16 != 0 { total16 } else { le32(vol, 32)? as usize };
+    let root_at = (reserved + fats * spf) * bps;
+    let data_at = root_at + roots * 32;
+    let clusters = ((total * bps) as i64 - data_at as i64).div_euclid((spc * bps) as i64);
+    let fat = clip(reserved * bps, (reserved + spf) * bps);
+    let twelve = clusters < 4085;
+    if clusters >= 65525 {
+        return value("FAT32");
+    }
+    let last = if twelve { 0xFF8 } else { 0xFFF8 };
+    let next = |c: usize| -> Result<usize, Error> {
+        if twelve {
+            let v = le16(fat, c * 3 / 2)? as usize;
+            return Ok(if c & 1 == 1 { v >> 4 } else { v & 0xFFF });
+        }
+        Ok(le16(fat, c * 2)? as usize)
+    };
+    let chain = |mut c: usize, length: Option<usize>| -> Result<Vec<u8>, Error> {
+        let (mut out, mut seen) = (Vec::new(), HashSet::new());
+        while (2..last).contains(&c) && length.is_none_or(|l| out.len() < l) && seen.insert(c) {
+            let at = data_at + (c - 2) * spc * bps;
+            out.extend_from_slice(clip(at, at + spc * bps));
+            c = next(c)?;
+        }
+        if let Some(l) = length {
+            out.truncate(l);
+        }
+        Ok(out)
+    };
+    let mut out = Files::new();
+    let mut todo = vec![(String::new(), clip(root_at, data_at).to_vec())];
+    while let Some((folder, entries)) = todo.pop() {
+        for e in entries.as_chunks::<32>().0 {
+            if e[0] == 0 {
+                break;
+            }
+            let attr = e[11];
+            if e[0] == 0xE5 || attr & 0x08 != 0 {
+                continue; // deleted, the volume's label, a long name's piece
+            }
+            let (stem, ext) = (dos_name(&e[..8]), dos_name(&e[8..11]));
+            let (stem, ext) = (stem.trim_end_matches(py_space), ext.trim_end_matches(py_space));
+            if stem == "." || stem == ".." {
+                continue;
+            }
+            let name = format!("{folder}{stem}{}{ext}", if ext.is_empty() { "" } else { "." });
+            let first = le16(e, 26)? as usize;
+            if attr & 0x10 != 0 {
+                todo.push((name + "/", chain(first, None)?));
+            } else {
+                out.insert(name, Data::Bytes(chain(first, Some(le32(e, 28)? as usize))?));
+            }
+            if out.len() > MOST_FILES {
+                return value(format!("over {MOST_FILES} files"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The files on a floppy or hard disk image in a game's files.
+pub fn disk_files(path: &str, files: &Files) -> Result<Files, Error> {
+    fat_files(&files[path].whole()?)
+}
+
+// -- cue sheets -------------------------------------------------------------------------
 
 /// A cue sheet's tracks as (file, mode), in order: ("GAME.BIN", "MODE1/2352"), as
 /// images.cue_tracks' two regexes read them.
@@ -59,7 +357,7 @@ pub fn py_space(c: char) -> bool {
 }
 
 /// str.splitlines(): every line break Python knows, the breaks left out.
-fn py_lines(s: &str) -> Vec<&str> {
+pub fn py_lines(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut chars = s.char_indices().peekable();
