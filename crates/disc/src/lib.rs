@@ -17,6 +17,7 @@ pub mod pixels;
 pub mod play;
 pub mod probe;
 pub mod publish;
+pub mod purity;
 pub mod roundtrip;
 pub mod run;
 pub mod sheet;

@@ -332,6 +332,9 @@ pub struct Job {
     /// Press through intros and menus (walk.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub walk: bool,
+    /// Run these frames and hash what they leave, nothing else (purity.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purity: Option<crate::purity::Ask>,
 }
 
 /// The systems the Rust build picks takes on by rule (the pad systems and the C64); the
@@ -568,6 +571,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     core.revive = (system.revive * av.fps).round_ties_even() as u32;
     core.reload = system.reload;
     core.clock_rate = av.fps;
+    if let Some(ask) = &job.purity {
+        return crate::purity::child(&mut core, &pressed, ask);
+    }
     let mut walker = rules.map(|r| {
         let r = if core.has_devices() { r.plugged() } else { r };
         let sides = dump.disks.as_deref().map_or(Vec::new(), walk::disk_sides);
@@ -1130,7 +1136,7 @@ fn failed(error: &str, detail: String, stderr: &[u8], start: Instant) -> Value {
     json!({"ok": false, "error": error, "detail": detail, "stderr": tail, "wall": float(round(start.elapsed().as_secs_f64(), 3))})
 }
 
-fn temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+pub(crate) fn temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     let base = std::env::temp_dir();
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     for i in 0..100u128 {
@@ -1268,6 +1274,7 @@ pub fn capture(
         timeline: None,
         screens: screens.map(abs),
         walk,
+        purity: None,
     };
     let report = supervise(&job, WALL_SECONDS, started);
     twice(report, &job, started)
