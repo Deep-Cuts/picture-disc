@@ -573,7 +573,9 @@ whole and a mark cleared on the sheet is cleared; a `boot` mark's screen is
 offered on import, since a static page can't write `screens/<system>.tsv`;
 `verdicts check` is the list's own check, which `check-verdicts` also runs;
 and `verdicts.ranked` (for phase 7) lets `ok` or `best` bring back a take
-the rules turned down.
+the rules turned down. Since the owner looks at every take, about a second
+a game, the page opens in a quick view (3cf91512): one game at a time, G or
+B marks it and moves on, frames load for that game and the next few only.
 
 ## 9. Dump lists and what may be published
 

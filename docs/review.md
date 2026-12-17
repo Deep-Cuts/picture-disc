@@ -19,7 +19,41 @@ It prints the sheet's `file://` address. The sheet is
 frames by their path from the sheet, so keep it beside the `frames` folder
 or write it with `--out` where you want it.
 
-## What it shows
+## The quick view
+
+The sheet opens in the quick view: one game at a time, by file name, its
+kept takes as large as the window allows and the takes the rules turned
+down small below them. Only that game's frames load, with the next four
+games' fetched behind it, so a sheet of a whole system (13,000 games) opens
+at once and the next game is there when you press a key.
+
+| Key | Button | Means | Verdict lines |
+|---|---|---|---|
+| G | Good | every kept take with no mark is good; next game | `ok` |
+| B | Bad | every kept take is bad, then a reason by its underlined letter, or Enter for none; next game | `bad` and the reason |
+| right, down | | next game, marking nothing | |
+| left, up | | the game before | |
+| U or Ctrl+Z | | undo the last mark, and go back to its game | |
+| C | Clear | clear every mark on the game, to mark it again | |
+
+A game is one key: G for most, B B for a blank one. A game with nothing kept
+has nothing to mark; G or B moves on.
+
+For a game that needs more, choose one take: Tab (Shift+Tab back) or a
+click. Then G, K, X, C and N mark that take as on the whole sheet (below),
+and Esc goes back to the whole game. G then marks the rest good, since it
+never changes a mark already there: Tab, X T (the title take is bad as
+`title`), Esc, G. To turn a game you marked good into bad, B; the other way,
+C then G (or U straight after). Takes a contributor sent are never marked by
+G or B; mark each one.
+
+With **To review only** on, the next game is the next one not yet reviewed
+(stepping back still goes one game back). The page remembers which game
+you were at; a new sheet starts at the first game left to review. `-` and `=`
+change the size, S saves. Q (or the **Whole sheet** button) switches to the
+whole sheet at the same game, and back.
+
+## The whole sheet
 
 One band a game, by file name. Titles on the left, gameplay on the right.
 The takes it kept are large, in rank order (Game Boy at 2x, NES at 1x).
@@ -36,9 +70,10 @@ better pick someone sent becomes the first.
 The dot by a game's name is hollow before you touch it, amber while some
 kept takes have no mark, green when every kept take (or its kind) has one.
 The bar at the top counts games reviewed; "To review only" hides the
-finished ones.
+finished ones. The bands are drawn as you scroll, a stretch at a time, so a
+long sheet opens at once here too.
 
-## Marking
+## Marking on the whole sheet
 
 Click a take, or move to it with the arrows (left and right between takes,
 up and down between games). Then:
@@ -51,6 +86,8 @@ up and down between games). Then:
 | N | none fit | no take of this kind will do (reason optional) | `none`, take `*` |
 | C | | clear the take's mark | |
 | A | All kept are good | mark every unmarked kept take good, go to the next game | `ok` |
+| B | | mark every kept take of the game bad (reason optional), go to the next game | `bad` |
+| U | | undo the last mark | |
 
 On a take the rules turned down, X then Enter agrees with the rule's own
 reason. Marking good or keep on a turned-down take says the rules were
@@ -58,7 +95,10 @@ wrong, and the take is published after the kept ones. `-` and `=` change
 the size of the frames; S saves.
 
 The page remembers your marks in the browser until you save, so closing
-the tab loses nothing; the Save button counts marks not yet saved.
+the tab loses nothing; the Save button counts marks not yet saved (an undo
+counts as a change too). Both views keep the same marks and save the same
+file. If the browser's storage fills, the page says so: save then, and the
+marks in the open tab are kept.
 
 ## Save and import
 
