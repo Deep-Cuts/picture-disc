@@ -13,6 +13,18 @@
       builds, each at five frames and as a script replay of its fixture's presses (with
       five frames named), into DIR/<at|script>/<python|rust>, compared.
 
+  scripts/parity formats WORK --out DIR
+      Read every work folder file and write it back with both (the Rust build's hidden
+      `dev formats`, and the Python package's own writers) into DIR/rust and DIR/python,
+      with the submission each report makes, then compare them byte for byte. WORK is
+      only read: run it on a copy, never on a folder a run is using.
+  scripts/parity verify --out DIR [NAME ...]
+      Submissions both ways on the test ROMs: Python captures each with --share into
+      DIR/owner; Python and Rust each verify every submission in a work folder of their
+      own holding only the owner's scan and lists; Rust makes the submissions again from
+      the owner's reports, and Python verifies those. Outputs, exit codes, contributed
+      takes and their PNGs are compared.
+
 Cores come from --cores, else PICTURE_DISC_CORES, else <work>/cores, as capture's do.
 Run it under `LOWPRIO_HERE=1 lowprio` on the desktop. Exit 0 when nothing differs, 1
 when something does, 2 when a capture couldn't run. Removed at cutover with the Python
@@ -201,6 +213,164 @@ def tests(out: Path, names: list[str], cores: str | None) -> int:
     return status
 
 
+# -- formats and verify (task aa642eef) ---------------------------------------------------
+
+def python_formats(work: Path, out: Path) -> None:
+    """Every work folder file the Rust build's `dev formats` writes back, written by Python."""
+    from picturedisc import batch, library, lists, publish, verdicts, verify
+
+    def put(rel: str, text: str) -> None:
+        (out / rel).parent.mkdir(parents=True, exist_ok=True)
+        (out / rel).write_text(text)
+
+    for p in sorted((work / "takes").rglob("*.json")) if (work / "takes").is_dir() else ():
+        r = json.loads(p.read_text())
+        put(p.relative_to(work).as_posix(), json.dumps(r, indent=1) + "\n")
+        try:
+            sub = verify.share(r)
+        except (ValueError, KeyError, TypeError):
+            continue
+        put(f"submissions/{sub['system']}-{sub['sha1']}.json",
+            json.dumps(sub, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    if (work / "hashes.jsonl").is_file():
+        put("hashes.jsonl", "".join(json.dumps(e.__dict__) + "\n" for e in library.Hashes(work).files.values()))
+    if (work / batch.RUNS).is_file():
+        out.mkdir(parents=True, exist_ok=True)
+        for row in batch.read_runs(work):
+            batch.append_run(out, row)
+    for p in sorted(lists.folder(work).rglob("*.tsv")) if lists.folder(work).is_dir() else ():
+        first = p.read_text().split("\n", 1)[0] + "\n"
+        header, source = lists.HEADER, ""
+        for form in (lists.HEADER, lists.PROGRAM_HEADER):   # the DAT it was read from, as its header names it
+            pre, post = form.split("{path}")
+            if first.startswith(pre) and first.endswith(post):
+                header, source = form, first[len(pre):len(first) - len(post)]
+                break
+        lists._write(out / p.relative_to(work), source, lists.blob_of(p) or "", sorted(lists.read_keys(p)), header)
+    if (work / "verdicts.tsv").is_file():
+        verdicts.write(out / "verdicts.tsv", verdicts.read(work / "verdicts.tsv"))
+    if (work / "refused.tsv").is_file():
+        rows = [tuple(l.split("\t")) for l in (work / "refused.tsv").read_text().splitlines()
+                if l and not l.startswith("#") and len(l.split("\t")) == 5]
+        put("refused.tsv", "\n".join([publish.REFUSED_HEADER] + ["\t".join(x) for x in sorted(rows)]) + "\n")
+    for p in sorted((work / "submissions").glob("*.json")) if (work / "submissions").is_dir() else ():
+        put(p.relative_to(work).as_posix(),
+            json.dumps(json.loads(p.read_text()), indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    for p in sorted((work / "contributed").rglob("*.json")) if (work / "contributed").is_dir() else ():
+        put(p.relative_to(work).as_posix(), json.dumps(json.loads(p.read_text()), indent=1, sort_keys=True) + "\n")
+
+
+def same_bytes(a: Path, b: Path) -> list[str]:
+    """Every file two folders hold otherwise, byte for byte."""
+    out = []
+    left, right = files(a), files(b)
+    for rel in sorted(left | right):
+        if rel not in right or rel not in left:
+            out.append(f"{rel}: only in {a if rel in left else b}")
+        elif (a / rel).read_bytes() != (b / rel).read_bytes():
+            out.append(f"{rel}: the bytes differ")
+    return out
+
+
+def formats(work: Path, out: Path) -> int:
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    r = subprocess.run(RUST + ["dev", "formats", str(work), "--out", str(out / "rust")], capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    sys.stderr.write(r.stderr)
+    python_formats(work, out / "python")
+    found = same_bytes(out / "python", out / "rust")
+    for f in found:
+        print(f"formats: {f}")
+    print(f"formats: {len(files(out / 'python'))} files written by Python, {len(found)} differ from Rust's")
+    return 1 if found or r.returncode else 0
+
+
+def keep_listed(work: Path, dumps: list) -> None:
+    """Kept lists naming these dumps (library.File), as `lists update` would have: by sha1, or
+    for DOS by its programs."""
+    from picturedisc import lists, systems
+    by_list: dict[Path, set[str]] = {}
+    for e in dumps:
+        system = systems.SYSTEMS[e.system]
+        if system.programs_dat:
+            by_list.setdefault(lists.kept(work, lists.PROGRAMS, system.programs_dat), set()).update(e.programs or ())
+        else:
+            by_list.setdefault(lists.kept(work, "homebrew", system.lists[0]), set()).add(e.sha1)
+    for path, keys in by_list.items():
+        lists._write(path, "test", "0" * 40, sorted(keys))
+
+
+def run_verify(cmd: list[str], sub: Path, work: Path, cores: str | None) -> tuple[int, str]:
+    argv = cmd + ["verify", str(sub), "--by", "octo-cat", "--ref", "#1", "--work", str(work)]
+    if cores:
+        argv += ["--cores", cores]
+    r = subprocess.run(argv, capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr
+
+
+def fresh(owner: Path, dest: Path) -> Path:
+    """A work folder holding only the owner's scan and lists."""
+    import shutil
+    dest.mkdir(parents=True)
+    shutil.copy(owner / "hashes.jsonl", dest / "hashes.jsonl")
+    shutil.copytree(owner / "lists", dest / "lists")
+    return dest
+
+
+def verify_both(out: Path, names: list[str], cores: str | None) -> int:
+    from picturedisc import library
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    owner = out / "owner"
+    games = [ROMS / GAMES[n] for n in (names or GAMES)]
+    scanned = []
+    for g in games:
+        scanned += [e for e in library.scan(g.parent, owner) if e.sha1 and Path(e.path).name == g.name]
+    keep_listed(owner, scanned)
+    status = 0
+    for g in games:
+        print(f"== {g.parent.name}: capture --share", flush=True)
+        argv = PYTHON + ["capture", "--share", "--work", str(owner)] + (["--cores", cores] if cores else []) + [str(g)]
+        r = subprocess.run(argv, capture_output=True, text=True)
+        sys.stdout.write(r.stdout)
+        sys.stderr.write(r.stderr)
+    subs = sorted((owner / "submissions").glob("*.json"))
+    # Rust makes each submission again from the owner's report.
+    made = out / "rust-share"
+    for s in subs:
+        system, sha1 = s.stem.split("-", 1)
+        report = owner / "takes" / system / sha1[:2] / f"{sha1}.json"
+        game = next(Path(e.path) for e in scanned if e.sha1 == sha1)
+        r = subprocess.run(RUST + ["dev", "share", str(report), str(game), "--work", str(made)], capture_output=True, text=True)
+        if r.returncode:
+            print(f"rust share {s.name}: {r.stderr.strip()}")
+            status = 1
+    for f in same_bytes(owner / "submissions", made / "submissions"):
+        print(f"share: {f}")
+        status = 1
+    print(f"share: {len(subs)} submissions made by Python, {len(files(made / 'submissions'))} by Rust from the same reports")
+    # Each verified by both, each in a folder of its own.
+    py, rs, py2 = (fresh(owner, out / n) for n in ("verify-python", "verify-rust", "verify-python-of-rust"))
+    for s in subs:
+        a, b = run_verify(PYTHON, s, py, cores), run_verify(RUST, s, rs, cores)
+        c = run_verify(PYTHON, made / "submissions" / s.name, py2, cores)
+        print(f"== {s.stem}: python {a[0]}, rust {b[0]}, python of rust's {c[0]}")
+        print(b[1].rstrip())
+        if a != b or c != b:
+            print(f"verify: the outputs differ:\n{a[1]}\n{c[1]}")
+            status = 1
+        if b[0] != 0:
+            status = 1
+    for x in (py, py2):
+        for f in same_bytes(x, rs):
+            print(f"verify: {f}")
+            status = 1
+    print(f"verify: {len(subs)} submissions, {len(files(rs / 'contributed'))} contributed files, "
+          f"{len(files(rs / 'frames'))} PNGs, {'the same' if status == 0 else 'differences above'}")
+    return status
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -219,7 +389,18 @@ def main() -> int:
     t.add_argument("names", nargs="*")
     t.add_argument("--out", type=Path, required=True)
     t.add_argument("--cores")
+    f = sub.add_parser("formats", help="every work folder file written back by both")
+    f.add_argument("work", type=Path)
+    f.add_argument("--out", type=Path, required=True)
+    v = sub.add_parser("verify", help="submissions made and verified by both, on the test ROMs")
+    v.add_argument("names", nargs="*")
+    v.add_argument("--out", type=Path, required=True)
+    v.add_argument("--cores")
     args = ap.parse_args()
+    if args.command == "formats":
+        return formats(args.work, args.out)
+    if args.command == "verify":
+        return verify_both(args.out, args.names, args.cores)
     if args.command == "compare":
         return report(args.a, args.b)
     if args.command == "run":
