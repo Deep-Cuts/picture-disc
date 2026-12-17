@@ -816,8 +816,8 @@ impl<M: Machine> Session<M> {
     /// Whether what answered a poke is words in the machine's own font, on a system that
     /// reads one: on the Spectrum BASIC's own screen, whose prompt types the keys a poke
     /// holds, or cells changed between the poke's two screens (the core's frame and `other`)
-    /// that show letters on either more than anything else (a menu's choice toggled). DOS's
-    /// font isn't ported yet (task bd3c3826).
+    /// that show letters on either more than anything else (a menu's choice toggled); on DOS
+    /// such cells in the VGA card's font.
     fn words(&mut self, other: &Shot) -> Result<bool, Error> {
         match self.system.font {
             "rom" => {
@@ -833,7 +833,15 @@ impl<M: Machine> Session<M> {
                 let (words, rest) = zx::changed_words(&other.rgb(1)?, &px, w, h, zx::Font::rom());
                 Ok(words > 0 && words >= rest)
             }
-            "dos" => Err(Error::Other(format!("reading words in the {} font isn't in the Rust build yet", self.system.font))),
+            "dos" => {
+                let now = self.shot()?;
+                if (other.width, other.height) != (now.width, now.height) {
+                    return Ok(false);
+                }
+                let (w, h) = (now.width as usize, now.height as usize);
+                let (words, rest) = crate::dos::changed_words(&other.rgb(1)?, &now.rgb(1)?, w, h);
+                Ok(words >= rest)
+            }
             _ => Ok(false),
         }
     }
@@ -889,7 +897,7 @@ impl<M: Machine> Session<M> {
                 machine = zx::basic_screen(px, text.rom, text.filled);
                 (text.any, text.filled)
             }
-            "dos" => return Err(Error::Other(format!("reading the {font} font isn't in the Rust build yet"))),
+            "dos" => crate::dos::letters(px, w, h),
             _ => pixels::text_page_with(px, w, h, self.sampler.tally()),
         };
         let mut facts = Facts::new();
@@ -916,9 +924,6 @@ impl<M: Machine> Session<M> {
 
     /// The frame again, as a take: its pixels, and whether it matched its sample.
     pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
-        if self.system.id == "dos" {
-            return Err(Error::Other(format!("reading {}'s screen text isn't in the Rust build yet", self.system.name)));
-        }
         self.goto(line, frame)?;
         let s = self.screen(true)?;
         let sig = self.sig_of(&s.px);

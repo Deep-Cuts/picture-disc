@@ -49,6 +49,8 @@ pub const CLOCK: [u8; 23] = [
     0x21,
 ];
 
+mod text;
+pub use text::{changed_words, letters, text};
 
 pub const DPMI_NAME: &str = "CWSDPMI.EXE";
 pub const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";

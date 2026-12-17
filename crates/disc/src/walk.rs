@@ -91,7 +91,7 @@ pub type Move = (String, u64);
 pub enum Reader {
     /// The C64's screen RAM (c64_text).
     C64,
-    /// DOS's text, read off the screen in the VGA card's font (dos.text): with task bd3c3826.
+    /// DOS's text, read off the screen in the VGA card's font (dos::text).
     Dos,
 }
 
@@ -580,8 +580,7 @@ pub fn machine_text(text: &str, said: &str) -> bool {
 pub fn read_text(reader: Reader, ram: Option<&[u8]>, width: usize, height: usize, rgb: &[u32]) -> String {
     match reader {
         Reader::C64 => c64_text(ram, width, height, rgb),
-        // dos.text: with task bd3c3826, which ports DOS capture; run.rs refuses DOS walks until then.
-        Reader::Dos => String::new(),
+        Reader::Dos => crate::dos::text(rgb, width, height),
     }
 }
 
