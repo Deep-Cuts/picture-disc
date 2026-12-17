@@ -186,6 +186,27 @@ class DiscTest(unittest.TestCase):
         (self.dir / "Game (Track 2).bin").write_bytes(self.audio + b"x")
         self.assertNotEqual(library.stat(self.dir / "Game.cue"), before)
 
+    def test_a_file_it_may_not_open_is_reported_and_tried_again(self):
+        # rime's library lists 401 GB, GBC and NES files a place's user may not open
+        # (2026-12-17): one of them stopped the whole scan.
+        lib, work = self.dir / "lib", self.dir / "work"
+        lib.mkdir()
+        (lib / "A.nes").write_bytes(b"NES\x1a" + b"\0" * 60)
+        (lib / "B.nes").write_bytes(b"NES\x1a" + b"\1" * 60)
+        real = Path.read_bytes
+
+        def shut(path):
+            if path.name == "A.nes":
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", shut):
+            found = library.scan(lib, work)
+        self.assertEqual([(Path(f.path).name, f.error) for f in found],
+                         [("A.nes", "can't read: Permission denied"), ("B.nes", None)])
+        found = library.scan(lib, work)   # opened now, its size and time the same
+        self.assertEqual([f.error for f in found], [None, None])
+        self.assertTrue(all(f.sha1 for f in found))
+
     def test_dos_hashes_from_before_disc_keys_are_read_again(self):
         work = self.dir / "work"
         cue = self.disc(self.dir / "lib")
