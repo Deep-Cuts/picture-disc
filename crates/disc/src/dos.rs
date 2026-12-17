@@ -50,7 +50,7 @@ pub const CLOCK: [u8; 23] = [
     0x21,
 ];
 pub const DPMI_NAME: &str = "CWSDPMI.EXE";
-const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";
+pub const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";
 
 /// A file's bytes: read, or left where they are (`size` bytes from `at` in `path`: a CD
 /// image, or one stored in a zip), so a big one is never held in memory.
