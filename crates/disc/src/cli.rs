@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, dev, library, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, library, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -30,6 +30,9 @@ enum Cmd {
     Publish(PublishArgs),
     /// withdrawn.tsv frame lines for every dump of a game; check a takedown log
     Takedown(TakedownArgs),
+    /// build the pinned cores (cores/cores.toml), or say which are built at their pins
+    #[command(subcommand)]
+    Cores(CoresCmd),
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
@@ -146,6 +149,37 @@ struct TakedownArgs {
     /// check takedown logs (masters' withdrawn.tsv) instead
     #[arg(long, num_args = 1.., value_name = "FILE")]
     check: Vec<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum CoresCmd {
+    /// build cores at their pinned commits (default: those a system runs), with their patches
+    Build {
+        /// cores to build (default: those a system runs); cwsdpmi fetches CWSDPMI alone
+        #[arg(value_name = "CORE")]
+        names: Vec<String>,
+        /// cores folder (or PICTURE_DISC_CORES, else <work folder>/cores)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// where to fetch and build (kept); default a temporary folder, removed
+        #[arg(long)]
+        build: Option<PathBuf>,
+        /// make -j (default 4)
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+        /// build dosbox_pure without fetching CWSDPMI
+        #[arg(long)]
+        no_cwsdpmi: bool,
+        /// the patches folder, cores/patches/<core>/*.patch (default: this repository's)
+        #[arg(long, value_name = "DIR")]
+        patches: Option<PathBuf>,
+    },
+    /// say which cores are built at their pins; fails when one a system runs isn't
+    Check {
+        /// cores folder (or PICTURE_DISC_CORES, else <work folder>/cores)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -769,6 +803,58 @@ fn cmd_takedown(a: TakedownArgs) -> i32 {
     0
 }
 
+fn cmd_cores(c: CoresCmd) -> i32 {
+    let folder = |out: Option<PathBuf>| out.map_or_else(|| cores_folder(None, &work_folder(None)), |o| expand(&o));
+    match c {
+        CoresCmd::Check { out } => cores::check(&folder(out)),
+        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches } => {
+            let out = folder(out);
+            let pins = cores::pins();
+            let names = if names.is_empty() { cores::used() } else { names };
+            let unknown: Vec<&str> = names.iter().map(String::as_str).filter(|n| !pins.contains_key(*n) && *n != cores::CWSDPMI).collect();
+            if !unknown.is_empty() {
+                let pinned: Vec<String> = cores::pin_order().into_iter().map(|(n, _)| n).collect();
+                eprintln!(
+                    "picture-disc-rs cores build: error: no pin for {}; pinned: {} (and {})",
+                    unknown.join(", "),
+                    pinned.join(", "),
+                    cores::CWSDPMI
+                );
+                return 2;
+            }
+            let patch_root = patches.unwrap_or_else(|| PathBuf::from(cores::PATCHES));
+            let (root, temporary) = match build {
+                Some(b) => (b, false),
+                None => {
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+                    (std::env::temp_dir().join(format!("picture-disc-cores-{}-{stamp}", std::process::id())), true)
+                }
+            };
+            let mut result = Ok(());
+            for name in names.iter().filter(|n| *n != cores::CWSDPMI) {
+                result = cores::build(name, &pins[name], &root, &out, jobs, &patch_root).map(|_| ());
+                if result.is_err() {
+                    break;
+                }
+            }
+            let wants_dpmi = names.iter().any(|n| n == cores::CWSDPMI) || (names.iter().any(|n| n == "dosbox_pure") && !no_cwsdpmi);
+            if result.is_ok() && wants_dpmi {
+                result = cores::fetch_cwsdpmi(&out);
+            }
+            if temporary {
+                let _ = std::fs::remove_dir_all(&root);
+            }
+            match result {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e}");
+                    1
+                }
+            }
+        }
+    }
+}
+
 fn cmd_dev(d: Dev) -> i32 {
     match d {
         Dev::Formats { work, out } => {
@@ -834,6 +920,7 @@ pub fn main() -> i32 {
         Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),
         Cmd::Publish(a) => cmd_publish(a),
         Cmd::Takedown(a) => cmd_takedown(a),
+        Cmd::Cores(c) => cmd_cores(c),
         Cmd::Child => run::child_main(),
         Cmd::Dev(d) => cmd_dev(d),
     }
