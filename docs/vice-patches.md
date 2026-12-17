@@ -5,8 +5,11 @@ pickers (Waybill 9624b702). Question: how much work would it be to patch the
 pinned libretro VICE (`cd72607`, [setup.md](setup.md)) so that it draws only
 the frames the frontend reads, and hands over the screen's state from memory
 instead of pixels, and what else in the source would cut a C64 capture's CPU?
-Production is unchanged: no system runs a patched core, and `build-cores`
-applies no patch.
+Patches 1 and 3 are done (Waybill e2669192, 2026-12-17): `cores.toml` lists
+them as one patch for `vice_x64sc`, and the Rust build's `cores build`
+applies it. Python's `build-cores` applies none. What the finished patch
+measured is in [rust.md](rust.md), "What the silent SID measured"; the
+numbers below are the study's.
 
 ## In short
 
@@ -137,8 +140,8 @@ three layers:
 The light pen latches from the raster position (`vicii-lightpen.c`), not
 from pixels, so no layer affects it.
 
-**The patch** (prototype in [`cores/patches/vice/`](../cores/patches/vice/),
-with patch 3's silent SID, 96 lines):
+**The patch** (in [`cores/patches/vice/`](../cores/patches/vice/), with
+patch 3's silent SID, 96 lines):
 
 - `libretro/libretro-core.c`, `retro_run()`: ask the call before
   `maincpu_mainloop()`, set `retro_video_skip`, and pass NULL to `video_cb`
@@ -159,8 +162,14 @@ The frame boundary is safe: on a PAL C64 the canvas is finished and the
 frame ends at the same raster line (`vsync_do_vsync` at line 0), inside one
 `retro_run`, and the question is asked before that run starts.
 
-**Effort and risk.** Done as a prototype in an afternoon; a day to finish
-with a test. Risk is low: what could go wrong (a stale line in a frame
+**States.** VICE's snapshot keeps the canvas's draw buffer
+(`raster/raster-snapshot.c`), so a state saved after skipped frames holds an
+older picture than the pin's state would, and its bytes differ. Nothing else
+does, and a drawn frame draws every line again, so a run from either state
+gives the same memory and pictures: `dev purity` checks that by restoring
+states and running on from them, the first frame after each drawn.
+
+**Effort and risk.** Done. Risk is low: what could go wrong (a stale line in a frame
 drawn after skipped ones) shows up as a picture that differs, and the
 purity check compares the pictures on every 6th frame. Saving: 1.7%
 (canvas alone) and 1 to 3% (canvas and lines) of x64sc's emulation. On x64,
@@ -256,7 +265,7 @@ external filter, and `SID::clock_resample()` (`resid/sid.cc`), x64sc's
 default "resampling", convolves every output sample with a FIR table twice.
 A program can read only OSC3 and ENV3 ($D41B, $D41C), the paddles and the
 fading bus value of the write-only registers, none of which depend on the
-filters or the samples. The prototype adds `SID::clock_silent()`, the
+filters or the samples. The patch adds `SID::clock_silent()`, the
 per-cycle clock without the filters, and a flag `resid_silent` the libretro
 port sets when the frontend leaves out bit 1 of the same call; `SID::clock`
 then clocks silently, returns no samples and leaves no cycles over.
@@ -285,8 +294,8 @@ buffer overflow"), which the silent clock never does. If it happened on the
 49 games it changed nothing they read; a libretro frontend that drains the
 buffer every frame shouldn't meet it.
 
-Effort: done (44 lines in `resid/sid.cc` and `sid.h`, 2 in the port); a day
-to finish and test. Risk: low, and checked as above.
+Effort: done (44 lines in `resid/sid.cc` and `sid.h`, 2 in the port).
+Risk: low, and checked as above.
 
 **4. Whole states, and no second run.** VICE draws on one pseudo-random
 generator (`lib_unsigned_rand`, `vice/src/lib.c`, 64 bits of `rand_state`
@@ -411,20 +420,21 @@ built or measured:
 ## Keeping the patches and the GPL
 
 VICE is GPL-2.0-or-later; a patch to it is a derived work and carries the
-same licence, while this repo is MIT. The prototype lives in
-[`cores/patches/vice/`](../cores/patches/vice/) with a README saying so.
-Nothing applies it yet.
+same licence, while this repo is MIT. The patches live in
+[`cores/patches/vice/`](../cores/patches/vice/), a folder per source rather
+than per core, with a [README](../cores/patches/README.md) saying so.
 
-To build patched cores, `scripts/build-cores` would apply each
-`cores/patches/<core>/*.patch` in name order with `git apply` after the
-checkout, and record the patches' names and sha256s in the build record
-(`<core>_libretro.json`), so a recipe names the patched build (its
-`core_commit` alone would no longer say what was run). The patches are then
+`cores.toml` lists each core's patches in order, by file, sha256 and whether
+they change frames. `picture-disc-rs cores build` applies them with `git
+apply` after the checkout and records them in the build record, so a recipe
+names the patched build (`core_patches`; its `core_commit` alone would no
+longer say what was run). [rust.md](rust.md), "How a patched core is named",
+has the rules, and [setup.md](setup.md) the commands. The patches are
 published with the repo, which covers the GPL's source offer for anyone who
 receives a built core, and the cores remain built by whoever captures, as
-now. Better still, offer patches 1 and 3 upstream to libretro/vice-libretro:
-they implement a standard libretro call and change nothing for frontends
-that don't make it.
+before. Better still, offer patches 1 and 3 upstream to
+libretro/vice-libretro (the owner's ask c13302f0): they implement a standard
+libretro call and change nothing for frontends that don't make it.
 
 ## How it fits a Rust frontend
 
