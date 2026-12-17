@@ -1,0 +1,277 @@
+//! People's verdicts on takes (verdicts.py's list format), and the known bad screens they
+//! add to (screens/<system>.tsv). Ranking takes by them and replaying the rules over them
+//! come with task d664c3f5.
+//!
+//! A verdict line is tab-separated: system, sha1, kind, take, verdict, reason, ref, day
+//! (`# ` lines are comments).
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use crate::json::py_repr;
+use crate::takes;
+
+pub const KINDS: [&str; 2] = ["title", "snap"];
+pub const VERDICTS: [&str; 4] = ["ok", "best", "bad", "none"];
+pub const HEADER: &str = "# Picture Disc verdicts, format 1: system, sha1, kind, take, verdict, reason, ref, day";
+/// A contact sheet's file names the dumps it showed: system:sha1, space-separated.
+pub const SHEET: &str = "# sheet: ";
+pub const SCREENS_HEADER: &str = "# Known bad screens: coarse signature, name (design section 7)\n";
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Verdict {
+    pub system: String,
+    pub sha1: String,
+    pub kind: String,
+    pub take: String,
+    pub verdict: String,
+    pub reason: String,
+    pub r#ref: String,
+    pub day: String,
+}
+
+impl Verdict {
+    /// What one line is about: a take, or every take of a kind (`none`, take `*`).
+    pub fn key(&self) -> (String, String, String, String) {
+        (self.system.clone(), self.sha1.clone(), self.kind.clone(), self.take.clone())
+    }
+
+    pub fn line(&self) -> String {
+        [&self.system, &self.sha1, &self.kind, &self.take, &self.verdict, &self.reason, &self.r#ref, &self.day]
+            .map(String::as_str)
+            .join("\t")
+    }
+}
+
+/// The verdict lines of a text, `path` naming it in an error. Err names the first bad line.
+pub fn parse(text: &str, path: &str) -> Result<Vec<Verdict>, String> {
+    let mut out = Vec::new();
+    for (n, line) in py_lines(text).into_iter().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut cells: Vec<&str> = line.split('\t').collect();
+        let wide = cells.len() > 8;
+        cells.resize(cells.len().max(8), "");
+        let c = |i: usize| cells[i].to_string();
+        let v = Verdict { system: c(0), sha1: c(1), kind: c(2), take: c(3), verdict: c(4), reason: c(5), r#ref: c(6), day: c(7) };
+        if wide
+            || v.sha1.chars().count() != 40
+            || !KINDS.contains(&v.kind.as_str())
+            || !VERDICTS.contains(&v.verdict.as_str())
+            || (!v.reason.is_empty() && !takes::REASONS.contains(&v.reason.as_str()))
+            || v.take.is_empty()
+            || (v.take == "*") != (v.verdict == "none")
+        {
+            return Err(format!("{path}:{}: not a verdict line: {}", n + 1, py_repr(line)));
+        }
+        out.push(v);
+    }
+    Ok(out)
+}
+
+/// str.splitlines(): lines split at \n, \r\n, \r and the other breaks Python counts.
+pub fn py_lines(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let brk = matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        if brk {
+            out.push(&text[start..i]);
+            let mut end = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|(_, n)| *n == '\n') {
+                chars.next();
+                end += 1;
+            }
+            start = end;
+        }
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+/// The verdict lines of a file. Err names the first bad line.
+pub fn read(path: &Path) -> Result<Vec<Verdict>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&text, &path.display().to_string())
+}
+
+/// The (system, sha1) of every dump a contact sheet's file says it showed.
+pub fn sheet_dumps(text: &str) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    for line in py_lines(text) {
+        if let Some(rest) = line.strip_prefix(SHEET) {
+            for word in rest.split_whitespace() {
+                let (system, sha1) = word.split_once(':').unwrap_or((word, ""));
+                if !system.is_empty() && sha1.chars().count() == 40 {
+                    out.insert((system.to_string(), sha1.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What is wrong with a verdict list beyond its lines' own shape: a line of another system
+/// in a file named for one, two lines on one take, `best` and `bad` on one take.
+pub fn check(lines: &[Verdict], system: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen: HashMap<(String, String, String, String), &str> = HashMap::new();
+    for v in lines {
+        if let Some(s) = system.filter(|s| *s != v.system) {
+            out.push(format!("a {} line in the {s} list: {} {} {}", v.system, v.sha1, v.kind, v.take));
+        }
+        if let Some(before) = seen.get(&v.key()) {
+            let both: BTreeSet<&str> = [*before, v.verdict.as_str()].into();
+            let what = if both == BTreeSet::from(["best", "bad"]) { "best and bad" } else { "two lines" };
+            out.push(format!("{what} on one take: {} {} {} {}", v.system, v.sha1, v.kind, v.take));
+        }
+        seen.insert(v.key(), &v.verdict);
+    }
+    out
+}
+
+/// Write a verdict list, sorted by system, dump, kind and take, whole or not at all.
+pub fn write(path: &Path, lines: &[Verdict]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut sorted: Vec<&Verdict> = lines.iter().collect();
+    sorted.sort_by_key(|v| v.key()); // stable, as Python's sort
+    let text: Vec<String> = std::iter::once(HEADER.to_string()).chain(sorted.iter().map(|v| v.line())).collect();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text.join("\n") + "\n")?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The work folder's list after importing `new`: the old lines on `dumps` (the dumps a
+/// contact sheet showed) go, and a new line replaces an old one on the same take.
+pub fn merge(old: &[Verdict], new: &[Verdict], dumps: &BTreeSet<(String, String)>) -> Vec<Verdict> {
+    let mut order: Vec<(String, String, String, String)> = Vec::new();
+    let mut keep: HashMap<(String, String, String, String), Verdict> = HashMap::new();
+    for v in old.iter().filter(|v| !dumps.contains(&(v.system.clone(), v.sha1.clone()))).chain(new) {
+        if keep.insert(v.key(), v.clone()).is_none() {
+            order.push(v.key());
+        }
+    }
+    order.into_iter().map(|k| keep.remove(&k).expect("kept")).collect()
+}
+
+// -- screens/<system>.tsv -----------------------------------------------------------------
+
+pub fn screens_path(work: &Path, system: &str) -> PathBuf {
+    work.join("screens").join(format!("{system}.tsv"))
+}
+
+/// Known bad screens (run.read_screens): one per line, its coarse signature and a name,
+/// tab-separated; # starts a comment.
+pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
+    let text = std::fs::read_to_string(path)?;
+    Ok(py_lines(&text)
+        .into_iter()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let (sig, name) = l.split_once('\t').unwrap_or((l, ""));
+            let name = name.trim();
+            (sig.trim().to_string(), if name.is_empty() { "known screen".to_string() } else { name.to_string() })
+        })
+        .collect())
+}
+
+/// A system's known bad screens in the work folder, none when it has no file.
+pub fn screens(work: &Path, system: &str) -> Vec<(String, String)> {
+    let path = screens_path(work, system);
+    if path.is_file() {
+        read_screens(&path).unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Add a screen a take marked bad as `boot` showed to its system's screens/<system>.tsv,
+/// named for the take (verdicts.add_screens, one screen). Returns the file.
+pub fn add_screen(work: &Path, v: &Verdict, sig: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let path = screens_path(work, &v.system);
+    std::fs::create_dir_all(path.parent().expect("a folder"))?;
+    let head = if path.is_file() { "" } else { SCREENS_HEADER };
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    writeln!(f, "{head}{sig}\tmarked boot on {} take {}, {}", &v.sha1[..12.min(v.sha1.len())], v.take, v.day)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(take: &str, verdict: &str) -> Verdict {
+        Verdict {
+            system: "nes".into(),
+            sha1: "a".repeat(40),
+            kind: "title".into(),
+            take: take.into(),
+            verdict: verdict.into(),
+            reason: String::new(),
+            r#ref: String::new(),
+            day: "2026-12-17".into(),
+        }
+    }
+
+    #[test]
+    fn lines() {
+        let a = "a".repeat(40);
+        let text = format!("{HEADER}\nnes\t{a}\ttitle\t{}\tbest\t\t#7\t2026-12-17\n\nnes\t{a}\tsnap\t*\tnone\n", "1".repeat(16));
+        let got = parse(&text, "x").unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].day, "");
+        assert_eq!(
+            parse(&format!("nes\t{a}\ttitle\tx\tmeh"), "f").unwrap_err(),
+            format!("f:1: not a verdict line: 'nes\\t{a}\\ttitle\\tx\\tmeh'")
+        );
+        assert!(parse(&format!("nes\t{a}\ttitle\t*\tok"), "f").is_err());
+        assert!(parse(&format!("nes\t{a}\ttitle\tx\tbad\tnope"), "f").is_err());
+        assert!(parse(&format!("nes\t{a}\ttitle\tx\tbad\tboot\t\t\textra"), "f").is_err());
+    }
+
+    #[test]
+    fn checks_and_merges() {
+        let lines = [v("1", "best"), v("1", "bad"), v("2", "ok")];
+        assert_eq!(
+            check(&lines, Some("gb")),
+            vec![
+                format!("a nes line in the gb list: {} title 1", "a".repeat(40)),
+                format!("a nes line in the gb list: {} title 1", "a".repeat(40)),
+                format!("best and bad on one take: nes {} title 1", "a".repeat(40)),
+                format!("a nes line in the gb list: {} title 2", "a".repeat(40)),
+            ]
+        );
+        let merged = merge(&[v("1", "ok"), v("2", "ok")], &[v("2", "bad"), v("3", "ok")], &BTreeSet::new());
+        assert_eq!(
+            merged.iter().map(|m| (m.take.as_str(), m.verdict.as_str())).collect::<Vec<_>>(),
+            [("1", "ok"), ("2", "bad"), ("3", "ok")]
+        );
+        let shown = sheet_dumps(&format!("{SHEET}nes:{} gb:short\n", "a".repeat(40)));
+        assert_eq!(merge(&[v("1", "ok")], &[], &shown), []);
+    }
+
+    #[test]
+    fn files() {
+        let dir = std::env::temp_dir().join(format!("pd-verdicts-{}", std::process::id()));
+        write(&dir.join("verdicts.tsv"), &[v("2", "ok"), v("1", "bad")]).unwrap();
+        let text = std::fs::read_to_string(dir.join("verdicts.tsv")).unwrap();
+        assert!(text.starts_with(&format!("{HEADER}\nnes\t{}\ttitle\t1\tbad", "a".repeat(40))));
+        assert_eq!(read(&dir.join("verdicts.tsv")).unwrap().len(), 2);
+        let mut boot = v("1", "bad");
+        boot.reason = "boot".into();
+        add_screen(&dir, &boot, "0123").unwrap();
+        add_screen(&dir, &boot, "4567").unwrap();
+        let text = std::fs::read_to_string(screens_path(&dir, "nes")).unwrap();
+        assert_eq!(text, format!("{SCREENS_HEADER}0123\tmarked boot on aaaaaaaaaaaa take 1, 2026-12-17\n4567\tmarked boot on aaaaaaaaaaaa take 1, 2026-12-17\n"));
+        assert_eq!(screens(&dir, "nes")[1], ("4567".to_string(), "marked boot on aaaaaaaaaaaa take 1, 2026-12-17".to_string()));
+        assert!(read_screens(Path::new("/nonexistent")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -122,24 +122,43 @@ fn canon(out: &mut String, v: &Value) -> Result<(), String> {
 /// `json.dumps(v)` with Python's defaults: ", " and ": ", non-ASCII escaped, keys in
 /// their order. With `indent`, `json.dumps(v, indent=n)`.
 pub fn dumps(v: &Value, indent: Option<usize>) -> String {
+    dumps_with(v, Dumps { indent, ..Dumps::default() })
+}
+
+/// `json.dumps`' other arguments: `indent`, `sort_keys`, and `ensure_ascii` (true by default).
+#[derive(Clone, Copy, Debug)]
+pub struct Dumps {
+    pub indent: Option<usize>,
+    pub sort_keys: bool,
+    pub ascii: bool,
+}
+
+impl Default for Dumps {
+    fn default() -> Self {
+        Dumps { indent: None, sort_keys: false, ascii: true }
+    }
+}
+
+/// `json.dumps(v, indent=.., sort_keys=.., ensure_ascii=..)`.
+pub fn dumps_with(v: &Value, how: Dumps) -> String {
     let mut out = String::new();
-    write(&mut out, v, indent, 0);
+    write(&mut out, v, how, 0);
     out
 }
 
-fn write(out: &mut String, v: &Value, indent: Option<usize>, depth: usize) {
+fn write(out: &mut String, v: &Value, how: Dumps, depth: usize) {
     let newline = |out: &mut String, depth: usize| {
-        if let Some(n) = indent {
+        if let Some(n) = how.indent {
             out.push('\n');
             out.push_str(&" ".repeat(n * depth));
         }
     };
-    let sep = if indent.is_some() { "," } else { ", " };
+    let sep = if how.indent.is_some() { "," } else { ", " };
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => number(out, n),
-        Value::String(s) => string(out, s, true),
+        Value::String(s) => string(out, s, how.ascii),
         Value::Array(a) if a.is_empty() => out.push_str("[]"),
         Value::Array(a) => {
             out.push('[');
@@ -148,25 +167,69 @@ fn write(out: &mut String, v: &Value, indent: Option<usize>, depth: usize) {
                     out.push_str(sep);
                 }
                 newline(out, depth + 1);
-                write(out, x, indent, depth + 1);
+                write(out, x, how, depth + 1);
             }
             newline(out, depth);
             out.push(']');
         }
         Value::Object(m) if m.is_empty() => out.push_str("{}"),
         Value::Object(m) => {
+            let mut pairs: Vec<(&String, &Value)> = m.iter().collect();
+            if how.sort_keys {
+                pairs.sort_by(|a, b| a.0.cmp(b.0));
+            }
             out.push('{');
-            for (i, (k, x)) in m.iter().enumerate() {
+            for (i, (k, x)) in pairs.into_iter().enumerate() {
                 if i > 0 {
                     out.push_str(sep);
                 }
                 newline(out, depth + 1);
-                string(out, k, true);
+                string(out, k, how.ascii);
                 out.push_str(": ");
-                write(out, x, indent, depth + 1);
+                write(out, x, how, depth + 1);
             }
             newline(out, depth);
             out.push('}');
+        }
+    }
+}
+
+/// Python's repr() of a str, for naming a bad line as the Python version does.
+pub fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
+    let mut out = String::from(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || (0x7f..=0xa0).contains(&(c as u32)) => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// Python's repr() of a value read from JSON: None, True, 1, 1.5, 'text', [..], {'key': ..}.
+pub fn py_repr_value(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.into(),
+        Value::Number(n) => {
+            let mut s = String::new();
+            number(&mut s, n);
+            s
+        }
+        Value::String(s) => py_repr(s),
+        Value::Array(a) => format!("[{}]", a.iter().map(py_repr_value).collect::<Vec<_>>().join(", ")),
+        Value::Object(m) => {
+            format!("{{{}}}", m.iter().map(|(k, x)| format!("{}: {}", py_repr(k), py_repr_value(x))).collect::<Vec<_>>().join(", "))
         }
     }
 }
@@ -224,10 +287,22 @@ mod tests {
     }
 
     #[test]
+    fn reprs() {
+        assert_eq!(py_repr("it's"), "\"it's\"");
+        assert_eq!(py_repr("a\tb"), "'a\\tb'");
+        assert_eq!(py_repr_value(&json!({"a": [1, 2.5, null, true], "b": "x"})), "{'a': [1, 2.5, None, True], 'b': 'x'}");
+    }
+
+    #[test]
     fn dumps_as_python() {
         let v = json!({"a": [1, 2.5, "é"], "b": {}, "c": []});
         assert_eq!(dumps(&v, None), "{\"a\": [1, 2.5, \"\\u00e9\"], \"b\": {}, \"c\": []}");
         assert_eq!(dumps(&v, Some(1)), "{\n \"a\": [\n  1,\n  2.5,\n  \"\\u00e9\"\n ],\n \"b\": {},\n \"c\": []\n}");
         assert_eq!(dumps(&json!("😀"), None), "\"\\ud83d\\ude00\"");
+        let how = Dumps { indent: Some(1), sort_keys: true, ascii: false };
+        assert_eq!(
+            dumps_with(&json!({"b": "é", "a": {"d": 1, "c": 2}}), how),
+            "{\n \"a\": {\n  \"c\": 2,\n  \"d\": 1\n },\n \"b\": \"é\"\n}"
+        );
     }
 }

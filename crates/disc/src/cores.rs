@@ -38,3 +38,66 @@ pub fn record(so: &Path, digest: &str) -> Option<Value> {
 pub fn commit(so: &Path, digest: &str) -> Option<String> {
     record(so, digest)?.get("commit")?.as_str().map(String::from)
 }
+
+/// cores/cores.toml, as this binary was built with it.
+pub const PINS: &str = include_str!("../../../cores/cores.toml");
+const FIELDS: [&str; 9] = ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note"];
+
+/// A core's pin: what cores.toml says of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub commit: String,
+    pub table: toml::Table,
+}
+
+/// Core name -> its pin, from cores.toml's text. Err on a malformed table, so a typo can't
+/// quietly build or record the wrong thing (cores.pins).
+pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, String> {
+    let data: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    let mut out = std::collections::BTreeMap::new();
+    for (name, pin) in data {
+        let toml::Value::Table(pin) = pin else { return Err(format!("{name}: not a table")) };
+        let mut unknown: Vec<&str> = pin.keys().map(String::as_str).filter(|k| !FIELDS.contains(k)).collect();
+        let mut missing: Vec<&str> = FIELDS.iter().copied().filter(|k| *k != "note" && !pin.contains_key(*k)).collect();
+        if !unknown.is_empty() || !missing.is_empty() {
+            unknown.sort();
+            missing.sort();
+            let list = |v: &[&str]| format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", "));
+            return Err(format!("{name}: unknown {}, missing {}", list(&unknown), list(&missing)));
+        }
+        let commit = pin["commit"].as_str().unwrap_or("");
+        if commit.len() != 40 || !commit.chars().all(|c| "0123456789abcdef".contains(c)) {
+            return Err(format!("{name}: commit is 40 lower-case hex digits"));
+        }
+        if pin["output"].as_str() != Some(&format!("{name}_libretro.so")) {
+            return Err(format!("{name}: output is {name}_libretro.so"));
+        }
+        let make_ok = pin["make"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(toml::Value::is_str));
+        if !make_ok {
+            return Err(format!("{name}: make is a list of strings"));
+        }
+        out.insert(name, Pin { commit: commit.to_string(), table: pin });
+    }
+    Ok(out)
+}
+
+/// The pinned cores: core name -> its pin.
+pub fn pins() -> std::collections::BTreeMap<String, Pin> {
+    pins_from(PINS).expect("cores.toml reads")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned() {
+        let p = pins();
+        assert_eq!(p["gambatte"].commit.len(), 40);
+        assert!(p.contains_key("fceumm"));
+        assert_eq!(
+            pins_from("[x]\nsystems = []\n").unwrap_err(),
+            "x: unknown [], missing ['commit', 'committed', 'licence', 'licence_file', 'make', 'output', 'repo']"
+        );
+    }
+}

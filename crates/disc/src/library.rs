@@ -185,3 +185,146 @@ pub fn read_dos(path: &Path, quiet: bool) -> Result<Dump, DumpError> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Ok(Dump { name, data, sha1, system: systems::get("dos"), files: Some(files), disks: None })
 }
+
+// -- hashes.jsonl -----------------------------------------------------------------------
+
+/// How DOS dumps are keyed: 1, a game that is one CD by its first data track (dos.dump_key).
+pub const KEYED: i64 = 1;
+
+/// One library file read by a scan: a line of hashes.jsonl (library.File), its fields in
+/// the Python version's order, which is the order a line is written in.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct File {
+    /// Absolute.
+    pub path: String,
+    pub size: i64,
+    /// st_mtime_ns.
+    pub mtime: i64,
+    /// The --system it was read for, "" for any.
+    pub want: String,
+    #[serde(default)]
+    pub sha1: Option<String>,
+    #[serde(default)]
+    pub system: Option<String>,
+    #[serde(default)]
+    pub headerless: Option<String>,
+    /// The dump's own size (a zip's member).
+    #[serde(default)]
+    pub bytes: i64,
+    /// Unreadable: why; "" for a zip with no game of the system.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// A DOS game's programs as crc32:size, as DOS.dat names them.
+    #[serde(default)]
+    pub programs: Option<Vec<String>>,
+    /// The KEYED its sha1 was made under (DOS).
+    #[serde(default)]
+    pub keyed: i64,
+}
+
+impl File {
+    pub fn key(&self) -> String {
+        format!("{}\t{}", self.want, self.path)
+    }
+
+    /// The line hashes.jsonl holds for it, as `json.dumps(e.__dict__)` writes it.
+    pub fn line(&self) -> String {
+        crate::json::dumps(&serde_json::to_value(self).expect("a file's fields are JSON"), None)
+    }
+}
+
+/// `<work>/hashes.jsonl`: one line per file read, the last line for a file wins. Files keep
+/// the order their first line came in, as the Python version's dict does.
+pub struct Hashes {
+    pub path: std::path::PathBuf,
+    files: Vec<File>,
+    index: std::collections::HashMap<String, usize>,
+    pub added: usize,
+    out: Option<std::fs::File>,
+}
+
+impl Hashes {
+    pub fn new(work: &Path) -> Hashes {
+        let mut h = Hashes { path: work.join("hashes.jsonl"), files: Vec::new(), index: Default::default(), added: 0, out: None };
+        if let Ok(bytes) = std::fs::read(&h.path) {
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                // A line cut short by a kill, or not a file's, is left out.
+                if let Ok(e) = serde_json::from_str::<File>(line) {
+                    h.put(e);
+                }
+            }
+        }
+        h
+    }
+
+    fn put(&mut self, e: File) {
+        match self.index.get(&e.key()) {
+            Some(&i) => self.files[i] = e,
+            None => {
+                self.index.insert(e.key(), self.files.len());
+                self.files.push(e);
+            }
+        }
+    }
+
+    /// Every file, in the order they were first read.
+    pub fn files(&self) -> &[File] {
+        &self.files
+    }
+
+    /// The file's entry when it hasn't changed since it was read, and needn't be read again.
+    pub fn get(&self, path: &str, want: &str, size: i64, mtime: i64) -> Option<&File> {
+        let e = &self.files[*self.index.get(&format!("{want}\t{path}"))?];
+        if e.system.as_deref() == Some("dos") && (e.programs.is_none() || e.keyed < KEYED) {
+            return None; // read before DOS games were named by their programs, or a CD by its track
+        }
+        if e.error.as_deref().unwrap_or("").starts_with("can't read") {
+            return None; // a file it couldn't open is tried again
+        }
+        (e.size == size && e.mtime == mtime).then_some(e)
+    }
+
+    /// sha1 -> a DOS game's programs as crc32:size.
+    pub fn programs(&self) -> std::collections::HashMap<String, Vec<String>> {
+        self.files
+            .iter()
+            .filter_map(|e| Some((e.sha1.clone()?, e.programs.clone().filter(|p| !p.is_empty())?)))
+            .filter(|(s, _)| !s.is_empty())
+            .collect()
+    }
+
+    pub fn add(&mut self, e: File) -> std::io::Result<()> {
+        use std::io::Write;
+        if self.out.is_none() {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            self.out = Some(std::fs::OpenOptions::new().create(true).append(true).open(&self.path)?);
+        }
+        let out = self.out.as_mut().expect("opened");
+        out.write_all((e.line() + "\n").as_bytes())?;
+        out.flush()?;
+        self.put(e);
+        self.added += 1;
+        Ok(())
+    }
+
+    /// Rewrite the file with one line a file, when this scan added any.
+    pub fn close(&mut self) -> std::io::Result<()> {
+        if self.out.take().is_none() {
+            return Ok(());
+        }
+        let tmp = self.path.with_extension("tmp");
+        let text: String = self.files.iter().map(|e| e.line() + "\n").collect();
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &self.path)
+    }
+
+    /// The library files whose dump has this sha1, sorted, once each.
+    pub fn sha1(&self, sha1: &str) -> Vec<String> {
+        let paths: std::collections::BTreeSet<&String> =
+            self.files.iter().filter(|e| e.sha1.as_deref() == Some(sha1)).map(|e| &e.path).collect();
+        paths.into_iter().cloned().collect()
+    }
+}
