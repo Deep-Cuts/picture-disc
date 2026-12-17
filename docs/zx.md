@@ -184,7 +184,11 @@ The misses:
 About 4 to 12 s of CPU for a 120 s run (2 to 5 s a minute of game; 3D
 Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 2026-12-16's pokes and cells, 68 MB at its peak, a 49 KB state. Takes are
-0.6 to 2.5 KB. Not measured on the owner's library.
+0.6 to 2.5 KB.
+
+On 53 files (these games and 46 library dumps, 2026-12-17) Python took
+7.25 s at the median and the Rust build 1.01 s, for the same reports, takes
+and PNGs ([rust.md](rust.md), "What the Spectrum port measured").
 
 ## Tests
 
