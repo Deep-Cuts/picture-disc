@@ -1,0 +1,296 @@
+//! The one host a process: what the core's callbacks read and write.
+//!
+//! libretro's callbacks carry no context pointer, so they reach the host through a
+//! process-wide cell. DOSBox Pure calls the video and input callbacks from its own
+//! thread, so the host is not thread-local: each callback takes a short lock and never
+//! calls back into the core while holding it, and `Core` never holds it while it calls
+//! into the core.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{c_char, c_uint, c_void, CStr, CString};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use crate::controls::{DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_MOUSE, JOYPAD_MASK, MOUSE_X, MOUSE_Y};
+use crate::ffi::*;
+
+pub const PORTS: usize = 8;
+
+/// What is held for the frames being run, as the input callback reads it.
+#[derive(Default)]
+pub struct Input {
+    pub pads: [u16; PORTS],
+    pub mouse: [u8; PORTS],
+    pub keys: BTreeSet<u32>,
+    pub moved: (i16, i16),
+}
+
+#[derive(Default)]
+pub struct Host {
+    pub format: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub frame_format: u32,
+    pub frame: Vec<u8>,
+    pub has_frame: bool,
+    pub frames: u64,
+    pub input: Input,
+    pub directory: CString,
+    pub pinned: HashMap<String, String>,
+    pub variables: HashMap<String, Vec<String>>,
+    pub values: HashMap<String, CString>,
+    pub refused: BTreeSet<u32>,
+    pub quirks: u64,
+    pub keyboard: Option<KeyboardEventFn>,
+    pub disks: Option<DiskControl>,
+    /// Whether the host has the disk out (Core::run's swap).
+    pub disks_out: bool,
+}
+
+static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
+
+/// The pinned clock's answer to the core's time() (crate::clock).
+pub static NOW: AtomicI64 = AtomicI64::new(0);
+
+pub fn host() -> MutexGuard<'static, Host> {
+    let m = HOST.get_or_init(|| Mutex::new(Host::default()));
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Host {
+    /// The value in effect: pinned, else the core's default (the first it lists), else None.
+    pub fn option(&self, key: &str) -> Option<String> {
+        let values = self.variables.get(key);
+        if let Some(p) = self.pinned.get(key) {
+            if values.is_none_or(|v| v.contains(p)) {
+                return Some(p.clone());
+            }
+        }
+        values.and_then(|v| v.first().cloned())
+    }
+}
+
+/// 'Description; first|second|third' -> the values; the first is the default.
+pub fn parse_variable(value: &str) -> Vec<String> {
+    match value.split_once("; ") {
+        Some((_, v)) if !v.is_empty() => v.split('|').map(String::from).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn text(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        None
+    } else {
+        // SAFETY: the core hands over a NUL-terminated string that lives through the call.
+        Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    }
+}
+
+pub unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
+    match answer(cmd, data) {
+        Some(answered) => answered,
+        None => {
+            host().refused.insert(cmd);
+            false
+        }
+    }
+}
+
+/// Exactly the answers the Python host gave, and no others (docs/rust.md): answering a
+/// call it refused can change what a core does. None refuses the call (recorded in
+/// `refused`); false declines it as the Python host did without recording it.
+unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
+    let needs_data = !matches!(
+        cmd,
+        ENV_SET_PERFORMANCE_LEVEL
+            | ENV_SET_INPUT_DESCRIPTORS
+            | ENV_SET_SUPPORT_NO_GAME
+            | ENV_SET_CONTROLLER_INFO
+            | ENV_SET_GEOMETRY
+            | ENV_SET_SYSTEM_AV_INFO
+            | ENV_SET_DISK_CONTROL_INTERFACE
+            | ENV_SET_DISK_CONTROL_EXT_INTERFACE
+    );
+    if needs_data && data.is_null() {
+        return None;
+    }
+    match cmd {
+        ENV_GET_CAN_DUPE => *(data as *mut bool) = true,
+        ENV_GET_SYSTEM_DIRECTORY | ENV_GET_SAVE_DIRECTORY | ENV_GET_CORE_ASSETS_DIRECTORY => {
+            *(data as *mut *const c_char) = host().directory.as_ptr();
+        }
+        ENV_GET_LOG_INTERFACE => (*(data as *mut LogCallback)).log = log,
+        ENV_GET_PERF_INTERFACE => {
+            *(data as *mut PerfCallback) = PerfCallback {
+                get_time_usec: perf_time,
+                get_cpu_features: perf_count,
+                get_perf_counter: perf_count,
+                perf_register: perf_counter,
+                perf_start: perf_counter,
+                perf_stop: perf_counter,
+                perf_log,
+            };
+        }
+        ENV_SET_PIXEL_FORMAT => {
+            let fmt = *(data as *const i32);
+            if !(0..=2).contains(&fmt) {
+                return Some(false);
+            }
+            host().format = fmt as u32;
+        }
+        ENV_GET_CORE_OPTIONS_VERSION => *(data as *mut c_uint) = 0, // version 0: cores fall back to SET_VARIABLES
+        ENV_SET_VARIABLES => {
+            let mut v = data as *const Variable;
+            let mut h = host();
+            while !(*v).key.is_null() {
+                let key = text((*v).key).unwrap_or_default();
+                let values = parse_variable(&text((*v).value).unwrap_or_default());
+                h.variables.insert(key, values);
+                v = v.add(1);
+            }
+        }
+        ENV_GET_VARIABLE => {
+            let v = data as *mut Variable;
+            let key = text((*v).key)?;
+            let mut h = host();
+            let Some(value) = h.option(&key) else { return Some(false) };
+            let keep = h.values.get(&key).is_some_and(|b| b.as_bytes() == value.as_bytes());
+            if !keep {
+                let c = CString::new(value).ok()?;
+                h.values.insert(key.clone(), c);
+            }
+            (*v).value = h.values[&key].as_ptr();
+        }
+        ENV_GET_VARIABLE_UPDATE => *(data as *mut bool) = false,
+        ENV_GET_INPUT_DEVICE_CAPABILITIES => *(data as *mut u64) = 1 << DEVICE_JOYPAD | 1 << DEVICE_MOUSE,
+        ENV_SET_KEYBOARD_CALLBACK => {
+            // A computer's core takes typed keys as events (VICE polls only its hotkeys).
+            host().keyboard = *(data as *const Option<KeyboardEventFn>);
+        }
+        ENV_GET_DISK_CONTROL_INTERFACE_VERSION => *(data as *mut c_uint) = 1, // the extended table, with labels
+        ENV_SET_DISK_CONTROL_INTERFACE | ENV_SET_DISK_CONTROL_EXT_INTERFACE => {
+            // A copy of the table: the core may hand over one on its stack.
+            let table = if data.is_null() {
+                None
+            } else if cmd == ENV_SET_DISK_CONTROL_EXT_INTERFACE {
+                Some(*(data as *const DiskControl))
+            } else {
+                let plain = std::slice::from_raw_parts(data as *const Option<unsafe extern "C" fn()>, 7);
+                let mut t = DiskControl::default();
+                let all = std::slice::from_raw_parts_mut(&mut t as *mut DiskControl as *mut Option<unsafe extern "C" fn()>, 10);
+                all[..7].copy_from_slice(plain);
+                Some(t)
+            };
+            let mut h = host();
+            h.disks = table;
+            h.disks_out = false;
+        }
+        ENV_SET_SERIALIZATION_QUIRKS => host().quirks = *(data as *const u64),
+        ENV_SET_PERFORMANCE_LEVEL
+        | ENV_SET_INPUT_DESCRIPTORS
+        | ENV_SET_SUPPORT_NO_GAME
+        | ENV_SET_CONTROLLER_INFO
+        | ENV_SET_GEOMETRY
+        | ENV_SET_SYSTEM_AV_INFO => {
+            // noted and ignored: the frame callback says the real size
+        }
+        _ => return None,
+    }
+    Some(true)
+}
+
+pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uint, pitch: usize) {
+    let mut h = host();
+    h.frames += 1;
+    if data.is_null() {
+        return; // the core repeats the last frame (GET_CAN_DUPE)
+    }
+    let size = pitch * height as usize;
+    let src = std::slice::from_raw_parts(data as *const u8, size);
+    h.frame.clear();
+    h.frame.extend_from_slice(src);
+    h.width = width;
+    h.height = height;
+    h.pitch = pitch;
+    h.frame_format = h.format;
+    h.has_frame = true;
+}
+
+pub extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: c_uint) -> i16 {
+    let h = host();
+    let i = &h.input;
+    let device = device & 0xFF;
+    let port = port as usize;
+    match device {
+        DEVICE_KEYBOARD => i.keys.contains(&id) as i16, // Fuse reads its keyboard on port 2
+        DEVICE_JOYPAD if port < PORTS => {
+            if id == JOYPAD_MASK {
+                i.pads[port] as i16
+            } else if id < 16 {
+                (i.pads[port] >> id & 1) as i16
+            } else {
+                0
+            }
+        }
+        DEVICE_MOUSE if id == MOUSE_X || id == MOUSE_Y => match (port, id) {
+            (0, MOUSE_X) => i.moved.0,
+            (0, _) => i.moved.1,
+            _ => 0,
+        },
+        DEVICE_MOUSE if port < PORTS && id < 8 => (i.mouse[port] >> id & 1) as i16,
+        _ => 0,
+    }
+}
+
+pub extern "C" fn audio_sample(_l: i16, _r: i16) {}
+
+pub extern "C" fn audio_sample_batch(_data: *const i16, frames: usize) -> usize {
+    frames
+}
+
+pub extern "C" fn input_poll() {}
+
+extern "C" fn log(_level: c_uint, _fmt: *const c_char) {}
+
+extern "C" fn perf_time() -> i64 {
+    0
+}
+
+extern "C" fn perf_count() -> u64 {
+    0
+}
+
+extern "C" fn perf_counter(_counter: *mut c_void) {}
+
+extern "C" fn perf_log() {}
+
+/// The core's time(), pointed at by its GOT once the clock is pinned (crate::clock).
+pub unsafe extern "C" fn pinned_time(out: *mut i64) -> i64 {
+    let now = NOW.load(Ordering::SeqCst);
+    if !out.is_null() {
+        *out = now;
+    }
+    now
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variables() {
+        assert_eq!(parse_variable("Colours; a|b|c"), vec!["a", "b", "c"]);
+        assert_eq!(parse_variable("Nothing"), Vec::<String>::new());
+        let mut h = Host::default();
+        h.pinned.insert("k".into(), "b".into());
+        h.pinned.insert("q".into(), "z".into());
+        assert_eq!(h.option("k"), Some("b".into()));
+        h.variables.insert("k".into(), vec!["a".into(), "b".into()]);
+        h.variables.insert("q".into(), vec!["x".into(), "y".into()]);
+        assert_eq!(h.option("k"), Some("b".into()));
+        assert_eq!(h.option("q"), Some("x".into()));
+        assert_eq!(h.option("none"), None);
+    }
+}

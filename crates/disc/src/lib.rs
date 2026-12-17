@@ -1,0 +1,14 @@
+//! Picture Disc in Rust (docs/rust.md): everything but the libretro host, which is the
+//! `retro` crate. Modules follow the Python package's names; each says which part of it
+//! it ports so far.
+
+pub mod batch;
+pub mod cli;
+pub mod cores;
+pub mod dos;
+pub mod json;
+pub mod library;
+pub mod pixels;
+pub mod run;
+pub mod systems;
+pub mod zip;

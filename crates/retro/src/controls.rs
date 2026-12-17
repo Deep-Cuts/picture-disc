@@ -1,0 +1,149 @@
+//! Names for what a script or a picker holds: pad buttons, keys, the mouse and disk swaps.
+
+pub const DEVICE_JOYPAD: u32 = 1;
+pub const DEVICE_MOUSE: u32 = 2;
+pub const DEVICE_KEYBOARD: u32 = 3;
+/// A disk swap is held like a button: "d:2" takes the disk out and picks the second
+/// image (from 1, as sides are counted) while held, and puts it in on the first frame
+/// it isn't (Core::run). Not a libretro device: the core is never asked for it.
+pub const DEVICE_DISK: u32 = 0x100;
+
+pub const JOYPAD_MASK: u32 = 256;
+pub const MOUSE_X: u32 = 0;
+pub const MOUSE_Y: u32 = 1;
+/// The most a mouse move name may move in one frame.
+pub const MOVE_MOST: i32 = 4096;
+
+/// RetroPad buttons by name (libretro's RETRO_DEVICE_ID_JOYPAD_*).
+pub const BUTTONS: [(&str, u32); 16] = [
+    ("b", 0),
+    ("y", 1),
+    ("select", 2),
+    ("start", 3),
+    ("up", 4),
+    ("down", 5),
+    ("left", 6),
+    ("right", 7),
+    ("a", 8),
+    ("x", 9),
+    ("l", 10),
+    ("r", 11),
+    ("l2", 12),
+    ("r2", 13),
+    ("l3", 14),
+    ("r3", 15),
+];
+
+/// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
+/// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
+/// Caps Shift and Symbol Shift in Fuse.
+pub const KEYS: [(&str, u32); 17] = [
+    ("return", 13),
+    ("space", 32),
+    ("comma", 44),
+    ("escape", 27),
+    ("backspace", 8),
+    ("up", 273),
+    ("down", 274),
+    ("right", 275),
+    ("left", 276),
+    ("f1", 282),
+    ("f2", 283),
+    ("f3", 284),
+    ("f4", 285),
+    ("f5", 286),
+    ("f6", 287),
+    ("f7", 288),
+    ("f8", 289),
+];
+const SHIFTS: [(&str, u32); 2] = [("shift", 304), ("ctrl", 306)];
+
+/// What a held name stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Control {
+    pub port: u32,
+    pub device: u32,
+    pub id: u32,
+}
+
+fn button(name: &str) -> Option<u32> {
+    BUTTONS.iter().find(|(n, _)| *n == name).map(|(_, id)| *id)
+}
+
+fn key(name: &str) -> Option<u32> {
+    let b = name.as_bytes();
+    if b.len() == 1 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) {
+        return Some(b[0] as u32);
+    }
+    KEYS.iter().chain(SHIFTS.iter()).find(|(n, _)| *n == name).map(|(_, id)| *id)
+}
+
+/// What a held name stands for: a RetroPad button is pad 1's ("b"); "2:b" is pad 2's;
+/// "k:s" the keyboard's S key; "m:click" and "m:rclick" the mouse's buttons; "m:x12" and
+/// "m:y-8" move the mouse that far each frame they are held, and stand for its X or Y
+/// axis; "d:2" swaps in the second disk image. None when the name is none of these.
+pub fn control(name: &str) -> Option<Control> {
+    let c = |port, device, id| Some(Control { port, device, id });
+    if let Some(k) = name.strip_prefix("k:") {
+        return c(0, DEVICE_KEYBOARD, key(k)?);
+    }
+    if let Some(m) = name.strip_prefix("m:") {
+        return match m {
+            "click" => c(0, DEVICE_MOUSE, 2),
+            "rclick" => c(0, DEVICE_MOUSE, 3),
+            _ => {
+                let (dx, _) = moves(name)?;
+                c(0, DEVICE_MOUSE, if dx != 0 { MOUSE_X } else { MOUSE_Y })
+            }
+        };
+    }
+    if let Some(b) = name.strip_prefix("2:") {
+        return c(1, DEVICE_JOYPAD, button(b)?);
+    }
+    if let Some(d) = name.strip_prefix("d:") {
+        let b = d.as_bytes();
+        let ok = matches!(b.len(), 1 | 2) && (b'1'..=b'9').contains(&b[0]) && b[1..].iter().all(u8::is_ascii_digit);
+        return if ok { c(0, DEVICE_DISK, d.parse().ok()?) } else { None };
+    }
+    c(0, DEVICE_JOYPAD, button(name)?)
+}
+
+/// How far a mouse move name ("m:x12", "m:y-8") moves the mouse in a frame: (dx, dy).
+/// None for anything else, or a move past MOVE_MOST.
+pub fn moves(name: &str) -> Option<(i32, i32)> {
+    let rest = name.strip_prefix("m:")?;
+    let axis = rest.get(..1)?;
+    let amount = &rest[1..];
+    let digits = amount.strip_prefix('-').unwrap_or(amount);
+    let b = digits.as_bytes();
+    if !(axis == "x" || axis == "y") || b.is_empty() || !(b'1'..=b'9').contains(&b[0]) || !b.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n: i64 = amount.parse().ok()?;
+    if n.abs() > MOVE_MOST as i64 {
+        return None;
+    }
+    Some(if axis == "x" { (n as i32, 0) } else { (0, n as i32) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names() {
+        assert_eq!(control("b"), Some(Control { port: 0, device: DEVICE_JOYPAD, id: 0 }));
+        assert_eq!(control("2:start"), Some(Control { port: 1, device: DEVICE_JOYPAD, id: 3 }));
+        assert_eq!(control("k:s").map(|c| c.id), Some(b's' as u32));
+        assert_eq!(control("k:f1").map(|c| c.id), Some(282));
+        assert_eq!(control("k:shift").map(|c| c.id), Some(304));
+        assert_eq!(control("m:click").map(|c| c.id), Some(2));
+        assert_eq!(control("m:x12").map(|c| c.id), Some(MOUSE_X));
+        assert_eq!(control("m:y-8").map(|c| c.id), Some(MOUSE_Y));
+        assert_eq!(control("d:2"), Some(Control { port: 0, device: DEVICE_DISK, id: 2 }));
+        for bad in ["d:0", "d:100", "k:F1", "m:x0", "m:x4097", "m:z1", "q", "2:k", "k:", "m:x-0", "m:x01"] {
+            assert_eq!(control(bad), None, "{bad}");
+        }
+        assert_eq!(moves("m:x-4096"), Some((-4096, 0)));
+    }
+}
