@@ -459,11 +459,12 @@ a short list, each pinned by `Cargo.lock`, built from crates.io with
 | `toml` | `cores.toml` | Python had `tomllib` |
 | `clap` | the command line | A dozen commands and their flags |
 | `ureq` (rustls on `ring`) | `lists update`, `takedown --game`, `cores build`'s CWSDPMI | Two HTTPS clients' worth of requests; no async runtime. ureq's own `rustls` feature brings aws-lc-rs, a C library built with cmake, so the build names `ring` as rustls' provider instead (task d664c3f5) |
+| `xz2` (links the system's liblzma) | test fixtures' packed samples (`takes.pack`) | A fixture's bytes must equal Python's, which come from `lzma` at preset 6 on the same liblzma; checked on every fixture in tests/fixtures |
 
 Not allowed without a note here: an async runtime, an image crate (the PNG
 writer is 40 lines and its bytes are the contract), `rand` (sampling uses
 a small generator in the code), test frameworks beyond `cargo test`, and
-anything that pulls a C library other than zlib. Zips (reading a member,
+anything that pulls a C library other than zlib and liblzma. Zips (reading a member,
 writing the stored `.dosz`) are written by hand on `flate2`, as small as
 the parts `zipfile` is used for; `.dosz` bytes are compared with Python's.
 
