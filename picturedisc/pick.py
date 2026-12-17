@@ -696,11 +696,13 @@ class Walk:
         (2026-12-17)."""
         passed = []
         for f in found:
-            if f.get("spare") and any(not takes.is_text(t["facts"]) for t in passed):
+            if f.get("spare") and any(not takes.is_text(t["facts"], "title") for t in passed):
                 continue
             s = self.lines[f["line"]][f["index"]]
             t = {"kind": "title", "line": f["line"], "index": f["index"], "frame": s.frame, "how": f["how"],
                  "facts": {"bg": s.bg, "detail": s.detail, "colours": s.colours, "diff": s.diff}}
+            if f["how"] == "probe":
+                t["facts"]["start"] = True   # Start left it: a title, whatever its words (takes.is_text)
             if any(self.close(t, k) for k in passed):
                 self.reject(t, ["duplicate"])
                 continue
@@ -710,7 +712,7 @@ class Walk:
                 self.reject(t, reasons)
                 continue
             passed.append(t)
-        words = [t for t in passed if takes.is_text(t["facts"])]
+        words = [t for t in passed if takes.is_text(t["facts"], "title")]
         pictures = [t for t in passed if t not in words]
         keep = pictures[:takes.TITLES] or words[:1]
         for t in passed:

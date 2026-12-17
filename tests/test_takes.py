@@ -73,6 +73,16 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(self.snap(glyphs=191, filled=208, plays=True), [])
         self.assertEqual(takes.judge(dict(TITLE, glyphs=191, filled=208, plays=True, alone=False), "title"), ["text"])
 
+    def test_a_title_drawn_in_tiles_is_not_a_page(self):
+        # Ninja Gaiden's title: its name in big letters drawn in tiles over four lines of
+        # credits, 153 glyph cells of 241. A page of text as gameplay or as a title a walk
+        # found, a title when Start left it.
+        self.assertEqual(self.snap(glyphs=153, filled=241), ["text"])
+        self.assertEqual(takes.judge(dict(TITLE, glyphs=153, filled=241, alone=False), "title"), ["text"])
+        self.assertEqual(takes.judge(dict(TITLE, glyphs=153, filled=241, alone=False, start=True), "title"), [])
+        # Hatris's copyright page, which Start left too, is one.
+        self.assertEqual(takes.judge(dict(TITLE, glyphs=131, filled=134, alone=False, start=True), "title"), ["text"])
+
     def test_a_few_words_are_not_a_page(self):
         self.assertEqual(self.snap(glyphs=11, filled=11), [])
 
