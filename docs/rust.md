@@ -636,6 +636,37 @@ pixels at a time. Nothing is allocated per sample.
   id is SHA-256 at about 2 GB/s and the PNG is zlib at level 9, both only
   on kept frames.
 
+## What the review port showed (2026-12-17)
+
+Task d664c3f5 ported the contact sheet's data, `verdicts import`, `check`
+and the rule replay (`picture-disc-rs verdicts replay`, scripts/check-verdicts
+until cutover), `publish` into masters and `--own`, `takedown --game` and
+`--check`, and `scripts/build-cores` as `cores build` and `cores check`.
+
+- **Parity:** `scripts/parity review` captures the test ROMs with Python
+  once, contributes one dump from a second owner, then runs the same steps
+  with each build on its own copy: three sheets, import, check, replay,
+  publish four ways, `--own`, five takedowns and a takedown check, and
+  Liner Notes' `press check-masters` on each masters. 151 files written by
+  each, nothing differs; every step's exit code and output the same; the
+  sheets' data the same (15, 0 and 2 dumps).
+- **Cores:** `cores build` of the five used cores at their pins, with
+  CWSDPMI, wrote a folder identical to `scripts/build-cores`' the same day
+  (records, `.so` bytes, licences), and the same sha256s as the pinned set
+  built the day before. `cores check` says the same as `--check`, a changed
+  `.so` included. Both take about 28 s at `-j 8`: make is the work.
+- **Speed:** on that work folder (15 dumps), `publish` 16 ms against 94,
+  `sheet` 7 against 73, the replay 4 against 64; Python's is mostly start
+  up at this size.
+- **Patches** are applied from `cores/patches/<core>/` by the core's own
+  name, so `cores/patches/vice/` reaches no build yet; task e2669192 names
+  where VICE's patches go. Python's build-cores applies none, so the
+  records agree today.
+- **Not the same by design:** the sheet's sample draws (`--sample`) from
+  its own generator, not Python's `random`; the takedown log's titles fold
+  case as lower case does plus the folds it lacks (ß, ς and the like),
+  near `str.casefold` but not proven the same for every script.
+
 ## What the spike showed (2026-12-17)
 
 A 200-line Rust host in `/tmp/pd-rust-spike` (deleted after) loaded
