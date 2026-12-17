@@ -3,9 +3,10 @@
 A verdict line is tab-separated: system, sha1, kind, take, verdict, reason, ref, day
 (`# ` lines are comments). `verdict` is ok, best, bad or none; `reason` is from
 takes.REASONS. The owner's own verdicts wait in the work folder's verdicts.tsv
-until they are committed to the frames repository.
+until `picture-disc publish` writes them into masters' verdicts/<system>.tsv
+(there under Liner Notes' system ids, publish.py).
 
-`check` is the list's own check (the frames repo's make check): every line
+`check` is the list's own check (`verdicts check`, and masters' check reads the same): every line
 parses, a file named for a system holds only that system, one line per take,
 no `best` and `bad` on one take. `merge` is `picture-disc verdicts import`: a
 contact sheet's file joins the work folder's list, a take's new line replacing

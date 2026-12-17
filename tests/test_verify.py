@@ -3,7 +3,6 @@ happens to the takes after. No core runs here: a made-up capture stands in for r
 (tests/test_cores.py makes every kept take again from its recipe under the pinned cores)."""
 
 import contextlib
-import gzip
 import hashlib
 import io
 import json
@@ -238,19 +237,22 @@ class VerifyTest(unittest.TestCase):
         self.assertEqual([(t["take"], t.get("by")) for t in shown],
                          [(t, "octo-cat") for t in ("1" * 16, "2" * 16, "3" * 16, "4" * 16)])
         # Unreviewed, none goes out; marked, they do, with the contributor's login and recipes.
-        rel = publish.build(self.work, self.work / "rel" / "frames-2026.12", day=DAY)
-        self.assertEqual(rel.rows, [])
+        masters = Path(self.tmp.name) / "masters"
+        masters.mkdir()
+        (masters / "withdrawn.tsv").write_text("")
+        (masters / "README.md").write_text("## Fair use\n\nFor criticism, review, news reporting or teaching, "
+                                           "not for commercial use; no rights claimed; takedown on request.\n")
+        pub = publish.build(self.work, masters, day=DAY)
+        self.assertEqual(pub.rows, [])
         mine = [verdicts.Verdict("nes", self.sha1, "title", "1" * 16, "best", "", "#7", DAY),
                 verdicts.Verdict("nes", self.sha1, "snap", "3" * 16, "ok", "", "#7", DAY),
                 verdicts.Verdict("nes", self.sha1, "snap", "4" * 16, "bad", "title", "", DAY)]
         verdicts.write(self.work / "verdicts.tsv", mine)
-        rel = publish.build(self.work, self.work / "rel" / "frames-2026.12", day=DAY)
-        self.assertEqual([(t["kind"], t["rank"], t["take"], t["frame"], t["by"], t["day"]) for t in rel.rows],
+        pub = publish.build(self.work, masters, day=DAY)
+        self.assertEqual([(t["kind"], t["rank"], t["take"], t["frame"], t["by"], t["day"]) for t in pub.rows],
                          [("title", 1, "1" * 16, 210, "octo-cat", DAY), ("snap", 1, "3" * 16, 318, "octo-cat", DAY)])
-        self.assertEqual(publish.check(rel.folder), [])
-        recipes = dict(line.split("\t", 1) for line in gzip.decompress(
-            (rel.folder / "recipes.tsv.gz").read_bytes()).decode().splitlines()[1:])
-        self.assertEqual(json.loads(recipes[rel.rows[0]["recipe"]])["inputs"], [[61, "start", 6]])
+        self.assertIn("\tocto-cat\t", (masters / "frames" / "nes.tsv").read_text())
+        self.assertEqual(pub.recipes[pub.rows[0]["recipe"]]["inputs"], [[61, "start", 6]])
         # The verdicts on contributed takes aren't counted as gone by make check's replay.
         self.assertEqual(verdicts.replay(self.work, mine)["gone"], [])
 

@@ -4,8 +4,8 @@ A contributor runs `picture-disc capture --share` on their own copy of a dump.
 `share` turns the capture's report into a submission: the system, the dump's
 sha1, and for each kept take its kind, frame, take id and score and the
 recipe that makes it (run.take_recipe), with those recipes. No picture, no
-file name, no path. They paste it into the frames repository's
-`frames-for-a-dump.yml` issue form.
+file name, no path. They paste it into the `frames-for-a-dump.yml` issue
+form on Deep-Cuts/pressings.
 
 `verify` checks one on the owner's machine, never anywhere else: the dump is
 listed, the owner has a copy of it (the scan's `hashes.jsonl`, the file read
