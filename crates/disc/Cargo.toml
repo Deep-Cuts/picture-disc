@@ -1,0 +1,23 @@
+[package]
+name = "disc"
+description = "Picture Disc: headless captures of title screens and gameplay frames from verified dumps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "picture-disc-rs"
+path = "src/bin/picture-disc.rs"
+
+[dependencies]
+retro = { path = "../retro" }
+flate2.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

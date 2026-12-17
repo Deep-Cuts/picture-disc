@@ -1,0 +1,22 @@
+# Picture Disc in Rust (docs/rust.md): the libretro host and everything else.
+[workspace]
+members = ["crates/retro", "crates/disc"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+libc = "0.2"
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+sha1 = "0.10"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+debug = "line-tables-only"

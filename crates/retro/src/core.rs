@@ -1,0 +1,655 @@
+//! One libretro core with one game loaded.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{c_void, CStr, CString};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::clock;
+use crate::controls::{control, moves, Control, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_MOUSE};
+use crate::ffi::*;
+use crate::host::{self, host, NOW, PORTS};
+
+pub const PIXEL_0RGB1555: u32 = 0;
+pub const PIXEL_XRGB8888: u32 = 1;
+pub const PIXEL_RGB565: u32 = 2;
+
+/// Frames between tries at a state after a reset (Core::restore).
+const REVIVE_EVERY: u32 = 10;
+/// How long a core's own threads must be asleep to say its frame is done (Core::quiet).
+const QUIET: Duration = Duration::from_micros(2000);
+/// The longest Core::quiet waits.
+const QUIET_MOST: Duration = Duration::from_secs(1);
+
+/// The core could not be loaded, or refused the game or a state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreError(pub String);
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+fn err<T>(s: impl Into<String>) -> Result<T, CoreError> {
+    Err(CoreError(s.into()))
+}
+
+/// One video frame as the core handed it over: raw bytes in its pixel format.
+pub struct Frame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub format: u32,
+    pub data: &'a [u8],
+}
+
+/// The game's geometry and timing, as a report's `av` gives them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AvInfo {
+    pub width: u32,
+    pub height: u32,
+    pub max_width: u32,
+    pub max_height: u32,
+    /// Rounded to 4 places as Python's round() does.
+    pub aspect: f64,
+    pub fps: f64,
+}
+
+/// How a core is set up before it loads.
+#[derive(Clone, Debug, Default)]
+pub struct Setup {
+    /// The core's system and save folder: give it an empty one, the run's own.
+    pub directory: PathBuf,
+    /// Core options pinned by key; anything not pinned gets the core's default.
+    pub options: BTreeMap<String, String>,
+    /// The ports pad 1's buttons answer on (Fuse reads a Kempston on port 1).
+    pub pads: Vec<u32>,
+    /// What is held whenever a pad button is (keys a Spectrum game may read for Right).
+    pub wiring: BTreeMap<String, Vec<String>>,
+    /// Seconds since 1970 the core's clock is pinned to at power on (crate::clock).
+    pub clock: Option<i64>,
+    /// Ports plugged in as another kind of controller when the game is loaded.
+    pub devices: BTreeMap<u32, u32>,
+}
+
+static LOADED: AtomicBool = AtomicBool::new(false);
+
+/// One libretro core with one game loaded.
+pub struct Core {
+    path: PathBuf,
+    handle: *mut c_void,
+    api: Api,
+    pub name: String,
+    pub version: String,
+    pub need_fullpath: bool,
+    pub valid_extensions: String,
+    pads: Vec<u32>,
+    wiring: BTreeMap<String, Vec<String>>,
+    devices: BTreeMap<u32, u32>,
+    second: bool,
+    /// Whether the last frame run held anything.
+    held: bool,
+    down: BTreeSet<u32>,
+    last_buttons: BTreeSet<Control>,
+    moved: (i16, i16),
+    line: u64,
+    /// The pinned clock's moment at power on, once pinned.
+    clock: Option<i64>,
+    /// Frames to a second of the pinned clock: the core's own rate, once loaded.
+    pub clock_rate: f64,
+    /// Frames to run after a reset when a state won't restore (Core::restore).
+    pub revive: u32,
+    /// Restore each state as soon as it is saved, and save, restore or send a key only
+    /// once the core's own thread has finished its frame (DOSBox Pure).
+    pub reload: bool,
+    game: Option<(CString, Vec<u8>, GameInfo)>,
+}
+
+unsafe fn symbol<T: Copy>(handle: *mut c_void, name: &str) -> Result<T, CoreError> {
+    let c = CString::new(name).expect("no NUL in a symbol's name");
+    let p = libc::dlsym(handle, c.as_ptr());
+    if p.is_null() {
+        return err(format!("not a libretro core: no {name}"));
+    }
+    Ok(std::mem::transmute_copy::<*mut c_void, T>(&p))
+}
+
+/// Python's round(x, n) for a report's float: correctly rounded, half to even on the
+/// exact binary value.
+fn round(x: f64, places: usize) -> f64 {
+    format!("{x:.places$}").parse().unwrap_or(x)
+}
+
+impl Core {
+    /// Load the core at `path`: dlopen, the pinned clock, the callbacks, retro_init.
+    pub fn new(path: &Path, setup: Setup) -> Result<Core, CoreError> {
+        if LOADED.swap(true, Ordering::SeqCst) {
+            return err("one core a process");
+        }
+        {
+            let mut h = host();
+            h.directory =
+                CString::new(setup.directory.as_os_str().as_encoded_bytes()).map_err(|_| CoreError("a folder with a NUL".into()))?;
+            h.pinned = setup.options.clone().into_iter().collect();
+            h.format = PIXEL_0RGB1555;
+        }
+        let cpath = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| CoreError("a path with a NUL".into()))?;
+        // SAFETY: loading a libretro core is what this crate is for; it runs the core's
+        // constructors, which is why a core gets a process of its own.
+        let handle = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if handle.is_null() {
+            // SAFETY: dlerror returns a string or NULL.
+            let why = unsafe { libc::dlerror() };
+            let why = if why.is_null() { "unknown".into() } else { unsafe { CStr::from_ptr(why) }.to_string_lossy().into_owned() };
+            return err(format!("can't load core: {why}"));
+        }
+        let mut clock_at = None;
+        if let Some(moment) = setup.clock {
+            clock_at = pin(path, handle, moment)?;
+        }
+        // SAFETY: each symbol is a libretro entry point of the signature libretro.h gives.
+        let api = unsafe {
+            Api {
+                api_version: symbol(handle, "retro_api_version")?,
+                set_environment: symbol(handle, "retro_set_environment")?,
+                set_video_refresh: symbol(handle, "retro_set_video_refresh")?,
+                set_audio_sample: symbol(handle, "retro_set_audio_sample")?,
+                set_audio_sample_batch: symbol(handle, "retro_set_audio_sample_batch")?,
+                set_input_poll: symbol(handle, "retro_set_input_poll")?,
+                set_input_state: symbol(handle, "retro_set_input_state")?,
+                init: symbol(handle, "retro_init")?,
+                deinit: symbol(handle, "retro_deinit")?,
+                get_system_info: symbol(handle, "retro_get_system_info")?,
+                get_system_av_info: symbol(handle, "retro_get_system_av_info")?,
+                set_controller_port_device: symbol(handle, "retro_set_controller_port_device")?,
+                load_game: symbol(handle, "retro_load_game")?,
+                unload_game: symbol(handle, "retro_unload_game")?,
+                run: symbol(handle, "retro_run")?,
+                reset: symbol(handle, "retro_reset")?,
+                serialize_size: symbol(handle, "retro_serialize_size")?,
+                serialize: symbol(handle, "retro_serialize")?,
+                unserialize: symbol(handle, "retro_unserialize")?,
+                get_memory_data: symbol(handle, "retro_get_memory_data")?,
+                get_memory_size: symbol(handle, "retro_get_memory_size")?,
+            }
+        };
+        // SAFETY: libretro calls on the loaded core, in libretro's order.
+        let info = unsafe {
+            let v = (api.api_version)();
+            if v != API_VERSION {
+                return err(format!("core speaks libretro API {v}"));
+            }
+            (api.set_environment)(host::environment);
+            (api.set_video_refresh)(host::video);
+            (api.set_audio_sample)(host::audio_sample);
+            (api.set_audio_sample_batch)(host::audio_sample_batch);
+            (api.set_input_poll)(host::input_poll);
+            (api.set_input_state)(host::input_state);
+            (api.init)();
+            let mut info = SystemInfo {
+                library_name: std::ptr::null(),
+                library_version: std::ptr::null(),
+                valid_extensions: std::ptr::null(),
+                need_fullpath: false,
+                block_extract: false,
+            };
+            (api.get_system_info)(&mut info);
+            info
+        };
+        let text = |p: *const std::ffi::c_char| {
+            if p.is_null() {
+                String::new()
+            } else {
+                // SAFETY: the core's own static strings.
+                unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+            }
+        };
+        Ok(Core {
+            path: path.to_path_buf(),
+            handle,
+            name: text(info.library_name),
+            version: text(info.library_version),
+            need_fullpath: info.need_fullpath,
+            valid_extensions: text(info.valid_extensions),
+            api,
+            pads: if setup.pads.is_empty() { vec![0] } else { setup.pads },
+            wiring: setup.wiring,
+            devices: setup.devices,
+            second: false,
+            held: false,
+            down: BTreeSet::new(),
+            last_buttons: BTreeSet::new(),
+            moved: (0, 0),
+            line: 0,
+            clock: clock_at,
+            clock_rate: 60.0,
+            revive: 0,
+            reload: false,
+            game: None,
+        })
+    }
+
+    /// The core's file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The pinned clock's moment at power on, when the core took the pin.
+    pub fn clock(&self) -> Option<i64> {
+        self.clock
+    }
+
+    /// Whether any port was plugged in as another controller (Setup::devices).
+    pub fn has_devices(&self) -> bool {
+        !self.devices.is_empty()
+    }
+
+    /// The pixel format the core chose.
+    pub fn format(&self) -> u32 {
+        host().format
+    }
+
+    /// Environment calls the core made that the host refused, in order.
+    pub fn refused(&self) -> Vec<u32> {
+        host().refused.iter().copied().collect()
+    }
+
+    /// Frames the core has handed over (or said repeat).
+    pub fn frames(&self) -> u64 {
+        host().frames
+    }
+
+    /// The value of a core option in effect: pinned, else the core's default, else None.
+    pub fn option(&self, key: &str) -> Option<String> {
+        host().option(key)
+    }
+
+    /// Every option the core declared, with the value in effect, by key.
+    pub fn options(&self) -> BTreeMap<String, Option<String>> {
+        let h = host();
+        h.variables.keys().map(|k| (k.clone(), h.option(k))).collect()
+    }
+
+    /// The last frame the core handed over, if any, to look at: `f` must not call into
+    /// the core (the host is locked while it runs).
+    pub fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
+        let h = host();
+        if !h.has_frame {
+            return None;
+        }
+        Some(f(&Frame { width: h.width, height: h.height, pitch: h.pitch, format: h.frame_format, data: &h.frame }))
+    }
+
+    /// Load a game: from memory, or for a core that needs a path, `fullpath`, which the
+    /// caller has written it to (inside the run's folder, never the library).
+    pub fn load(&mut self, rom: Vec<u8>, name: &str, fullpath: Option<&Path>) -> Result<(), CoreError> {
+        if self.need_fullpath && fullpath.is_none() {
+            return err("core needs the game as a file");
+        }
+        let shown = match fullpath {
+            Some(p) => p.as_os_str().as_encoded_bytes().to_vec(),
+            None => name.as_bytes().to_vec(),
+        };
+        let path = CString::new(shown).map_err(|_| CoreError("a name with a NUL".into()))?;
+        let rom = if self.need_fullpath { Vec::new() } else { rom };
+        let info = GameInfo {
+            path: path.as_ptr(),
+            data: if self.need_fullpath { std::ptr::null() } else { rom.as_ptr() as *const c_void },
+            size: if self.need_fullpath { 0 } else { rom.len() },
+            meta: std::ptr::null(),
+        };
+        self.game = Some((path, rom, info));
+        let info = &self.game.as_ref().expect("set above").2;
+        // SAFETY: the game's info and bytes live in self.game as long as the core runs.
+        unsafe {
+            if !(self.api.load_game)(info) {
+                return err("core refused the game");
+            }
+            (self.api.set_controller_port_device)(0, DEVICE_JOYPAD);
+            for (&port, &device) in &self.devices {
+                (self.api.set_controller_port_device)(port, device);
+                self.second = self.second || port == 1;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn av_info(&self) -> AvInfo {
+        let mut av = SystemAvInfo::default();
+        // SAFETY: fills one struct.
+        unsafe { (self.api.get_system_av_info)(&mut av) };
+        let g = &av.geometry;
+        AvInfo {
+            width: g.base_width,
+            height: g.base_height,
+            max_width: g.max_width,
+            max_height: g.max_height,
+            aspect: round(g.aspect_ratio as f64, 4),
+            fps: av.timing.fps,
+        }
+    }
+
+    /// Run `frames` frames holding `pressed` (names `control` knows), and what the wiring
+    /// holds with them. Pad 1's buttons answer on the ports in `pads`; a mouse move name
+    /// moves the mouse that far on each of the frames; a disk swap ("d:2") holds the
+    /// disk out (swap).
+    pub fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for b in pressed {
+            names.insert(b);
+            if let Some(w) = self.wiring.get(b) {
+                names.extend(w.iter().map(String::as_str));
+            }
+        }
+        let mut held = BTreeSet::new();
+        for n in &names {
+            held.insert(control(n).ok_or_else(|| CoreError(format!("KeyError: '{n}'")))?);
+        }
+        self.swap(&mut held);
+        let (mut dx, mut dy) = (0i64, 0i64);
+        for n in &names {
+            if n.starts_with("m:x") || n.starts_with("m:y") {
+                let (x, y) = moves(n).ok_or_else(|| CoreError(format!("KeyError: '{n}'")))?;
+                dx += x as i64;
+                dy += y as i64;
+            }
+        }
+        let moved = (dx.clamp(-32768, 32767) as i16, dy.clamp(-32768, 32767) as i16);
+        if !self.second && held.iter().any(|c| c.port == 1) {
+            // Pad 2 is plugged in the first time it's used, so a run that never uses it
+            // goes as it always did.
+            // SAFETY: a libretro call on the loaded core.
+            unsafe { (self.api.set_controller_port_device)(1, DEVICE_JOYPAD) };
+            self.second = true;
+        }
+        if self.pads != [0] {
+            held = held
+                .into_iter()
+                .flat_map(|c| {
+                    let ports = if (c.port, c.device) == (0, DEVICE_JOYPAD) { self.pads.clone() } else { vec![c.port] };
+                    ports.into_iter().map(move |port| Control { port, ..c })
+                })
+                .collect();
+        }
+        self.held = frames > 0 && !held.is_empty();
+        publish(&held);
+        let buttons: BTreeSet<Control> = held.iter().filter(|c| c.device != DEVICE_KEYBOARD).copied().collect();
+        if self.reload && (moved != self.moved || buttons != self.last_buttons) {
+            // The core reads the pad and the mouse at the frame's start, and its thread
+            // may still be running the last frame: let it finish first.
+            self.quiet();
+        }
+        self.moved = moved;
+        host().input.moved = moved;
+        self.last_buttons = buttons;
+        let keyboard = host().keyboard;
+        if let Some(kb) = keyboard {
+            let keys: BTreeSet<u32> = held.iter().filter(|c| c.device == DEVICE_KEYBOARD).map(|c| c.id).collect();
+            if self.reload && keys != self.down {
+                // DOSBox Pure's thread takes key events as it runs: let it finish its
+                // frame first, so they land at the next frame's start.
+                self.quiet();
+            }
+            // SAFETY: the core's own key event callback.
+            unsafe {
+                for &k in self.down.difference(&keys) {
+                    kb(false, k, 0, 0);
+                }
+                for &k in keys.difference(&self.down) {
+                    kb(true, k, if k < 128 { k } else { 0 }, 0);
+                }
+            }
+            self.down = keys;
+        }
+        for _ in 0..frames {
+            if self.clock.is_some() {
+                self.tick(self.line + 1);
+            }
+            // SAFETY: a libretro call on the loaded core.
+            unsafe { (self.api.run)() };
+        }
+        publish(&BTreeSet::new());
+        host().input.moved = (0, 0);
+        self.moved = (0, 0);
+        Ok(())
+    }
+
+    /// A disk swap held ("d:2"): the disk is out, the image named picked, for as long as
+    /// it is held, and goes in on the first frame it isn't. A name past the images there
+    /// are, or a core with no disk control, swaps nothing. Taken out of `held`, since the
+    /// core is never asked for it.
+    fn swap(&self, held: &mut BTreeSet<Control>) {
+        let want: Vec<u32> = held.iter().filter(|c| c.device == DEVICE_DISK).map(|c| c.id).collect();
+        held.retain(|c| c.device != DEVICE_DISK);
+        let (table, out) = {
+            let h = host();
+            (h.disks, h.disks_out)
+        };
+        let Some(t) = table else { return };
+        // SAFETY: the core's own disk control functions, called as libretro.h says.
+        unsafe {
+            if let Some(&w) = want.first() {
+                let index = w - 1;
+                if out && t.get_image_index.map_or(0, |f| f()) == index {
+                    return;
+                }
+                let count = t.get_num_images.map_or(0, |f| f());
+                if index >= count {
+                    return;
+                }
+                if !out {
+                    if !t.set_eject_state.is_some_and(|f| f(true)) {
+                        return;
+                    }
+                    host().disks_out = true;
+                }
+                if let Some(f) = t.set_image_index {
+                    f(index);
+                }
+            } else if out {
+                host().disks_out = false;
+                if let Some(f) = t.set_eject_state {
+                    f(false);
+                }
+            }
+        }
+    }
+
+    /// How many disk images the core has, which is in (from 0), and the core's name for
+    /// an image (the extended table's label, else its path's file name).
+    pub fn disks(&self) -> Option<(u32, u32)> {
+        let t = host().disks?;
+        // SAFETY: the core's own disk control functions.
+        unsafe { Some((t.get_num_images.map_or(0, |f| f()), t.get_image_index.map_or(0, |f| f()))) }
+    }
+
+    pub fn disk_label(&self, index: u32) -> String {
+        let Some(t) = host().disks else { return String::new() };
+        let mut buf = [0 as std::ffi::c_char; 512];
+        for f in [t.get_image_label, t.get_image_path].into_iter().flatten() {
+            // SAFETY: the core writes at most len bytes, NUL-terminated.
+            let ok = unsafe { f(index, buf.as_mut_ptr(), buf.len()) };
+            buf[511] = 0;
+            // SAFETY: NUL-terminated above.
+            let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned();
+            if ok && !s.is_empty() {
+                return Path::new(&s).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            }
+        }
+        String::new()
+    }
+
+    /// The pinned clock before frame `line` of the line runs: whole seconds of frames at
+    /// `clock_rate`. It moves only between frames, and only once the core's own thread
+    /// has finished the last one, so every run reads the same time on the same frame.
+    fn tick(&mut self, line: u64) {
+        self.line = line;
+        let Some(clock) = self.clock else { return };
+        let now = clock + ((line - 1) as f64 / self.clock_rate) as i64;
+        if now != NOW.load(Ordering::SeqCst) {
+            if self.reload {
+                self.quiet();
+            }
+            NOW.store(now, Ordering::SeqCst);
+        }
+    }
+
+    /// The machine's main memory (libretro's SYSTEM_RAM), in place, or None when the core
+    /// doesn't share it.
+    pub fn ram(&self) -> Option<&[u8]> {
+        // SAFETY: the core's own buffer, valid while the game is loaded; `run` takes
+        // `&mut self`, so it can't change while this borrow lives.
+        unsafe {
+            let size = (self.api.get_memory_size)(MEMORY_SYSTEM_RAM);
+            let data = (self.api.get_memory_data)(MEMORY_SYSTEM_RAM);
+            if size == 0 || data.is_null() {
+                None
+            } else {
+                Some(std::slice::from_raw_parts(data as *const u8, size))
+            }
+        }
+    }
+
+    /// Save a state. With the clock pinned, the line's frame count goes after the core's
+    /// state, so the clock goes back with it (restore).
+    pub fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+        if self.reload {
+            self.quiet();
+        }
+        // SAFETY: libretro calls with a buffer of the size the core asked for.
+        unsafe {
+            let size = (self.api.serialize_size)();
+            if size == 0 {
+                return err("core has no save states");
+            }
+            let mut buf = vec![0u8; size];
+            if !(self.api.serialize)(buf.as_mut_ptr() as *mut c_void, size) {
+                return err("core couldn't save a state");
+            }
+            if self.reload && !(self.api.unserialize)(buf.as_ptr() as *const c_void, size) {
+                return err("core couldn't restore the state it saved");
+            }
+            if self.clock.is_some() {
+                buf.extend_from_slice(&self.line.to_le_bytes());
+            }
+            Ok(buf)
+        }
+    }
+
+    /// Wait until the core's own threads are asleep (at most QUIET_MOST): DOSBox Pure
+    /// emulates a frame on its own thread after retro_run returns, and a state saved
+    /// while it runs is saved wherever the thread was, which changes with the host's
+    /// load. Read from /proc: a thread runnable, though not running, is still mid-frame.
+    fn quiet(&self) {
+        let end = Instant::now() + QUIET_MOST;
+        let threads = crate::sys::other_threads();
+        while Instant::now() < end {
+            if !threads.iter().any(|&t| crate::sys::runnable(t)) {
+                return;
+            }
+            std::thread::sleep(QUIET / 4);
+        }
+    }
+
+    /// Go back to a saved state. When the last frame run held anything, one frame with
+    /// nothing held is run first: a core may keep what is held outside its state (Fuse's
+    /// keyboard matrix and joystick), so a key down then would stay down after the
+    /// restore (GLAZX, 2026-12-15). With `revive`, a state that won't restore is tried
+    /// again after a reset, every REVIVE_EVERY frames of the `revive` run from it.
+    pub fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+        if self.held {
+            self.run(1, &BTreeSet::new())?;
+        }
+        let (state, line) = if self.clock.is_some() && state.len() >= 8 {
+            let (s, l) = state.split_at(state.len() - 8);
+            (s, Some(u64::from_le_bytes(l.try_into().expect("8 bytes"))))
+        } else {
+            (state, None)
+        };
+        if self.reload {
+            self.quiet();
+        }
+        // SAFETY: libretro calls with the state's own bytes.
+        let mut restored = unsafe { (self.api.unserialize)(state.as_ptr() as *const c_void, state.len()) };
+        if !restored && self.revive > 0 {
+            // SAFETY: as above.
+            unsafe { (self.api.reset)() };
+            for f in 1..=self.revive {
+                self.run(1, &BTreeSet::new())?;
+                // SAFETY: as above.
+                if f % REVIVE_EVERY == 0 && unsafe { (self.api.unserialize)(state.as_ptr() as *const c_void, state.len()) } {
+                    restored = true;
+                    break;
+                }
+            }
+        }
+        if !restored {
+            return err("core couldn't restore a state");
+        }
+        if let (Some(line), Some(clock)) = (line, self.clock) {
+            self.line = line;
+            NOW.store(clock + (line.saturating_sub(1) as f64 / self.clock_rate) as i64, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    /// Unload the game and deinit the core. The library stays loaded: the process ends
+    /// soon after.
+    pub fn close(&mut self) {
+        // SAFETY: libretro calls on the loaded core.
+        unsafe {
+            if self.game.take().is_some() {
+                (self.api.unload_game)();
+            }
+            (self.api.deinit)();
+        }
+        let _ = self.handle;
+    }
+}
+
+/// Put what is held where the input callback reads it.
+fn publish(held: &BTreeSet<Control>) {
+    let mut h = host();
+    let i = &mut h.input;
+    i.pads = [0; PORTS];
+    i.mouse = [0; PORTS];
+    i.keys.clear();
+    for c in held {
+        let port = c.port as usize;
+        match c.device {
+            DEVICE_KEYBOARD => {
+                if c.port == 0 {
+                    i.keys.insert(c.id);
+                }
+            }
+            DEVICE_JOYPAD if port < PORTS && c.id < 16 => i.pads[port] |= 1 << c.id,
+            DEVICE_MOUSE if port < PORTS && c.id < 8 => i.mouse[port] |= 1 << c.id,
+            _ => {}
+        }
+    }
+}
+
+/// Point the core's time() at the pinned clock and its localtime() at gmtime(). Nothing
+/// changes when the core imports no time() or its GOT can't be found.
+fn pin(path: &Path, handle: *mut c_void, moment: i64) -> Result<Option<i64>, CoreError> {
+    let slots = clock::got_slots(path, &["time", "localtime"]);
+    let (Some(&time), Some(base)) = (slots.get("time"), clock::load_address(handle)) else { return Ok(None) };
+    // SAFETY: GOT slots of the library just loaded, pointed at functions of the same
+    // signatures as the ones they import.
+    unsafe {
+        clock::point(base + time as usize, host::pinned_time as *const () as usize).map_err(CoreError)?;
+        if let Some(&local) = slots.get("localtime") {
+            let gmtime = libc::dlsym(libc::RTLD_DEFAULT, c"gmtime".as_ptr());
+            if !gmtime.is_null() {
+                clock::point(base + local as usize, gmtime as usize).map_err(CoreError)?;
+            }
+        }
+    }
+    NOW.store(moment, Ordering::SeqCst);
+    Ok(Some(moment))
+}
