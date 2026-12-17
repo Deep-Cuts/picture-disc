@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use crate::json::{float, round};
 use crate::library::Dump;
 use crate::pick::{Observer, Press};
-use crate::pixels::Grid;
+use crate::pixels::{Grid, Tally};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -1010,25 +1010,14 @@ pub fn shown_apart(a: &Grid, b: &Grid) -> f64 {
     if a.cells.is_empty() && b.cells.is_empty() {
         return 0.0;
     }
-    let mut counts: Vec<(u32, usize)> = Vec::new();
-    let mut index: HashMap<u32, usize> = HashMap::new();
-    for &c in a.cells.iter().chain(&b.cells) {
-        match index.get(&c) {
-            Some(&k) => counts[k].1 += 1,
-            None => {
-                index.insert(c, counts.len());
-                counts.push((c, 1));
-            }
-        }
-    }
-    let most = counts.iter().map(|c| c.1).max().unwrap_or(0);
-    let bg = counts.iter().find(|c| c.1 == most).map_or(0, |c| c.0);
-    let (mut shown, mut changed) = (0usize, 0usize);
+    let mut tally = Tally::default(); // a tie goes to the colour seen first, as in Python's Counter
+    tally.add_all(&a.cells);
+    tally.add_all(&b.cells);
+    let bg = tally.most_common().map_or(0, |c| c.0);
+    let (mut shown, mut changed) = (0u32, 0u32);
     for (&x, &y) in a.cells.iter().zip(&b.cells) {
-        if x != bg || y != bg {
-            shown += 1;
-            changed += usize::from(x != y);
-        }
+        shown += u32::from((x != bg) | (y != bg));
+        changed += u32::from(x != y); // differing cells are never both the background
     }
     if shown > 0 {
         changed as f64 / shown as f64
