@@ -1,5 +1,10 @@
 # Publishing frames
 
+**Revised 2026-12-16:** there is no frames repository. Reviewed frames,
+verdicts and takedowns live in the private `Deep-Cuts/masters`, and pressings
+publishes them (Liner Notes' `docs/design/masters.md`). What follows is the
+earlier plan, until the publishing task rewrites it.
+
 The plan is [design.md](design.md) sections 10 (the frames dataset) and 11
 (takedowns). This note says how to build a release, what keeps a take out,
 where uploading stops, and what phase 7 (2f3e00ab) built against the plan.
