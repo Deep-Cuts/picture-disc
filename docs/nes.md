@@ -1,0 +1,86 @@
+# The NES
+
+Proved on the owner's own dumps (Waybill ad48b0ad, 2026-12-17): twelve NES
+games from rime's library, captured on hoarfrost through Switchyard and
+looked at take by take. This note keeps how an NES game runs, what the set
+showed, and what is left to a person. Nothing was published: the takes
+wait for the owner's review. The Game Boy's note ([gb.md](gb.md)) has the
+rules both proofs changed.
+
+## How an NES game runs
+
+- **FCEUmm at its pin**, 256 by 240 with the overscan kept, as
+  libretro-thumbnails' NES pictures, and its default palette.
+- **The pad flow** (design section 5, [picking.md](picking.md)), as on the
+  Game Boy, with 40 s of untouched boot. 75 s was tried on the whole set:
+  it changed no title for the better (Super Mario Bros. and Time Diver only
+  took another frame of the same screens) and cost 19 to 94% more CPU, up
+  to 33 s a dump, so the NES keeps 40 s.
+- **Its dumps carry an iNES header.** No-Intro names a NES dump by its
+  sha1 without the header, TOSEC by the whole file, and the lookup took the
+  first list by the whole file's sha1 before the headerless one: every NES
+  dump of the set read as TOSEC. Now the first list by either wins in the
+  lists' order, No-Intro first (9f56e26).
+- **A title Start left is a page of text only when it is nearly all
+  glyphs** (`takes.TITLE_TEXT_SHARE`, 0.8, 2026-12-17). An NES title draws
+  its logo in 8 by 8 tiles, whose one-colour edges read as letters: Ninja
+  Gaiden's, its name in big letters over four lines of credits, was 63%
+  glyphs, turned down as text, and an intro scene was kept as the title.
+  A real page of text is 98 to 99% (Hatris's copyright page, Final
+  Fantasy's prologue). A title a walk found keeps the 50% share: 666's
+  tutorial page is 68%.
+- **Unreadable files.** 231 of rime's 956 nes files can't be read by the
+  place's user (uid 568's, homelab task 03eaf5e7); they are reported and
+  tried again next time, as on the Game Boy.
+
+## What the set showed
+
+Captured at 40 s, two jobs on hoarfrost, the rules of 2026-12-17.
+
+| game | title | gameplay |
+|---|---|---|
+| Super Mario Bros. | the title | play, and the title scrolling off |
+| Duck Hunt | the title | play |
+| Castlevania III | the title | the title again, scrolled, kept as play |
+| The Legend of Zelda | the title | the title fading and the treasure list, kept as play |
+| Ninja Gaiden | the title (was an intro scene) | play, and two intro scenes |
+| Tetris | the title | the attract demo |
+| Final Fantasy | the prologue's first page | play on the map |
+| Gradius II | the intro's ship picture | play, and the logo kept as play |
+| Cheetahmen II | the title | play |
+| Mike Tyson's Punch-Out!! | the attract's "Mike is waiting" screen | play |
+| Time Diver - Eon Man | a story page | play |
+| Galaxian | the title | play |
+
+Titles: 8 of 12 kept the real one (7 before Ninja Gaiden's fix). Gameplay:
+7 kept only play, 3 kept play beside a wrong take, 2 kept only wrong
+takes, none kept nothing. 11 of the 12 are in No-Intro; GALAXIAN.NES, a
+hack or a bad dump, is in no list.
+
+## Known misses
+
+- **A title that moves is kept as play.** On the boot line after the title,
+  attract and story screens count as play when they move, as long as they
+  differ from the title by 30% or more (`takes.APART`). Castlevania III's
+  title scrolls up a few pixels while its letters cycle colours, so the
+  same screen a second later is 77% apart; Zelda's title darkens before its
+  story. A shift-tolerant compare didn't help Castlevania III (65% at its
+  best row shift): the colour cycling alone is most of it.
+- **Intro pictures as titles.** Gradius II's still fallback is the Vic
+  Viper picture its intro holds; its real title shows only after Start, on
+  the played line, where it is a candidate for play (and turned down as story
+  and text). Final Fantasy's and Time Diver's probes land on a story page,
+  since Start there skips to the title, which the boot doesn't reach in
+  40 s.
+- **Punch-Out!!'s title** is behind the "Mike is waiting" screen of its
+  attract, which Start leaves; the real title is turned down on the played
+  line as a title and a page of text.
+
+## Cost
+
+Measured on hoarfrost (Ryzen 7 5800XT), two jobs, 40 s boots: 16.9 s of
+CPU a dump at the median, 19.9 s at the 90th percentile, 22.8 s at most,
+and 116 MB of memory at the peak: three times a Game Boy dump, as FCEUmm
+renders four times the pixels. rime's nes folder (956 files, 725 readable)
+comes to about 3.5 hours of CPU, about 20 minutes on twelve jobs.
+`scripts/library-run gb gbc nes` runs it ([batches.md](batches.md)).

@@ -28,7 +28,8 @@ folder you name with `--cores` or `PICTURE_DISC_CORES`:
 [docs/setup.md](docs/setup.md) says which core each system uses.
 [docs/design.md](docs/design.md) is the plan; [docs/picking.md](docs/picking.md),
 [docs/batches.md](docs/batches.md), [docs/c64.md](docs/c64.md),
-[docs/zx.md](docs/zx.md) and [docs/dos.md](docs/dos.md) say what was built and measured.
+[docs/zx.md](docs/zx.md), [docs/dos.md](docs/dos.md), [docs/gb.md](docs/gb.md) and
+[docs/nes.md](docs/nes.md) say what was built and measured.
 A DOS game is a zip or a folder of its files, or its CD or floppy image; [docs/dos.md](docs/dos.md) says how one is started.
 
 To capture a whole library folder:
