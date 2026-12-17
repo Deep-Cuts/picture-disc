@@ -1,0 +1,5 @@
+# The place image (docker/yard.Dockerfile) copies only what it names: keep the
+# build context small.
+target/
+work/
+.git/
