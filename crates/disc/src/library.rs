@@ -199,19 +199,23 @@ pub fn read_disks(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> 
     Ok(Dump { name: f.name.clone(), data: f.data.clone(), sha1: f.sha1.clone(), system: f.system, files: None, disks: Some(disks) })
 }
 
-/// A DOS game: a zip, a .dosz, a folder or a disk image, keyed by its files.
-pub fn read_dos(path: &Path, quiet: bool) -> Result<Dump, DumpError> {
-    let mapped = |e: dos::Error| match e {
+fn dos_error(e: dos::Error) -> DumpError {
+    match e {
         dos::Error::Io(e) => DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false },
         dos::Error::Value(v) => DumpError { detail: v, no_game: false },
-    };
-    let files = dos::unpack(path).and_then(dos::canonical).map_err(mapped)?;
-    if !dos::startable(&files).map_err(mapped)? {
+    }
+}
+
+/// A DOS game: a zip, a .dosz, a folder, a disk image, or a cue sheet with its tracks, keyed
+/// by its files (by its first data track when it is one CD and nothing else).
+pub fn read_dos(path: &Path, quiet: bool) -> Result<Dump, DumpError> {
+    let files = dos::unpack(path).and_then(dos::canonical).map_err(dos_error)?;
+    if !dos::startable(&files).map_err(dos_error)? {
         return if quiet { no_game("no DOS program in it") } else { dump_error("no DOS program in it") };
     }
     let in_memory = files.values().all(|d| matches!(d, dos::Data::Bytes(_)));
-    let data = if in_memory { dos::dosz(&files).map_err(|e| mapped(e.into()))? } else { Vec::new() };
-    let sha1 = dos::dump_key(&files).map_err(mapped)?;
+    let data = if in_memory { dos::dosz(&files).map_err(|e| dos_error(e.into()))? } else { Vec::new() };
+    let sha1 = dos::dump_key(&files).map_err(dos_error)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Ok(Dump { name, data, sha1, system: systems::get("dos"), files: Some(files), disks: None })
 }
@@ -366,12 +370,6 @@ pub fn headerless(system: Option<&System>, data: &[u8]) -> Option<String> {
 }
 
 // -- scanning a folder ------------------------------------------------------------------
-
-/// A read the Rust build refuses for now but the Python version makes (a DOS game's disk
-/// images): a scan says so and writes no line for it, so the Python version still reads it.
-pub fn not_yet(detail: &str) -> bool {
-    detail.contains("by the Rust host yet")
-}
 
 fn file_names(folder: &Path) -> Vec<String> {
     std::fs::read_dir(folder)
@@ -546,17 +544,13 @@ pub fn scan(folder: &Path, work: &Path, system: Option<&str>, mut progress: impl
                                     }
                                     Err(x) => {
                                         e = blank(&path, size, mtime);
-                                        e.error = Some(format!("can't read: {}", strerror(&x)));
+                                        e.error = Some(dos_error(x).detail);
                                     }
                                 }
                             }
                         }
                         Err(x) if x.no_game => e.error = Some(String::new()),
                         Err(x) => e.error = Some(x.detail),
-                    }
-                    if e.error.as_deref().is_some_and(not_yet) {
-                        out.push(e);
-                        continue;
                     }
                     hashes.add(e.clone())?;
                     fresh += 1;

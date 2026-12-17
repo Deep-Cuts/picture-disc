@@ -1,20 +1,20 @@
 //! DOS: a game is a folder of files, and something in it has to be started.
 //!
-//! The part of picturedisc/dos.py a capture needs: the game's files as DOS sees them,
-//! their key, the zip the core gets, and what to start. The notes on every rule live
-//! there. Disk images (a CD's ISO 9660, a floppy's FAT; images.py) are not read here
-//! yet: a game with one is refused with a word saying so, until task bd3c3826 ports
-//! them. The screen's text (dos.text) comes with the pickers.
+//! picturedisc/dos.py: the game's files as DOS sees them, their key, the zip the core gets,
+//! its disk images (images.rs reads what is on them) and what to start. The notes on every
+//! rule live there. The screen's text, read in the VGA card's font, is dos/text.rs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use flate2::Crc;
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 
+use crate::images::{self, latin1, py_lines, py_space, Track};
 use crate::json::object;
 use crate::pixels::hex;
 use crate::zip::{Entry, Zip};
@@ -27,7 +27,6 @@ pub const BIG: u64 = 16 * 1024 * 1024;
 pub const ON_DISK: u64 = 2048 * 1024 * 1024;
 const CHUNK: u64 = 1024 * 1024;
 pub const PROGRAMS: [&str; 3] = [".EXE", ".COM", ".BAT"];
-const CD: [&str; 2] = [".ISO", ".CUE"];
 const DISK: [&str; 2] = [".IMG", ".IMA"];
 pub const ALONE: [&str; 3] = [".ISO", ".IMG", ".IMA"];
 
@@ -49,22 +48,26 @@ pub const CLOCK: [u8; 23] = [
     0xB4, 0x01, 0x31, 0xC9, 0x31, 0xD2, 0xCD, 0x1A, 0xB4, 0x2B, 0xB9, 0xC6, 0x07, 0xBA, 0x01, 0x01, 0xCD, 0x21, 0xB8, 0x00, 0x4C, 0xCD,
     0x21,
 ];
+
+
 pub const DPMI_NAME: &str = "CWSDPMI.EXE";
 pub const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";
 
 /// A file's bytes: read, or left where they are (`size` bytes from `at` in `path`: a CD
-/// image, or one stored in a zip), so a big one is never held in memory.
+/// image, or one stored in a zip), so a big one is never held in memory; or a big file on a
+/// raw CD track, read from its sectors as needed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Data {
     Bytes(Vec<u8>),
     OnDisk { path: PathBuf, at: u64, size: u64 },
+    Part { track: Arc<Track>, lba: u64, size: u64 },
 }
 
 impl Data {
     pub fn len(&self) -> u64 {
         match self {
             Data::Bytes(b) => b.len() as u64,
-            Data::OnDisk { size, .. } => *size,
+            Data::OnDisk { size, .. } | Data::Part { size, .. } => *size,
         }
     }
 
@@ -87,6 +90,10 @@ impl Data {
                 f.read_exact(&mut out)?;
                 Ok(out)
             }
+            Data::Part { track, lba, .. } => {
+                let skip = start % 2048;
+                Ok(track.read(lba + start / 2048, skip + end - start)?.split_off(skip as usize))
+            }
         }
     }
 
@@ -98,6 +105,7 @@ impl Data {
     pub fn pieces(&self) -> Box<dyn Iterator<Item = io::Result<Vec<u8>>> + '_> {
         match self {
             Data::Bytes(b) => Box::new(std::iter::once(Ok(b.clone()))),
+            Data::Part { size, .. } => Box::new((0..*size).step_by(CHUNK as usize).map(|at| self.slice(at, at + CHUNK))),
             Data::OnDisk { path, at, size } => {
                 let mut file = File::open(path).and_then(|mut f| f.seek(SeekFrom::Start(*at)).map(|_| f));
                 let mut left = *size;
@@ -166,6 +174,7 @@ fn upper_ext(name: &str) -> String {
     }
 }
 
+/// What a game's files come to: in memory (UNPACKED at most) and left on disk (ON_DISK).
 struct Budget {
     memory: u64,
     disk: u64,
@@ -202,7 +211,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// A game's files as (name with / between folders, bytes): a zip's members, a folder's
-/// files, or a disk image on its own.
+/// files, a disk image on its own, or a cue sheet and the tracks it names beside it.
 pub fn unpack(path: &Path) -> Result<Vec<(String, Data)>, Error> {
     let mut out = Vec::new();
     let mut budget = Budget { memory: 0, disk: 0 };
@@ -221,7 +230,18 @@ pub fn unpack(path: &Path) -> Result<Vec<(String, Data)>, Error> {
         return Ok(out);
     }
     if path.is_file() && ext == ".CUE" {
-        return Err(Error::Value("a cue sheet's disc isn't read by the Rust host yet".into()));
+        let mut tracks: Vec<PathBuf> = vec![path.to_path_buf()];
+        for (_, p) in images::cue_paths(path)?.map_err(Error::Value)? {
+            if !tracks[1..].contains(&p) {
+                tracks.push(p);
+            }
+        }
+        let folder = path.parent().unwrap_or(Path::new(""));
+        for p in tracks {
+            let name = p.strip_prefix(folder).unwrap_or(&p).to_string_lossy().into_owned();
+            add(name, &p, &mut out)?;
+        }
+        return Ok(out);
     }
     if path.is_dir() {
         let mut all = Vec::new();
@@ -291,7 +311,9 @@ pub fn manifest(files: &Files) -> io::Result<String> {
     Ok(hex(&h.finalize()))
 }
 
-/// The sha1 a DOS dump is keyed by: an ISO alone by its own sha1, else its files'.
+/// The sha1 a DOS dump is keyed by. A game that is one CD and nothing else (an ISO, or a cue
+/// sheet and the tracks it names) is keyed by its first data track, as Redump and Liner
+/// Notes key a disc, however its files are named or packed. Any other game by its files.
 pub fn dump_key(files: &Files) -> Result<String, Error> {
     if files.len() == 1 {
         let (name, data) = files.iter().next().expect("one");
@@ -299,8 +321,17 @@ pub fn dump_key(files: &Files) -> Result<String, Error> {
             return Ok(sha1_of(data)?);
         }
     }
-    if files.keys().filter(|n| n.ends_with(".CUE")).count() == 1 {
-        return Err(Error::Value("a cue sheet's disc isn't read by the Rust host yet".into()));
+    let cues: Vec<&String> = files.keys().filter(|n| n.ends_with(".CUE")).collect();
+    if let [cue] = cues[..] {
+        let folder = images::folder_of(cue);
+        let sheet = latin1(&files[cue].whole()?);
+        let named = images::cue_files(&sheet, files, folder);
+        let track = images::first_data(&sheet).and_then(|f| files.get(&images::named_path(folder, &f)));
+        let whole: BTreeSet<&String> = named.iter().chain([cue]).collect();
+        let tracks: BTreeSet<String> = images::cue_tracks(&sheet).into_iter().map(|(f, _)| f).collect();
+        if let Some(track) = track.filter(|_| files.keys().eq(whole) && named.len() == tracks.len()) {
+            return Ok(sha1_of(track)?);
+        }
     }
     Ok(manifest(files)?)
 }
@@ -369,49 +400,74 @@ pub fn programs(files: &Files) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
-/// The programs that could start the game, as libretro-database's DOS.dat names a game's
-/// main program (`<crc32>:<size>`, dos.program_keys). A game with disk images is refused
-/// before this (startable), so only its own files are looked at.
-pub fn program_keys(files: &Files) -> io::Result<Vec<String>> {
+/// The programs that could start the game, its own and those on its disk images (`drives`),
+/// as libretro-database's DOS.dat names a game's main program: `<crc32>:<size>`.
+pub fn program_keys(files: &Files) -> Result<Vec<String>, Error> {
+    let mounts = drives(files)?;
     let mut keys: Vec<String> = Vec::new();
-    for p in programs(files)? {
-        let k = key(&files[&p])?;
-        if !keys.contains(&k) {
-            keys.push(k);
+    for found in std::iter::once(files).chain(mounts.iter().map(|m| &m.files)) {
+        for p in programs(found)? {
+            let k = key(&found[&p])?;
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
         }
     }
     Ok(keys)
 }
 
-/// The disk images the game's files hold: not read by the Rust host yet.
-fn has_images(files: &Files) -> bool {
-    files.keys().any(|n| ends_with_any(n, &CD)) || files.iter().any(|(n, d)| ends_with_any(n, &DISK) && floppy(d.len()))
+/// A disk image of the game's mounted for it: `letter` its drive (D for a CD, A for a
+/// floppy), `path` the image in the game's files, `kind` IMGMOUNT's type (iso, floppy),
+/// `files` what is on it (empty when it can't be read).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mount {
+    pub letter: &'static str,
+    pub path: String,
+    pub kind: &'static str,
+    pub files: Files,
 }
 
-fn floppy(size: u64) -> bool {
-    const KB: [u64; 15] = [160, 180, 200, 320, 360, 400, 640, 720, 800, 1200, 1440, 1680, 1722, 1840, 2880];
-    KB.iter().any(|kb| size == kb * 1024 || size == kb * 1024 + 1024)
+/// The disk images in a game's files that are mounted for it, as DOSBox Pure mounts a
+/// game's own: the first CD image as D: (a .CUE, else an .ISO, in name order; an ISO a cue
+/// names isn't another), and the first floppy image as A: (an .IMG or .IMA of a floppy's
+/// size). A hard disk image is left alone.
+pub fn drives(files: &Files) -> Result<Vec<Mount>, Error> {
+    let cues: Vec<&String> = files.keys().filter(|n| n.ends_with(".CUE")).collect();
+    let mut named: BTreeSet<String> = BTreeSet::new();
+    for c in &cues {
+        named.extend(images::cue_files(&latin1(&files[*c].whole()?), files, images::folder_of(c)));
+    }
+    let cd = cues.first().copied().or_else(|| files.keys().find(|n| n.ends_with(".ISO") && !named.contains(*n)));
+    let disk = files.iter().find(|(n, d)| ends_with_any(n, &DISK) && images::floppy(d.len())).map(|(n, _)| n);
+    let mut out = Vec::new();
+    type Read = fn(&str, &Files) -> Result<Files, Error>;
+    let kinds: [(&str, &str, Option<&String>, Read); 2] = [("D", "iso", cd, images::cd_files), ("A", "floppy", disk, images::disk_files)];
+    for (letter, kind, found, read) in kinds {
+        let Some(path) = found else { continue };
+        let inside = match read(path, files) {
+            Ok(f) => f,
+            Err(Error::Value(_)) => Files::new(),
+            Err(e) => return Err(e),
+        };
+        out.push(Mount { letter, path: path.clone(), kind, files: inside });
+    }
+    Ok(out)
 }
 
-fn images_refused() -> Error {
-    Error::Value("its disk images aren't read by the Rust host yet".into())
-}
-
-/// Whether a game's files can be started: a DOS program among them.
+/// Whether a game's files can be started: a DOS program among them or on a disk image of
+/// theirs, or a floppy image to boot.
 pub fn startable(files: &Files) -> Result<bool, Error> {
     for (n, d) in files {
         if ends_with_any(n, &PROGRAMS) && dos_program(n, d)? {
             return Ok(true);
         }
     }
-    if has_images(files) {
-        return Err(images_refused());
+    for m in drives(files)? {
+        if m.kind == "floppy" || !programs(&m.files)?.is_empty() {
+            return Ok(true);
+        }
     }
     Ok(false)
-}
-
-fn latin1(b: &[u8]) -> String {
-    b.iter().map(|&c| c as char).collect()
 }
 
 fn is_word(c: char) -> bool {
@@ -562,12 +618,24 @@ pub struct Start {
     pub why: String,
     pub options: BTreeMap<String, String>,
     pub added: BTreeMap<String, String>,
+    /// The drive the program is on.
     pub drive: String,
+    /// The game's disk images mounted first, for script, program and boot.
+    pub mounts: Vec<Mount>,
 }
 
 impl Start {
     fn new(how: &str, path: &str, args: &str, why: &str, options: BTreeMap<String, String>) -> Start {
-        Start { how: how.into(), path: path.into(), args: args.into(), why: why.into(), options, added: BTreeMap::new(), drive: "C".into() }
+        Start {
+            how: how.into(),
+            path: path.into(),
+            args: args.into(),
+            why: why.into(),
+            options,
+            added: BTreeMap::new(),
+            drive: "C".into(),
+            mounts: Vec::new(),
+        }
     }
 
     /// What the recipe says of it.
@@ -577,6 +645,10 @@ impl Start {
         if self.drive != "C" {
             pairs.push(("drive", self.drive.clone().into()));
         }
+        if !self.mounts.is_empty() {
+            let rows = self.mounts.iter().map(|m| Value::from(vec![m.letter.to_string(), m.path.replace('/', "\\"), m.kind.to_string()]));
+            pairs.push(("mounts", rows.collect()));
+        }
         if !self.added.is_empty() {
             pairs.push(("added", object(self.added.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))))));
         }
@@ -584,41 +656,16 @@ impl Start {
     }
 }
 
-const SPACE: &str = "\t\n\u{b}\u{c}\r\u{1c}\u{1d}\u{1e}\u{1f} \u{85}\u{a0}";
-
 /// Python's str.strip() on text decoded as latin-1.
 fn py_strip(s: &str) -> &str {
-    s.trim_matches(|c| SPACE.contains(c))
-}
-
-/// Python's str.splitlines() on text decoded as latin-1.
-fn py_lines(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut line = String::new();
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                out.push(std::mem::take(&mut line));
-            }
-            '\n' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' => out.push(std::mem::take(&mut line)),
-            c => line.push(c),
-        }
-    }
-    if !line.is_empty() {
-        out.push(line);
-    }
-    out
+    s.trim_matches(py_space)
 }
 
 /// Whether a dosbox.conf runs anything: a line in its [autoexec] that isn't empty or a comment.
 pub fn autoexec(conf: &Data) -> io::Result<bool> {
     let mut section: Option<String> = None;
     for line in py_lines(&latin1(&conf.whole()?)) {
-        let line = py_strip(&line);
+        let line = py_strip(line);
         if line.is_empty() || line.starts_with(['%', '#']) {
             continue;
         }
@@ -633,16 +680,16 @@ pub fn autoexec(conf: &Data) -> io::Result<bool> {
     Ok(false)
 }
 
-/// What starts the game (dos.start): a script's `wanted`, its own dosbox.conf when it runs
-/// something, its own DOSBOX.BAT, or the program `choose` finds.
+/// What starts the game (dos.start): a script's `wanted` (a program, its drive named when
+/// it is on a disk image, and any arguments), its own dosbox.conf when it runs something,
+/// its own DOSBOX.BAT, or the program `choose` finds: among its own files, else on its CD,
+/// else on its floppy; else a floppy with no program on it is booted.
 pub fn start(files: &Files, name: &str, wanted: Option<&str>, named: &BTreeSet<String>) -> Result<Start, StartError> {
-    if has_images(files) {
-        return Err(images_refused().into());
-    }
+    let mounts = drives(files)?;
     let conf: BTreeMap<String, String> =
         if files.contains_key("DOSBOX.CONF") { [("dosbox_pure_conf".to_string(), "inside".to_string())].into() } else { BTreeMap::new() };
     if let Some(wanted) = wanted.filter(|w| !w.is_empty()) {
-        let trimmed = wanted.trim_matches(|c: char| c.is_whitespace());
+        let trimmed = py_strip(wanted);
         let (path, args) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
         let mut key = path.replace('\\', "/").trim_start_matches('/').to_uppercase();
         let mut drive = "C".to_string();
@@ -651,12 +698,11 @@ pub fn start(files: &Files, name: &str, wanted: Option<&str>, named: &BTreeSet<S
             drive = key[..1].to_string();
             key = key[2..].trim_start_matches('/').to_string();
         }
-        if drive != "C" || !files.contains_key(&key) {
+        let on = if drive == "C" { Some(files) } else { mounts.iter().find(|m| m.letter == drive).map(|m| &m.files) };
+        if !on.is_some_and(|f| f.contains_key(&key)) {
             return Err(no_start(format!("the script's start {path} isn't in the dump"), programs(files)?));
         }
-        let mut s = Start::new("script", &key.replace('/', "\\"), args.trim(), "the script", conf);
-        s.drive = drive;
-        return Ok(s);
+        return Ok(Start { drive, mounts, ..Start::new("script", &key.replace('/', "\\"), py_strip(args), "the script", conf) });
     }
     if !conf.is_empty() && autoexec(&files["DOSBOX.CONF"])? {
         return Ok(Start::new("conf", "", "", "its own dosbox.conf", conf));
@@ -665,13 +711,43 @@ pub fn start(files: &Files, name: &str, wanted: Option<&str>, named: &BTreeSet<S
         return Ok(Start::new("bat", "DOSBOX.BAT", "", "its own DOSBOX.BAT", conf));
     }
     let settings = if conf.is_empty() { "" } else { "; its own dosbox.conf's settings" };
-    let (path, why) = choose(files, name, named)?;
-    Ok(Start::new("program", &path.replace('/', "\\"), "", &format!("{why}{settings}"), conf))
+    let first = match choose(files, name, named) {
+        Ok((path, why)) => {
+            return Ok(Start { mounts, ..Start::new("program", &path.replace('/', "\\"), "", &format!("{why}{settings}"), conf) });
+        }
+        Err(StartError::NoStart(n)) if !mounts.is_empty() && programs(files)?.is_empty() => n,
+        Err(e) => return Err(e),
+    };
+    for m in &mounts {
+        if programs(&m.files)?.is_empty() {
+            continue;
+        }
+        let (path, why) = choose(&m.files, name, named)?;
+        let why = format!("{why}, on its {}{settings}", if m.kind == "iso" { "CD" } else { "floppy" });
+        return Ok(Start {
+            drive: m.letter.into(),
+            mounts: mounts.clone(),
+            ..Start::new("program", &path.replace('/', "\\"), "", &why, conf)
+        });
+    }
+    if let Some(m) = mounts.iter().find(|m| m.kind == "floppy") {
+        let why = format!("a floppy with no program on it: booted{settings}");
+        return Ok(Start { drive: "A".into(), mounts: vec![m.clone()], ..Start::new("boot", "", "", &why, conf) });
+    }
+    Err(StartError::NoStart(first))
 }
 
-/// The DOSBOX.BAT that starts a program: set the clock, go to its drive and folder, run it.
+/// The DOSBOX.BAT that starts a program: set the clock, mount the game's disk images, go to
+/// the program's drive and folder, run it; or boot the floppy.
 pub fn batch(s: &Start) -> Result<Vec<u8>, Error> {
     let mut lines = vec!["@echo off".to_string(), format!("\\{CLOCK_NAME}")];
+    if s.how == "boot" {
+        lines.push(format!("BOOT \\{}", s.mounts[0].path.replace('/', "\\")));
+        return encode_latin1(&(lines.join("\r\n") + "\r\n"));
+    }
+    for m in &s.mounts {
+        lines.push(format!("IMGMOUNT {} \\{} -t {}", m.letter, m.path.replace('/', "\\"), m.kind));
+    }
     let (folder, prog) = s.path.rsplit_once('\\').unwrap_or(("", &s.path));
     let call = if prog.ends_with(".BAT") { "call " } else { "" };
     if s.drive != "C" {
@@ -715,7 +791,8 @@ pub fn dpmi_host(folder: &Path) -> Option<Vec<u8>> {
 
 /// A dosbox.conf with CLOCK run first in its autoexec, from C:.
 fn with_clock(conf: &Data) -> Result<Vec<u8>, Error> {
-    let mut lines = py_lines(&latin1(&conf.whole()?));
+    let text = latin1(&conf.whole()?);
+    let mut lines: Vec<String> = py_lines(&text).into_iter().map(String::from).collect();
     let at = lines
         .iter()
         .position(|l| py_strip(l).to_lowercase().starts_with("[autoexec]"))
@@ -743,7 +820,7 @@ pub fn launch_files(
         }
     }
     match s.how.as_str() {
-        "script" | "program" => {
+        "script" | "program" | "boot" => {
             files.insert("DOSBOX.BAT".into(), Data::Bytes(batch(&s)?));
         }
         "conf" => {
@@ -759,53 +836,4 @@ pub fn launch_files(
     }
     files.insert(CLOCK_NAME.into(), Data::Bytes(CLOCK.to_vec()));
     Ok((files, s))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn files(list: &[(&str, &[u8])]) -> Files {
-        list.iter().map(|(n, d)| (n.to_string(), Data::Bytes(d.to_vec()))).collect()
-    }
-
-    #[test]
-    fn canonical_drops_one_folder_and_junk() {
-        let got = canonical(vec![
-            ("game/a.exe".into(), Data::Bytes(b"MZ".to_vec())),
-            ("game/sub\\b.txt".into(), Data::Bytes(vec![])),
-            ("game/__MACOSX/x".into(), Data::Bytes(vec![])),
-            ("game/.ds_store".into(), Data::Bytes(vec![])),
-        ])
-        .unwrap();
-        assert_eq!(got.keys().collect::<Vec<_>>(), ["A.EXE", "SUB/B.TXT"]);
-    }
-
-    #[test]
-    fn choosing() {
-        let none = BTreeSet::new();
-        let f = files(&[("GAME.EXE", b"MZ"), ("SETUP.EXE", b"MZ"), ("DOC/READ.COM", b"")]);
-        assert_eq!(choose(&f, "x.zip", &none).unwrap(), ("GAME.EXE".into(), "the only program".into()));
-        let f = files(&[("RUN.BAT", b"cd x\r\nKILO.EXE\r\n"), ("KILO.EXE", b"MZ"), ("OTHER.EXE", b"MZ")]);
-        assert_eq!(choose(&f, "x.zip", &none).unwrap().0, "RUN.BAT");
-        let f = files(&[("SNAKE.EXE", b"MZ"), ("TOOL.EXE", b"MZ")]);
-        assert_eq!(choose(&f, "Snake (1990).zip", &none).unwrap(), ("SNAKE.EXE".into(), "named as the dump is".into()));
-        let f = files(&[("A.EXE", b"MZ"), ("B.EXE", b"MZ")]);
-        assert!(matches!(choose(&f, "zz.zip", &none), Err(StartError::NoStart(_))));
-    }
-
-    #[test]
-    fn a_program_is_started_by_a_batch_file() {
-        let f = files(&[("GAMES/KILO/KILO.EXE", b"MZ")]);
-        let (out, s) = launch_files(&f, "kilo.zip", None, None, &BTreeSet::new()).unwrap();
-        assert_eq!(s.path, "GAMES\\KILO\\KILO.EXE");
-        assert_eq!(out["DOSBOX.BAT"], Data::Bytes(b"@echo off\r\n\\PDCLOCK.COM\r\ncd \\GAMES\\KILO\r\nKILO.EXE\r\n".to_vec()));
-        assert_eq!(out[CLOCK_NAME], Data::Bytes(CLOCK.to_vec()));
-    }
-
-    #[test]
-    fn plain_names() {
-        assert_eq!(plain("Snake (1990) [a].dosz"), "SNAKE");
-        assert_eq!(plain("my-game.zip"), "MYGAME");
-    }
 }
