@@ -2,9 +2,11 @@
 """No games here, ever (design section 2): the guard `make check` runs.
 
 Fails on any file the repository holds or could commit that
-- is bigger than 64 KB, or
+- is bigger than 64 KB (Cargo.lock aside: a text file the build writes), or
 - has a ROM, disk, tape, archive or BIOS extension,
-outside tests/roms/. Inside it, every game folder needs a LICENSE and a
+outside tests/roms/. The Rust crates (crates/) are held to the same rules: their
+tests build what they play from source, as tests/c64prog.py does, and never keep a
+game; target/, Cargo's build folder, is ignored and never committed. Inside it, every game folder needs a LICENSE and a
 SOURCE whose sha1 matches its game, and a GPL game its source archive.
 """
 
@@ -16,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ROMS = "tests/roms/"
 MAX_BYTES = 64 * 1024
+BIG_TEXT = {"Cargo.lock"}   # text files allowed past MAX_BYTES
 
 # Game images of every kind a library might hold, BIOS and firmware, and the
 # archives they travel in.
@@ -83,13 +86,15 @@ def check_roms(problems: list[str]) -> None:
 
 def main() -> int:
     problems = []
+    if any(rel.startswith("target/") for rel in candidates()):
+        problems.append("target/ (Cargo's build folder) isn't ignored: .gitignore needs /target/")
     for rel in candidates():
         if rel.startswith(ROMS):
             continue
         path = ROOT / rel
         if path.suffix.lower() in FORBIDDEN and not is_markdown(path):
             problems.append(f"{rel}: a game, BIOS or archive file outside {ROMS}")
-        elif path.stat().st_size > MAX_BYTES:
+        elif path.stat().st_size > MAX_BYTES and rel not in BIG_TEXT:
             problems.append(f"{rel}: over {MAX_BYTES // 1024} KB outside {ROMS}")
     check_roms(problems)
     for p in problems:
