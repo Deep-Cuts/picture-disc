@@ -133,6 +133,10 @@ pub fn source(line: &str) -> &'static str {
 /// What the pickers run: the libretro host, or a made-up game in the tests.
 pub trait Machine {
     fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError>;
+    /// Run frames nobody reads: with_frame waits for the next `run`.
+    fn pass(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        self.run(frames, pressed)
+    }
     fn save(&mut self) -> Result<Vec<u8>, CoreError>;
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError>;
     /// The last frame, if any, to look at.
@@ -145,6 +149,10 @@ pub trait Machine {
 impl Machine for retro::Core {
     fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
         retro::Core::run(self, frames, pressed)
+    }
+
+    fn pass(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        retro::Core::pass(self, frames, pressed)
     }
 
     fn save(&mut self) -> Result<Vec<u8>, CoreError> {
@@ -337,9 +345,15 @@ impl<M: Machine> Session<M> {
         Ok(self.core.run(frames as u32, pressed)?)
     }
 
-    fn run_at(&mut self, pressed: &BTreeMap<u64, BTreeSet<String>>, f: u64) -> Result<(), Error> {
+    /// One frame holding `pressed`, to be read when `read` says so: a patched core doesn't
+    /// draw the others (docs/vice-patches.md).
+    fn step(&mut self, pressed: &BTreeSet<String>, read: bool) -> Result<(), Error> {
+        Ok(if read { self.core.run(1, pressed) } else { self.core.pass(1, pressed) }?)
+    }
+
+    fn run_at(&mut self, pressed: &BTreeMap<u64, BTreeSet<String>>, f: u64, read: bool) -> Result<(), Error> {
         static NONE: BTreeSet<String> = BTreeSet::new();
-        Ok(self.core.run(1, pressed.get(&f).unwrap_or(&NONE))?)
+        self.step(pressed.get(&f).unwrap_or(&NONE), read)
     }
 
     fn restore_state(&mut self, state: &State) -> Result<(), Error> {
@@ -360,7 +374,7 @@ impl<M: Machine> Session<M> {
     pub fn goto(&mut self, line: &Line, frame: u64) -> Result<(), Error> {
         let t = self.restore_line(line, frame as i64 - 1)?;
         for f in t + 1..=frame {
-            self.run_at(&line.pressed, f)?;
+            self.run_at(&line.pressed, f, f == frame)?;
         }
         Ok(())
     }
@@ -426,15 +440,17 @@ impl<M: Machine> Session<M> {
         let wants_whole = observer.as_ref().is_some_and(|o| o.wants_whole());
         let reader = if observer.is_some() { crate::walk::walk_of(self.system.id).and_then(|w| w.text) } else { None };
         for f in line.at + 1..=upto {
-            self.run_at(&line.pressed, f)?;
-            if let Some(w) = watch.as_deref_mut().filter(|w| !w.done(f)) {
-                if line.pressed.keys().next().is_none_or(|&first| f < first) && self.core.with_frame(|fr| w.look(fr)).is_some() {
+            let watched = watch.as_ref().is_some_and(|w| !w.done(f)) && line.pressed.keys().next().is_none_or(|&first| f < first);
+            // Without a state from power-on (System.boot_state), samples wait for the first
+            // state: a frame before it can't be made again.
+            let sample = f % SAMPLE == 0 && (!line.states.is_empty() || self.system.boot_state);
+            self.run_at(&line.pressed, f, sample || watched)?;
+            if let Some(w) = watch.as_deref_mut().filter(|_| watched) {
+                if self.core.with_frame(|fr| w.look(fr)).is_some() {
                     w.keep(f, self.core.save().ok());
                 }
             }
-            // Without a state from power-on (System.boot_state), samples wait for the first
-            // state: a frame before it can't be made again.
-            if f % SAMPLE == 0 && (!line.states.is_empty() || self.system.boot_state) {
+            if sample {
                 let (halve, inner) = (self.system.halve, self.system.inner);
                 let sampler = &mut self.sampler;
                 let read = self.core.with_frame(|fr| -> Result<Option<Grid>, String> {
@@ -491,7 +507,7 @@ impl<M: Machine> Session<M> {
         (new.start, new.at) = (t, frame);
         new.states.insert(t, self.keep(state.to_vec())?);
         self.core.restore(state)?;
-        self.run_at(&new.pressed, frame)?;
+        self.run_at(&new.pressed, frame, true)?;
         let s = self.screen(false)?;
         let sig = self.sig_of(&s.px);
         self.sampler.px = s.px;
@@ -527,7 +543,7 @@ impl<M: Machine> Session<M> {
     pub fn probe(&mut self, boot: &Line, t: u64) -> Result<Vec<u32>, Error> {
         let state = boot.states.get(&t).ok_or_else(|| missing(t))?;
         self.restore_state(state)?;
-        self.run(PRESS, &keys("start"))?;
+        self.core.pass(PRESS as u32, &keys("start"))?;
         self.run(AFTER, &BTreeSet::new())?;
         let sig = self.sig()?;
         self.record.probes.insert(t, sig.clone());
@@ -618,7 +634,7 @@ impl<M: Machine> Session<M> {
                 let held = keys(held);
                 for f in t + 1..=s {
                     let p = Self::held(&own, f, (f > lead).then_some(&held));
-                    self.run(1, &p)?;
+                    self.step(&p, f == s)?;
                 }
                 screens.push(self.shot()?);
                 if number {
@@ -682,8 +698,9 @@ impl<M: Machine> Session<M> {
         let mut prev: Option<Vec<u32>> = None;
         for f in t + 1..=after {
             let p = Self::held(own, f, None);
-            self.run(1, &p)?;
-            if (f - t).is_multiple_of(SAMPLE) || f == after {
+            let read = (f - t).is_multiple_of(SAMPLE) || f == after;
+            self.step(&p, read)?;
+            if read {
                 let Some(px) = pixels_now(self)? else { return Ok(true) };
                 if let Some(prev) = &prev {
                     if moving.len() < px.len() {
@@ -702,7 +719,7 @@ impl<M: Machine> Session<M> {
             let held = keys(held);
             for f in t + 1..=s {
                 let p = Self::held(own, f, Some(&held));
-                self.run(1, &p)?;
+                self.step(&p, false)?;
             }
             self.run(after - s, &BTreeSet::new())?;
             later.push(pixels_now(self)?);
@@ -767,7 +784,7 @@ impl<M: Machine> Session<M> {
         plan.extend(std::iter::repeat_n(back, GLIDE as usize));
         for (n, f) in (t + 1..=s).enumerate() {
             let p = Self::held(own, f, plan.get(n));
-            self.run(1, &p)?;
+            self.step(&p, f == s)?;
         }
         Ok((self.shot()?, self.sig()?))
     }
@@ -791,7 +808,7 @@ impl<M: Machine> Session<M> {
         for f in t + 1..=s {
             let on = lead < f && f <= lead + tap;
             let p = Self::held(own, f, on.then_some(&extra));
-            self.run(1, &p)?;
+            self.step(&p, f == s)?;
         }
         self.sig()
     }
@@ -834,7 +851,7 @@ impl<M: Machine> Session<M> {
         };
         let t = self.restore_line(line, p as i64 - 1)?;
         for f in t + 1..p {
-            self.run_at(&line.pressed, f)?;
+            self.run_at(&line.pressed, f, false)?;
         }
         self.run(j - p + 1, &BTreeSet::new())?;
         let sig = self.sig()?;

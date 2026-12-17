@@ -34,6 +34,12 @@ pub struct Host {
     pub frame_format: u32,
     pub frame: Vec<u8>,
     pub has_frame: bool,
+    /// Nobody reads the frame being run, so a core that asks needn't draw it (Core::pass).
+    pub unread: bool,
+    /// The core was told so for the last frame it asked about.
+    pub told_unread: bool,
+    /// The frame kept is from before one the core didn't draw: not the one to read.
+    pub stale: bool,
     pub frames: u64,
     pub input: Input,
     pub directory: CString,
@@ -98,8 +104,9 @@ pub unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
     }
 }
 
-/// Exactly the answers the Python host gave, and no others (docs/rust.md): answering a
-/// call it refused can change what a core does. None refuses the call (recorded in
+/// The answers the Python host gave, and one it refused, GET_AUDIO_VIDEO_ENABLE, which only
+/// a core patched to keep its frames asks (docs/rust.md, "VICE patches"): answering a call
+/// Python refused can change what a core does. None refuses the call (recorded in
 /// `refused`); false declines it as the Python host did without recording it.
 unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
     let needs_data = !matches!(
@@ -163,6 +170,11 @@ unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
             }
             (*v).value = h.values[&key].as_ptr();
         }
+        ENV_GET_AUDIO_VIDEO_ENABLE => {
+            let mut h = host();
+            h.told_unread = h.unread;
+            *(data as *mut i32) = i32::from(!h.unread); // the sound (bit 1) never: nobody hears it
+        }
         ENV_GET_VARIABLE_UPDATE => *(data as *mut bool) = false,
         ENV_GET_INPUT_DEVICE_CAPABILITIES => *(data as *mut u64) = 1 << DEVICE_JOYPAD | 1 << DEVICE_MOUSE,
         ENV_SET_KEYBOARD_CALLBACK => {
@@ -205,7 +217,9 @@ pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uin
     let mut h = host();
     h.frames += 1;
     if data.is_null() {
-        return; // the core repeats the last frame (GET_CAN_DUPE)
+        // The core repeats the last frame (GET_CAN_DUPE), or was told not to draw this one.
+        h.stale |= h.told_unread;
+        return;
     }
     let size = pitch * height as usize;
     let src = std::slice::from_raw_parts(data as *const u8, size);
@@ -216,6 +230,7 @@ pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uin
     h.pitch = pitch;
     h.frame_format = h.format;
     h.has_frame = true;
+    h.stale = false;
 }
 
 pub extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: c_uint) -> i16 {
@@ -278,6 +293,34 @@ pub unsafe extern "C" fn pinned_time(out: *mut i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_not_drawn_is_not_read() {
+        let mut asked = -1i32;
+        let px = [0u8; 8];
+        let mut frame = |unread: bool, ask: bool, draws: bool| {
+            host().unread = unread;
+            // SAFETY: what a core hands over: an int to fill in, and a 2 by 1 frame of 4 bytes a pixel or NULL.
+            unsafe {
+                if ask {
+                    assert!(environment(ENV_GET_AUDIO_VIDEO_ENABLE, &mut asked as *mut i32 as *mut c_void));
+                }
+                video(if draws { px.as_ptr() as *const c_void } else { std::ptr::null() }, 2, 1, 8);
+            }
+            (asked, host().stale)
+        };
+        // A core that never asks repeats a frame with NULL: the one kept is still its frame.
+        assert_eq!(frame(false, false, true), (-1, false));
+        assert_eq!(frame(true, false, false), (-1, false));
+        // One that asks is told (never its sound), and what it didn't draw can't be read.
+        assert_eq!(frame(false, true, true), (1, false));
+        assert_eq!(frame(true, true, false), (0, true));
+        assert_eq!(frame(false, true, true), (1, false));
+        // NULL on a frame it was to draw, after one it drew, repeats that one.
+        assert_eq!(frame(false, true, false), (1, false));
+        assert!(!host().refused.contains(&ENV_GET_AUDIO_VIDEO_ENABLE));
+        host().unread = false;
+    }
 
     #[test]
     fn variables() {

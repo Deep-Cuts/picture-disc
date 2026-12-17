@@ -276,12 +276,14 @@ impl Core {
     }
 
     /// The last frame the core handed over, if any, to look at: `f` must not call into
-    /// the core (the host is locked while it runs).
+    /// the core (the host is locked while it runs). Panics on a frame the core didn't draw
+    /// because it was run unread (`pass`): reading the one before it would be a wrong picture.
     pub fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
         let h = host();
         if !h.has_frame {
             return None;
         }
+        assert!(!h.stale, "a frame run unread was read");
         Some(f(&Frame { width: h.width, height: h.height, pitch: h.pitch, format: h.frame_format, data: &h.frame }))
     }
 
@@ -337,8 +339,18 @@ impl Core {
     /// Run `frames` frames holding `pressed` (names `control` knows), and what the wiring
     /// holds with them. Pad 1's buttons answer on the ports in `pads`; a mouse move name
     /// moves the mouse that far on each of the frames; a disk swap ("d:2") holds the
-    /// disk out (swap).
+    /// disk out (swap). The last of the frames can be read after (with_frame).
     pub fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        self.advance(frames, pressed, true)
+    }
+
+    /// Run `frames` frames as `run` does, none of which anyone reads: a core that asks
+    /// (GET_AUDIO_VIDEO_ENABLE) needn't draw them.
+    pub fn pass(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        self.advance(frames, pressed, false)
+    }
+
+    fn advance(&mut self, frames: u32, pressed: &BTreeSet<String>, read: bool) -> Result<(), CoreError> {
         let mut names: BTreeSet<&str> = BTreeSet::new();
         for b in pressed {
             names.insert(b);
@@ -406,10 +418,11 @@ impl Core {
             }
             self.down = keys;
         }
-        for _ in 0..frames {
+        for left in (0..frames).rev() {
             if self.clock.is_some() {
                 self.tick(self.line + 1);
             }
+            host().unread = !(read && left == 0);
             // SAFETY: a libretro call on the loaded core.
             unsafe { (self.api.run)() };
         }
@@ -563,7 +576,7 @@ impl Core {
     /// again after a reset, every REVIVE_EVERY frames of the `revive` run from it.
     pub fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
         if self.held {
-            self.run(1, &BTreeSet::new())?;
+            self.pass(1, &BTreeSet::new())?;
         }
         let (state, line) = if self.clock.is_some() && state.len() >= 8 {
             let (s, l) = state.split_at(state.len() - 8);
@@ -580,7 +593,7 @@ impl Core {
             // SAFETY: as above.
             unsafe { (self.api.reset)() };
             for f in 1..=self.revive {
-                self.run(1, &BTreeSet::new())?;
+                self.pass(1, &BTreeSet::new())?;
                 // SAFETY: as above.
                 if f % REVIVE_EVERY == 0 && unsafe { (self.api.unserialize)(state.as_ptr() as *const c_void, state.len()) } {
                     restored = true;
