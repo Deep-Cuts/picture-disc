@@ -136,6 +136,9 @@ pub trait Machine {
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError>;
     /// The last frame, if any, to look at.
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R>;
+    /// The machine's main memory, in place, when the core shares it (the C64's walker
+    /// reads the screen's text there).
+    fn ram(&self) -> Option<&[u8]>;
 }
 
 impl Machine for retro::Core {
@@ -153,6 +156,10 @@ impl Machine for retro::Core {
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
         retro::Core::with_frame(self, f)
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        retro::Core::ram(self)
     }
 }
 
@@ -250,7 +257,8 @@ impl Line {
 pub trait Observer {
     /// The presses to make, given sample `f`'s grid and, when the measures read less than
     /// the whole frame and `wants_whole`, the whole frame's grid.
-    fn observe(&mut self, f: u64, grid: &Rc<Grid>, whole: Option<&Grid>) -> Vec<Press>;
+    /// `text` reads the screen's text now (a walker's look at the core's memory and frame).
+    fn observe(&mut self, f: u64, grid: &Rc<Grid>, whole: Option<&Grid>, text: &mut dyn FnMut() -> String) -> Vec<Press>;
 
     fn wants_whole(&self) -> bool {
         false
@@ -408,6 +416,7 @@ impl<M: Machine> Session<M> {
         }
         let cells = self.system.cells;
         let wants_whole = observer.as_ref().is_some_and(|o| o.wants_whole());
+        let reader = if observer.is_some() { crate::walk::walk_of(self.system.id).and_then(|w| w.text) } else { None };
         for f in line.at + 1..=upto {
             self.run_at(&line.pressed, f)?;
             // Without a state from power-on (System.boot_state), samples wait for the first
@@ -436,7 +445,9 @@ impl<M: Machine> Session<M> {
                     line.index.insert(f, samples.len());
                     samples.push(Sample { frame: f, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig });
                     if let Some(o) = observer.as_deref_mut() {
-                        for p in o.observe(f, &grid, whole.as_ref()) {
+                        let core = &self.core;
+                        let mut text = || screen_text(core, reader);
+                        for p in o.observe(f, &grid, whole.as_ref(), &mut text) {
                             line.press(p.frame, &p.buttons, p.hold);
                         }
                     }
@@ -829,7 +840,7 @@ impl<M: Machine> Session<M> {
 
     /// The frame again, as a take: its pixels, and whether it matched its sample.
     pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
-        if ["c64", "zx", "dos"].contains(&self.system.id) {
+        if ["zx", "dos"].contains(&self.system.id) {
             return Err(Error::Other(format!("reading {}'s screen text isn't in the Rust build yet", self.system.name)));
         }
         self.goto(line, frame)?;
@@ -842,8 +853,27 @@ impl<M: Machine> Session<M> {
         if self.system.greys {
             full = pixels::snap_greys(full, 8);
         }
-        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words: Vec::new() })
+        // The crack intro's words in the text on the screen just rendered, on a system whose
+        // walk reads it (pick._said: the C64's from its memory).
+        let words = match crate::walk::walk_of(self.system.id).and_then(|w| w.text) {
+            Some(reader) => {
+                takes::intro_words(&crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full))
+            }
+            None => Vec::new(),
+        };
+        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words })
     }
+}
+
+/// The screen's text now, read by a system's walk reader from the core's frame and memory
+/// ("" with no reader or no frame).
+pub fn screen_text<M: Machine>(core: &M, reader: Option<crate::walk::Reader>) -> String {
+    let Some(reader) = reader else { return String::new() };
+    core.with_frame(|fr| match pixels::to_rgb(fr, 1) {
+        Ok(rgb) => crate::walk::read_text(reader, core.ram(), fr.width as usize, fr.height as usize, &rgb),
+        Err(_) => String::new(),
+    })
+    .unwrap_or_default()
 }
 
 /// The share of pixels that differ between two frames, 1 for two sizes.
@@ -937,16 +967,28 @@ pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(S
     Ok((result, live.lines))
 }
 
-/// Pick the takes of a line with its own presses: a script (a walk comes with task 044515d6).
+/// Pick the takes of a line with its own presses: a walk (`walker`, whose presses they
+/// are once it has run) or a script's (`presses`).
+#[allow(clippy::too_many_arguments)]
 pub fn walked<M: Machine>(
     session: &mut Session<M>,
     mut line: Line,
     upto: u64,
+    walker: Option<&mut crate::walk::Walker>,
     presses: &[Press],
     first: bool,
     screens: &[(String, String)],
 ) -> Result<(Picked, Vec<Line>, Option<usize>), Error> {
-    session.extend(&mut line, upto, None)?;
+    let presses = match walker {
+        Some(w) => {
+            session.extend(&mut line, upto, Some(&mut *w))?;
+            w.inputs.clone()
+        }
+        None => {
+            session.extend(&mut line, upto, None)?;
+            presses.to_vec()
+        }
+    };
     // The signature's width as the line ended: the fixture must replay with this one.
     let width = session.sig_width();
     let (name, samples) = (line.name.clone(), line.samples.clone());
@@ -955,7 +997,7 @@ pub fn walked<M: Machine>(
     let result = decide_line(
         &name,
         samples,
-        presses,
+        &presses,
         fps,
         first,
         &mut live,

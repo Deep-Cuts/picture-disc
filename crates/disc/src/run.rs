@@ -9,7 +9,8 @@
 //! With frames named (`--at`) it runs to them and writes them as they are, with a script's
 //! options and presses or the boot's own. With none it picks up to two titles and four
 //! gameplay takes by rule (pick.rs) on the pad systems (GB, GBC, NES), by the pad flow or
-//! a script's presses. Walks and the C64's second run come with the walker's task.
+//! a script's presses, or on the C64 by a walk (walk.rs) through its intros and menus,
+//! run again from power-on in a fresh process to check its takes (`again`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -30,6 +31,7 @@ use crate::pixels::{self, hex};
 use crate::systems::System;
 use crate::takes;
 use crate::trace::Trace;
+use crate::walk;
 use retro::{Core, CoreError, Setup};
 
 /// Raise when a change can give other frames for the same recipe.
@@ -326,11 +328,14 @@ pub struct Job {
     /// Known bad screens of this system (screens/<system>.tsv).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screens: Option<PathBuf>,
+    /// Press through intros and menus (walk.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub walk: bool,
 }
 
-/// The systems the Rust build picks takes on by rule (the pad systems); the others name
-/// frames with --at until their tasks port their pickers.
-pub const PICKS: [&str; 3] = ["gb", "gbc", "nes"];
+/// The systems the Rust build picks takes on by rule (the pad systems and the C64); the
+/// others name frames with --at until their tasks port their pickers.
+pub const PICKS: [&str; 4] = ["gb", "gbc", "nes", "c64"];
 
 /// Why a child's capture failed, as `_classify` sorts it.
 #[derive(Debug)]
@@ -450,7 +455,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         )));
     }
     let script = job.script.clone();
-    let pressed = held(script.as_ref().map_or(&[][..], |s| &s.inputs));
+    let mut pressed = held(script.as_ref().map_or(&[][..], |s| &s.inputs));
     let mut launched = BTreeMap::new();
     let mut start: Option<Value> = None;
     let mut why = String::new();
@@ -469,13 +474,43 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         launched = s.options.clone();
         why = s.why.clone();
     }
-    // The pins in the order Python's dicts give them: the system's, the start's, the script's.
+    // A walk: its system's rules, and how a dump its core would start wrong is started
+    // (Walk.boot: the options to pin and the inputs it starts with).
+    let mut rules = None;
+    let mut started: Vec<pick::Press> = Vec::new();
+    let mut boot_pins: Vec<(String, String)> = Vec::new();
+    if job.walk {
+        let has_inputs = script.as_ref().is_some_and(|s| !s.inputs.is_empty());
+        let Some(r) = walk::walk_of(system.id).filter(|_| !has_inputs) else {
+            return Err(Failure::Other("ValueError: a walk is for a system with moves, and its script only pins options".into()));
+        };
+        if r.text == Some(walk::Reader::Dos) {
+            return Err(Failure::Other(format!(
+                "ValueError: walking {} games isn't in the Rust build yet; run ./picture-disc",
+                system.name
+            )));
+        }
+        if let Some((pins, inputs)) = r.boot.and_then(|b| b(&dump.name, &dump.data)) {
+            boot_pins = pins;
+            started = inputs;
+        }
+        pressed = held(&started.iter().map(|p| (p.frame, p.buttons.clone(), p.hold)).collect::<Vec<_>>());
+        rules = Some(r);
+    }
+    // The pins in the order Python's dicts give them: the system's, the walk's, the
+    // start's, the walk's boot's, the script's.
     let mut options: Vec<(String, String)> = system.options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let mut pin = |k: &String, v: &String| match options.iter_mut().find(|(o, _)| o == k) {
         Some(e) => e.1 = v.clone(),
         None => options.push((k.clone(), v.clone())),
     };
+    for (k, v) in rules.iter().flat_map(|r| r.options.iter()) {
+        pin(k, v);
+    }
     for (k, v) in &launched {
+        pin(k, v);
+    }
+    for (k, v) in &boot_pins {
         pin(k, v);
     }
     if let Some(s) = &script {
@@ -530,10 +565,16 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     core.revive = (system.revive * av.fps).round_ties_even() as u32;
     core.reload = system.reload;
     core.clock_rate = av.fps;
+    let mut walker = rules.map(|r| {
+        let r = if core.has_devices() { r.plugged() } else { r };
+        let sides = dump.disks.as_deref().map_or(Vec::new(), walk::disk_sides);
+        walk::Walker::new(&r, av.fps, true, &started, &sides)
+    });
+    let reader = walker.as_ref().and_then(|_| walk::walk_of(system.id)).and_then(|w| w.text);
     let total = ((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64;
     if job.at.is_empty() {
         let ran = Ran { system, sha1: &dump.sha1, name: &dump.name, disks: dump.disks.as_deref(), start, why, size, av, options, cpu0 };
-        return picked(job, core, script.as_ref(), ran, total);
+        return picked(job, core, script.as_ref(), ran, total, walker);
     }
     let mut wanted: BTreeSet<u64> = job.at.iter().filter(|&&f| f >= 1 && f as u64 <= total).map(|&f| f as u64).collect();
     if wanted.is_empty() {
@@ -566,24 +607,29 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         if !(sample || want || check || look) {
             continue;
         }
+        let wants_whole = sample && walker.as_ref().is_some_and(pick::Observer::wants_whole);
         // A sample converts what the measures read, once; the whole frame only when a take,
-        // the state check or the trace reads it.
+        // the state check, the trace or a walker looking at the border reads it.
         let got = core.with_frame(|fr| -> Result<_, String> {
             let view = pixels::View::of(fr.width, fr.height, system.halve, system.inner);
             if sample {
                 sampler.read(fr, view)?;
             }
-            let px = if !(want || check || look) {
+            let px = if !(want || check || look || (wants_whole && !view.is_whole(fr.width, fr.height))) {
                 None
             } else if sample && view.is_whole(fr.width, fr.height) {
                 Some(sampler.px.clone())
             } else {
                 Some(pixels::to_rgb(fr, 1)?)
             };
-            Ok((fr.width, fr.height, px))
+            let whole = match (&px, view.is_whole(fr.width, fr.height)) {
+                (Some(px), false) if wants_whole => Some(pixels::grid(px, fr.width as usize, fr.height as usize, pixels::GRID)),
+                _ => None,
+            };
+            Ok((fr.width, fr.height, px, whole))
         });
         let Some(got) = got else { continue };
-        let (w, h, px) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
+        let (w, h, px, whole) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
         if sample {
             let m = sampler.measure(previous.as_ref(), system.cells, &mut spare);
             match &mut previous {
@@ -593,6 +639,15 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             samples.push(json!([f, float(m.bg), float(m.detail), m.colours, float(m.diff)]));
             if let (Some(t), Some(g)) = (trace.as_mut(), previous.as_ref()) {
                 t.sample(f, &m, g, sampler.width);
+            }
+            if let (Some(wk), Some(g)) = (walker.as_mut(), previous.as_ref()) {
+                let grid = std::rc::Rc::new(g.clone());
+                let mut text = || pick::screen_text(&core, reader);
+                for p in wk.step(f, &grid, whole.as_ref(), &mut text) {
+                    for g in p.frame..p.frame + p.hold {
+                        pressed.entry(g).or_default().extend(p.buttons.split('+').map(String::from));
+                    }
+                }
             }
         }
         if check {
@@ -633,13 +688,25 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         ("core_sha256".into(), core_sha256.clone().into()),
         ("core_commit".into(), crate::cores::commit(&job.core, &core_sha256).map_or(Value::Null, Value::from)),
         ("options".into(), object(core.options().into_iter().map(|(k, v)| (k, v.map_or(Value::Null, Value::from))))),
-        ("policy".into(), if script.is_some() { "script" } else { "boot" }.into()),
+        (
+            "policy".into(),
+            if walker.is_some() {
+                "walk"
+            } else if script.is_some() {
+                "script"
+            } else {
+                "boot"
+            }
+            .into(),
+        ),
         ("policy_version".into(), 1.into()),
         ("frames".into(), total.into()),
         ("bios".into(), Value::Null),
     ];
     recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.has_devices(), dump.disks.as_deref()));
-    if let Some(s) = &script {
+    if let Some(w) = &walker {
+        recipe.push(("inputs".into(), inputs_value(&w.inputs)));
+    } else if let Some(s) = &script {
         recipe.push(("inputs".into(), s.inputs_value()));
     }
     let recipe = object(recipe);
@@ -673,6 +740,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     report.insert("timeline".into(), json!({"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"], "samples": samples}));
     report.insert("frames".into(), Value::Array(written));
     report.insert("state".into(), states);
+    if let Some(w) = &walker {
+        report.insert("walk".into(), w.report());
+    }
     report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - cpu0, 3)), "emulation": float(round(emu, 3))}));
     report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
     Ok(Value::Object(report))
@@ -719,6 +789,10 @@ impl pick::Machine for Timed {
 
     fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
         self.core.with_frame(f)
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        self.core.ram()
     }
 }
 
@@ -798,7 +872,14 @@ fn inputs_value(presses: &[pick::Press]) -> Value {
 
 /// Pick the takes by rule (pick.rs) and write them, and the rejects reported, as PNGs
 /// (run.picked).
-pub fn picked(job: &Job, core: Core, script: Option<&Script>, ran: Ran, total: u64) -> Result<Value, Failure> {
+pub fn picked(
+    job: &Job,
+    core: Core,
+    script: Option<&Script>,
+    ran: Ran,
+    total: u64,
+    mut walker: Option<walk::Walker>,
+) -> Result<Value, Failure> {
     let system = ran.system;
     let pairs = pick::pokes(system, core.has_devices());
     let screens = match &job.screens {
@@ -809,14 +890,22 @@ pub fn picked(job: &Job, core: Core, script: Option<&Script>, ran: Ran, total: u
     let mut session = pick::Session::new(Timed { core, emu: 0.0 }, ran.av.fps, system, Some(pairs), retro::Spill::new(here));
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "zx", "dos"].contains(&system.id);
-    let (result, lines, width, policy, inputs) = match script {
-        Some(s) => {
+    let (result, lines, width, policy, inputs) = match (walker.as_mut(), script) {
+        (Some(w), _) => {
+            // What it started with (Walk.boot), then what it presses as it goes.
+            let line =
+                pick::Line::with_pressed("walk", held(&w.inputs.iter().map(|p| (p.frame, p.buttons.clone(), p.hold)).collect::<Vec<_>>()));
+            let (result, lines, width) = pick::walked(&mut session, line, total, Some(&mut *w), &[], first, &screens)?;
+            let inputs = w.inputs.clone();
+            (result, lines, width, "walk", inputs)
+        }
+        (None, Some(s)) => {
             let presses: Vec<pick::Press> = s.inputs.iter().map(|(f, b, h)| pick::Press::new(*f, b, *h)).collect();
             let line = pick::Line::with_pressed("script", held(&s.inputs));
-            let (result, lines, width) = pick::walked(&mut session, line, total, &presses, first, &screens)?;
+            let (result, lines, width) = pick::walked(&mut session, line, total, None, &presses, first, &screens)?;
             (result, lines, width, "script", presses)
         }
-        None => {
+        (None, None) => {
             let (result, lines) = pick::pad(&mut session, total, &screens)?;
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
             (result, lines, None, "play", inputs)
@@ -906,7 +995,13 @@ pub fn picked(job: &Job, core: Core, script: Option<&Script>, ran: Ran, total: u
     let last = lines.iter().map(|l| l.at).max().unwrap_or(0);
     let recipe = recipe_of(job, &session.core.core, &ran, policy, last, Some(inputs_value(&inputs)))?;
     // Every other line's presses from power-on, so a take on it can be made again (take_recipe).
-    let own = if script.is_some() { "script" } else { "played" };
+    let own = if walker.is_some() {
+        "walk"
+    } else if script.is_some() {
+        "script"
+    } else {
+        "played"
+    };
     let others = object(lines.iter().filter(|l| l.name != own).map(|l| (l.name.clone(), inputs_value(&l.inputs()))));
     let main = lines.iter().find(|l| !pick::TITLE_LINES.contains(&l.name.as_str())).expect("a main line");
     let mut timeline =
@@ -934,6 +1029,9 @@ pub fn picked(job: &Job, core: Core, script: Option<&Script>, ran: Ran, total: u
     report.insert("rejects".into(), report_rejects.into());
     report.insert("frames".into(), written.into());
     report.insert("state".into(), states);
+    if let Some(w) = &walker {
+        report.insert("walk".into(), w.report());
+    }
     report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - ran.cpu0, 3)), "emulation": float(round(emu, 3))}));
     report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
     Ok(Value::Object(report))
@@ -1113,7 +1211,9 @@ pub(crate) fn py_g(x: f64) -> String {
 pub type Started<'a> = Option<&'a (dyn Fn(i32) + Sync)>;
 
 /// Run one dump in a child process and return its report (run.capture). `started`, when
-/// given, is handed the child's pid (supervise).
+/// given, is handed the child's pid (supervise). A walk or a script picking takes on a
+/// system whose states don't hold what a run from power-on does (System.twice: the C64)
+/// is run again from power-on in a fresh process (`again`).
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     core: &Path,
@@ -1123,6 +1223,7 @@ pub fn capture(
     seconds: f64,
     at: &[i64],
     script: Option<&Script>,
+    walk: bool,
     programs: Option<&Path>,
     screens: Option<&Path>,
     started: Started,
@@ -1142,8 +1243,93 @@ pub fn capture(
         parent: Some(retro::sys::pid()),
         timeline: None,
         screens: screens.map(abs),
+        walk,
     };
-    supervise(&job, WALL_SECONDS, started)
+    let report = supervise(&job, WALL_SECONDS, started);
+    twice(report, &job, started)
+}
+
+/// A capture's report, its walk or script run again from power-on when its system wants
+/// that (System.twice) and the job picked takes (`again`).
+pub fn twice(report: Value, job: &Job, started: Started) -> Value {
+    let (core, rom, system, programs) = (&job.core, &job.rom, job.system.as_deref(), job.programs.as_deref());
+    let twice = report["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.twice);
+    if !job.at.is_empty() || !(job.walk || job.script.is_some()) || report["ok"] != true || !twice {
+        return report;
+    }
+    again(report, &|script: &Script, seconds: f64, frames: &[i64]| {
+        let tmp = match temp_dir("picture-disc-again-") {
+            Ok(t) => t,
+            Err(e) => return json!({"ok": false, "error": "core", "detail": format!("no temporary folder: {e}")}),
+        };
+        let r = capture(core, rom, &tmp.join("frames"), system, seconds, frames, Some(script), false, programs, None, started);
+        let _ = std::fs::remove_dir_all(&tmp);
+        r
+    })
+}
+
+/// A capture's walk or script run again from power-on in a fresh process, to see that its
+/// recipe gives its takes (run.again; System.twice: VICE's states don't hold the random
+/// numbers it times keys by). `replay(script, seconds, frames)` runs the recipe's options and
+/// inputs as a script with the frames named. A kept take the second run gives otherwise
+/// stays, its facts marked `drifts`, and its recipe `may_drift`. `again` in the report says
+/// how many agreed; the second run's CPU and wall time are added to the capture's.
+pub fn again(mut first: Value, replay: &dyn Fn(&Script, f64, &[i64]) -> Value) -> Value {
+    let kept: Vec<Value> = first["takes"].as_array().cloned().unwrap_or_default();
+    if first["ok"] != true || kept.is_empty() {
+        return first;
+    }
+    let recipe = first["recipe"].clone();
+    let frames: Vec<i64> = kept.iter().filter_map(|t| t["frame"].as_i64()).collect::<BTreeSet<_>>().into_iter().collect();
+    let text = json!({"options": recipe["options"], "inputs": recipe.get("inputs").cloned().unwrap_or(json!([])), "note": "the recipe again, to check its takes"});
+    let fps = first["av"]["fps"].as_f64().unwrap_or(1.0);
+    let second = match read_script(&text) {
+        Ok(script) => replay(&script, *frames.last().expect("a take") as f64 / fps + 1.0, &frames),
+        Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
+    };
+    let total = first["cpu"]["total"].as_f64().unwrap_or(0.0) + second["cpu"]["total"].as_f64().unwrap_or(0.0);
+    first["cpu"]["total"] = float(round(total, 3));
+    if let (Some(a), Some(b)) = (first["cpu"]["emulation"].as_f64(), second["cpu"]["emulation"].as_f64()) {
+        first["cpu"]["emulation"] = float(round(a + b, 3));
+    }
+    let wall = first["wall"].as_f64().unwrap_or(0.0) + second["wall"].as_f64().unwrap_or(0.0);
+    first["wall"] = float(round(wall, 3));
+    if second["ok"] != true {
+        first["again"] = json!({"ok": false, "error": second.get("error").cloned().unwrap_or(Value::Null), "detail": second.get("detail").cloned().unwrap_or(Value::Null)});
+        return first;
+    }
+    let got: BTreeMap<i64, Value> = second["frames"]
+        .as_array()
+        .map_or(BTreeMap::new(), |a| a.iter().filter_map(|f| Some((f["frame"].as_i64()?, f["take"].clone()))).collect());
+    let drifted: BTreeSet<String> = kept
+        .iter()
+        .filter(|t| got.get(&t["frame"].as_i64().unwrap_or(-1)) != Some(&t["take"]))
+        .filter_map(|t| t["take"].as_str().map(String::from))
+        .collect();
+    let drifts = |t: &Value| t["take"].as_str().is_some_and(|id| drifted.contains(id));
+    if let Some(takes) = first["takes"].as_array_mut() {
+        for t in takes.iter_mut() {
+            if drifts(t) {
+                t["facts"]["drifts"] = true.into();
+            }
+        }
+    }
+    if let Some(rows) = first["frames"].as_array_mut() {
+        for f in rows.iter_mut() {
+            if f.get("rank").is_some() && drifts(f) {
+                f["drifts"] = true.into();
+            }
+        }
+    }
+    let agree = kept.iter().filter(|t| !drifts(t)).count();
+    first["again"] = json!({"ok": true, "frames": frames.len(), "agree": agree, "takes": kept.len()});
+    if !drifted.is_empty() {
+        first["recipe"]["may_drift"] = true.into();
+        if let Ok(id) = recipe_id(&first["recipe"]) {
+            first["recipe_id"] = id.into();
+        }
+    }
+    first
 }
 
 #[cfg(test)]

@@ -297,6 +297,9 @@ enum Dev {
         at: Vec<i64>,
         #[arg(long, value_name = "FILE")]
         script: Option<PathBuf>,
+        /// walk it (a system with a walk), as capture --walk does
+        #[arg(long)]
+        walk: bool,
         /// where the trace or fixture goes
         #[arg(long, value_name = "FILE")]
         timeline: PathBuf,
@@ -341,7 +344,7 @@ struct CaptureArgs {
     /// hand-written policy: core options to pin and buttons to hold (JSON)
     #[arg(long, value_name = "FILE")]
     script: Option<PathBuf>,
-    /// press through intros and menus (not in the Rust host yet)
+    /// press through intros and menus (the C64's walk)
     #[arg(long)]
     walk: bool,
     /// write a submission of the kept takes to <work>/submissions/ for the form on Deep-Cuts/pressings
@@ -421,6 +424,7 @@ pub fn capture_one(
     seconds: Option<f64>,
     at: &[i64],
     script: Option<&Path>,
+    walk: bool,
     core: Option<&str>,
 ) -> Value {
     let dump = match library::read(path, system) {
@@ -434,8 +438,13 @@ pub fn capture_one(
     drop(dump);
     let core = core_path(cores, sys, core);
     let pinned = script.map(run::read_script_file).transpose();
+    let rules = crate::walk::walk_of(sid);
     let mut report = match pinned {
         Err(e) => json!({"ok": false, "error": "script", "detail": e}),
+        Ok(p) if walk && (rules.is_none() || p.as_ref().is_some_and(|p| !p.inputs.is_empty())) => {
+            json!({"ok": false, "error": "walk", "detail":
+            if rules.is_none() { "no walk for this system" } else { "a walk's script only pins options; the walk makes the presses" }})
+        }
         Ok(_) if !core.is_file() => json!({"ok": false, "error": "no core", "detail": format!("{} isn't there", core.display())}),
         Ok(pinned) => {
             let named = (!sys.programs_dat.is_empty())
@@ -443,18 +452,25 @@ pub fn capture_one(
                 .filter(|p| p.is_file());
             let out = work.join("frames").join(sid).join(&sha1);
             let screens = Some(work.join("screens").join(format!("{sid}.tsv"))).filter(|p| p.is_file());
-            run::capture(
-                &core,
-                path,
-                &out,
-                Some(sid),
-                seconds.unwrap_or(sys.seconds),
-                at,
-                pinned.as_ref(),
-                named.as_deref(),
-                screens.as_deref(),
-                None,
-            )
+            let secs = seconds.unwrap_or(sys.seconds);
+            let mut report =
+                run::capture(&core, path, &out, Some(sid), secs, at, pinned.as_ref(), walk, named.as_deref(), screens.as_deref(), None);
+            if walk && script.is_none() {
+                // A walk that never got going is walked again (a true 1541 for the C64), and a
+                // game that asked for a joystick walked again with one.
+                let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {
+                    Ok(p) => {
+                        run::capture(&core, path, where_, Some(sid), longer, at, Some(&p), true, named.as_deref(), screens.as_deref(), None)
+                    }
+                    Err(e) => json!({"ok": false, "error": "script", "detail": e}),
+                };
+                report = crate::walk::walk_again(work, report, path, &out, secs, &again);
+                if let Some(o) = report.as_object_mut() {
+                    o.entry("system").or_insert(sid.into());
+                }
+                report = crate::walk::joystick_again(work, report, &out, secs, &again);
+            }
+            report
         }
     };
     let o = report.as_object_mut().expect("a report is an object");
@@ -520,14 +536,9 @@ fn cmd_capture(a: CaptureArgs) -> i32 {
             return 1;
         }
     };
-    // Picking takes by rule on systems past the pads waits on their tasks: the child says so.
-    if a.walk {
-        eprintln!("capture: the Rust host has no --walk (task 044515d6) yet; run ./picture-disc for it");
-        return 2;
-    }
     let mut failed = 0;
     for name in &a.files {
-        let r = capture_one(name, &work, &cores, a.system.as_deref(), a.seconds, &a.at, a.script.as_deref(), core.as_deref());
+        let r = capture_one(name, &work, &cores, a.system.as_deref(), a.seconds, &a.at, a.script.as_deref(), a.walk, core.as_deref());
         let sha1 = r["sha1"].as_str().map_or("?".repeat(12), |s| s[..12.min(s.len())].to_string());
         let head = format!("{} {} {}", r["system"].as_str().unwrap_or("?"), sha1, name.file_name().unwrap_or_default().to_string_lossy());
         if r["ok"] == true {
@@ -1166,8 +1177,8 @@ fn cmd_dev(d: Dev) -> i32 {
                 }
             }
         }
-        Dev::Timeline { core, rom, out, system, seconds, at, script, timeline } => {
-            let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), &timeline);
+        Dev::Timeline { core, rom, out, system, seconds, at, script, walk, timeline } => {
+            let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), walk, &timeline);
             println!("{}", crate::json::dumps(&r, None));
             i32::from(r["ok"] != true)
         }

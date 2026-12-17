@@ -19,15 +19,13 @@ use serde_json::{json, Value};
 use crate::json::dumps;
 use crate::library::{self, File};
 use crate::lists::{self, Lists};
-use crate::{run, systems};
+use crate::{run, systems, walk};
 
 const DAY: f64 = 86400.0;
 /// After the first failure, then after each one since.
 pub const WAITS: [f64; 2] = [7.0 * DAY, 30.0 * DAY];
 /// A capture that failed for these is tried at once.
 pub const NOT_THE_DUMP: [&str; 3] = ["no core", "walk", "script"];
-/// The systems with a walk (walk.WALKS): a dump of theirs with no script making presses is walked.
-pub const WALKED: [&str; 3] = ["c64", "zx", "dos"];
 
 pub fn report_path(work: &Path, system: &str, sha1: &str) -> PathBuf {
     work.join("takes").join(system).join(&sha1[..2.min(sha1.len())]).join(format!("{sha1}.json"))
@@ -470,7 +468,7 @@ pub fn utc_now() -> String {
 
 /// Whether a dump is walked: its system has a walk and its script, if any, makes no presses.
 pub fn walked(script: Option<&Path>, system: &str) -> bool {
-    if !WALKED.contains(&system) {
+    if walk::walk_of(system).is_none() {
         return false;
     }
     let Some(script) = script else { return true };
@@ -620,18 +618,50 @@ impl<'a> Batch<'a> {
             Some(Err(e)) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
             pinned => {
                 let pinned = pinned.map(|p| p.expect("read"));
-                run::capture(
-                    &self.core(&d.system),
-                    Path::new(&d.path),
+                let core = self.core(&d.system);
+                let path = Path::new(&d.path);
+                let walk = walked(script.as_deref(), &d.system);
+                let mut report = run::capture(
+                    &core,
+                    path,
                     &out,
                     Some(&d.system),
                     seconds,
                     &[],
                     pinned.as_ref(),
+                    walk,
                     named.as_deref(),
                     screens.as_deref(),
                     Some(&started),
-                )
+                );
+                // A walk that never got going is walked again (a true 1541 for the C64), and a
+                // game that asked for a joystick walked again with one.
+                let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {
+                    Ok(p) => run::capture(
+                        &core,
+                        path,
+                        where_,
+                        Some(&d.system),
+                        longer,
+                        &[],
+                        Some(&p),
+                        true,
+                        named.as_deref(),
+                        screens.as_deref(),
+                        Some(&started),
+                    ),
+                    Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
+                };
+                if walk && script.is_none() && !self.stopping() {
+                    report = walk::walk_again(&self.work, report, path, &out, seconds, &again);
+                }
+                if walk && script.is_none() && !self.stopping() {
+                    if let Some(o) = report.as_object_mut() {
+                        o.entry("system").or_insert(d.system.clone().into());
+                    }
+                    report = walk::joystick_again(&self.work, report, &out, seconds, &again);
+                }
+                report
             }
         };
         self.running.lock().expect("the children").remove(&std::thread::current().id());
