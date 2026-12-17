@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, library, run, systems};
+use crate::{batch, library, run, systems, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -19,9 +19,47 @@ struct Cli {
 enum Cmd {
     /// capture one or more files into the work folder
     Capture(CaptureArgs),
+    /// make a contributed submission's takes again from your own copy
+    Verify(VerifyArgs),
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
+    /// checks for the port: submissions made from reports
+    #[command(hide = true, subcommand)]
+    Dev(Dev),
+}
+
+#[derive(clap::Args)]
+struct VerifyArgs {
+    /// the submission's JSON, or the issue's text holding it
+    #[arg(value_name = "FILE")]
+    submission: PathBuf,
+    /// the contributor's GitHub login, their credit
+    #[arg(long, required = true, value_name = "LOGIN")]
+    by: String,
+    /// the issue it came by (#12), kept with the takes
+    #[arg(long)]
+    r#ref: Option<String>,
+    /// folder of <core>_libretro.so files (or PICTURE_DISC_CORES)
+    #[arg(long)]
+    cores: Option<PathBuf>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum Dev {
+    /// write the submission a capture's report makes, as `capture --share` would
+    Share {
+        #[arg(value_name = "REPORT")]
+        report: PathBuf,
+        /// the dump's file, which the submission must not name
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -52,7 +90,7 @@ struct CaptureArgs {
     /// press through intros and menus (not in the Rust host yet)
     #[arg(long)]
     walk: bool,
-    /// write a submission of the kept takes (not in the Rust host yet)
+    /// write a submission of the kept takes to <work>/submissions/ for the form on Deep-Cuts/pressings
     #[arg(long)]
     share: bool,
 }
@@ -188,8 +226,6 @@ fn cmd_capture(a: CaptureArgs) -> i32 {
     };
     let missing = if a.walk {
         Some("--walk (task 044515d6)")
-    } else if a.share {
-        Some("--share (task aa642eef)")
     } else if a.at.is_empty() {
         Some("picking takes by rule; name frames with --at (task 84cf0d80)")
     } else {
@@ -210,14 +246,84 @@ fn cmd_capture(a: CaptureArgs) -> i32 {
             failed += 1;
             eprintln!("{head}: {}", said(&r));
         }
+        if a.share && r["ok"] == true {
+            match verify::write_share(&work, &r, name) {
+                Ok(out) => println!(
+                    "{head}: shared in {}; paste it into the \"Frames for a dump\" form on Deep-Cuts/pressings (no picture, file name or path is in it)",
+                    out.display()
+                ),
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("{head}: nothing to share: {e}");
+                }
+            }
+        }
     }
     i32::from(failed > 0)
+}
+
+fn cmd_verify(a: VerifyArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    let read = std::fs::read(&a.submission)
+        .map_err(|e| {
+            format!(
+                "[Errno {}] {}: {}",
+                e.raw_os_error().unwrap_or(0),
+                library::strerror(&e),
+                crate::json::py_repr(&a.submission.to_string_lossy())
+            )
+        })
+        .and_then(|b| {
+            String::from_utf8(b)
+                .map_err(|e| format!("'utf-8' codec can't decode byte at {}: invalid start byte", e.utf8_error().valid_up_to()))
+        });
+    let sub = match read.and_then(|t| verify::parse(&t)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("verify: {}: {e}", a.submission.display());
+            return 2;
+        }
+    };
+    let result =
+        verify::verify(&work, &cores_folder(a.cores.as_deref(), &work), &sub, &a.by, a.r#ref.as_deref().unwrap_or(""), None, None, None);
+    println!("verify: {}", result.state);
+    for line in &result.lines {
+        println!("- {line}");
+    }
+    result.code()
+}
+
+fn cmd_dev(d: Dev) -> i32 {
+    match d {
+        Dev::Share { report, file, work } => {
+            let work = work_folder(work.as_deref());
+            let r: serde_json::Value = match std::fs::read(&report).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+                Some(r) => r,
+                None => {
+                    eprintln!("dev share: {} isn't a report", report.display());
+                    return 2;
+                }
+            };
+            match verify::write_share(&work, &r, &file) {
+                Ok(out) => {
+                    println!("{}", out.display());
+                    0
+                }
+                Err(e) => {
+                    eprintln!("dev share: nothing to share: {e}");
+                    1
+                }
+            }
+        }
+    }
 }
 
 pub fn main() -> i32 {
     let cli = Cli::parse();
     match cli.command {
         Cmd::Capture(a) => cmd_capture(a),
+        Cmd::Verify(a) => cmd_verify(a),
         Cmd::Child => run::child_main(),
+        Cmd::Dev(d) => cmd_dev(d),
     }
 }
