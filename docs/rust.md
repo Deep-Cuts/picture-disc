@@ -484,7 +484,10 @@ Debian trixie: copy `Cargo.toml`, `Cargo.lock` and the crates, `cargo build
 cores (pick 2026-12-17 on 9624b702, over building it per job or on the
 desktop). The image is built again when the Rust sources or the lock
 change, a minute or two on hoarfrost (estimate), and each library chunk
-then starts at once. The run stage drops Python at cutover.
+then starts at once. The run stage drops Python at cutover. Built since
+2026-12-17 (task 0609ed14) on `rust:1.100.1-slim-trixie`, the desktop's
+toolchain on Debian trixie: Debian's own rustc is 1.85, older than the
+`slice::as_chunks` the pixel loops use (pick on 0609ed14).
 
 ### make check and CI
 
@@ -705,6 +708,60 @@ until cutover), `publish` into masters and `--own`, `takedown --game` and
   its own generator, not Python's `random`; the takedown log's titles fold
   case as lower case does plus the folds it lacks (ß, ς and the like),
   near `str.casefold` but not proven the same for every script.
+
+## What the batch port measured (2026-12-17)
+
+Task 0609ed14 ported `scan` (library.py's walk, `hashes.jsonl`, zips, cue
+sheets by their first data track, DOS games, the games on several disks),
+`lists update` (libretro-database over HTTPS, blob shas, DOS.dat's
+programs), `batch` and `cost` (`disc::library`, `disc::images`,
+`disc::lists`, `disc::batch`). A batch's workers are threads that each
+wait on one child, so a child dies with the thread that started it and
+never outlives the batch; SIGINT and SIGTERM kill every child's group and
+keep no half report. `batch` captures GB, GBC and NES and refuses other
+systems' dumps until their pickers are in. The place image builds the
+binary, and `scripts/library-run` runs `picture-disc-rs` for GB, GBC and
+NES.
+
+- **Scan:** both builds scanning the test ROMs, a made-up library (sides of
+  a game, copies, a cue with its tracks, zips with none, two or a DOS game,
+  unreadable files) and rime's GB, GBC and NES folders (2,111 dumps) write
+  the same `hashes.jsonl` byte for byte and say the same, by system and
+  with `--each`. One difference on purpose: a DOS game the Rust build
+  can't read yet (a cue sheet, disk images) gets no line, so the Python
+  version still reads it. Scanning is the network's: 14 s for the three
+  folders over SMB in either build. `side_of` agrees with Python's regex on
+  30,870 made-up names.
+- **Lists:** `lists update` from GitHub into empty work folders wrote the
+  same 11 lists byte for byte and the same lines, and both said "0
+  fetched" the second time.
+- **Batch:** `scripts/parity batch` over the 33 proof dumps and the four pad
+  test ROMs, both builds with the same kept lists: 0 of 37 dumps differ
+  (reports timing aside, every PNG, `hashes.jsonl`, `lists/`) and runs.tsv's
+  rows agree but for time, CPU, wall, memory and bytes written, at 1, 4, 8
+  and 16 jobs. A Rust batch stopped by SIGINT 4 s in exited 130 with 18
+  dumps done and nothing half written; run again, it captured the other 19
+  and none twice, and the folder still equalled Python's.
+- **Throughput** on the desktop, the same 37 dumps, pace 0, under
+  `LOWPRIO_HERE=1 lowprio`, Python then Rust:
+
+| Jobs | Wall, Python | Wall, Rust | CPU, Python | CPU, Rust | Dumps a CPU hour, Python | Dumps a CPU hour, Rust |
+|---|---|---|---|---|---|---|
+| 1 | 137.9 s | 33.8 s | 135.5 s | 33.5 s | 983 | 3,981 |
+| 4 | 35.9 s | 8.7 s | 137.3 s | 33.4 s | 970 | 3,985 |
+| 8 | 22.4 s | 5.4 s | 161.5 s | 37.7 s | 825 | 3,533 |
+| 16 | 20.6 s | 4.5 s | 248.9 s | 55.2 s | 535 | 2,411 |
+
+  Four times less CPU at every width; past 8 jobs the desktop's SMT
+  siblings share cores, and 37 dumps are too few for 16 jobs to fill.
+- **On a place:** the image builds on rime in about three minutes the first
+  time (the Rust stage 30 s of it). The GB proof set batched there by
+  `picture-disc-rs` (6 jobs) took 14.2 s of CPU and 2.8 s; its 10 dumps'
+  takes and 64 PNGs are the desktop's byte for byte, the recipes differing
+  only in `core_sha256` (Debian's GCC builds gambatte), as Python's place
+  runs do. Two chunks of library-run's own command on rime's GB folder (10
+  dumps each, 36 s of CPU) ran on `picture-disc-rs`, the second resuming
+  from the first's `work/`.
 
 ## What the spike showed (2026-12-17)
 
