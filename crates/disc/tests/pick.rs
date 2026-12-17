@@ -84,6 +84,47 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
     ]
 }
 
+/// The DOS fixtures' (the pinned dosbox_pure, 90 s, walked), as test_pick.py gives them.
+fn dos() -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "zzt",
+            json!({"title": {"line": "walk", "frame": 1620, "how": "last screen left"}, "snap": {"line": "walk", "frame": 3468}}),
+            json!({"takes": [["title", 1, "walk", 1620, "d69b3dd0887ae239"], ["snap", 1, "walk", 3468, "b08e6b3018190e8a"]], "rejects": [["title", "walk", 1398, ["text"], "9a57f3c337ca078a"], ["snap", "walk", 3498, ["duplicate", "text"], "296b9d7c4dc71bbf"]]}),
+        ),
+        (
+            "sayswho",
+            json!({"title": {"line": "walk", "frame": 90, "how": "still"}, "snap": {"line": "walk", "frame": 942}}),
+            json!({"takes": [["title", 1, "walk", 90, "7ab77b40261acc15"], ["snap", 1, "walk", 942, "5f4a5e638bb9231b"]], "rejects": [["snap", "walk", 618, ["story"], "34443b677fb61a21"], ["snap", "walk", 1932, ["story"], "204c9c6ae7d2b8c3"], ["snap", "walk", 210, ["fade", "still"], "13c5941c91714c6d"]]}),
+        ),
+        (
+            "smiley",
+            json!({"title": null, "snap": {"line": "walk", "frame": 426}}),
+            json!({"takes": [["snap", 1, "walk", 426, "d0c322c5aac9a5cf"], ["snap", 2, "walk", 1176, "5939c173cc413f31"], ["snap", 3, "walk", 1542, "957a14e6356002cd"], ["snap", 4, "walk", 2160, "6446d9cdd4cf4753"]], "rejects": [["snap", "walk", 432, ["duplicate"], "cb6a381404a54f09"], ["snap", "walk", 1188, ["duplicate"], "063abeda21575721"]]}),
+        ),
+        (
+            "mistral",
+            json!({"title": {"line": "walk", "frame": 810, "how": "last screen left"}, "snap": null}),
+            json!({"takes": [["title", 1, "walk", 510, "4f4f649bbdafe77a"], ["title", 2, "walk", 810, "16ca41c7aba92dd4"]], "rejects": [["title", "walk", 288, ["duplicate", "text"], "16b1275a640cbdb5"], ["snap", "walk", 1098, ["title"], "6c3f25e1e8b5586d"], ["snap", "walk", 1320, ["still"], "3a652cf473d4a7c7"], ["snap", "walk", 1608, ["title", "still"], "d319a55b186b7ea3"]]}),
+        ),
+        (
+            "senet",
+            json!({"title": null, "snap": {"line": "walk", "frame": 804}}),
+            json!({"takes": [["snap", 1, "walk", 804, "3980f5ce94dbd8ea"]], "rejects": [["snap", "walk", 822, ["duplicate", "unstable", "text"], "0c493d91af18d5ca"]]}),
+        ),
+        (
+            "zmiy",
+            json!({"title": {"line": "walk", "frame": 5394, "how": "last press"}, "snap": null}),
+            json!({"takes": [["title", 1, "walk", 78, "f893a882a72e2a9e"]], "rejects": [["title", "walk", 4284, ["unstable"], "f3049e7f392bb662"], ["title", "walk", 954, ["text"], "c980f612e466e36b"], ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "0ea12f59d1c00585"]]}),
+        ),
+        (
+            "blkdrop",
+            json!({"title": {"line": "walk", "frame": 540, "how": "last screen left"}, "snap": {"line": "walk", "frame": 6288}}),
+            json!({"takes": [["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"]], "rejects": [["snap", "walk", 6240, ["duplicate"], "294099184855a4c3"], ["snap", "walk", 3930, ["still"], "a566113177cd069c"]]}),
+        ),
+    ]
+}
+
 fn replay(data: &Value) -> pick::Picked {
     pick::replay(data, &[]).expect("the fixture answers everything asked")
 }
@@ -122,8 +163,8 @@ fn spectrum() -> Vec<(&'static str, Value, Value)> {
 }
 
 #[test]
-fn each_pad_and_spectrum_fixture_picks_and_keeps_what_it_did() {
-    for (name, picked, kept) in pads().into_iter().chain(spectrum()) {
+fn each_fixture_picks_and_keeps_what_test_pick_says() {
+    for (name, picked, kept) in pads().into_iter().chain(spectrum()).chain(dos()) {
         let data = fixture(name);
         let r = replay(&data);
         assert_eq!(pick::picked(&r), picked, "{name}: picks");
