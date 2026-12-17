@@ -380,9 +380,11 @@ two titles and four gameplay takes (section 7, phase 4).
   (every 8th pixel from 0) Thwaite's Start, from a page of text to a menu,
   changed 3% of the screen and the probe missed it; inside them it changed
   11% (measured).
-- **The title** by a Start probe: boot 40 s untouched with a state every
-  second, try Start from each state, and the first second where Start leads
-  somewhere the untouched boot never goes is the title (8% thresholds). The
+- **The title** by a Start probe: boot 40 s untouched (75 s on a Game
+  Boy, [gb.md](gb.md)) with a state every second, try Start from each
+  state, and the first second where Start leads somewhere the untouched
+  boot never goes is the title (8% apart from the boot then, 15% from all
+  it shows later). The
   still-run fallback when Start never acts.
 - **Gameplay** from the attract demo and from 45 s of a reactive policy (A,
   A, Start through still screens; walk and jump while it moves): not blank,

@@ -75,9 +75,12 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
     # Each Game Boy looks in the other's list too: a cart made for both is listed once, and
     # a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
     # cart with colours that No-Intro lists under Game Boy, as a .gbc, 2026-12-17).
-    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True,
+    # 75 s, not 40: an intro Start skips may run past 40 s before the title shows by itself
+    # (Pokemon Crystal's at 55 s, Link's Awakening's at 55), and the probe takes the title
+    # the boot reaches, not the intro screen Start was held on (docs/gb.md, 2026-12-17).
+    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True, seconds=75.0,
            lists=("Nintendo - Game Boy", "Nintendo - Game Boy Color")),
-    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE,
+    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE, seconds=75.0,
            lists=("Nintendo - Game Boy Color", "Nintendo - Game Boy")),
     System("nes", "NES", "fceumm", (".nes",), {
         # 256x240 with overscan kept, as libretro-thumbnails' NES pictures.

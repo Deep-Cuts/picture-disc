@@ -166,7 +166,7 @@ class BatchTest(Fixture):
         fake = FakeCapture()
         rows = self.batch(fake).run(todo)
         self.assertEqual([r["result"] for r in rows], ["ok", "ok"])
-        self.assertEqual(fake.calls[0]["seconds"], 40.0)
+        self.assertEqual(fake.calls[0]["seconds"], 75.0)
         self.assertEqual(fake.calls[0]["core"], "gambatte_libretro.so")
         saved = json.loads(batch.report_path(self.work, "gb", sha1(b"game b")).read_text())
         self.assertEqual(saved["list"], "no-intro")
