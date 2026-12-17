@@ -44,6 +44,7 @@ MEMORY_MB = 768     # RLIMIT_AS of the child
 CPU_SECONDS = 120   # RLIMIT_CPU of the child; SIGXCPU past it
 WALL_SECONDS = 180  # the parent's timeout, then SIGKILL
 STATE_CHECK = 60    # frames run twice from one state to check restores repeat
+HOST = "python"     # which build made a report (the Rust one says "rust 0.x"; docs/rust.md), outside the recipe
 
 FATAL = {signal.SIGSEGV: "crashed", signal.SIGBUS: "crashed", signal.SIGILL: "crashed",
          signal.SIGFPE: "crashed", signal.SIGABRT: "crashed",
@@ -319,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         code = 0
     except Exception as e:  # anything raised is this dump's failure, reported, not a crash
         report, code = {"ok": False, **_classify(e)}, 2
+    report["host"] = HOST
     out.write(json.dumps(report))
     out.flush()
     return code
