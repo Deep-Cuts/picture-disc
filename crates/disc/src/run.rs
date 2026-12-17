@@ -32,6 +32,7 @@ use crate::systems::System;
 use crate::takes;
 use crate::trace::Trace;
 use crate::walk;
+use crate::zx;
 use retro::{Core, CoreError, Setup};
 
 /// Raise when a change can give other frames for the same recipe.
@@ -335,7 +336,7 @@ pub struct Job {
 
 /// The systems the Rust build picks takes on by rule (the pad systems and the C64); the
 /// others name frames with --at until their tasks port their pickers.
-pub const PICKS: [&str; 4] = ["gb", "gbc", "nes", "c64"];
+pub const PICKS: [&str; 5] = ["gb", "gbc", "nes", "c64", "zx"];
 
 /// Why a child's capture failed, as `_classify` sorts it.
 #[derive(Debug)]
@@ -556,6 +557,8 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         dump.data = dos::dosz(z).map_err(Failure::io)?;
     }
     let data_len = dump.data.len();
+    // A tape's loading screens, looked for as it loads when picking takes.
+    let tape = if system.tapes && job.at.is_empty() { zx::loading_screens(&dump.name, &dump.data) } else { Vec::new() };
     core.load(std::mem::take(&mut dump.data), &name, fullpath.as_deref())?;
     let size = match (&fullpath, &zipped) {
         (Some(p), Some(_)) => std::fs::metadata(p).map_err(Failure::io)?.len() as usize,
@@ -574,7 +577,8 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let total = ((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64;
     if job.at.is_empty() {
         let ran = Ran { system, sha1: &dump.sha1, name: &dump.name, disks: dump.disks.as_deref(), start, why, size, av, options, cpu0 };
-        return picked(job, core, script.as_ref(), ran, total, walker);
+        let watch = (!tape.is_empty()).then(|| zx::Watch::new(&tape, total));
+        return picked(job, core, script.as_ref(), ran, total, walker, watch);
     }
     let mut wanted: BTreeSet<u64> = job.at.iter().filter(|&&f| f >= 1 && f as u64 <= total).map(|&f| f as u64).collect();
     if wanted.is_empty() {
@@ -879,6 +883,7 @@ pub fn picked(
     ran: Ran,
     total: u64,
     mut walker: Option<walk::Walker>,
+    mut watch: Option<zx::Watch>,
 ) -> Result<Value, Failure> {
     let system = ran.system;
     let pairs = pick::pokes(system, core.has_devices());
@@ -895,14 +900,14 @@ pub fn picked(
             // What it started with (Walk.boot), then what it presses as it goes.
             let line =
                 pick::Line::with_pressed("walk", held(&w.inputs.iter().map(|p| (p.frame, p.buttons.clone(), p.hold)).collect::<Vec<_>>()));
-            let (result, lines, width) = pick::walked(&mut session, line, total, Some(&mut *w), &[], first, &screens)?;
+            let (result, lines, width) = pick::walked(&mut session, line, total, Some(&mut *w), &[], first, &screens, watch.as_mut())?;
             let inputs = w.inputs.clone();
             (result, lines, width, "walk", inputs)
         }
         (None, Some(s)) => {
             let presses: Vec<pick::Press> = s.inputs.iter().map(|(f, b, h)| pick::Press::new(*f, b, *h)).collect();
             let line = pick::Line::with_pressed("script", held(&s.inputs));
-            let (result, lines, width) = pick::walked(&mut session, line, total, None, &presses, first, &screens)?;
+            let (result, lines, width) = pick::walked(&mut session, line, total, None, &presses, first, &screens, watch.as_mut())?;
             (result, lines, width, "script", presses)
         }
         (None, None) => {
@@ -990,6 +995,11 @@ pub fn picked(
     picks.insert("logo_cells".into(), result.logo_cells.into());
     if let Some((frame, answers)) = result.landing {
         picks.insert("landing".into(), json!({"frame": frame, "answers": answers}));
+    }
+
+    if let Some(w) = &watch {
+        // the tape's loading screens, and the frame that showed one
+        picks.insert("loading".into(), json!({"screens": w.count(), "frame": w.found}));
     }
 
     let last = lines.iter().map(|l| l.at).max().unwrap_or(0);
