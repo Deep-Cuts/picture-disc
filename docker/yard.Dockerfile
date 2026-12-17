@@ -22,7 +22,7 @@ RUN python3 scripts/build-cores --out /cores cwsdpmi
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 \
+ && apt-get install -y --no-install-recommends python3 make \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /cores /opt/picture-disc/cores
 # The cores, and a work folder relative to the job's directory: run from the
