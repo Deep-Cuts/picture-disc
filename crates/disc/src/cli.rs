@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, library, run, systems, verify};
+use crate::{batch, library, roundtrip, run, systems, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -24,7 +24,7 @@ enum Cmd {
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
-    /// checks for the port: submissions made from reports
+    /// checks for the port: formats round-tripped, submissions made from reports
     #[command(hide = true, subcommand)]
     Dev(Dev),
 }
@@ -50,6 +50,13 @@ struct VerifyArgs {
 
 #[derive(Subcommand)]
 enum Dev {
+    /// read every work folder file and write it back into OUT, saying what came out otherwise
+    Formats {
+        #[arg(value_name = "WORK")]
+        work: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
     /// write the submission a capture's report makes, as `capture --share` would
     Share {
         #[arg(value_name = "REPORT")]
@@ -295,6 +302,17 @@ fn cmd_verify(a: VerifyArgs) -> i32 {
 
 fn cmd_dev(d: Dev) -> i32 {
     match d {
+        Dev::Formats { work, out } => {
+            if std::path::absolute(&out).ok() == std::path::absolute(&work).ok() || out.starts_with(&work) {
+                eprintln!("dev formats: --out must be outside the work folder");
+                return 2;
+            }
+            let (lines, all) = roundtrip::formats(&work, &out);
+            for l in lines {
+                println!("{l}");
+            }
+            i32::from(!all)
+        }
         Dev::Share { report, file, work } => {
             let work = work_folder(work.as_deref());
             let r: serde_json::Value = match std::fs::read(&report).ok().and_then(|b| serde_json::from_slice(&b).ok()) {

@@ -11,6 +11,7 @@ pub mod library;
 pub mod lists;
 pub mod pixels;
 pub mod publish;
+pub mod roundtrip;
 pub mod run;
 pub mod systems;
 pub mod takes;
