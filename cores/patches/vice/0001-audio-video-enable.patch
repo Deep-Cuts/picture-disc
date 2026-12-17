@@ -1,0 +1,207 @@
+Honour RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE in vice-libretro.
+
+For libretro/vice-libretro at cd72607de795d70fee50b77b8ada053c7847ef55.
+GPL-2.0-or-later, as VICE. A prototype: no build applies it
+(docs/vice-patches.md).
+
+The core asks the call at the start of every retro_run; a frontend that
+refuses it gets every frame drawn and sounded, as before.
+
+- Without the video bit: the canvas isn't rendered (raster-canvas.c), and
+  on x64sc the lines aren't copied into it (raster-line.c); video_cb gets
+  NULL. The VIC-II's per-cycle pipeline, where sprite collisions are found,
+  runs as always.
+- Without the audio bit: reSID clocks the oscillators, envelopes, the 8580
+  write pipeline and the bus value cycle by cycle but leaves out the
+  filters, the output and the resampling (resid/sid.cc, clock_silent).
+  Not for "fast" sampling, whose steps change what OSC3 reads.
+
+Checked on 49 C64 games (x64sc, 6,000 frames from power-on, and 4,500 with
+fire pressed every 6 s): the same RAM after every frame and the same
+picture on every 6th frame as the unpatched core.
+
+diff --git a/libretro/libretro-core.c b/libretro/libretro-core.c
+index 48b5338..b61061b 100644
+--- a/libretro/libretro-core.c
++++ b/libretro/libretro-core.c
+@@ -50,6 +50,10 @@
+ /* Main CPU loop */
+ long retro_now = 0;
+ unsigned retro_renderloop = 1;
++/* Set for a frame the frontend won't show (RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE):
++ * the VIC-II emulates it in full, only the canvas isn't rendered (raster-canvas.c). */
++int retro_video_skip = 0;
++extern int resid_silent;   /* reSID makes no sound (resid/sid.cc) */
+ bool retro_sound_keep_alive = false;
+ 
+ /* VKBD */
+@@ -8493,6 +8497,16 @@ void retro_run(void)
+ #endif
+    }
+ 
++   /* Does the frontend want this frame's picture? Asked every frame; a frontend
++    * that doesn't know the call gets every frame, as before. */
++   {
++      int av = 3;
++      if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av))
++         av = 3;
++      retro_video_skip = !(av & 1);
++      resid_silent = !(av & 2);
++   }
++
+    /* Input poll */
+    input_poll_cb();
+    retro_poll_event();
+@@ -8552,7 +8566,7 @@ void retro_run(void)
+    }
+ 
+    /* Video output */
+-   video_cb(retro_bmp + retro_bmp_offset, retrow_crop, retroh_crop, retrow << (pix_bytes >> 1));
++   video_cb(retro_video_skip ? NULL : retro_bmp + retro_bmp_offset, retrow_crop, retroh_crop, retrow << (pix_bytes >> 1));
+ 
+    /* Audio output */
+    upload_output_audio_buffer();
+diff --git a/libretro/libretro-core.h b/libretro/libretro-core.h
+index fd7d2e8..57c75d7 100644
+--- a/libretro/libretro-core.h
++++ b/libretro/libretro-core.h
+@@ -146,6 +146,7 @@ extern unsigned short int pix_bytes;
+ 
+ /* Variables */
+ extern unsigned int retro_renderloop;
++extern int retro_video_skip;
+ extern unsigned int defaultw;
+ extern unsigned int defaulth;
+ extern unsigned int retrow;
+diff --git a/vice/src/raster/raster-canvas.c b/vice/src/raster/raster-canvas.c
+index 8cf9500..0603600 100644
+--- a/vice/src/raster/raster-canvas.c
++++ b/vice/src/raster/raster-canvas.c
+@@ -115,6 +115,16 @@ void raster_canvas_handle_end_of_frame(raster_t *raster)
+         return;
+     }
+ 
++#ifdef __LIBRETRO__
++    {
++        /* A frame the frontend won't show: keep the update area for the next one. */
++        extern int retro_video_skip;
++        if (retro_video_skip) {
++            return;
++        }
++    }
++#endif
++
+     if (!raster->canvas->viewport->update_canvas) {
+         return;
+     }
+diff --git a/vice/src/raster/raster-line.c b/vice/src/raster/raster-line.c
+index 6fe8cf4..4c20386 100644
+--- a/vice/src/raster/raster-line.c
++++ b/vice/src/raster/raster-line.c
+@@ -660,6 +660,27 @@ void raster_line_emulate(raster_t *raster)
+         raster->blank_enabled = 1;
+     }
+ 
++#ifdef __LIBRETRO__
++    {
++        /* A frame the frontend won't show (RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE):
++           its lines aren't copied into the frame. Only where no collision is found
++           while drawing (x64sc's cycle-based VIC-II, sprite_status NULL); x64 finds
++           sprite-background collisions as it draws a line. The next frame shown is
++           drawn whole: x64sc never caches a line (dont_cache_all). */
++        extern int retro_video_skip;
++        if (retro_video_skip && raster->sprite_status == NULL && raster->dont_cache_all) {
++            if (raster->changes->have_on_this_line) {
++                raster_changes_apply_all(raster->changes->background);
++                raster_changes_apply_all(raster->changes->foreground);
++                raster_changes_apply_all(raster->changes->border);
++                raster_changes_apply_all(raster->changes->sprites);
++                raster->changes->have_on_this_line = 0;
++            }
++            goto next_line;
++        }
++    }
++#endif
++
+     if ((raster->current_line >= raster->geometry->first_displayed_line
+          && raster->current_line <= raster->geometry->last_displayed_line)
+         /* handle the case when lines 0+ are displayed in the lower border */
+@@ -707,6 +728,9 @@ void raster_line_emulate(raster_t *raster)
+         }
+     }
+ 
++#ifdef __LIBRETRO__
++next_line:
++#endif
+     raster->current_line++;
+ 
+     if (raster->current_line == raster->geometry->screen_size.height) {
+diff --git a/vice/src/resid/sid.cc b/vice/src/resid/sid.cc
+index cf90da6..b171e5f 100644
+--- a/vice/src/resid/sid.cc
++++ b/vice/src/resid/sid.cc
+@@ -846,8 +846,51 @@ void SID::clock(cycle_count delta_t)
+ // }
+ //
+ // ----------------------------------------------------------------------------
++// SID clocking with no sound made, for a frontend that hears none
++// (RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE without its audio bit). The
++// oscillators, envelopes, the 8580's write pipeline and the bus value run
++// cycle by cycle, as the interpolating and resampling methods run them, so
++// OSC3, ENV3 and reads of write-only registers return the same values; only
++// the filter, the output stage and the resampling are left out, and nothing
++// a program can read depends on them.
++// ----------------------------------------------------------------------------
++void SID::clock_silent()
++{
++  int i;
++  for (i = 0; i < 3; i++) {
++    voice[i].envelope.clock();
++  }
++  for (i = 0; i < 3; i++) {
++    voice[i].wave.clock();
++  }
++  for (i = 0; i < 3; i++) {
++    voice[i].wave.synchronize();
++  }
++  for (i = 0; i < 3; i++) {
++    voice[i].wave.set_waveform_output();
++  }
++  if (unlikely(write_pipeline)) {
++    write();
++  }
++  if (unlikely(!--bus_value_ttl)) {
++    bus_value = 0;
++  }
++}
++
++extern "C" int resid_silent;
++int resid_silent = 0;
++
+ int SID::clock(cycle_count& delta_t, short* buf, int n, int interleave)
+ {
++  // SAMPLE_FAST clocks in steps set by its samples, and which steps are taken
++  // changes what OSC3 reads (noise), so it always makes its sound.
++  if (unlikely(resid_silent) && sampling != SAMPLE_FAST) {
++    for (cycle_count i = delta_t; i > 0; i--) {
++      clock_silent();
++    }
++    delta_t = 0;
++    return 0;
++  }
+   switch (sampling) {
+   default:
+   case SAMPLE_FAST:
+diff --git a/vice/src/resid/sid.h b/vice/src/resid/sid.h
+index 5d2c730..154c30d 100644
+--- a/vice/src/resid/sid.h
++++ b/vice/src/resid/sid.h
+@@ -55,6 +55,8 @@ public:
+   void clock();
+   void clock(cycle_count delta_t);
+   int clock(cycle_count& delta_t, short* buf, int n, int interleave = 1);
++  // Clocking with no sound made: what a program can read stays as clock() leaves it.
++  void clock_silent();
+   void reset();
+ 
+   // Read/write registers.
