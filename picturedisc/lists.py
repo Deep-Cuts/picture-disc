@@ -220,5 +220,7 @@ class Lists:
         """The list that names this dump, by its sha1, else the sha1 of it without its header,
         else (DOS) one of the programs that could start it, as crc32:size."""
         table = self.of(system_id)
-        found = table.get(sha1) or (table.get(headerless) if headerless else None)
-        return found or next((table[k] for k in programs if k in table), None)
+        found = [table[k] for k in (sha1, headerless) if k and k in table]
+        if found:   # the first list by either: TOSEC names a NES file whole, No-Intro only without its header
+            return min(found, key=lambda l: LISTS.index(l) if l in LISTS else len(LISTS))
+        return next((table[k] for k in programs if k in table), None)

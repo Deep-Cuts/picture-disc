@@ -102,6 +102,9 @@ class ListsTest(unittest.TestCase):
         unknown = hashlib.sha1(b"nobody's").hexdigest()
         self.assertIsNone(kept.lookup("gb", unknown))
         self.assertEqual(kept.lookup("gb", unknown, headerless=OTHER), "tosec")
+        # A NES file whose header isn't No-Intro's: TOSEC names it whole, No-Intro without
+        # its header, and No-Intro comes first (every NES game of the proof set, 2026-12-17).
+        self.assertEqual(kept.lookup("gb", OTHER, headerless=GAME), "no-intro")
         self.assertFalse(kept.read("nes"))
 
     def test_a_game_boy_dump_is_found_in_either_game_boys_list(self):
