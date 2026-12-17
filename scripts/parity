@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Compare what the Python and Rust builds make of the same dumps (docs/rust.md, "Parity").
+
+  scripts/parity compare A B
+      Compare two work folders and print every difference, by dump and field: each
+      report parsed, its timing fields aside (cpu, wall, peak_mb, limits, host, stderr),
+      every PNG and every other file byte for byte, runs.tsv left out.
+  scripts/parity run [--at F ...] [--script S] [--seconds X] [--system S] --out DIR FILE ...
+      Capture the files with both (./picture-disc and target/release/picture-disc-rs)
+      into DIR/python and DIR/rust, then compare them.
+  scripts/parity tests --out DIR [NAME ...]
+      The test set: every game in tests/roms and the made-up C64 games tests/c64prog.py
+      builds, each at five frames and as a script replay of its fixture's presses (with
+      five frames named), into DIR/<at|script>/<python|rust>, compared.
+
+Cores come from --cores, else PICTURE_DISC_CORES, else <work>/cores, as capture's do.
+Run it under `LOWPRIO_HERE=1 lowprio` on the desktop. Exit 0 when nothing differs, 1
+when something does, 2 when a capture couldn't run. Removed at cutover with the Python
+package.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+TIMING = {"cpu", "wall", "peak_mb", "limits", "host", "stderr"}
+PYTHON = [str(ROOT / "picture-disc")]
+RUST = [str(ROOT / "target" / "release" / "picture-disc-rs")]
+ROMS = ROOT / "tests" / "roms"
+FIXTURES = ROOT / "tests" / "fixtures"
+GAMES = {"libbet": "libbet/libbet.gb", "ucity": "ucity/ucity.gbc", "thwaite": "thwaite/thwaite.nes",
+         "nova": "nova/nova.nes", "snake": "snake/snake-1.01.tzx", "oneway": "oneway/Wow.tap",
+         "666": "666/sixsixsixsix.tap", "snakez80": "snakez80/snake-1.01.z80", "zzt": "zzt/RecOfZZT.zip",
+         "sayswho": "sayswho/sayswho.zip", "smiley": "smiley/smiley.zip", "mistral": "mistral/mistral.zip",
+         "senet": "senet/senet.zip", "zmiy": "zmiy/zmiy.zip", "blkdrop": "blkdrop/blkdrop.zip"}
+MADE = ("c64-hop", "c64-hopcut")
+SECONDS = {"gb": 75.0, "gbc": 75.0, "nes": 40.0, "c64": 120.0, "zx": 120.0, "dos": 90.0}
+
+
+# -- comparing ---------------------------------------------------------------------
+
+def differ(a, b, path: str, out: list[str]) -> None:
+    """Every place two parsed values differ, as "path: a != b"."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a:
+                out.append(f"{path}{k}: missing in the first")
+            elif k not in b:
+                out.append(f"{path}{k}: missing in the second")
+            else:
+                differ(a[k], b[k], f"{path}{k}.", out)
+        return
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            differ(x, y, f"{path}{i}.", out)
+        return
+    if a != b or type(a) is not type(b):
+        out.append(f"{path.rstrip('.')}: {json.dumps(a)[:200]} != {json.dumps(b)[:200]}")
+
+
+def files(root: Path) -> set[str]:
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} if root.is_dir() else set()
+
+
+def dump_of(rel: str) -> str:
+    """The dump a work folder file belongs to, as "system sha1[:12]", else the file itself."""
+    parts = rel.split("/")
+    if parts[0] == "takes" and len(parts) == 4:
+        return f"{parts[1]} {parts[3][:12]}"
+    if parts[0] == "frames" and len(parts) >= 3:
+        return f"{parts[1]} {parts[2][:12]}"
+    return rel
+
+
+def compare(a: Path, b: Path) -> list[tuple[str, str]]:
+    """(dump, what differs) for every difference between two work folders."""
+    out = []
+    left, right = files(a), files(b)
+    for rel in sorted(left | right):
+        if rel == "runs.tsv" or rel.endswith(".tmp"):
+            continue
+        who = dump_of(rel)
+        if rel not in right:
+            out.append((who, f"{rel}: only in {a}"))
+            continue
+        if rel not in left:
+            out.append((who, f"{rel}: only in {b}"))
+            continue
+        x, y = (a / rel).read_bytes(), (b / rel).read_bytes()
+        if rel.startswith("takes/") and rel.endswith(".json"):
+            ra, rb = json.loads(x), json.loads(y)
+            for r in (ra, rb):
+                for k in TIMING:
+                    r.pop(k, None)
+            found = []
+            differ(ra, rb, "", found)
+            out += [(who, f) for f in found]
+        elif x != y:
+            out.append((who, f"{rel}: the bytes differ ({len(x):,} and {len(y):,})"))
+    return out
+
+
+def cpu(work: Path) -> dict[str, float]:
+    """Each dump's CPU seconds, by "system sha1[:12]"."""
+    got = {}
+    for p in (work / "takes").rglob("*.json") if (work / "takes").is_dir() else ():
+        r = json.loads(p.read_text())
+        if r.get("ok"):
+            got[f"{r['system']} {r['sha1'][:12]}"] = (r.get("cpu") or {}).get("total") or 0.0
+    return got
+
+
+def report(a: Path, b: Path) -> int:
+    found = compare(a, b)
+    for who, what in found:
+        print(f"{who}: {what}")
+    ca, cb = cpu(a), cpu(b)
+    both = sorted(set(ca) & set(cb))
+    if both:
+        ta, tb = sum(ca[k] for k in both), sum(cb[k] for k in both)
+        print(f"cpu: {len(both)} dumps, {ta:.2f} s in {a.name}, {tb:.2f} s in {b.name}"
+              + (f" ({ta / tb:.1f} times)" if tb else ""))
+    dumps = {dump_of(r) for r in files(a) | files(b) if r.startswith("takes/")}
+    print(f"parity: {len({w for w, _ in found})} of {len(dumps)} dumps differ, {len(found)} differences")
+    return 1 if found else 0
+
+
+# -- capturing ---------------------------------------------------------------------------
+
+def capture(cmd: list[str], work: Path, files_: list[Path], at: list[int], script: Path | None,
+            seconds: float | None, system: str | None, cores: str | None) -> bool:
+    argv = cmd + ["capture", "--work", str(work)]
+    for f in at:
+        argv += ["--at", str(f)]
+    if script:
+        argv += ["--script", str(script)]
+    if seconds is not None:
+        argv += ["--seconds", repr(seconds)]
+    if system:
+        argv += ["--system", system]
+    if cores:
+        argv += ["--cores", cores]
+    r = subprocess.run(argv + [str(f) for f in files_], capture_output=True, text=True)
+    sys.stdout.write(r.stdout)
+    sys.stderr.write(r.stderr)
+    return r.returncode == 0
+
+
+def both(out: Path, files_: list[Path], at: list[int], script: Path | None, seconds: float | None,
+         system: str | None, cores: str | None) -> bool:
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    ok = capture(PYTHON, out / "python", files_, at, script, seconds, system, cores)
+    return capture(RUST, out / "rust", files_, at, script, seconds, system, cores) and ok
+
+
+def five(seconds: float) -> list[int]:
+    """Five frames through a run, at 50 frames a second so every system reaches them."""
+    return [int(seconds * 50 * k / 5) for k in range(1, 6)]
+
+
+def tests(out: Path, names: list[str], cores: str | None) -> int:
+    import c64prog
+    from picturedisc import library
+    chosen = names or [*GAMES, *MADE]
+    status = 0
+    with tempfile.TemporaryDirectory(prefix="pd-parity-") as tmp:
+        games = {}
+        for name in chosen:
+            if name in MADE:
+                game = Path(tmp) / f"{name}.prg"
+                game.write_bytes(c64prog.prg(title=name == "c64-hop"))
+                games[name] = game
+            elif name in GAMES:
+                games[name] = ROMS / GAMES[name]
+            else:
+                sys.exit(f"parity: no test game {name}")
+        for name, game in games.items():
+            system = library.read(game).system.id
+            secs = SECONDS[system]
+            frames = five(secs)
+            print(f"== {name} ({system}): frames {', '.join(map(str, frames))}", flush=True)
+            if not both(out / "at", [game], frames, None, secs, None, cores):
+                status = 2
+            fixture = json.loads((FIXTURES / f"{name}.json").read_text())
+            script = Path(tmp) / f"{name}-script.json"
+            script.write_text(json.dumps({"note": f"{name}'s fixture presses", "inputs": fixture["inputs"]}))
+            if not both(out / "script", [game], frames, script, secs, None, cores):
+                status = 2
+    for kind in ("at", "script"):
+        print(f"== {kind}")
+        status = max(status, report(out / kind / "python", out / kind / "rust"))
+    return status
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("compare", help="compare two work folders")
+    c.add_argument("a", type=Path)
+    c.add_argument("b", type=Path)
+    r = sub.add_parser("run", help="capture files with both builds, then compare")
+    r.add_argument("files", nargs="+", type=Path)
+    r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--at", type=int, action="append", default=[])
+    r.add_argument("--script", type=Path)
+    r.add_argument("--seconds", type=float)
+    r.add_argument("--system")
+    r.add_argument("--cores")
+    t = sub.add_parser("tests", help="the test set, at five frames and as script replays")
+    t.add_argument("names", nargs="*")
+    t.add_argument("--out", type=Path, required=True)
+    t.add_argument("--cores")
+    args = ap.parse_args()
+    if args.command == "compare":
+        return report(args.a, args.b)
+    if args.command == "run":
+        if not args.at:
+            sys.exit("parity: name frames with --at (the Rust build doesn't pick yet)")
+        ok = both(args.out, args.files, args.at, args.script, args.seconds, args.system, args.cores)
+        return max(report(args.out / "python", args.out / "rust"), 0 if ok else 2)
+    return tests(args.out, args.names, args.cores)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
