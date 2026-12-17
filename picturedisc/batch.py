@@ -383,8 +383,11 @@ class Batch:
     """Capture dumps into a work folder with `jobs` workers, paced by CPU time."""
 
     def __init__(self, work: Path, cores: Path, jobs: int = 4, pace: float = 1.0,
-                 seconds: float | None = None, log=print, capture=run.capture):
+                 seconds: float | None = None, log=print, capture=run.capture, alternate: str | None = None):
+        """`alternate` names a core the systems that run it as an alternate run instead of
+        their own (systems.System.alternates); the others keep theirs."""
         self.work, self.cores, self.jobs, self.pace = Path(work), Path(cores), max(1, jobs), pace
+        self.alternate = alternate
         self.seconds, self.log, self.capture = seconds, log, capture
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -394,7 +397,7 @@ class Batch:
         self.total = self.done = 0
 
     def core(self, system: str) -> Path:
-        return self.cores / f"{systems.SYSTEMS[system].core}_libretro.so"
+        return self.cores / f"{systems.core_for(systems.SYSTEMS[system], self.alternate)}_libretro.so"
 
     def run(self, dumps: list[Dump]) -> list[dict]:
         """Capture these dumps; returns a runs.tsv row for each attempt that finished.

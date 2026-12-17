@@ -49,6 +49,13 @@ class System:
     files: dict[str, str] = field(default_factory=dict)  # written into the core's folder before it loads
     border: int = 0                # pixels of border each side of the frame, where a crack intro's raster bars show (frames.bars)
     twice: bool = False            # a walk or script is run again from power-on in a fresh process, to check its takes (run.again)
+    alternates: tuple[str, ...] = ()  # other cores it runs only when named (capture and batch --core)
+
+
+def core_for(system: System, core: str | None = None) -> str:
+    """The core a dump of this system runs: `core` when the system runs it as an alternate
+    (System.alternates), else its own."""
+    return core if core is not None and core in system.alternates else system.core
 
 
 GAMBATTE = {
@@ -62,14 +69,15 @@ GAMBATTE = {
 # same dump then ran differently from run to run, and on a true 1541 HesGames' loads hung
 # in 2 captures of 4 (2026-12-15), so these are turned off. A vicerc in the core's folder
 # sets them; there are no core options for them.
-VICERC = """[C64SC]
-RAMInitRandomChance=0
+VICE_RANDOM = """RAMInitRandomChance=0
 RAMInitStartRandom=0
 RAMInitRepeatRandom=0
 AutostartDelayRandom=0
 Drive8WobbleFrequency=0
 Drive8WobbleAmplitude=0
 """
+# x64sc reads its section, x64 (the fast C64, an alternate core) the other.
+VICERC = "[C64SC]\n" + VICE_RANDOM + "\n[C64]\n" + VICE_RANDOM
 
 SYSTEMS: dict[str, System] = {s.id: s for s in (
     # Each Game Boy looks in the other's list too: a cart made for both is listed once, and
@@ -88,13 +96,19 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         "fceumm_overscan_v_bottom": "0",
         "fceumm_palette": "default",
     }, lists=("Nintendo - Nintendo Entertainment System",)),
+    # vice_x64, VICE's fast C64, runs a dump only when named (--core vice_x64): it isn't cycle
+    # exact, so some loads and screens time otherwise (docs/c64.md, "Speed").
     System("c64", "Commodore 64", "vice_x64sc", (".prg", ".p00", ".t64", ".tap", ".d64", ".crt"), {
         "vice_c64_model": "C64 PAL auto",
         "vice_autostart": "enabled",
         "vice_drive_true_emulation": "disabled",  # kernal traps: loads fast and the same every run
         "vice_crop": "disabled",                  # keep the border, as C64 snaps usually do
         "vice_read_vicerc": "enabled",            # reads VICERC below
-    }, lists=("Commodore - 64",),
+        "vice_gfx_colors": "24bit",               # x64sc's default; x64's is 16-bit, other colours
+        # Not pinned: ReSID's sampling. x64sc resamples the sound nobody hears, near a third of
+        # its emulation's CPU, but "fast" changed three games' frames (Jetpac, Mr. Cool;
+        # docs/c64.md, "Speed"). x64 samples fast by default.
+    }, lists=("Commodore - 64",), alternates=("vice_x64",),
         # VICE's 384 by 272 picture has 32 pixels of border left and right of the screen.
         border=32,
         # VICE seeds its random numbers from the host's clock as it starts, and delays every

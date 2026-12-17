@@ -79,8 +79,9 @@ class PinsTest(unittest.TestCase):
     def test_every_system_runs_a_pinned_core(self):
         pins = cores.pins()
         for s in systems.SYSTEMS.values():
-            self.assertIn(s.core, pins, s.id)
-            self.assertIn(s.id, pins[s.core]["systems"])
+            for name in (s.core, *s.alternates):
+                self.assertIn(name, pins, s.id)
+                self.assertIn(s.id, pins[name]["systems"])
 
     def test_no_core_that_forbids_commercial_use(self):
         for name in cores.pins():
@@ -232,6 +233,23 @@ class PinnedFramesTest(unittest.TestCase):
                 # Run again from power-on in another process, the recipe gives every take.
                 self.assertEqual(r["again"]["agree"], len(r["takes"]), r["again"])
                 self.assertNotIn("may_drift", r["recipe"])
+
+    def test_the_fast_c64_walks_the_made_up_game_and_repeats(self):
+        """vice_x64, the C64's alternate: its walk reaches the game's title and play, and run
+        again from power-on in another process it gives every take (VICERC's [C64] section)."""
+        import c64prog
+        core = cli.core_path(CORES, systems.SYSTEMS["c64"], "vice_x64")
+        if not core.is_file() or cores.commit(core) != cores.pins()["vice_x64"]["commit"]:
+            self.skipTest(f"no {core.name} built at its pin in {CORES}")
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "hop.prg"
+            game.write_bytes(c64prog.prg())
+            r = run.capture(core, game, Path(tmp) / "frames", seconds=120, walk=True)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["recipe"]["core"], "vice_x64")
+            self.assertEqual(r["core"]["pixel_format"], "XRGB8888")
+            self.assertEqual({t["kind"] for t in r["takes"]}, {"title", "snap"})
+            self.assertEqual(r["again"]["agree"], len(r["takes"]), r["again"])
 
     def test_c64_runs_repeat_after_a_key_press(self):
         """The made-up game's intro left by Space and its title by fire, run three times in

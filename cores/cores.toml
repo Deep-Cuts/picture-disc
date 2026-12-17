@@ -51,6 +51,17 @@ make = ["make", "EMUTYPE=x64sc"]
 output = "vice_x64sc_libretro.so"
 note = "Carries the C64's own KERNAL, BASIC and character ROMs inside the core."
 
+[vice_x64]
+systems = ["c64"]
+repo = "https://github.com/libretro/vice-libretro"
+commit = "cd72607de795d70fee50b77b8ada053c7847ef55"
+committed = "2026-12-14"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make", "EMUTYPE=x64"]
+output = "vice_x64_libretro.so"
+note = "VICE's fast C64, not cycle exact: an option (capture --core vice_x64), not the c64 system's default. Same source as vice_x64sc, so the same ROMs inside. docs/c64.md, Speed."
+
 [fuse]
 systems = ["zx"]
 repo = "https://github.com/libretro/fuse-libretro"

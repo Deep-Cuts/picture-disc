@@ -29,17 +29,34 @@ def cores_folder(arg: str | None, work: Path) -> Path:
     return Path(env).expanduser() if env else work / "cores"
 
 
-def core_path(cores: Path, system: systems.System) -> Path:
-    return cores / f"{system.core}_libretro.so"
+def core_path(cores: Path, system: systems.System, core: str | None = None) -> Path:
+    """The system's core in the cores folder, or `core` when the system runs it as an
+    alternate (System.alternates; any other system keeps its own)."""
+    return cores / f"{systems.core_for(system, core)}_libretro.so"
+
+
+def alternate(name: str | None, system: str | None) -> str | None:
+    """--core checked: a core some system (the one named, when one is) runs as an alternate.
+    Returns the name; ValueError otherwise."""
+    if name is None:
+        return None
+    among = [s for s in systems.SYSTEMS.values() if system is None or s.id == system]
+    if not any(name == s.core or name in s.alternates for s in among):
+        offered = sorted({c for s in among for c in s.alternates})
+        raise ValueError(f"no {'system' if system is None else systems.SYSTEMS[system].name} runs {name}"
+                         f"{'; alternates: ' + ', '.join(offered) if offered else ''}")
+    return name
 
 
 def capture_one(path: Path, work: Path, cores: Path, system: str | None,
-                seconds: float | None, at: list[int], script: str | None = None, walk: bool = False) -> dict:
+                seconds: float | None, at: list[int], script: str | None = None, walk: bool = False,
+                core: str | None = None) -> dict:
     """Capture one file into the work folder: its frames under frames/<system>/<sha1>/,
     its report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report.
     With no `seconds`, the system's own length (systems.System.seconds). A walk that
     never got going may be walked again (batch.walk_again), and a DOS game that asked for a
-    joystick walked again with one (batch.joystick_again)."""
+    joystick walked again with one (batch.joystick_again). `core` names an alternate core
+    (cli.alternate), run when the dump's system runs it."""
     try:
         dump = library.read(path, system)
     except library.DumpError as e:
@@ -47,7 +64,7 @@ def capture_one(path: Path, work: Path, cores: Path, system: str | None,
     if dump.system is None:
         return {"ok": False, "error": "unreadable", "detail": "no system for this file; use --system"}
     sid, sha1 = dump.system.id, dump.sha1
-    core = core_path(cores, dump.system)
+    core = core_path(cores, dump.system, core)
     try:
         pinned = run.read_script(script)  # a bad script fails here, before a core is started
         bad_script = None
@@ -101,9 +118,14 @@ def said(r: dict) -> str:
 def cmd_capture(args) -> int:
     work = work_folder(args.work)
     cores = cores_folder(args.cores, work)
+    try:
+        core = alternate(args.core, args.system)
+    except ValueError as e:
+        print(f"capture: {e}", file=sys.stderr)
+        return 1
     failed = 0
     for name in args.files:
-        r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script, args.walk)
+        r = capture_one(Path(name), work, cores, args.system, args.seconds, args.at, args.script, args.walk, core)
         head = f"{r.get('system', '?')} {r.get('sha1', '?' * 40)[:12]} {Path(name).name}"
         if not r.get("ok"):
             failed += 1
@@ -177,13 +199,18 @@ def cmd_batch(args) -> int:
     if not Path(args.folder).is_dir():
         print(f"batch: {args.folder} isn't a folder", file=sys.stderr)
         return 1
+    try:
+        core = alternate(args.core, args.system)
+    except ValueError as e:
+        print(f"batch: {e}", file=sys.stderr)
+        return 1
     found, dumps, kept = _scan(args, work)
     print("\n".join(batch.summary(found, dumps, kept)), flush=True)
     todo = batch.todo(dumps)
     if args.limit is not None:
         todo = todo[:args.limit]
-    gone = sorted({systems.SYSTEMS[d.system].core for d in todo
-                   if not core_path(cores, systems.SYSTEMS[d.system]).is_file()})
+    gone = sorted({core_path(cores, systems.SYSTEMS[d.system], core).name.removesuffix("_libretro.so")
+                   for d in todo if not core_path(cores, systems.SYSTEMS[d.system], core).is_file()})
     if gone:
         print(f"batch: no {', '.join(c + '_libretro.so' for c in gone)} in {cores}; "
               "build them (scripts/build-cores) or name a folder with --cores", file=sys.stderr)
@@ -200,7 +227,8 @@ def cmd_batch(args) -> int:
             if each else ""
         left.append(f"{n:,} {sid}{hours}")
     print(f"capturing {'; '.join(left)}; {args.jobs} at a time, pace {args.pace:g}", flush=True)
-    b = batch.Batch(work, cores, args.jobs, args.pace, args.seconds, log=lambda m: print(m, flush=True))
+    b = batch.Batch(work, cores, args.jobs, args.pace, args.seconds, log=lambda m: print(m, flush=True),
+                    alternate=core)
     rows = b.run(todo)
     print("\n".join(batch.cost(rows)))
     if b.stopped:
@@ -371,6 +399,10 @@ def cmd_takedown(args) -> int:
     return 0
 
 
+CORE_HELP = ("run a system's alternate core instead of its own (vice_x64 for the C64); "
+             "use a work folder of its own, since reports are kept by dump, not by core")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="picture-disc", description=__doc__.split(":")[1].strip())
     sub = ap.add_subparsers(dest="command", required=True)
@@ -378,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("files", nargs="+", metavar="FILE")
     c.add_argument("--system", choices=sorted(systems.SYSTEMS), help="when the extension doesn't say")
     c.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
+    c.add_argument("--core", metavar="CORE", help=CORE_HELP)
     c.add_argument("--work", help="work folder (or PICTURE_DISC_WORK)")
     c.add_argument("--seconds", type=float,
                    help=f"how long to run (default {run.BOOT_SECONDS:g}, a C64 or Spectrum game 120)")
@@ -419,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
                            help="a line a dump: state, system, sha1, list, path (tab-separated)")
             continue
         b.add_argument("--cores", help="folder of <core>_libretro.so files (or PICTURE_DISC_CORES)")
+        b.add_argument("--core", metavar="CORE", help=CORE_HELP)
         b.add_argument("--jobs", type=int, default=4, help="captures at a time (default 4)")
         b.add_argument("--pace", type=float, default=1.0,
                        help="after a capture of c CPU seconds a worker waits pace * c (default 1; 0 never waits)")
