@@ -201,7 +201,7 @@ const STORE = "picture-disc-sheet:" + DATA.id;
 const WORD = {ok: "good", best: "keep", bad: "bad", none: "none fit"};
 const KINDS = ["title", "snap"];
 const N = DATA.dumps.length;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-'); };
 const kindName = (k) => (k === "title" ? "Title" : "Gameplay");
 const main = document.getElementById("sheet");
 
