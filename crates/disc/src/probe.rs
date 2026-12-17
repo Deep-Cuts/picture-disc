@@ -1,0 +1,340 @@
+//! Finding the title screen (design section 6), and where play starts on a line with
+//! input (picturedisc/probe.py).
+//!
+//! A pad game: boot it untouched with a state every second, then try Start from each
+//! second's state. The first second where Start leads somewhere the untouched boot never
+//! goes is the title; the frame is the most detailed non-blank sample in the second before
+//! the press. When Start never acts, the still-run fallback (takes::still_title) picks the
+//! steadiest full screen instead.
+//!
+//! A walk or a script has no untouched boot to compare with: play is found first (a moving
+//! sample that answers a poke), then the title is the screen in the second before a press
+//! that left it (`effect`).
+//!
+//! Everything here is decided from samples and from answers the caller gets by running the
+//! core (`probe`, `poke`, `effect`), so the same decisions replay from a fixture.
+
+use std::collections::BTreeSet;
+
+use crate::pick::{Error, Press};
+use crate::takes::{differ, most_detailed, near, still_title, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
+
+/// Frames Start is held for.
+pub const PRESS: u64 = 6;
+/// Frames run after letting go before comparing.
+pub const AFTER: u64 = 84;
+/// Start (or a press) left the title when the screens differ this much.
+pub const LEFT: f64 = 0.08;
+/// A screen Start lands on is one the boot reaches by itself when it is this close to one
+/// the boot shows later (Link's Awakening's sparkling title, 2026-12-17).
+pub const REACHED: f64 = 0.15;
+/// Screens left by presses looked at as titles (screens_left).
+pub const LEFT_MOST: usize = 6;
+
+/// Where a title was found: its sample, its frame, how, the state frame play branches
+/// from (a pad game's) and the press that left it (a line with presses).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Title {
+    pub index: usize,
+    pub frame: u64,
+    pub state: Option<u64>,
+    pub press: Option<u64>,
+    pub how: String,
+}
+
+impl Title {
+    fn at(samples: &[Sample], index: usize, how: &str) -> Title {
+        Title { index, frame: samples[index].frame, state: None, press: None, how: how.into() }
+    }
+}
+
+/// The most detailed non-blank sample in the second up to `frame`.
+pub fn best_before(samples: &[Sample], frame: i64, fps: u32) -> Option<usize> {
+    let window = (0..samples.len()).filter(|&i| {
+        let f = samples[i].frame as i64;
+        frame - (fps as i64) < f && f <= frame && !samples[i].blank_title()
+    });
+    most_detailed(samples, window)
+}
+
+/// The first state frame t (a second in or later) where holding Start from t + 1 leaves
+/// the title. `probe(t)` is the signature PRESS + AFTER frames after t with Start held for
+/// the first PRESS. Start left when that screen differs from the untouched boot's at the
+/// same frame by LEFT or more, and by REACHED or more from everything the boot shows later.
+pub fn start_probe(
+    boot: &[Sample],
+    states: &[u64],
+    fps: u32,
+    probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
+) -> Result<Option<Title>, Error> {
+    for &t in states {
+        if t < fps as u64 {
+            continue;
+        }
+        let end = t + PRESS + AFTER;
+        // The boot's samples are in frame order, one a frame at most.
+        let Ok(j) = boot.binary_search_by_key(&end, |s| s.frame) else { break };
+        let Some(title) = best_before(boot, t as i64, fps) else { continue };
+        let sig = probe(t)?;
+        if differ(&sig, &boot[j].sig) < LEFT {
+            continue;
+        }
+        if boot[j + 1..].iter().any(|s| differ(&sig, &s.sig) < REACHED) {
+            continue;
+        }
+        return Ok(Some(Title { state: Some(t), ..Title::at(boot, title, "probe") }));
+    }
+    Ok(None)
+}
+
+/// Non-blank with no blank sample within a second, and moving in half of them.
+pub fn moving(samples: &[Sample], i: usize, fps: u32) -> bool {
+    let around = near(samples, i, fps as u64);
+    if around.iter().any(Sample::blank) {
+        return false;
+    }
+    2 * around.iter().filter(|n| (MOVE_LOW..=MOVE_HIGH).contains(&n.diff)).count() >= around.len()
+}
+
+/// The first sample of play on a line with input: the earliest moving sample that answers a
+/// poke (`poke(i)`). Tried one and three seconds after each press is let go (and after the
+/// start, before any press), at most POKES times. With `still`, the sample one and three
+/// seconds after is tried whether it moves or not, as long as it isn't blank. After a
+/// press, a sample showing the very screen a poke after an earlier press found not
+/// answering isn't poked: the press didn't take.
+pub fn first_play(
+    samples: &[Sample],
+    presses: &[Press],
+    fps: u32,
+    poke: &mut dyn FnMut(usize) -> Result<bool, Error>,
+    still: bool,
+) -> Result<Option<usize>, Error> {
+    let mut tried: BTreeSet<usize> = BTreeSet::new();
+    let mut failed: Vec<(&[u32], u64)> = Vec::new();
+    let begins: BTreeSet<u64> = std::iter::once(0).chain(presses.iter().map(|p| p.frame + p.hold)).collect();
+    for begin in begins {
+        for offset in [fps as u64, 3 * fps as u64] {
+            let found = (0..samples.len())
+                .find(|&i| samples[i].frame >= begin + offset && if still { !samples[i].blank() } else { moving(samples, i, fps) });
+            let Some(i) = found else { continue };
+            if tried.contains(&i) {
+                continue;
+            }
+            if failed.iter().any(|&(sig, after)| sig == samples[i].sig.as_slice() && after != begin) {
+                continue;
+            }
+            if tried.len() >= POKES {
+                return Ok(None);
+            }
+            tried.insert(i);
+            if poke(i)? {
+                return Ok(Some(i));
+            }
+            failed.push((&samples[i].sig, begin));
+        }
+    }
+    Ok(None)
+}
+
+/// A pad game's title: the Start probe, else the still-run fallback. `state` is the state
+/// frame play branches from: the probe's, or the first at or after a still title.
+pub fn pad_title(
+    boot: &[Sample],
+    states: &[u64],
+    fps: u32,
+    probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
+) -> Result<Option<Title>, Error> {
+    if let Some(t) = start_probe(boot, states, fps, probe)? {
+        return Ok(Some(t));
+    }
+    Ok(still_title(boot, fps, 0).map(|i| {
+        let t = states.iter().copied().filter(|&f| f >= boot[i].frame).min().unwrap_or(*states.last().expect("a boot has states"));
+        Title { state: Some(t), ..Title::at(boot, i, "still") }
+    }))
+}
+
+/// Every screen a press left before play (or before the walk's end), in order, at most
+/// LEFT_MOST: titles to look at beside the pick (System.titles_left). `skip` is the pick's
+/// own sample.
+pub fn screens_left(
+    samples: &[Sample],
+    presses: &[Press],
+    fps: u32,
+    play: Option<usize>,
+    effect: &mut dyn FnMut(&Press) -> Result<Option<f64>, Error>,
+    skip: Option<usize>,
+) -> Result<Vec<Title>, Error> {
+    let limit = play.map(|p| samples[p].frame);
+    let mut out = Vec::new();
+    let mut seen: Vec<Option<usize>> = vec![skip];
+    let mut sorted = presses.to_vec();
+    sorted.sort();
+    for p in &sorted {
+        if limit.is_some_and(|l| p.frame >= l) {
+            continue;
+        }
+        let Some(i) = best_before(samples, p.frame as i64 - 1, fps) else { continue };
+        if seen.contains(&Some(i)) {
+            continue;
+        }
+        match effect(p)? {
+            Some(e) if e >= LEFT => {}
+            _ => continue,
+        }
+        seen.push(Some(i));
+        out.push(Title { press: Some(p.frame), ..Title::at(samples, i, "screen left") });
+        if out.len() >= LEFT_MOST {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The title on a line with input: the screen in the second before a press that left it
+/// (`effect(press)`, the share of the screen that press changed, LEFT or more). A console
+/// opens on its title, so `first`: the first screen a press left. A computer's dump often
+/// opens on a crack intro, so not `first`: the last screen left before play. A walk that
+/// never reached play stopped on a screen it couldn't get past: the screen before its last
+/// press. When play came on with no press leaving a screen, the title is the screen before
+/// the last press made off play's screen (APART from it).
+pub fn title_from_presses(
+    samples: &[Sample],
+    presses: &[Press],
+    fps: u32,
+    play: Option<usize>,
+    effect: &mut dyn FnMut(&Press) -> Result<Option<f64>, Error>,
+    first: bool,
+) -> Result<Option<Title>, Error> {
+    let limit = play.map(|p| samples[p].frame);
+    let mut before: Vec<Press> = presses.iter().filter(|p| limit.is_none_or(|l| p.frame < l)).cloned().collect();
+    before.sort();
+    let (mut press, mut how) = (None, "last press");
+    if first || play.is_some() {
+        let order: Vec<&Press> = if first { before.iter().collect() } else { before.iter().rev().collect() };
+        for p in order {
+            if best_before(samples, p.frame as i64 - 1, fps).is_none() {
+                continue;
+            }
+            if effect(p)?.is_some_and(|e| e >= LEFT) {
+                press = Some(p.clone());
+                how = if first { "first screen left" } else { "last screen left" };
+                break;
+            }
+        }
+    }
+    if let (None, Some(play)) = (&press, play) {
+        for p in before.iter().rev() {
+            if let Some(i) = best_before(samples, p.frame as i64 - 1, fps) {
+                if differ(&samples[i].sig, &samples[play].sig) >= APART {
+                    press = Some(p.clone());
+                    break;
+                }
+            }
+        }
+    }
+    if press.is_none() {
+        press = before.last().cloned();
+    }
+    if let Some(p) = press {
+        if let Some(i) = best_before(samples, p.frame as i64 - 1, fps) {
+            return Ok(Some(Title { press: Some(p.frame), ..Title::at(samples, i, how) }));
+        }
+    }
+    let upto = play.unwrap_or(samples.len());
+    Ok(still_title(&samples[..upto], fps, 0).map(|i| Title::at(samples, i, "still")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FPS: u32 = 60;
+
+    fn sample(frame: u64, sig: Vec<u32>, diff: f64) -> Sample {
+        Sample { frame, bg: 0.5, detail: 0.3, colours: 8, diff, sig }
+    }
+
+    fn cells(parts: &[(u32, usize)]) -> Vec<u32> {
+        parts.iter().flat_map(|&(c, n)| std::iter::repeat_n(c, n)).collect()
+    }
+
+    /// A logo for two seconds, then the title for good.
+    fn boot() -> Vec<Sample> {
+        let (logo, title) = (cells(&[(1, 50), (0, 50)]), cells(&[(2, 50), (0, 50)]));
+        (6..2401)
+            .step_by(6)
+            .map(|f| sample(f, if f <= 120 { logo.clone() } else { title.clone() }, if f == 6 || f == 126 { 1.0 } else { 0.0 }))
+            .collect()
+    }
+
+    fn states() -> Vec<u64> {
+        (0..2401).step_by(60).collect()
+    }
+
+    #[test]
+    fn test_a_skipped_logo_isnt_the_title() {
+        let boot = boot();
+        let menu = cells(&[(3, 50), (0, 50)]);
+        let title = start_probe(&boot, &states(), FPS, &mut |t| Ok(if t <= 120 { cells(&[(2, 50), (0, 50)]) } else { menu.clone() }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(title.state, Some(180));
+        assert!(title.frame > 120);
+    }
+
+    #[test]
+    fn test_an_intro_skipped_to_a_title_that_sparkles_isnt_the_title() {
+        let boot = boot();
+        let sparkling = cells(&[(2, 40), (5, 10), (0, 50)]);
+        let menu = cells(&[(3, 50), (0, 50)]);
+        let title =
+            start_probe(&boot, &states(), FPS, &mut |t| Ok(if t <= 120 { sparkling.clone() } else { menu.clone() })).unwrap().unwrap();
+        assert_eq!(title.state, Some(180));
+        assert!(title.frame > 120);
+    }
+
+    #[test]
+    fn test_a_screen_is_poked_again_only_after_the_press_that_showed_it() {
+        let presses = vec![Press::new(300, "k:1", 6), Press::new(900, "k:0", 6)];
+        let (a, b) = (cells(&[(1, 50), (0, 50)]), cells(&[(2, 50), (0, 50)]));
+        let samples: Vec<Sample> = (6..1501).step_by(6).map(|f| sample(f, if f < 306 { a.clone() } else { b.clone() }, 0.1)).collect();
+        let first = |answers_from: u64| {
+            let mut poked = Vec::new();
+            let i = first_play(
+                &samples,
+                &presses,
+                FPS,
+                &mut |i| {
+                    poked.push(samples[i].frame);
+                    Ok(samples[i].frame >= answers_from)
+                },
+                false,
+            )
+            .unwrap();
+            (i.map(|i| samples[i].frame), poked)
+        };
+        assert_eq!(first(480), (Some(486), vec![60, 180, 366, 486]));
+        assert_eq!(first(1_000_000), (None, vec![60, 180, 366, 486]));
+    }
+
+    #[test]
+    fn test_start_that_never_acts_falls_back_to_the_still_title() {
+        let boot = boot();
+        let title = pad_title(&boot, &states(), FPS, &mut |t| Ok(boot[(t / 6 + 14) as usize].sig.clone())).unwrap().unwrap();
+        assert_eq!(title.how, "still");
+        assert!(title.frame > 120);
+        assert_eq!(title.state.unwrap() % 60, 0);
+    }
+
+    #[test]
+    fn test_play_that_loads_by_itself_has_the_menu_before_it_for_title() {
+        let (menu, event) = (cells(&[(3, 50), (0, 50)]), cells(&[(4, 80), (0, 20)]));
+        let samples: Vec<Sample> =
+            (6..1201).step_by(6).map(|f| sample(f, if f < 600 { menu.clone() } else { event.clone() }, 0.0)).collect();
+        let presses = vec![Press::new(300, "b", 25), Press::new(700, "right", 30)];
+        let play = samples.iter().position(|s| s.frame >= 760);
+        let title = title_from_presses(&samples, &presses, FPS, play, &mut |_| Ok(Some(0.0)), false).unwrap().unwrap();
+        assert!(title.frame < 300);
+        assert_eq!(title.how, "last press");
+    }
+}

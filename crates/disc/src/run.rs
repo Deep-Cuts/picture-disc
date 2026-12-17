@@ -6,9 +6,10 @@
 //! fresh temporary folder, writes the frames it was asked for as PNGs and prints the
 //! report. A core that crashes, hangs or runs out of memory costs that one dump.
 //!
-//! This is recipe replay: frames named (`--at`), with a script's options and presses or
-//! the boot's own. Picking by rule, walks and the C64's second run come with the
-//! picker tasks.
+//! With frames named (`--at`) it runs to them and writes them as they are, with a script's
+//! options and presses or the boot's own. With none it picks up to two titles and four
+//! gameplay takes by rule (pick.rs) on the pad systems (GB, GBC, NES), by the pad flow or
+//! a script's presses. Walks and the C64's second run come with the walker's task.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -24,8 +25,10 @@ use sha2::{Digest, Sha256};
 use crate::dos;
 use crate::json::{canonical, dumps, float, object, round};
 use crate::library::{self, Dump};
+use crate::pick;
 use crate::pixels::{self, hex};
 use crate::systems::System;
+use crate::takes;
 use crate::trace::Trace;
 use retro::{Core, CoreError, Setup};
 
@@ -316,10 +319,18 @@ pub struct Job {
     pub programs: Option<PathBuf>,
     /// The parent's pid: the child dies with it.
     pub parent: Option<i32>,
-    /// With `at`, where to write what the pixel measures and rules made of the run (trace.rs).
+    /// With `at`, where to write what the pixel measures and rules made of the run
+    /// (trace.rs); without, what the pickers read and were told (a test fixture, pick.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<PathBuf>,
+    /// Known bad screens of this system (screens/<system>.tsv).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screens: Option<PathBuf>,
 }
+
+/// The systems the Rust build picks takes on by rule (the pad systems); the others name
+/// frames with --at until their tasks port their pickers.
+pub const PICKS: [&str; 3] = ["gb", "gbc", "nes"];
 
 /// Why a child's capture failed, as `_classify` sorts it.
 #[derive(Debug)]
@@ -432,8 +443,11 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let cpu0 = retro::sys::process_cpu();
     let mut dump = library::read(&job.rom, job.system.as_deref()).map_err(|e| Failure::Unreadable(e.detail))?;
     let Some(system) = dump.system else { return Err(Failure::Unreadable("no system for this file; name one".into())) };
-    if job.at.is_empty() {
-        return Err(Failure::Other("ValueError: the Rust host runs frames named (--at) only; picking comes with the picker tasks".into()));
+    if job.at.is_empty() && !PICKS.contains(&system.id) {
+        return Err(Failure::Other(format!(
+            "ValueError: picking takes on {} isn't in the Rust build yet; name frames with --at or run ./picture-disc",
+            system.name
+        )));
     }
     let script = job.script.clone();
     let pressed = held(script.as_ref().map_or(&[][..], |s| &s.inputs));
@@ -517,6 +531,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     core.reload = system.reload;
     core.clock_rate = av.fps;
     let total = ((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64;
+    if job.at.is_empty() {
+        let ran = Ran { system, sha1: &dump.sha1, name: &dump.name, disks: dump.disks.as_deref(), start, why, size, av, options, cpu0 };
+        return picked(job, core, script.as_ref(), ran, total);
+    }
     let mut wanted: BTreeSet<u64> = job.at.iter().filter(|&&f| f >= 1 && f as u64 <= total).map(|&f| f as u64).collect();
     if wanted.is_empty() {
         wanted.insert(total);
@@ -656,6 +674,267 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     report.insert("frames".into(), Value::Array(written));
     report.insert("state".into(), states);
     report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - cpu0, 3)), "emulation": float(round(emu, 3))}));
+    report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
+    Ok(Value::Object(report))
+}
+
+/// What a child loaded and how, for a picking run's report (run.picked).
+pub struct Ran<'a> {
+    pub system: &'static System,
+    pub sha1: &'a str,
+    pub name: &'a str,
+    pub disks: Option<&'a [Dump]>,
+    pub start: Option<Value>,
+    pub why: String,
+    pub size: usize,
+    pub av: retro::AvInfo,
+    pub options: Vec<(String, String)>,
+    pub cpu0: f64,
+}
+
+/// The core with the CPU spent inside it counted: a report's `cpu.emulation`.
+pub struct Timed {
+    pub core: Core,
+    pub emu: f64,
+}
+
+impl pick::Machine for Timed {
+    fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        let t = retro::sys::process_cpu();
+        let r = self.core.run(frames, pressed);
+        self.emu += retro::sys::process_cpu() - t;
+        r
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+        self.core.save()
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+        let t = retro::sys::process_cpu();
+        let r = self.core.restore(state);
+        self.emu += retro::sys::process_cpu() - t;
+        r
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        self.core.with_frame(f)
+    }
+}
+
+impl From<pick::Error> for Failure {
+    fn from(e: pick::Error) -> Self {
+        match e {
+            pick::Error::Core(e) => Failure::Core(e),
+            pick::Error::Missing(s) => Failure::Other(format!("KeyError: {s}")),
+            pick::Error::Other(s) => Failure::Other(s),
+        }
+    }
+}
+
+/// A recipe: the runner, the core and its options, the policy, the frames run, how the
+/// game was wired, and the presses when there are any.
+fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, inputs: Option<Value>) -> Result<Value, Failure> {
+    let core_sha256 = crate::cores::sha256(&job.core).map_err(Failure::io)?;
+    let core_name = job.core.file_name().unwrap_or_default().to_string_lossy();
+    let core_name = core_name.strip_suffix("_libretro.so").unwrap_or(&core_name).to_string();
+    let mut recipe = vec![
+        ("runner".to_string(), Value::from(RUNNER)),
+        ("core".into(), core_name.into()),
+        ("core_version".into(), core.version.clone().into()),
+        ("core_sha256".into(), core_sha256.clone().into()),
+        ("core_commit".into(), crate::cores::commit(&job.core, &core_sha256).map_or(Value::Null, Value::from)),
+        ("options".into(), object(core.options().into_iter().map(|(k, v)| (k, v.map_or(Value::Null, Value::from))))),
+        ("policy".into(), policy.into()),
+        ("policy_version".into(), 1.into()),
+        ("frames".into(), frames.into()),
+        ("bios".into(), Value::Null),
+    ];
+    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.has_devices(), ran.disks));
+    if let Some(i) = inputs {
+        recipe.push(("inputs".into(), i));
+    }
+    Ok(object(recipe))
+}
+
+/// The report's head: the dump, the core, its geometry, the recipe and its id.
+fn report_head(core: &Core, ran: &Ran, recipe: Value) -> Result<Map<String, Value>, Failure> {
+    let id = recipe_id(&recipe).map_err(Failure::Other)?;
+    let fmt = retro::pixel_format_name(core.format());
+    let mut missed: Vec<String> = ran.options.iter().filter(|(k, v)| core.option(k).as_ref() != Some(v)).map(|(k, _)| k.clone()).collect();
+    missed.sort();
+    let mut report = Map::new();
+    report.insert("ok".into(), true.into());
+    report.insert("system".into(), ran.system.id.into());
+    report.insert("sha1".into(), ran.sha1.into());
+    report.insert("name".into(), ran.name.into());
+    report.insert("bytes".into(), ran.size.into());
+    if let Some(Value::Object(s)) = &ran.start {
+        let mut s = s.clone();
+        s.insert("why".into(), ran.why.clone().into());
+        report.insert("start".into(), Value::Object(s));
+    }
+    report.insert(
+        "core".into(),
+        json!({"name": core.name, "version": core.version, "pixel_format": fmt, "refused": core.refused(), "pins_missed": missed}),
+    );
+    let av = &ran.av;
+    report.insert(
+        "av".into(),
+        json!({"width": av.width, "height": av.height, "max_width": av.max_width, "max_height": av.max_height, "aspect": float(av.aspect), "fps": float(av.fps)}),
+    );
+    report.insert("recipe".into(), recipe);
+    report.insert("recipe_id".into(), id.into());
+    Ok(report)
+}
+
+fn timeline_rows(samples: &[takes::Sample]) -> Value {
+    samples.iter().map(|s| json!([s.frame, float(s.bg), float(s.detail), s.colours, float(s.diff)])).collect()
+}
+
+fn inputs_value(presses: &[pick::Press]) -> Value {
+    presses.iter().map(pick::Press::to_value).collect()
+}
+
+/// Pick the takes by rule (pick.rs) and write them, and the rejects reported, as PNGs
+/// (run.picked).
+pub fn picked(job: &Job, core: Core, script: Option<&Script>, ran: Ran, total: u64) -> Result<Value, Failure> {
+    let system = ran.system;
+    let pairs = pick::pokes(system, core.has_devices());
+    let screens = match &job.screens {
+        Some(p) => crate::verdicts::read_screens(p).map_err(Failure::io)?,
+        None => Vec::new(),
+    };
+    let here = std::env::current_dir().map_err(Failure::io)?;
+    let mut session = pick::Session::new(Timed { core, emu: 0.0 }, ran.av.fps, system, Some(pairs), retro::Spill::new(here));
+    // A computer's dump may open on a crack intro (probe.rs).
+    let first = !["c64", "zx", "dos"].contains(&system.id);
+    let (result, lines, width, policy, inputs) = match script {
+        Some(s) => {
+            let presses: Vec<pick::Press> = s.inputs.iter().map(|(f, b, h)| pick::Press::new(*f, b, *h)).collect();
+            let line = pick::Line::with_pressed("script", held(&s.inputs));
+            let (result, lines, width) = pick::walked(&mut session, line, total, &presses, first, &screens)?;
+            (result, lines, width, "script", presses)
+        }
+        None => {
+            let (result, lines) = pick::pad(&mut session, total, &screens)?;
+            let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
+            (result, lines, None, "play", inputs)
+        }
+    };
+    std::fs::create_dir_all(&job.out).map_err(Failure::io)?;
+    let credit = pixels::credit(system.id, ran.sha1);
+    let mut colours = pixels::ColourSet::default();
+    let (mut written, mut report_takes, mut report_rejects) = (Vec::new(), Vec::new(), Vec::new());
+    for (kept, t) in result.takes.iter().map(|t| (true, t)).chain(result.rejects.iter().map(|t| (false, t))) {
+        let r = &session.pixels[&(t.line.clone(), t.frame)];
+        let take = t.id().to_string();
+        let data = pixels::png(r.width, r.height, &r.pixels, Some(&credit)).map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
+        std::fs::write(job.out.join(format!("{take}.png")), &data).map_err(Failure::io)?;
+        let mut row = Map::new();
+        row.insert("kind".into(), t.kind.into());
+        row.insert("frame".into(), t.frame.into());
+        row.insert("line".into(), t.line.clone().into());
+        row.insert("take".into(), take.clone().into());
+        let mut w = row.clone();
+        if kept {
+            row.insert("rank".into(), t.rank.into());
+        } else {
+            row.insert("reason".into(), t.reason().into());
+            row.insert("reasons".into(), t.reasons.clone().into());
+        }
+        if let Some(h) = &t.how {
+            row.insert("how".into(), h.clone().into());
+        }
+        if let Some(s) = t.source {
+            row.insert("source".into(), s.into());
+        }
+        if let Some(s) = t.score {
+            row.insert("score".into(), float(s));
+        }
+        if let Some(m) = t.moving {
+            row.insert("moving".into(), m.into());
+        }
+        if let Some(p) = &t.parts {
+            row.insert("parts".into(), Value::Object(p.clone()));
+        }
+        let facts: Map<String, Value> = t
+            .facts
+            .iter()
+            .filter(|(k, _)| !["take", "width", "height"].contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        row.insert("facts".into(), Value::Object(facts));
+        w.insert("width".into(), r.width.into());
+        w.insert("height".into(), r.height.into());
+        w.insert("colours".into(), colours.count(&r.pixels).into());
+        w.insert("bytes".into(), data.len().into());
+        w.insert("file".into(), format!("{take}.png").into());
+        w.insert("repeats".into(), r.repeats.into());
+        if kept {
+            w.insert("rank".into(), t.rank.into());
+        } else {
+            w.insert("reason".into(), t.reason().into());
+        }
+        written.push(Value::Object(w));
+        if kept { &mut report_takes } else { &mut report_rejects }.push(Value::Object(row));
+    }
+    let mut picks = Map::new();
+    for kind in ["title", "snap"] {
+        let best = report_takes.iter().find(|t| t["kind"] == kind).map_or(Value::Null, |b| {
+            Value::Object(
+                b.as_object()
+                    .expect("a row")
+                    .iter()
+                    .filter(|(k, _)| !["kind", "facts", "rank"].contains(&k.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
+        });
+        picks.insert(kind.into(), best);
+    }
+    let found = result.title.as_ref().map_or(Value::Null, |t| json!({"line": result.title_line, "frame": t.frame, "how": t.how}));
+    picks.insert("found".into(), found);
+    picks.insert("candidates".into(), result.candidates.into());
+    picks.insert("ranked".into(), result.ranked.clone().into());
+    picks.insert("poked".into(), result.poked.clone().into());
+    picks.insert("logo_cells".into(), result.logo_cells.into());
+    if let Some((frame, answers)) = result.landing {
+        picks.insert("landing".into(), json!({"frame": frame, "answers": answers}));
+    }
+
+    let last = lines.iter().map(|l| l.at).max().unwrap_or(0);
+    let recipe = recipe_of(job, &session.core.core, &ran, policy, last, Some(inputs_value(&inputs)))?;
+    // Every other line's presses from power-on, so a take on it can be made again (take_recipe).
+    let own = if script.is_some() { "script" } else { "played" };
+    let others = object(lines.iter().filter(|l| l.name != own).map(|l| (l.name.clone(), inputs_value(&l.inputs()))));
+    let main = lines.iter().find(|l| !pick::TITLE_LINES.contains(&l.name.as_str())).expect("a main line");
+    let mut timeline =
+        json!({"every": SAMPLE, "fields": ["frame", "bg", "detail", "colours", "diff"], "samples": timeline_rows(&main.samples)});
+    if let Some(p) = lines.iter().find(|l| l.name == "played") {
+        timeline["played"] = json!({"from": p.start, "samples": timeline_rows(&p.samples)});
+    }
+    if let Some(path) = &job.timeline {
+        let fixture = pick::fixture(&session, &lines, &result, policy, &inputs, first, width);
+        std::fs::write(path, dumps(&fixture, None) + "\n").map_err(Failure::io)?;
+    }
+    let repeats = if written.is_empty() {
+        Value::Null
+    } else {
+        written.iter().filter(|w| w.get("rank").is_some()).all(|w| w["repeats"] == true).into()
+    };
+    let states = json!({"bytes": main.states.values().next().map_or(0, retro::State::len), "repeats": repeats});
+    let mut report = report_head(&session.core.core, &ran, recipe)?;
+    let emu = session.core.emu;
+    session.core.core.close();
+    report.insert("lines".into(), others);
+    report.insert("timeline".into(), timeline);
+    report.insert("picks".into(), Value::Object(picks));
+    report.insert("takes".into(), report_takes.into());
+    report.insert("rejects".into(), report_rejects.into());
+    report.insert("frames".into(), written.into());
+    report.insert("state".into(), states);
+    report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - ran.cpu0, 3)), "emulation": float(round(emu, 3))}));
     report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
     Ok(Value::Object(report))
 }
@@ -826,7 +1105,7 @@ fn py_g(x: f64) -> String {
     }
 }
 
-/// Run one dump in a child process and return its report (run.capture, frames named).
+/// Run one dump in a child process and return its report (run.capture).
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     core: &Path,
@@ -837,6 +1116,7 @@ pub fn capture(
     at: &[i64],
     script: Option<&Script>,
     programs: Option<&Path>,
+    screens: Option<&Path>,
 ) -> Value {
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let job = Job {
@@ -852,6 +1132,7 @@ pub fn capture(
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
         timeline: None,
+        screens: screens.map(abs),
     };
     supervise(&job, WALL_SECONDS, false)
 }

@@ -31,7 +31,8 @@ fn capture(rom: &str, core: &str, args: &[&str]) -> Option<(Work, Value)> {
         eprintln!("skipped: no {core}_libretro.so in {}", cores.display());
         return None;
     }
-    let work = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-{}", std::process::id(), core)));
+    let stem = Path::new(rom).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
+    let work = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-{core}-{stem}", std::process::id())));
     let out = Command::new(env!("CARGO_BIN_EXE_picture-disc-rs"))
         .arg("capture")
         .arg("--work")
@@ -92,4 +93,26 @@ fn a_script_presses_and_pins() {
     assert_eq!(r["recipe"]["inputs"], serde_json::json!([[120, "start", 5]]));
     assert_eq!(r["state"]["repeats"], true);
     assert!(r["core"]["pins_missed"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn libbet_picks_its_fixtures_takes() {
+    // Picked by rule as scripts/record-fixtures runs it (40 s): tests/fixtures/libbet.json.
+    let Some((work, r)) = capture("libbet/libbet.gb", "gambatte", &["--seconds", "40"]) else { return };
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["recipe"]["policy"], "play");
+    let kept: Vec<(&str, u64, &str)> = r["takes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["kind"].as_str().unwrap(), t["frame"].as_u64().unwrap(), t["take"].as_str().unwrap()))
+        .collect();
+    assert_eq!(kept, [("title", 408, "fa741a1d6fa17351"), ("snap", 588, "d1137061b7b6a731")]);
+    assert_eq!(r["picks"]["found"], serde_json::json!({"line": "boot", "frame": 408, "how": "probe"}));
+    assert_eq!(r["rejects"][0]["reasons"], serde_json::json!(["fade", "still"]));
+    assert_eq!(r["state"]["repeats"], true);
+    let frames = work.0.join("frames/gb").join(r["sha1"].as_str().unwrap());
+    for take in ["fa741a1d6fa17351", "d1137061b7b6a731", "854c7a29ac763bad"] {
+        assert!(frames.join(format!("{take}.png")).is_file(), "{take}");
+    }
 }

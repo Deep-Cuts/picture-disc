@@ -1,0 +1,1128 @@
+//! Running a game to pick its takes, by rule (picturedisc/pick.py; design sections 6 and 7).
+//!
+//! The child (run.rs) hands over a loaded core. A pad game is booted untouched for its
+//! system's seconds (40, a Game Boy's 75) with a state every second; the Start probe
+//! (probe.rs) finds the title; a second line of play branches from the title's state,
+//! presses Start and plays 45 seconds by the reactive policy (play.rs). A script is one
+//! line with its own presses. Gameplay candidates come from the attract demo (the
+//! untouched boot after the title) and from the lines with input, where a candidate must
+//! also answer a poke (takes.rs).
+//!
+//! Nothing keeps frames: each line keeps its samples' measures and signatures and a state a
+//! second, and the chosen frames are rendered again by restoring the nearest state and
+//! running to them with the line's buttons. `Walk` goes down the candidates best first and
+//! keeps up to two titles and four gameplay takes, by the rules (takes::judge) and the
+//! variety rule.
+//!
+//! The pickers ask a `Machine` (the libretro host, or a made-up game in the tests) through
+//! a `Session`, and decide through an `Oracle`: the live one runs the session, `replay`'s
+//! reads every answer back from a fixture, so the same decisions are made with no core.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::rc::Rc;
+
+use serde_json::{json, Map, Value};
+
+use crate::json::{float, round};
+use crate::pixels::{self, Grid, Palette, Sampler, View, SIG};
+use crate::play::{Policy, PLAY_SECONDS};
+use crate::probe::{self, Title, AFTER, LEFT, PRESS};
+use crate::run::SAMPLE;
+use crate::systems::System;
+use crate::takes::{self, apart, differ, is_text, judge, Candidate, Facts, Sample};
+use retro::{CoreError, Frame, Spill, State};
+
+/// Frames a key is tapped for, against holding it (number keys), and a click held.
+pub const TAP: u64 = 6;
+/// Frames the mouse takes to a spot and back (Session::click).
+pub const GLIDE: u64 = 4;
+/// This much of where a pair's two lines differ a second on is new (Session::goes_on).
+pub const MOVED: f64 = 0.25;
+/// Share of pixels that differ between two screens that aren't one (Session::poke).
+pub const OTHER_SCREEN: f64 = 0.5;
+/// Lines that only hold titles, never gameplay: the screen Start led to, a tape's loading screen.
+pub const TITLE_LINES: [&str; 2] = ["landing", "loading"];
+const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
+
+/// Why picking stopped: an answer a fixture lacks (Python's KeyError), the core, or
+/// anything else.
+#[derive(Debug)]
+pub enum Error {
+    Missing(String),
+    Core(CoreError),
+    Other(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Missing(s) => write!(f, "KeyError: {s}"),
+            Error::Core(e) => write!(f, "{e}"),
+            Error::Other(s) => write!(f, "{s}"),
+        }
+    }
+}
+
+impl From<CoreError> for Error {
+    fn from(e: CoreError) -> Self {
+        Error::Core(e)
+    }
+}
+
+fn missing(what: impl fmt::Display) -> Error {
+    Error::Missing(what.to_string())
+}
+
+/// A press: buttons ("a", "start", "k:1+right") held from `frame` for `hold` frames, a
+/// script's [frame, buttons, hold]. Ordered as Python sorts those lists.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Press {
+    pub frame: u64,
+    pub buttons: String,
+    pub hold: u64,
+}
+
+impl Press {
+    pub fn new(frame: u64, buttons: &str, hold: u64) -> Press {
+        Press { frame, buttons: buttons.to_string(), hold }
+    }
+
+    pub fn to_value(&self) -> Value {
+        json!([self.frame, self.buttons, self.hold])
+    }
+
+    pub fn of_value(v: &Value) -> Option<Press> {
+        Some(Press::new(v.get(0)?.as_u64()?, v.get(1)?.as_str()?, v.get(2)?.as_u64()?))
+    }
+}
+
+/// Whether a poke's buttons are number keys (a Spectrum's cursor or Sinclair joystick),
+/// which a menu reads as its choices.
+pub fn numbers(buttons: &str) -> bool {
+    buttons.split('+').any(|b| b.strip_prefix("k:").is_some_and(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_digit())))
+}
+
+fn keys(buttons: &str) -> BTreeSet<String> {
+    buttons.split('+').map(String::from).collect()
+}
+
+/// The pairs a poke tries on a system: its own, with the joystick's right and left first
+/// when one is plugged in.
+pub fn pokes(system: &System, joystick: bool) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if joystick {
+        out.push(("2:right".to_string(), "2:left".to_string()));
+    }
+    out.extend(system.pokes.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+    out
+}
+
+/// Where a gameplay take came from: the attract demo (the untouched boot) or play.
+pub fn source(line: &str) -> &'static str {
+    if line == "boot" {
+        "attract"
+    } else {
+        "played"
+    }
+}
+
+// -- the machine ------------------------------------------------------------------------
+
+/// What the pickers run: the libretro host, or a made-up game in the tests.
+pub trait Machine {
+    fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError>;
+    fn save(&mut self) -> Result<Vec<u8>, CoreError>;
+    fn restore(&mut self, state: &[u8]) -> Result<(), CoreError>;
+    /// The last frame, if any, to look at.
+    fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R>;
+}
+
+impl Machine for retro::Core {
+    fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        retro::Core::run(self, frames, pressed)
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+        retro::Core::save(self)
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+        retro::Core::restore(self, state)
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
+        retro::Core::with_frame(self, f)
+    }
+}
+
+/// A frame kept whole, to compare with another or read later.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    pub width: u32,
+    pub height: u32,
+    pub pitch: usize,
+    pub format: u32,
+    pub data: Vec<u8>,
+}
+
+impl Shot {
+    fn of(fr: &Frame) -> Shot {
+        Shot { width: fr.width, height: fr.height, pitch: fr.pitch, format: fr.format, data: fr.data.to_vec() }
+    }
+
+    fn frame(&self) -> Frame<'_> {
+        Frame { width: self.width, height: self.height, pitch: self.pitch, format: self.format, data: &self.data }
+    }
+
+    fn rgb(&self, every: usize) -> Result<Vec<u32>, Error> {
+        pixels::to_rgb(&self.frame(), every).map_err(Error::Other)
+    }
+}
+
+// -- lines ------------------------------------------------------------------------------
+
+/// One line of play from power-on: the buttons on each frame, its own samples (after
+/// `start`), and the states saved on it (a parent's up to `start` included).
+pub struct Line {
+    pub name: String,
+    pub start: u64,
+    pub at: u64,
+    pub pressed: BTreeMap<u64, BTreeSet<String>>,
+    pub states: BTreeMap<u64, State>,
+    pub grids: BTreeMap<u64, Option<Rc<Grid>>>,
+    pub prev: Option<Rc<Grid>>,
+    pub samples: Rc<Vec<Sample>>,
+    pub index: HashMap<u64, usize>,
+}
+
+impl Line {
+    pub fn new(name: &str) -> Line {
+        Line {
+            name: name.into(),
+            start: 0,
+            at: 0,
+            pressed: BTreeMap::new(),
+            states: BTreeMap::new(),
+            grids: BTreeMap::new(),
+            prev: None,
+            samples: Rc::new(Vec::new()),
+            index: HashMap::new(),
+        }
+    }
+
+    /// A line holding a script's buttons from power-on.
+    pub fn with_pressed(name: &str, pressed: BTreeMap<u64, BTreeSet<String>>) -> Line {
+        Line { pressed, ..Line::new(name) }
+    }
+
+    pub fn press(&mut self, frame: u64, buttons: &str, hold: u64) {
+        for g in frame..frame + hold {
+            self.pressed.entry(g).or_default().extend(keys(buttons));
+        }
+    }
+
+    /// The buttons as script inputs, [frame, button, hold], one per button and run.
+    pub fn inputs(&self) -> Vec<Press> {
+        let buttons: BTreeSet<&String> = self.pressed.values().flatten().collect();
+        let mut out = Vec::new();
+        for b in buttons {
+            let frames: Vec<u64> = self.pressed.iter().filter(|(_, v)| v.contains(b)).map(|(&f, _)| f).collect();
+            let (mut first, mut last) = (frames[0], frames[0]);
+            for &f in &frames[1..] {
+                if f == last + 1 {
+                    last = f;
+                    continue;
+                }
+                out.push(Press::new(first, b, last - first + 1));
+                first = f;
+                last = f;
+            }
+            out.push(Press::new(first, b, last - first + 1));
+        }
+        out.sort();
+        out
+    }
+}
+
+/// Sees every sample's grid on a line as it runs, and may press from the next frame on:
+/// the pad policy, a walker.
+pub trait Observer {
+    /// The presses to make, given sample `f`'s grid and, when the measures read less than
+    /// the whole frame and `wants_whole`, the whole frame's grid.
+    fn observe(&mut self, f: u64, grid: &Rc<Grid>, whole: Option<&Grid>) -> Vec<Press>;
+
+    fn wants_whole(&self) -> bool {
+        false
+    }
+}
+
+/// What the core said to the pickers, by kind and line: what `--timeline` writes.
+#[derive(Default)]
+pub struct Record {
+    pub probes: BTreeMap<u64, Vec<u32>>,
+    pub pokes: Map<String, Value>,
+    pub effects: Map<String, Value>,
+    pub looks: Map<String, Value>,
+}
+
+fn keep(kind: &mut Map<String, Value>, line: &str, frame: u64, value: Value) {
+    let m = kind.entry(line.to_string()).or_insert_with(|| Value::Object(Map::new()));
+    m.as_object_mut().expect("a line's answers").insert(frame.to_string(), value);
+}
+
+/// A take rendered again: its whole frame (greys snapped) and whether it matched its sample.
+pub struct Render {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u32>,
+    pub repeats: bool,
+    pub words: Vec<String>,
+}
+
+/// The frame as the measures read it (`px`, `size`), and when asked the whole frame.
+struct Screen {
+    px: Vec<u32>,
+    whole: Option<Vec<u32>>,
+    width: u32,
+    height: u32,
+}
+
+/// The pickers' view of one loaded core: lines run, poked, probed and rendered on it.
+pub struct Session<M: Machine> {
+    pub core: M,
+    pairs: Vec<(String, String)>,
+    pub fps: u32,
+    every: u64,
+    pub system: &'static System,
+    pub record: Record,
+    size: Option<(usize, usize)>,
+    palette: Palette,
+    pub pixels: HashMap<(String, u64), Render>,
+    spill: Spill,
+    sampler: Sampler,
+}
+
+impl<M: Machine> Session<M> {
+    /// `pairs` None takes the system's own (System.pokes); `spill` is where big states go.
+    pub fn new(core: M, fps: f64, system: &'static System, pairs: Option<Vec<(String, String)>>, spill: Spill) -> Session<M> {
+        let every = SAMPLE * ((fps / SAMPLE as f64).round_ties_even() as u64).max(1);
+        Session {
+            core,
+            pairs: pairs.unwrap_or_else(|| pokes(system, false)),
+            fps: fps.round_ties_even() as u32,
+            every,
+            system,
+            record: Record::default(),
+            size: None,
+            palette: Palette::default(),
+            pixels: HashMap::new(),
+            spill,
+            sampler: Sampler::default(),
+        }
+    }
+
+    // -- running -------------------------------------------------------------------------
+
+    fn run(&mut self, frames: u64, pressed: &BTreeSet<String>) -> Result<(), Error> {
+        Ok(self.core.run(frames as u32, pressed)?)
+    }
+
+    fn run_at(&mut self, pressed: &BTreeMap<u64, BTreeSet<String>>, f: u64) -> Result<(), Error> {
+        static NONE: BTreeSet<String> = BTreeSet::new();
+        Ok(self.core.run(1, pressed.get(&f).unwrap_or(&NONE))?)
+    }
+
+    fn restore_state(&mut self, state: &State) -> Result<(), Error> {
+        let bytes = state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?;
+        Ok(self.core.restore(&bytes)?)
+    }
+
+    /// Restore the latest state of `line` at or before `before`; returns its frame.
+    fn restore_line(&mut self, line: &Line, before: i64) -> Result<u64, Error> {
+        let Some((&t, state)) = line.states.range(..=before.max(-1) as u64).next_back().filter(|_| before >= 0) else {
+            return Err(Error::Core(CoreError(format!("no state on {} before frame {before}", line.name))));
+        };
+        self.restore_state(state)?;
+        Ok(t)
+    }
+
+    /// Put the core on `line` just after running `frame` (from a state before it).
+    pub fn goto(&mut self, line: &Line, frame: u64) -> Result<(), Error> {
+        let t = self.restore_line(line, frame as i64 - 1)?;
+        for f in t + 1..=frame {
+            self.run_at(&line.pressed, f)?;
+        }
+        Ok(())
+    }
+
+    fn shot(&self) -> Result<Shot, Error> {
+        self.core.with_frame(Shot::of).ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))
+    }
+
+    /// The frame as pixels: what the measures and signatures read (the screen inside the
+    /// border, on a system with `inner`; every second pixel of a frame `halve` wide), and
+    /// with `whole` all of it.
+    fn screen(&mut self, whole: bool) -> Result<Screen, Error> {
+        let (halve, inner) = (self.system.halve, self.system.inner);
+        let sampler = &mut self.sampler;
+        let got = self.core.with_frame(|fr| -> Result<Screen, String> {
+            let view = View::of(fr.width, fr.height, halve, inner);
+            sampler.read(fr, view)?;
+            let all = if !whole || view.is_whole(fr.width, fr.height) { None } else { Some(pixels::to_rgb(fr, 1)?) };
+            Ok(Screen { px: Vec::new(), whole: all, width: fr.width, height: fr.height })
+        });
+        let mut s = got.ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))?.map_err(Error::Other)?;
+        self.size = Some((self.sampler.width, self.sampler.height));
+        s.px = std::mem::take(&mut self.sampler.px);
+        if whole && s.whole.is_none() {
+            s.whole = Some(s.px.clone());
+        }
+        Ok(s)
+    }
+
+    fn sig_of(&mut self, px: &[u32]) -> Vec<u32> {
+        let (w, h) = self.size.expect("measured");
+        pixels::signature(px, w, h, &mut self.palette, SIG)
+    }
+
+    fn sig(&mut self) -> Result<Vec<u32>, Error> {
+        let s = self.screen(false)?;
+        let sig = self.sig_of(&s.px);
+        self.sampler.px = s.px;
+        Ok(sig)
+    }
+
+    /// How many cells across a signature is.
+    pub fn sig_width(&self) -> Option<usize> {
+        self.size.map(|(w, _)| (SIG / 2..w).step_by(SIG).len())
+    }
+
+    /// Run `line` on to frame `upto`, sampling every SAMPLE frames and saving a state every
+    /// `every` (and one at power-on). `observer` may add presses from the next frame.
+    pub fn extend(&mut self, line: &mut Line, upto: u64, mut observer: Option<&mut dyn Observer>) -> Result<(), Error> {
+        if line.at == 0 && !line.states.contains_key(&0) && self.system.boot_state {
+            if let Ok(s) = self.core.save() {
+                line.states.insert(0, self.keep(s)?);
+            }
+        }
+        let cells = self.system.cells;
+        let wants_whole = observer.as_ref().is_some_and(|o| o.wants_whole());
+        for f in line.at + 1..=upto {
+            self.run_at(&line.pressed, f)?;
+            // Without a state from power-on (System.boot_state), samples wait for the first
+            // state: a frame before it can't be made again.
+            if f % SAMPLE == 0 && (!line.states.is_empty() || self.system.boot_state) {
+                let (halve, inner) = (self.system.halve, self.system.inner);
+                let sampler = &mut self.sampler;
+                let read = self.core.with_frame(|fr| -> Result<Option<Grid>, String> {
+                    let view = View::of(fr.width, fr.height, halve, inner);
+                    sampler.read(fr, view)?;
+                    let whole = (wants_whole && !view.is_whole(fr.width, fr.height))
+                        .then(|| pixels::to_rgb(fr, 1).map(|px| pixels::grid(&px, fr.width as usize, fr.height as usize, pixels::GRID)))
+                        .transpose()?;
+                    Ok(whole)
+                });
+                if let Some(read) = read {
+                    let whole = read.map_err(Error::Other)?;
+                    self.size = Some((self.sampler.width, self.sampler.height));
+                    let mut grid = Grid::default();
+                    let m = self.sampler.measure(line.prev.as_deref(), cells, &mut grid);
+                    let mut sig = Vec::new();
+                    pixels::grid_signature(&grid, &mut self.palette, &mut sig);
+                    let grid = Rc::new(grid);
+                    line.prev = Some(grid.clone());
+                    let samples = Rc::make_mut(&mut line.samples);
+                    line.index.insert(f, samples.len());
+                    samples.push(Sample { frame: f, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig });
+                    if let Some(o) = observer.as_deref_mut() {
+                        for p in o.observe(f, &grid, whole.as_ref()) {
+                            line.press(p.frame, &p.buttons, p.hold);
+                        }
+                    }
+                }
+            }
+            if f % self.every == 0 {
+                if let Ok(s) = self.core.save() {
+                    line.states.insert(f, self.keep(s)?);
+                    line.grids.insert(f, line.prev.clone());
+                }
+            }
+        }
+        line.at = upto;
+        Ok(())
+    }
+
+    fn keep(&mut self, state: Vec<u8>) -> Result<State, Error> {
+        self.spill.keep(state).map_err(|e| Error::Other(format!("OSError: {e}")))
+    }
+
+    /// A new line that shares `line`'s first `at` frames (a state frame) and goes on from there.
+    pub fn fork(&mut self, line: &Line, at: u64, name: &str) -> Result<Line, Error> {
+        let new = Line {
+            name: name.into(),
+            start: at,
+            at,
+            pressed: line.pressed.range(..=at).map(|(&f, b)| (f, b.clone())).collect(),
+            states: line.states.range(..=at).map(|(&f, s)| (f, s.clone())).collect(),
+            grids: line.grids.range(..=at).map(|(&f, g)| (f, g.clone())).collect(),
+            prev: line.grids.get(&at).cloned().flatten(),
+            samples: Rc::new(Vec::new()),
+            index: HashMap::new(),
+        };
+        let state = line.states.get(&at).ok_or_else(|| missing(at))?;
+        self.restore_state(state)?;
+        Ok(new)
+    }
+
+    // -- the answers the pickers ask for ---------------------------------------------------
+
+    /// The screen PRESS + AFTER frames on from state t with Start held for PRESS.
+    pub fn probe(&mut self, boot: &Line, t: u64) -> Result<Vec<u32>, Error> {
+        let state = boot.states.get(&t).ok_or_else(|| missing(t))?;
+        self.restore_state(state)?;
+        self.run(PRESS, &keys("start"))?;
+        self.run(AFTER, &BTreeSet::new())?;
+        let sig = self.sig()?;
+        self.record.probes.insert(t, sig.clone());
+        Ok(sig)
+    }
+
+    /// Whether the game answers the pad at sample i: from the state a second or more before
+    /// it, hold Right up to its frame, then Left from the same state; the two frames differ,
+    /// in any pixel. Titles, story pages, cutscenes and a paused game run the same either
+    /// way. A system may name more pairs to try, keep the line's own presses on the way, and
+    /// poke a still screen again from further back (pick.Session.poke has the cases).
+    pub fn poke(&mut self, line: &Line, i: usize) -> Result<bool, Error> {
+        let s = line.samples[i].frame;
+        let t = match self.restore_line(line, s as i64 - self.fps as i64) {
+            Ok(t) => t,
+            Err(Error::Core(_)) => return Ok(self.keep_poke(line, s, false)),
+            Err(e) => return Err(e),
+        };
+        let moves = probe::moving(&line.samples, i, self.fps);
+        let mut answer = self.pairs_answer(line, t, s, moves)?;
+        if answer.is_none() && self.system.poke_longer && !moves {
+            let longer =
+                (t as i64 - self.fps as i64 >= 0).then(|| line.states.range(..=t - self.fps as u64).next_back().map(|(&f, _)| f)).flatten();
+            if let Some(longer) = longer {
+                self.restore_state(&line.states[&longer])?;
+                answer = self.pairs_answer(line, longer, s, moves)?;
+            }
+        }
+        if let Some(a) = answer {
+            return Ok(self.keep_poke(line, s, a));
+        }
+        let own = self.own(line, t, s);
+        if !self.system.clicks.is_empty() && moves {
+            let nothing = line.samples[i].sig.clone();
+            let (first, a) = self.click(line, t, s, &own, self.system.clicks[0])?;
+            if differ(&a, &nothing) == 0.0 {
+                return Ok(self.keep_poke(line, s, false));
+            }
+            let (second, b) = self.click(line, t, s, &own, self.system.clicks[1])?;
+            if first.data != second.data && [&a, &b].iter().all(|x| differ(x, &nothing) < LEFT) {
+                let w = self.words(&first)?;
+                return Ok(self.keep_poke(line, s, !w));
+            }
+        }
+        Ok(self.keep_poke(line, s, false))
+    }
+
+    fn keep_poke(&mut self, line: &Line, frame: u64, v: bool) -> bool {
+        keep(&mut self.record.pokes, &line.name, frame, v.into());
+        v
+    }
+
+    /// The line's own presses a poke from state t to frame s keeps (System.poke_presses).
+    fn own(&self, line: &Line, t: u64, s: u64) -> BTreeMap<u64, BTreeSet<String>> {
+        if !self.system.poke_presses {
+            return BTreeMap::new();
+        }
+        line.pressed
+            .range(t + 1..=s)
+            .map(|(&f, b)| (f, b.iter().filter(|k| !DIRECTIONS.contains(&k.as_str())).cloned().collect()))
+            .collect()
+    }
+
+    fn held(own: &BTreeMap<u64, BTreeSet<String>>, f: u64, extra: Option<&BTreeSet<String>>) -> BTreeSet<String> {
+        let mut out = own.get(&f).cloned().unwrap_or_default();
+        if let Some(e) = extra {
+            out.extend(e.iter().cloned());
+        }
+        out
+    }
+
+    /// The pairs from state t (restored) to frame s: whether the first pair that answers
+    /// found play (not words), or None when none answered.
+    fn pairs_answer(&mut self, line: &Line, t: u64, s: u64, moves: bool) -> Result<Option<bool>, Error> {
+        let own = self.own(line, t, s);
+        let still_dos = self.system.font == "dos" && !moves;
+        let pairs = self.pairs.clone();
+        for (k, (one, other)) in pairs.iter().enumerate() {
+            let mut screens: Vec<Shot> = Vec::new();
+            let mut sigs: Vec<Vec<u32>> = Vec::new();
+            let number = numbers(one);
+            let lead =
+                if number { own.iter().filter(|(_, b)| b.iter().any(|k| numbers(k))).map(|(&f, _)| f).max().unwrap_or(t) } else { t };
+            for held in [one, other] {
+                if k > 0 || !screens.is_empty() {
+                    self.restore_state(&line.states[&t])?;
+                }
+                let held = keys(held);
+                for f in t + 1..=s {
+                    let p = Self::held(&own, f, (f > lead).then_some(&held));
+                    self.run(1, &p)?;
+                }
+                screens.push(self.shot()?);
+                if number {
+                    sigs.push(self.sig()?);
+                }
+            }
+            if screens[0].data == screens[1].data {
+                continue;
+            }
+            let words = self.words(&screens[0])?;
+            if still_dos && shots_apart(&screens[0], &screens[1])? > OTHER_SCREEN {
+                continue; // a still screen the two keys took to two screens: a question, not play
+            }
+            if number {
+                let taps = [self.from(line, t, s, &own, one, TAP, Some(lead))?, self.from(line, t, s, &own, other, TAP, Some(lead))?];
+                let nothing = self.from(line, t, s, &own, "", 0, None)?;
+                if taps.iter().zip(&sigs).any(|(tap, sig)| differ(tap, sig) == 0.0)
+                    || sigs.iter().chain(&taps).any(|sig| differ(sig, &nothing) >= LEFT)
+                {
+                    continue; // a menu's choice: it went the same way tapped or held, or to another screen
+                }
+            }
+            if self.only_timing(line, t, s, &own, &screens)? {
+                continue; // the keys put the screen's own animation out of step, nothing more
+            }
+            let goes_on = self.system.goes_on.iter().any(|(a, b)| a == one && b == other);
+            if goes_on && !self.goes_on(line, t, s, &own, (one, other), &screens)? {
+                continue; // what the keys changed stayed as they left it: a menu's cursor
+            }
+            return Ok(Some(!words));
+        }
+        Ok(None)
+    }
+
+    /// Whether what a pair changed goes on changing once the keys are let go: each key is
+    /// held from state t to frame s again, then nothing for a second; the pair goes on when
+    /// MOVED of the pixels where the two lines differ then (less those the line changes by
+    /// itself) are new.
+    fn goes_on(
+        &mut self,
+        line: &Line,
+        t: u64,
+        s: u64,
+        own: &BTreeMap<u64, BTreeSet<String>>,
+        pair: (&str, &str),
+        screens: &[Shot],
+    ) -> Result<bool, Error> {
+        let after = s + self.fps as u64;
+        let every = pixels::step(screens[0].width, self.system.halve);
+        let size = (screens[0].width, screens[0].height);
+        let pixels_now = |me: &Self| -> Result<Option<Vec<u32>>, Error> {
+            let shot = me.shot()?;
+            if (shot.width, shot.height) == size {
+                Ok(Some(shot.rgb(every)?))
+            } else {
+                Ok(None)
+            }
+        };
+        self.restore_state(&line.states[&t])?;
+        let mut moving: Vec<bool> = Vec::new();
+        let mut prev: Option<Vec<u32>> = None;
+        for f in t + 1..=after {
+            let p = Self::held(own, f, None);
+            self.run(1, &p)?;
+            if (f - t).is_multiple_of(SAMPLE) || f == after {
+                let Some(px) = pixels_now(self)? else { return Ok(true) };
+                if let Some(prev) = &prev {
+                    if moving.len() < px.len() {
+                        moving.resize(px.len(), false);
+                    }
+                    for (i, (x, y)) in prev.iter().zip(&px).enumerate() {
+                        moving[i] |= x != y;
+                    }
+                }
+                prev = Some(px);
+            }
+        }
+        let mut later = Vec::new();
+        for held in [pair.0, pair.1] {
+            self.restore_state(&line.states[&t])?;
+            let held = keys(held);
+            for f in t + 1..=s {
+                let p = Self::held(own, f, Some(&held));
+                self.run(1, &p)?;
+            }
+            self.run(after - s, &BTreeSet::new())?;
+            later.push(pixels_now(self)?);
+        }
+        let (a0, b0) = (screens[0].rgb(every)?, screens[1].rgb(every)?);
+        let (Some(a1), Some(b1)) = (&later[0], &later[1]) else { return Ok(true) };
+        if a0.len() != b0.len() {
+            return Ok(true);
+        }
+        let (mut gap, mut moved) = (0usize, 0usize);
+        for (i, (((x0, y0), x1), y1)) in a0.iter().zip(&b0).zip(a1).zip(b1).enumerate() {
+            if x1 != y1 && !moving.get(i).copied().unwrap_or(false) {
+                gap += 1;
+                moved += (x0 == y0) as usize;
+            }
+        }
+        Ok(gap > 0 && moved as f64 >= MOVED * gap as f64)
+    }
+
+    /// Whether a poke's two screens are both screens the line shows by itself, with the keys
+    /// held for none of it, from state t on to a second after s: the keys moved the screen's
+    /// own animation on or back, not anything in it.
+    fn only_timing(&mut self, line: &Line, t: u64, s: u64, own: &BTreeMap<u64, BTreeSet<String>>, screens: &[Shot]) -> Result<bool, Error> {
+        let mut wanted: Vec<&[u8]> = vec![&screens[0].data];
+        if screens[1].data != screens[0].data {
+            wanted.push(&screens[1].data);
+        }
+        self.restore_state(&line.states[&t])?;
+        for f in t + 1..=s + self.fps as u64 {
+            let p = Self::held(own, f, None);
+            self.run(1, &p)?;
+            let now = self.core.with_frame(|fr| wanted.iter().position(|w| *w == fr.data)).flatten();
+            if let Some(k) = now {
+                wanted.remove(k);
+            }
+            if wanted.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The frame and signature at frame s from state t with the line's `own` presses, the
+    /// mouse moved by `spot` over GLIDE frames, its left button clicked for TAP frames, and
+    /// moved back over GLIDE frames.
+    fn click(
+        &mut self,
+        line: &Line,
+        t: u64,
+        s: u64,
+        own: &BTreeMap<u64, BTreeSet<String>>,
+        spot: (i32, i32),
+    ) -> Result<(Shot, Vec<u32>), Error> {
+        self.restore_state(&line.states[&t])?;
+        let step = |v: i32| (v as f64 / GLIDE as f64).round_ties_even() as i64;
+        let there: BTreeSet<String> =
+            [(spot.0, "x"), (spot.1, "y")].iter().filter(|(v, _)| *v != 0).map(|(v, a)| format!("m:{a}{}", step(*v))).collect();
+        let back: BTreeSet<String> = there.iter().map(|n| n.replace(":x", ":x-").replace(":y", ":y-").replace("--", "")).collect();
+        let mut plan: Vec<BTreeSet<String>> = Vec::new();
+        plan.extend(std::iter::repeat_n(there.clone(), GLIDE as usize));
+        plan.extend(std::iter::repeat_n(keys("m:click"), TAP as usize));
+        plan.extend(std::iter::repeat_n(back, GLIDE as usize));
+        for (n, f) in (t + 1..=s).enumerate() {
+            let p = Self::held(own, f, plan.get(n));
+            self.run(1, &p)?;
+        }
+        Ok((self.shot()?, self.sig()?))
+    }
+
+    /// The signature at frame s from state t with the line's `own` presses and `keys` held
+    /// for `tap` frames after frame `lead` (t when None; no tap: nothing more held).
+    #[allow(clippy::too_many_arguments)]
+    fn from(
+        &mut self,
+        line: &Line,
+        t: u64,
+        s: u64,
+        own: &BTreeMap<u64, BTreeSet<String>>,
+        held: &str,
+        tap: u64,
+        lead: Option<u64>,
+    ) -> Result<Vec<u32>, Error> {
+        self.restore_state(&line.states[&t])?;
+        let extra = if held.is_empty() { BTreeSet::new() } else { keys(held) };
+        let lead = lead.unwrap_or(t);
+        for f in t + 1..=s {
+            let on = lead < f && f <= lead + tap;
+            let p = Self::held(own, f, on.then_some(&extra));
+            self.run(1, &p)?;
+        }
+        self.sig()
+    }
+
+    /// Whether what answered a poke is words in the machine's own font, on a system that
+    /// reads one (the Spectrum's ROM font, DOS's): not ported yet, so those systems don't
+    /// pick in the Rust build (tasks c7928dff, bd3c3826).
+    fn words(&mut self, _other: &Shot) -> Result<bool, Error> {
+        match self.system.font {
+            "rom" | "dos" => Err(Error::Other(format!("reading words in the {} font isn't in the Rust build yet", self.system.font))),
+            _ => Ok(false),
+        }
+    }
+
+    /// How far the screen a little after `press` is from the screen with nothing pressed
+    /// from the press on (probe::AFTER frames after letting go, or the system's `settle`,
+    /// on a sample).
+    pub fn effect(&mut self, line: &Line, press: &Press) -> Result<Option<f64>, Error> {
+        let (p, hold) = (press.frame, press.hold);
+        let after = if self.system.settle != 0.0 { (self.system.settle * self.fps as f64).round_ties_even() as u64 } else { AFTER };
+        let j = (p + hold + after).div_ceil(SAMPLE) * SAMPLE;
+        let Some(&k) = line.index.get(&j) else {
+            keep(&mut self.record.effects, &line.name, p, Value::Null);
+            return Ok(None);
+        };
+        let t = self.restore_line(line, p as i64 - 1)?;
+        for f in t + 1..p {
+            self.run_at(&line.pressed, f)?;
+        }
+        self.run(j - p + 1, &BTreeSet::new())?;
+        let sig = self.sig()?;
+        let value = round(differ(&sig, &line.samples[k].sig), 4);
+        keep(&mut self.record.effects, &line.name, p, float(value));
+        Ok(Some(value))
+    }
+
+    /// The screen Start leads to from the title: a line from state t with Start held for
+    /// PRESS frames, then nothing, run AFTER frames and a second more.
+    pub fn land(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
+        let mut line = self.fork(boot, t, "landing")?;
+        line.press(t + 1, "start", PRESS);
+        self.extend(&mut line, t + PRESS + AFTER + self.fps as u64, None)?;
+        Ok(line)
+    }
+
+    /// Render a frame as a take and measure what the pixel rules read: its id, whether it
+    /// rendered the same as its sample (`repeats`), its glyph cells, its coarse signature
+    /// and the colours striping its border (`bars`, when more than one).
+    pub fn look(&mut self, line: &Line, frame: u64) -> Result<Facts, Error> {
+        let key = (line.name.clone(), frame);
+        if !self.pixels.contains_key(&key) {
+            let r = self.render(line, frame)?;
+            self.pixels.insert(key.clone(), r);
+        }
+        let border = self.system.border as usize;
+        let font = self.system.font;
+        let r = &self.pixels[&key];
+        let (px, w, h) = (&r.pixels, r.width as usize, r.height as usize);
+        if font == "rom" || font == "dos" {
+            return Err(Error::Other(format!("reading the {font} font isn't in the Rust build yet")));
+        }
+        let (glyphs, filled) = pixels::text_page_with(px, w, h, self.sampler.tally());
+        let mut facts = Facts::new();
+        facts.insert("take".into(), pixels::take_id(r.width, r.height, px).into());
+        facts.insert("width".into(), r.width.into());
+        facts.insert("height".into(), r.height.into());
+        facts.insert("repeats".into(), r.repeats.into());
+        facts.insert("glyphs".into(), glyphs.into());
+        facts.insert("filled".into(), filled.into());
+        facts.insert("screen".into(), pixels::screen(px, w, h).into());
+        if !r.words.is_empty() {
+            facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
+        }
+        let striped = pixels::bars(px, w, h, border);
+        if striped > 1 {
+            facts.insert("bars".into(), striped.into());
+        }
+        keep(&mut self.record.looks, &line.name, frame, Value::Object(facts.clone()));
+        Ok(facts)
+    }
+
+    /// The frame again, as a take: its pixels, and whether it matched its sample.
+    pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
+        if ["c64", "zx", "dos"].contains(&self.system.id) {
+            return Err(Error::Other(format!("reading {}'s screen text isn't in the Rust build yet", self.system.name)));
+        }
+        self.goto(line, frame)?;
+        let s = self.screen(true)?;
+        let sig = self.sig_of(&s.px);
+        let k = *line.index.get(&frame).ok_or_else(|| missing(frame))?;
+        let repeats = sig == line.samples[k].sig;
+        let mut full = s.whole.expect("asked for whole");
+        self.sampler.px = s.px;
+        if self.system.greys {
+            full = pixels::snap_greys(full, 8);
+        }
+        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words: Vec::new() })
+    }
+}
+
+/// The share of pixels that differ between two frames, 1 for two sizes.
+fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
+    if (a.width, a.height) != (b.width, b.height) {
+        return Ok(1.0);
+    }
+    let (pa, pb) = (a.rgb(1)?, b.rgb(1)?);
+    Ok(pixels::ne_count(&pa, &pb) as f64 / pa.len().max(1) as f64)
+}
+
+// -- deciding (decide.rs) ----------------------------------------------------------------
+
+mod decide;
+pub use decide::*;
+
+// -- running the pickers on a core --------------------------------------------------------
+
+/// The live oracle: a session and the lines it ran.
+pub struct Live<'s, M: Machine> {
+    pub session: &'s mut Session<M>,
+    pub lines: Vec<Line>,
+    /// The line effects are measured on (a walk's or a script's).
+    pub main: String,
+}
+
+impl<M: Machine> Live<'_, M> {
+    fn take_line(&mut self, name: &str) -> Line {
+        let k = self.lines.iter().position(|l| l.name == name).expect("a line the pickers made");
+        self.lines.remove(k)
+    }
+
+    fn with_line<R>(&mut self, name: &str, f: impl FnOnce(&mut Session<M>, &Line) -> R) -> R {
+        let line = self.lines.iter().find(|l| l.name == name).expect("a line the pickers made");
+        f(self.session, line)
+    }
+}
+
+impl<M: Machine> Oracle for Live<'_, M> {
+    fn probe(&mut self, t: u64) -> Result<Vec<u32>, Error> {
+        self.with_line("boot", |s, l| s.probe(l, t))
+    }
+
+    fn play_from(&mut self, branch: u64) -> Result<Samples, Error> {
+        let boot = self.take_line("boot");
+        let fps = self.session.fps;
+        let made: Result<Line, Error> = (|| {
+            let mut played = self.session.fork(&boot, branch, "played")?;
+            played.press(branch + 1, "start", PRESS);
+            let mut policy = Policy::new(fps, branch + PRESS + 1, SAMPLE);
+            self.session.extend(&mut played, branch + PLAY_SECONDS * fps as u64, Some(&mut policy))?;
+            Ok(played)
+        })();
+        self.lines.insert(0, boot);
+        let played = made?;
+        let samples = played.samples.clone();
+        self.lines.push(played);
+        Ok(samples)
+    }
+
+    fn land(&mut self, t: u64) -> Result<Samples, Error> {
+        let line = self.with_line("boot", |s, l| s.land(l, t))?;
+        let samples = line.samples.clone();
+        self.lines.push(line);
+        Ok(samples)
+    }
+
+    fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {
+        self.with_line(line, |s, l| s.poke(l, index))
+    }
+
+    fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
+        let main = self.main.clone();
+        self.with_line(&main, |s, l| s.effect(l, press))
+    }
+
+    fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error> {
+        self.with_line(line, |s, l| s.look(l, frame))
+    }
+}
+
+/// Probe, play and pick the takes of a pad game booted untouched. Returns what was picked
+/// and the lines, in the order they were made.
+pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(String, String)]) -> Result<(Picked, Vec<Line>), Error> {
+    let mut boot = Line::new("boot");
+    session.extend(&mut boot, boot_frames, None)?;
+    let (samples, states): (Samples, Vec<u64>) = (boot.samples.clone(), boot.states.keys().copied().collect());
+    let fps = session.fps;
+    let mut live = Live { session, lines: vec![boot], main: "boot".into() };
+    let result = decide_pad(samples, &states, fps, &mut live, screens)?;
+    Ok((result, live.lines))
+}
+
+/// Pick the takes of a line with its own presses: a script (a walk comes with task 044515d6).
+pub fn walked<M: Machine>(
+    session: &mut Session<M>,
+    mut line: Line,
+    upto: u64,
+    presses: &[Press],
+    first: bool,
+    screens: &[(String, String)],
+) -> Result<(Picked, Vec<Line>, Option<usize>), Error> {
+    session.extend(&mut line, upto, None)?;
+    // The signature's width as the line ended: the fixture must replay with this one.
+    let width = session.sig_width();
+    let (name, samples) = (line.name.clone(), line.samples.clone());
+    let (fps, system) = (session.fps, session.system);
+    let mut live = Live { session, lines: vec![line], main: name.clone() };
+    let result = decide_line(
+        &name,
+        samples,
+        presses,
+        fps,
+        first,
+        &mut live,
+        screens,
+        None,
+        system.waits,
+        width,
+        system.titles_left,
+        system.font == "dos",
+    )?;
+    Ok((result, live.lines, width))
+}
+
+// -- fixtures ---------------------------------------------------------------------------
+
+/// The decisions in a result, as plain data.
+pub fn picked(result: &Picked) -> Value {
+    json!({
+        "title": result.title.as_ref().map_or(Value::Null, |t| json!({"line": result.title_line, "frame": t.frame, "how": t.how})),
+        "snap": result.snap.as_ref().map_or(Value::Null, |c| json!({"line": c.line, "frame": c.frame})),
+    })
+}
+
+/// The takes and rejects in a result as short rows: [kind, rank, line, frame, take] and
+/// [kind, line, frame, reasons, take].
+pub fn summary(result: &Picked) -> Value {
+    json!({
+        "takes": result.takes.iter().map(|t| json!([t.kind, t.rank, t.line, t.frame, t.id()])).collect::<Vec<_>>(),
+        "rejects": result.rejects.iter().map(|t| json!([t.kind, t.line, t.frame, t.reasons, t.id()])).collect::<Vec<_>>(),
+    })
+}
+
+/// What the pickers read and what the core told them (`--timeline`): a test fixture, which
+/// `replay` decides again with no core.
+#[allow(clippy::too_many_arguments)]
+pub fn fixture<M: Machine>(
+    session: &Session<M>,
+    lines: &[Line],
+    result: &Picked,
+    policy: &str,
+    inputs: &[Press],
+    first: bool,
+    width: Option<usize>,
+) -> Value {
+    let mut out = Map::new();
+    out.insert("system".into(), session.system.id.into());
+    out.insert("fps".into(), session.fps.into());
+    out.insert("policy".into(), policy.into());
+    out.insert("first".into(), first.into());
+    if policy != "play" {
+        out.insert("width".into(), width.map_or(Value::Null, Value::from));
+    }
+    out.insert("inputs".into(), inputs.iter().map(Press::to_value).collect());
+    let mut ls = Map::new();
+    for l in lines {
+        ls.insert(
+            l.name.clone(),
+            json!({"start": l.start, "states": l.states.keys().collect::<Vec<_>>(), "samples": takes::pack(&l.samples, false)}),
+        );
+    }
+    out.insert("lines".into(), Value::Object(ls));
+    let probes: Vec<Sample> = session
+        .record
+        .probes
+        .iter()
+        .map(|(&t, sig)| Sample { frame: t, bg: 0.0, detail: 0.0, colours: 0, diff: 0.0, sig: sig.clone() })
+        .collect();
+    out.insert("probes".into(), takes::pack(&probes, true));
+    out.insert("pokes".into(), Value::Object(session.record.pokes.clone()));
+    out.insert("effects".into(), Value::Object(session.record.effects.clone()));
+    out.insert("looks".into(), Value::Object(session.record.looks.clone()));
+    out.insert("picked".into(), picked(result));
+    out.insert("takes".into(), summary(result));
+    Value::Object(out)
+}
+
+/// The oracle `replay` asks: every answer read back from a fixture.
+struct Replay<'a> {
+    data: &'a Value,
+    lines: &'a Lines,
+    probes: BTreeMap<u64, Vec<u32>>,
+    main: String,
+}
+
+impl Replay<'_> {
+    fn answer(&self, kind: &str, line: &str, frame: u64) -> Result<&Value, Error> {
+        self.data[kind].get(line).and_then(|m| m.get(frame.to_string())).ok_or_else(|| missing(format!("{kind} {line} {frame}")))
+    }
+
+    fn start(&self, line: &str) -> Option<u64> {
+        self.data["lines"].get(line).and_then(|l| l["start"].as_u64())
+    }
+}
+
+impl Oracle for Replay<'_> {
+    fn probe(&mut self, t: u64) -> Result<Vec<u32>, Error> {
+        self.probes.get(&t).cloned().ok_or_else(|| missing(t))
+    }
+
+    fn play_from(&mut self, branch: u64) -> Result<Samples, Error> {
+        let start = self.start("played").ok_or_else(|| missing("played"))?;
+        if branch != start {
+            return Err(missing(format!("played from {start} then, {branch} now")));
+        }
+        Ok(line_of(self.lines, "played").clone())
+    }
+
+    fn land(&mut self, t: u64) -> Result<Samples, Error> {
+        let start = self.start("landing").ok_or_else(|| missing("landing"))?;
+        if start != t {
+            return Err(missing(format!("landed from {start} then, {t} now")));
+        }
+        Ok(line_of(self.lines, "landing").clone())
+    }
+
+    fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {
+        let frame = self.lines.iter().find(|(n, _)| n == line).ok_or_else(|| missing(line))?.1[index].frame;
+        self.answer("pokes", line, frame)?.as_bool().ok_or_else(|| Error::Other(format!("poke {line} {frame} isn't true or false")))
+    }
+
+    fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
+        let main = self.main.clone();
+        Ok(self.answer("effects", &main, press.frame)?.as_f64())
+    }
+
+    fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error> {
+        self.answer("looks", line, frame)?.as_object().cloned().ok_or_else(|| Error::Other(format!("look {line} {frame} isn't facts")))
+    }
+}
+
+/// Decide again from a fixture: the same code as a capture, the core's answers read back
+/// from what it said then. An answer the fixture lacks is Error::Missing: the decisions
+/// asked the core something new.
+pub fn replay(data: &Value, screens: &[(String, String)]) -> Result<Picked, Error> {
+    let fps = data["fps"].as_u64().ok_or_else(|| missing("fps"))? as u32;
+    let mut lines: Lines = Vec::new();
+    for (n, l) in data["lines"].as_object().ok_or_else(|| missing("lines"))? {
+        lines.push((n.clone(), Rc::new(takes::unpack(&l["samples"]).map_err(Error::Other)?)));
+    }
+    let probes = takes::unpack(&data["probes"]).map_err(Error::Other)?.into_iter().map(|s| (s.frame, s.sig)).collect();
+    if data["policy"] == "play" {
+        let states: Vec<u64> =
+            data["lines"]["boot"]["states"].as_array().ok_or_else(|| missing("boot states"))?.iter().filter_map(Value::as_u64).collect();
+        let boot = line_of(&lines, "boot").clone();
+        let mut oracle = Replay { data, lines: &lines, probes, main: "boot".into() };
+        return decide_pad(boot, &states, fps, &mut oracle, screens);
+    }
+    let system = data["system"].as_str().and_then(crate::systems::get).ok_or_else(|| missing("system"))?;
+    let name = lines.iter().map(|(n, _)| n.clone()).find(|n| !TITLE_LINES.contains(&n.as_str())).ok_or_else(|| missing("a line"))?;
+    let presses: Vec<Press> = data["inputs"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Press::of_value).collect());
+    let samples = line_of(&lines, &name).clone();
+    let loading = lines.iter().find(|(n, _)| n == "loading").map(|(_, s)| s.clone());
+    let width = data.get("width").and_then(Value::as_u64).map(|w| w as usize);
+    let first = data["first"].as_bool().unwrap_or(true);
+    let mut oracle = Replay { data, lines: &lines, probes, main: name.clone() };
+    decide_line(
+        &name,
+        samples,
+        &presses,
+        fps,
+        first,
+        &mut oracle,
+        screens,
+        loading,
+        system.waits,
+        width,
+        system.titles_left,
+        system.font == "dos",
+    )
+}

@@ -201,7 +201,8 @@ enum Dev {
         #[arg(long)]
         work: Option<PathBuf>,
     },
-    /// capture frames named and write what the pixel measures and rules made of the run
+    /// capture frames named and write what the pixel measures and rules made of the run;
+    /// with no frames named, pick takes and write what the pickers read (a test fixture)
     Timeline {
         #[arg(long)]
         core: PathBuf,
@@ -214,11 +215,11 @@ enum Dev {
         system: Option<String>,
         #[arg(long)]
         seconds: f64,
-        #[arg(long, value_name = "FRAME", required = true)]
+        #[arg(long, value_name = "FRAME")]
         at: Vec<i64>,
         #[arg(long, value_name = "FILE")]
         script: Option<PathBuf>,
-        /// where the trace goes
+        /// where the trace or fixture goes
         #[arg(long, value_name = "FILE")]
         timeline: PathBuf,
     },
@@ -363,7 +364,18 @@ pub fn capture_one(
                 .then(|| work.join("lists").join("libretro-dos").join(format!("{}.tsv", sys.programs_dat)))
                 .filter(|p| p.is_file());
             let out = work.join("frames").join(sid).join(&sha1);
-            run::capture(&core, path, &out, Some(sid), seconds.unwrap_or(sys.seconds), at, pinned.as_ref(), named.as_deref())
+            let screens = Some(work.join("screens").join(format!("{sid}.tsv"))).filter(|p| p.is_file());
+            run::capture(
+                &core,
+                path,
+                &out,
+                Some(sid),
+                seconds.unwrap_or(sys.seconds),
+                at,
+                pinned.as_ref(),
+                named.as_deref(),
+                screens.as_deref(),
+            )
         }
     };
     let o = report.as_object_mut().expect("a report is an object");
@@ -377,6 +389,36 @@ pub fn capture_one(
 
 /// What a capture's report comes to, in a line.
 pub fn said(r: &Value) -> String {
+    if r["ok"] == true && r.get("picks").is_some() {
+        let none = Vec::new();
+        let takes = r["takes"].as_array().unwrap_or(&none);
+        let mut out = Vec::new();
+        for (kind, word) in [("title", "title"), ("snap", "gameplay")] {
+            let kept: Vec<String> = takes
+                .iter()
+                .filter(|t| t["kind"] == kind)
+                .map(|t| format!("{} ({})", t["frame"], t["take"].as_str().unwrap_or("")))
+                .collect();
+            out.push(if kept.is_empty() { format!("no {word}") } else { format!("{word} {}", kept.join(" ")) });
+        }
+        let mut why: Vec<(&str, usize)> = Vec::new();
+        for t in r["rejects"].as_array().unwrap_or(&none) {
+            let reason = t["reason"].as_str().unwrap_or("");
+            match why.iter_mut().find(|(w, _)| *w == reason) {
+                Some(e) => e.1 += 1,
+                None => why.push((reason, 1)),
+            }
+        }
+        if !why.is_empty() {
+            out.push(format!("turned down {}", why.iter().map(|(w, n)| format!("{n} {w}")).collect::<Vec<_>>().join(", ")));
+        }
+        return format!(
+            "{}; {:.2} s CPU, recipe {}",
+            out.join("; "),
+            r["cpu"]["total"].as_f64().unwrap_or(0.0),
+            r["recipe_id"].as_str().unwrap_or("")
+        );
+    }
     if r["ok"] == true {
         let n = r["frames"].as_array().map_or(0, Vec::len);
         return format!(
@@ -399,15 +441,9 @@ fn cmd_capture(a: CaptureArgs) -> i32 {
             return 1;
         }
     };
-    let missing = if a.walk {
-        Some("--walk (task 044515d6)")
-    } else if a.at.is_empty() {
-        Some("picking takes by rule; name frames with --at (task 84cf0d80)")
-    } else {
-        None
-    };
-    if let Some(m) = missing {
-        eprintln!("capture: the Rust host has no {m} yet; run ./picture-disc for it");
+    // Picking takes by rule on systems past the pads waits on their tasks: the child says so.
+    if a.walk {
+        eprintln!("capture: the Rust host has no --walk (task 044515d6) yet; run ./picture-disc for it");
         return 2;
     }
     let mut failed = 0;
