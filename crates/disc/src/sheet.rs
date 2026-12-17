@@ -1,0 +1,278 @@
+//! The contact sheet: a static HTML page of takes to review, and its verdicts (sheet.py,
+//! design section 8). The page is `picturedisc/sheet.html` as it is, built into the binary;
+//! this writes the data it shows. `--sample` draws with the binary's own generator, so a
+//! seed names another sample than Python's (docs/rust.md); the sheet's `# sheet:` line lists
+//! the dumps shown, so nothing depends on drawing the same one again.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+
+use crate::json::{dumps_with, Dumps};
+use crate::library::Hashes;
+use crate::takes::truthy;
+use crate::verdicts::{self, Verdict};
+use crate::verify;
+
+/// The page, with `__TITLE__` and `__DATA__` to fill.
+pub const TEMPLATE: &str = include_str!("../../../picturedisc/sheet.html");
+
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// Every captured dump's report with takes (or rejects) in the work folder, with the takes
+/// contributors sent for it (verify::merged), and a dump with only those, by name.
+pub fn reports(work: &Path, system: Option<&str>) -> Vec<Value> {
+    let mut out: Vec<((String, String), Value)> = Vec::new();
+    let put = |out: &mut Vec<((String, String), Value)>, key: (String, String), r: Value| match out.iter_mut().find(|(k, _)| *k == key) {
+        Some(slot) => slot.1 = r,
+        None => out.push((key, r)),
+    };
+    for path in report_paths(work, system) {
+        let Some(r) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+        if truthy(r.get("ok")) && (truthy(r.get("takes")) || truthy(r.get("rejects"))) {
+            let (Some(s), Some(h)) = (r.get("system").and_then(Value::as_str), r.get("sha1").and_then(Value::as_str)) else { continue };
+            put(&mut out, (s.to_string(), h.to_string()), r);
+        }
+    }
+    let mut hashes: Option<Hashes> = None;
+    for key in verify::every_contributed(work, system) {
+        let have = out.iter().find(|(k, _)| *k == key).map(|(_, r)| r.clone());
+        if have.is_none() && hashes.is_none() {
+            hashes = Some(Hashes::new(work));
+        }
+        let Some(mut r) = verify::merged(work, have.as_ref(), &key.0, &key.1) else { continue };
+        if !truthy(r.get("name")) {
+            if let Some(h) = &hashes {
+                let name = h.sha1(&key.1).first().map(|p| Path::new(p).file_name().unwrap_or_default().to_string_lossy().into_owned());
+                r["name"] = name.unwrap_or_default().into();
+            }
+        }
+        put(&mut out, key, r);
+    }
+    let mut rs: Vec<Value> = out.into_iter().map(|(_, r)| r).collect();
+    rs.sort_by_key(|r| (text(r, "name").to_lowercase(), text(r, "system").to_string(), text(r, "sha1").to_string()));
+    rs
+}
+
+/// takes/<system or every system>/*/*.json, sorted as Python sorts paths.
+pub fn report_paths(work: &Path, system: Option<&str>) -> Vec<PathBuf> {
+    let root = work.join("takes");
+    let systems: Vec<PathBuf> = match system {
+        Some(s) => vec![root.join(s)],
+        None => dirs(&root),
+    };
+    let mut out = Vec::new();
+    for s in systems {
+        for d in dirs(&s) {
+            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            out.extend(entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn dirs(p: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
+}
+
+fn take(t: &Value, src: String) -> Value {
+    let mut out = Map::new();
+    for k in ["kind", "take", "frame", "line"] {
+        out.insert(k.into(), t.get(k).cloned().unwrap_or(Value::Null));
+    }
+    out.insert("src".into(), src.into());
+    if let Some(rank) = t.get("rank") {
+        out.insert("rank".into(), rank.clone());
+    } else if truthy(t.get("by")) {
+        out.insert("by".into(), t["by"].clone());
+    } else {
+        let reasons = t
+            .get("reasons")
+            .filter(|r| truthy(Some(r)))
+            .cloned()
+            .unwrap_or_else(|| json!([t.get("reason").cloned().unwrap_or(Value::Null)]));
+        out.insert("reasons".into(), reasons);
+    }
+    for k in ["how", "source", "score"] {
+        if let Some(v) = t.get(k).filter(|v| !v.is_null()) {
+            out.insert(k.into(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// A path made absolute with its symlinks resolved as far as it exists (Path.resolve()).
+pub fn resolve(p: &Path) -> PathBuf {
+    if let Ok(c) = p.canonicalize() {
+        return c;
+    }
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => {
+                out.push(c);
+                if let Ok(real) = out.canonicalize() {
+                    out = real;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// os.path.relpath(path, start) for two absolute paths, with / between parts.
+pub fn relpath(path: &Path, start: &Path) -> String {
+    let a: Vec<Component> = path.components().collect();
+    let b: Vec<Component> = start.components().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut parts: Vec<String> = vec!["..".to_string(); b.len() - common];
+    parts.extend(a[common..].iter().map(|c| c.as_os_str().to_string_lossy().into_owned()));
+    if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// A page's id: the time and eight random hex digits, as sheet.data's.
+fn page_id() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let mut bytes = [0u8; 4];
+    let random = std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut bytes));
+    if random.is_err() {
+        bytes = Rng::new(None).draw().to_le_bytes()[..4].try_into().expect("four bytes");
+    }
+    format!("{}-{}", now.as_secs(), crate::pixels::hex(&bytes))
+}
+
+/// What the page shows: the dumps, their takes with each frame's path from the page, and the
+/// marks so far on them. `out` is the page's resolved path.
+pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample: bool) -> Value {
+    let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
+    let root = resolve(work);
+    let from = out.parent().unwrap_or(Path::new("/"));
+    let mut dumps = Vec::new();
+    for r in picked {
+        let frames = root.join("frames").join(text(r, "system")).join(text(r, "sha1"));
+        let rel = relpath(&frames, from);
+        let list = |k: &str| r.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut rejects = list("rejects");
+        let score = |t: &Value| t.get("score").filter(|s| truthy(Some(s))).and_then(Value::as_f64).unwrap_or(0.0);
+        rejects.sort_by(|a, b| (text(a, "kind") != "title").cmp(&(text(b, "kind") != "title")).then((-score(a)).total_cmp(&-score(b))));
+        let takes: Vec<Value> = list("takes")
+            .iter()
+            .chain(&rejects)
+            .chain(&list("contributed"))
+            .map(|t| take(t, format!("{rel}/{}.png", text(t, "take"))))
+            .collect();
+        let av = r.get("av").filter(|a| truthy(Some(a))).cloned().unwrap_or(json!({}));
+        let or = |k: &str, d: Value| av.get(k).cloned().unwrap_or(d);
+        dumps.push(json!({"system": r["system"], "sha1": r["sha1"], "name": r.get("name").filter(|n| truthy(Some(n))).cloned().unwrap_or("".into()),
+                          "w": or("width", 256.into()), "h": or("height", 240.into()), "fps": or("fps", 60.into()), "takes": takes}));
+    }
+    let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
+    let mut marked = Map::new();
+    for v in marks.iter().filter(|v| shown.contains(&(v.system.as_str(), v.sha1.as_str()))) {
+        let key = [&v.system, &v.sha1, &v.kind, &v.take].map(String::as_str).join(":");
+        marked.insert(key, json!({"verdict": v.verdict, "reason": v.reason, "ref": v.r#ref, "day": v.day}));
+    }
+    json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked})
+}
+
+/// A small generator for `--sample` (splitmix64): the same seed, the same sample.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: Option<i64>) -> Rng {
+        Rng(match seed {
+            Some(s) => s as u64,
+            None => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                now.as_nanos() as u64 ^ (u64::from(std::process::id()) << 32)
+            }
+        })
+    }
+
+    pub fn draw(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// `k` of the indices 0..n, drawn without repeats.
+    pub fn sample(&mut self, n: usize, k: usize) -> BTreeSet<usize> {
+        let mut pool: Vec<usize> = (0..n).collect();
+        for i in 0..k.min(n) {
+            let j = i + (self.draw() % (n - i) as u64) as usize;
+            pool.swap(i, j);
+        }
+        pool.truncate(k.min(n));
+        pool.into_iter().collect()
+    }
+}
+
+/// Write the contact sheet; returns its path and how many dumps it shows. `sample` picks
+/// that many dumps at random (the 200-take check before a first release). Err for a
+/// verdicts.tsv it can't read.
+pub fn build(
+    work: &Path,
+    system: Option<&str>,
+    sample: Option<usize>,
+    out: Option<&Path>,
+    seed: Option<i64>,
+) -> Result<(PathBuf, usize), String> {
+    let mut picked = reports(work, system);
+    if let Some(k) = sample.filter(|k| *k < picked.len()) {
+        let keep = Rng::new(seed).sample(picked.len(), k);
+        picked = picked.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, r)| r).collect();
+    }
+    let out = match out {
+        Some(o) => o.to_path_buf(),
+        None => work.join(format!("sheet-{}{}.html", system.unwrap_or("all"), if sample.is_some_and(|k| k > 0) { "-sample" } else { "" })),
+    };
+    let path = work.join("verdicts.tsv");
+    let marks = if path.is_file() { verdicts::read(&path)? } else { Vec::new() };
+    let page = data(work, &resolve(&out), &picked, &marks, sample.is_some());
+    let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
+    let title = format!("Picture Disc contact sheet: {}", system.unwrap_or("every system"));
+    let html = TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob);
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&out, html).map_err(|e| e.to_string())?;
+    Ok((out, picked.len()))
+}
+
+/// The data a written sheet holds, for comparing two sheets (parity) and for tests.
+pub fn page_data(html: &str) -> Option<Value> {
+    let start = html.find("<script id=\"data\" type=\"application/json\">")? + "<script id=\"data\" type=\"application/json\">".len();
+    let end = start + html[start..].find("</script>")?;
+    serde_json::from_str(&html[start..end]).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths() {
+        assert_eq!(relpath(Path::new("/w/frames/nes/a"), Path::new("/w")), "frames/nes/a");
+        assert_eq!(relpath(Path::new("/w/frames/gb/a"), Path::new("/w/elsewhere")), "../frames/gb/a");
+        assert_eq!(relpath(Path::new("/w"), Path::new("/w")), ".");
+        let mut r = Rng::new(Some(3));
+        let a = r.sample(10, 4);
+        assert_eq!((a.len(), a, Rng::new(Some(3)).sample(10, 4).len()), (4, Rng::new(Some(3)).sample(10, 4), 4));
+        assert_eq!(Rng::new(Some(1)).sample(3, 5).len(), 3);
+    }
+}

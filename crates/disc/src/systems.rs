@@ -224,6 +224,25 @@ pub fn get(id: &str) -> Option<&'static System> {
     ALL.iter().find(|s| s.id == id)
 }
 
+/// The ids Liner Notes and masters give the systems whose id differs from Picture Disc's.
+pub const LINER_NOTES: [(&str, &str); 1] = [("zx", "zxspectrum")];
+
+/// The id Liner Notes and masters give one of these systems.
+pub fn liner_notes_id(system: &str) -> &str {
+    LINER_NOTES.iter().find(|(ours, _)| *ours == system).map_or(system, |(_, theirs)| theirs)
+}
+
+/// The system Picture Disc captures that Liner Notes' id names, or None.
+pub fn from_liner_notes(system: &str) -> Option<&'static str> {
+    if let Some((ours, _)) = LINER_NOTES.iter().find(|(_, theirs)| *theirs == system) {
+        return get(ours).map(|s| s.id);
+    }
+    if LINER_NOTES.iter().any(|(ours, _)| *ours == system) {
+        return None;
+    }
+    get(system).map(|s| s.id)
+}
+
 impl System {
     /// Its pinned options as a map.
     pub fn options_map(&self) -> BTreeMap<String, String> {

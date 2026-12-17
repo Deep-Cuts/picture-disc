@@ -392,22 +392,50 @@ fn test_a_take_the_capture_here_already_has() {
     assert_eq!((r.state, r.known, r.added.len()), ("in", vec![ones('3')], 3));
 }
 
-/// test_reviewed_then_published_with_its_credit, the part ported so far: the contributed
-/// takes join the dump's report with their recipes and the contributor's login. The contact
-/// sheet and publish halves come with task d664c3f5.
 #[test]
 fn test_reviewed_then_published_with_its_credit() {
     let o = Owner::new("merged");
     assert_eq!(o.verify().state, "in");
-    let page = verify::merged(&o.work, verify::library_report(&o.work, "nes", &o.sha1).as_ref(), "nes", &o.sha1).unwrap();
-    let shown: Vec<(String, String)> = page["contributed"]
+    let page = disc::sheet::data(&o.work, &o.work.join("sheet.html"), &disc::sheet::reports(&o.work, None), &[], false);
+    let shown: Vec<(String, String)> = page["dumps"][0]["takes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|t| (t["take"].as_str().unwrap().into(), t["by"].as_str().unwrap().into()))
+        .map(|t| (t["take"].as_str().unwrap().into(), t["by"].as_str().unwrap_or("").into()))
         .collect();
     assert_eq!(shown, ['1', '2', '3', '4'].map(|c| (ones(c), "octo-cat".to_string())));
-    assert_eq!(page["contributed"][0]["recipe"]["inputs"], json!([[61, "start", 6]]));
+    // Unreviewed, none goes out; marked, they do, with the contributor's login and recipes.
+    let masters = o.root.join("masters");
+    std::fs::create_dir_all(&masters).unwrap();
+    std::fs::write(masters.join("withdrawn.tsv"), "").unwrap();
+    std::fs::write(
+        masters.join("README.md"),
+        "## Fair use\n\nFor criticism, review, news reporting or teaching, not for commercial use; no rights claimed; takedown on request.\n",
+    )
+    .unwrap();
+    let day = DAY;
+    let p = disc::publish::build(&o.work, Some(&masters), &[], false, None, day).unwrap();
+    assert!(p.rows.is_empty());
+    let v = |kind: &str, take: char, verdict: &str, reason: &str, r: &str| disc::verdicts::Verdict {
+        system: "nes".into(),
+        sha1: o.sha1.clone(),
+        kind: kind.into(),
+        take: ones(take),
+        verdict: verdict.into(),
+        reason: reason.into(),
+        r#ref: r.into(),
+        day: day.into(),
+    };
+    let mine = [v("title", '1', "best", "", "#7"), v("snap", '3', "ok", "", "#7"), v("snap", '4', "bad", "title", "")];
+    disc::verdicts::write(&o.work.join("verdicts.tsv"), &mine).unwrap();
+    let p = disc::publish::build(&o.work, Some(&masters), &[], false, None, day).unwrap();
+    let rows: Vec<(&str, usize, &str, &str, &str, &str)> =
+        p.rows.iter().map(|t| (t.kind.as_str(), t.rank, t.take.as_str(), t.frame.as_str(), t.by.as_str(), t.day.as_str())).collect();
+    assert_eq!(rows, [("title", 1, ones('1').as_str(), "210", "octo-cat", day), ("snap", 1, ones('3').as_str(), "318", "octo-cat", day)]);
+    assert!(std::fs::read_to_string(masters.join("frames").join("nes.tsv")).unwrap().contains("\tocto-cat\t"));
+    assert_eq!(p.recipes[&p.rows[0].recipe]["inputs"], json!([[61, "start", 6]]));
+    // The verdicts on contributed takes aren't counted as gone by make check's replay.
+    assert!(disc::verdicts::replay(&o.work, &mine).gone.is_empty());
     assert_eq!(verify::every_contributed(&o.work, None), [("nes".to_string(), o.sha1.clone())]);
 }
 

@@ -458,7 +458,7 @@ a short list, each pinned by `Cargo.lock`, built from crates.io with
 | `serde`, `serde_json` (`preserve_order`, `float_roundtrip`) | reports, recipes, scripts, fixtures | Reading JSON right; writing goes through the Python-style writer (section 2) |
 | `toml` | `cores.toml` | Python had `tomllib` |
 | `clap` | the command line | A dozen commands and their flags |
-| `ureq` (rustls) | `lists update`, `takedown --game` | Two HTTPS clients' worth of requests; no async runtime |
+| `ureq` (rustls on `ring`) | `lists update`, `takedown --game`, `cores build`'s CWSDPMI | Two HTTPS clients' worth of requests; no async runtime. ureq's own `rustls` feature brings aws-lc-rs, a C library built with cmake, so the build names `ring` as rustls' provider instead (task d664c3f5) |
 
 Not allowed without a note here: an async runtime, an image crate (the PNG
 writer is 40 lines and its bytes are the contract), `rand` (sampling uses
