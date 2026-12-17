@@ -5,10 +5,14 @@
       Compare two work folders and print every difference, by dump and field: each
       report parsed, its timing fields aside (cpu, wall, peak_mb, limits, host, stderr),
       every PNG and every other file byte for byte, runs.tsv left out.
-  scripts/parity run [--at F ...] [--script S] [--seconds X] [--system S] --out DIR FILE ...
+  scripts/parity run [--at F ...] [--script S] [--seconds X] [--system S] [--walk [--scripts D]]
+                     --out DIR FILE ...
       Capture the files with both (./picture-disc and target/release/picture-disc-rs)
       into DIR/python and DIR/rust, then compare them. With no frames named both pick
-      takes by rule (the Rust build on the systems it picks for: GB, GBC, NES).
+      takes by rule (the Rust build on the systems it picks for: GB, GBC, NES, C64).
+      With --walk each file is walked, one capture each; with --scripts too, a dump with
+      a script D/<sha1>.json runs it instead when it presses anything, else is walked
+      with its options pinned (as batch treats a hand script).
   scripts/parity tests --out DIR [NAME ...]
       The test set: every game in tests/roms and the made-up C64 games tests/c64prog.py
       builds, each at five frames and as a script replay of its fixture's presses (with
@@ -20,7 +24,8 @@
       each build, compared value for value.
   scripts/parity picks --out DIR [NAME ...]
       Takes picked by rule on the pad test ROMs (libbet, ucity, thwaite, nova, and
-      thwaite-script: Thwaite run on the pad policy's own presses), by both builds with
+      thwaite-script: Thwaite run on the pad policy's own presses) and on the made-up
+      C64 games walked (c64-hop, c64-hopcut, with the second run), by both builds with
       the fixture each run makes (`--timeline` with no frames named), for as long as
       scripts/record-fixtures runs them: reports parsed,
       timing aside, every PNG and both fixtures byte for byte, and each fixture against
@@ -186,7 +191,8 @@ def report(a: Path, b: Path) -> int:
 
 def capture(cmd: list[str], work: Path, files_: list[Path], at: list[int], script: Path | None,
             seconds: float | None, system: str | None, cores: str | None) -> bool:
-    argv = cmd + ["capture", "--work", str(work)]
+    flags = [a for a in cmd if a.startswith("--")]
+    argv = [a for a in cmd if not a.startswith("--")] + ["capture", "--work", str(work)] + flags
     for f in at:
         argv += ["--at", str(f)]
     if script:
@@ -204,11 +210,25 @@ def capture(cmd: list[str], work: Path, files_: list[Path], at: list[int], scrip
 
 
 def both(out: Path, files_: list[Path], at: list[int], script: Path | None, seconds: float | None,
-         system: str | None, cores: str | None) -> bool:
+         system: str | None, cores: str | None, walk: bool = False, scripts: Path | None = None) -> bool:
     if not Path(RUST[0]).is_file():
         sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
-    ok = capture(PYTHON, out / "python", files_, at, script, seconds, system, cores)
-    return capture(RUST, out / "rust", files_, at, script, seconds, system, cores) and ok
+    if not walk:
+        ok = capture(PYTHON, out / "python", files_, at, script, seconds, system, cores)
+        return capture(RUST, out / "rust", files_, at, script, seconds, system, cores) and ok
+    from picturedisc import library
+    ok = True
+    for f in files_:
+        pinned = script
+        if scripts:
+            d = library.read(f, system)
+            own = scripts / f"{d.sha1}.json"
+            pinned = own if own.is_file() else script
+        walked = not (pinned and json.loads(pinned.read_text()).get("inputs"))
+        flag = ["--walk"] if walked else []
+        for cmd, side in ((PYTHON, "python"), (RUST, "rust")):
+            ok = capture(cmd + flag, out / side, [f], at, pinned, seconds, system, cores) and ok
+    return ok
 
 
 def five(seconds: float) -> list[int]:
@@ -474,16 +494,24 @@ def picks(out: Path, names: list[str], cores: str | None) -> int:
     if not Path(RUST[0]).is_file():
         sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
     folder = Path(cores or os.environ.get("PICTURE_DISC_CORES") or "")
-    chosen = names or list(PADS)
+    chosen = names or list(PADS + MADE)
     found, status, reports = 0, 0, {}
     with tempfile.TemporaryDirectory(prefix="pd-parity-") as tmp:
         for name in chosen:
-            if name not in PADS:
-                sys.exit(f"parity: no pad test game {name}")
-            game = ROMS / GAMES["thwaite" if name == "thwaite-script" else name]
+            if name not in PADS + MADE:
+                sys.exit(f"parity: no pad or made-up C64 test game {name}")
+            walk = name in MADE
+            if walk:  # the made-up C64 games, walked for the system's length (scripts/record-fixtures)
+                import c64prog
+                game = Path(tmp) / f"{name[4:]}.prg"
+                game.write_bytes(c64prog.prg(title=name == "c64-hop"))
+            else:
+                game = ROMS / GAMES["thwaite" if name == "thwaite-script" else name]
             system = library.read(game).system
             core = folder / f"{system.core}_libretro.so"
             secs, pinned = float(run.BOOT_SECONDS), None  # what scripts/record-fixtures runs
+            if walk:
+                secs = system.seconds
             if name == "thwaite-script":  # as scripts/record-fixtures makes it
                 r = reports.get("thwaite") or json.loads((FIXTURES / "thwaite.json").read_text())
                 recipe = r["recipe"] if "recipe" in r else None
@@ -495,12 +523,15 @@ def picks(out: Path, names: list[str], cores: str | None) -> int:
             here = out / name
             for h in ("python", "rust"):
                 (here / h).mkdir(parents=True, exist_ok=True)
-            rp = run.capture(core, game, here / "python", seconds=secs, script=pinned, timeline=here / "python.json")
+            rp = run.capture(core, game, here / "python", seconds=secs, script=pinned, walk=walk,
+                             timeline=here / "python.json")
             reports[name] = rp
             argv = RUST + ["dev", "timeline", "--core", str(core), "--rom", str(game), "--out", str(here / "rust"),
                            "--seconds", repr(secs), "--timeline", str(here / "rust.json")]
             if pinned:
                 argv += ["--script", str(pinned)]
+            if walk:
+                argv += ["--walk"]
             r = subprocess.run(argv, capture_output=True, text=True)
             rr = json.loads(r.stdout) if r.stdout.strip() else {"ok": False, "detail": r.stderr}
             if not (rp.get("ok") and rr.get("ok")):
@@ -920,6 +951,8 @@ def main() -> int:
     r.add_argument("--seconds", type=float)
     r.add_argument("--system")
     r.add_argument("--cores")
+    r.add_argument("--walk", action="store_true")
+    r.add_argument("--scripts", type=Path)
     t = sub.add_parser("tests", help="the test set, at five frames and as script replays")
     t.add_argument("names", nargs="*")
     t.add_argument("--out", type=Path, required=True)
@@ -977,7 +1010,8 @@ def main() -> int:
     if args.command == "compare":
         return report(args.a, args.b)
     if args.command == "run":
-        ok = both(args.out, args.files, args.at, args.script, args.seconds, args.system, args.cores)
+        ok = both(args.out, args.files, args.at, args.script, args.seconds, args.system, args.cores,
+                  args.walk, args.scripts)
         return max(report(args.out / "python", args.out / "rust"), 0 if ok else 2)
     return tests(args.out, args.names, args.cores)
 
