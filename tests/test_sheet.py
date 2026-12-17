@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -78,6 +80,15 @@ class SheetTest(unittest.TestCase):
         out = self.work / "elsewhere" / "s.html"
         sheet.build(self.work, "gb", out=out)
         self.assertEqual(self.page(out)["dumps"][0]["takes"][0]["src"], f"../frames/gb/{'ef' * 20}/{'8' * 16}.png")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_the_page_script_parses(self):
+        page = sheet.build(self.work, "nes")[0].read_text()
+        script = self.work / "page.js"
+        script.write_text(re.search(r"<script>\n(.*?)</script>", page, re.S).group(1))
+        run = subprocess.run(["node", "--check", str(script)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("function show(", script.read_text())   # the quick view
 
     def test_a_sample_is_that_many_dumps_and_the_same_for_a_seed(self):
         _, n = sheet.build(self.work, sample=2, seed=3)
