@@ -107,6 +107,14 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   killed and a C64 capture there takes up to 130 s in two children at four
   jobs. `--limit` cuts a long batch into runs of a few hours, each of which
   brings its `work/` back; run it again for the next.
+- **A whole library folder** is `scripts/library-run <system>...`, the
+  command above in chunks until one finds nothing left to capture
+  (2026-12-17): it pulls, updates the lists, and logs each chunk beside
+  the checkout. Run it from a clone of its own in a folder named
+  `picture-disc`, under `systemd-run --user` so it outlives the shell;
+  its header has the lines. It refuses while another picture-disc batch
+  holds a place. The Game Boys and the NES come to about 5 hours of CPU,
+  half an hour on twelve jobs ([gb.md](gb.md), [nes.md](nes.md)).
 - **Reading a failure.** `yard exec` writes `===== sync =====`,
   `===== image =====` and `===== output =====` to stderr and leaves stdout
   the batch's own. A failed image build is in the image section with
