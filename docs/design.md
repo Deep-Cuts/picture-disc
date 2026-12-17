@@ -28,6 +28,13 @@ rime's database local-capture.md used. Numbers marked "estimate" are
 estimates. No game of the owner's was run and rime was not touched. Nothing
 here is code.
 
+**Since 2026-12-17 the tool is being rewritten in Rust** (the owner's
+ruling, Waybill 9624b702): the libretro frontend, the pickers and batches
+move to one Rust binary that reads and writes the same work folder,
+recipes and takes, and the Python package is retired once Rust matches it
+system by system. How, in what order and against what test:
+[rust.md](rust.md). What follows describes the tool as built in Python.
+
 ## In short
 
 - **One suite, shared frames.** Picture Disc runs a game headless from a
@@ -219,6 +226,7 @@ docs/dos.md        DOS: files, hash, start, setup questions, text, and what it r
 docs/gb.md         the Game Boy and Color: boot, probe, titles, and what the owner's set showed
 docs/nes.md        the NES: headers and lists, text titles, and what the owner's set showed
 docs/publishing.md how frames go into masters, what keeps a take out, takedowns (phase 7, 54c190ed)
+docs/rust.md       the Rust rewrite: scope, parity, the host, speed, build plan (9624b702)
 ```
 
 Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
