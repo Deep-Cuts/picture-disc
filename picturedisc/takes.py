@@ -65,6 +65,13 @@ PER_SOURCE = 2          # gameplay takes from one source (attract, played) while
 REJECTS = 2             # rejected takes reported per kind and reason
 TEXT_SHARE = 0.5        # a page of text: this share or more of its filled cells are glyphs
 TEXT_MIN = 12           # ... and at least this many glyph cells (a few words)
+# A title Start left (the `start` fact, the Start probe's) is a page of text only with
+# this share or more: a console's title draws its logo in tiles, whose edges in one
+# colour read as glyphs. Ninja Gaiden's title, its name in big letters over four lines of
+# credits, was 63% glyphs and turned down for an intro scene; Hatris's copyright page is
+# 98%, Final Fantasy's prologue 99% (2026-12-17). A title a walk found keeps TEXT_SHARE:
+# 666's tutorial page, words in its own font, is 68%.
+TITLE_TEXT_SHARE = 0.8
 SCREEN_CELLS = 4        # a known bad screen matches with up to this many of 192 cells different
 # A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
 # game's own screens (a publisher presents, a homebrew game's credits greet: Mistral
@@ -231,10 +238,12 @@ def logo_share(sig, title, cells: list[int]) -> float | None:
     return sum(sig[k] == title[k] for k in cells) / len(cells)
 
 
-def is_text(facts: dict) -> bool:
-    """A page of text: most of what is on the screen is font glyphs (frames.text_page)."""
+def is_text(facts: dict, kind: str = "snap") -> bool:
+    """A page of text: most of what is on the screen is font glyphs (frames.text_page), or
+    for a title the Start probe found nearly all of it (TITLE_TEXT_SHARE)."""
     glyphs, filled = facts.get("glyphs"), facts.get("filled")
-    return glyphs is not None and glyphs >= TEXT_MIN and glyphs >= TEXT_SHARE * filled
+    share = TITLE_TEXT_SHARE if kind == "title" and facts.get("start") else TEXT_SHARE
+    return glyphs is not None and glyphs >= TEXT_MIN and glyphs >= share * filled
 
 
 def intro_words(text: str) -> list[str]:
@@ -295,7 +304,7 @@ def judge(facts: dict, kind: str, screens=()) -> list[str]:
         out.append("unstable")
     if known_screen(facts, screens) or facts.get("machine"):
         out.append("boot")
-    if is_text(facts) and (not facts.get("plays") if kind == "snap" else not facts.get("alone", False)):
+    if is_text(facts, kind) and (not facts.get("plays") if kind == "snap" else not facts.get("alone", False)):
         out.append("text")
     if kind == "snap" and facts.get("answers") is False:
         out.append("story")
