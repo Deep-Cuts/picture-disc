@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, library, lists, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, library, lists, publish, purity, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -306,6 +306,31 @@ enum Dev {
         /// where the trace or fixture goes
         #[arg(long, value_name = "FILE")]
         timeline: PathBuf,
+    },
+    /// run dumps on two builds of their core and compare memory and pictures (purity.rs)
+    Purity {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+        /// the cores folder to compare with (the unpatched build)
+        #[arg(long, value_name = "DIR")]
+        cores: PathBuf,
+        /// the cores folder checked (the patched build)
+        #[arg(long, value_name = "DIR")]
+        with: PathBuf,
+        #[arg(long, default_value = "c64", value_parser = system_names())]
+        system: String,
+        /// a system's alternate core instead of its own
+        #[arg(long, value_name = "CORE")]
+        core: Option<String>,
+        #[arg(long, default_value_t = 6000)]
+        frames: u64,
+        /// press fire for 6 frames every 300 from frame 600
+        #[arg(long, conflicts_with = "script")]
+        fire: bool,
+        #[arg(long, value_name = "FILE")]
+        script: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
     },
     /// time the pixel pass on Picture Disc's own PNGs, as frames of a system
     Bench {
@@ -1187,6 +1212,26 @@ fn cmd_dev(d: Dev) -> i32 {
             let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), walk, &timeline);
             println!("{}", crate::json::dumps(&r, None));
             i32::from(r["ok"] != true)
+        }
+        Dev::Purity { files, cores, with, system, core, frames, fire, script, jobs } => {
+            let script = match script.as_deref().map(run::read_script_file).transpose() {
+                Ok(s) if fire => s.or(Some(purity::fire(frames))),
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("dev purity: {e}");
+                    return 2;
+                }
+            };
+            let core = match alternate(core.as_deref(), Some(&system)) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("dev purity: {e}");
+                    return 2;
+                }
+            };
+            let sys = systems::get(&system).expect("a system's name");
+            let (a, b) = (core_path(&cores, sys, core.as_deref()), core_path(&with, sys, core.as_deref()));
+            purity::purity([&a, &b], &files, Some(&system), frames, script.as_ref(), jobs)
         }
         Dev::Bench { files, system, format, seconds } => {
             let Some(fmt) = dev::format_named(&format) else {
