@@ -279,7 +279,7 @@ pub fn formats(work: &Path, out: &Path) -> (Vec<String>, bool) {
     report!("submissions/", &t);
     let mut t = Tally::default();
     for p in files(&work.join("contributed"), "json") {
-        json_file(&mut t, work, out, &p, |v| dumps_with(v, Dumps { indent: Some(1), sort_keys: true, ascii: true }) + "\n");
+        json_file(&mut t, work, out, &p, |v| dumps_with(v, Dumps { indent: Some(1), sort_keys: true, ascii: true, compact: false }) + "\n");
     }
     report!("contributed/", &t);
 

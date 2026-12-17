@@ -1,12 +1,15 @@
-//! People's verdicts on takes (verdicts.py's list format), and the known bad screens they
-//! add to (screens/<system>.tsv). Ranking takes by them and replaying the rules over them
-//! come with task d664c3f5.
+//! People's verdicts on takes, and the rules run again over them (verdicts.py): the list
+//! format, its check and merge, ranking a dump's takes by them for publishing, the replay
+//! `verdicts replay` (scripts/check-verdicts) prints, and the known bad screens takes marked
+//! `boot` add to (screens/<system>.tsv).
 //!
 //! A verdict line is tab-separated: system, sha1, kind, take, verdict, reason, ref, day
 //! (`# ` lines are comments).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+
+use serde_json::Value;
 
 use crate::json::py_repr;
 use crate::takes;
@@ -201,6 +204,140 @@ pub fn add_screen(work: &Path, v: &Verdict, sig: &str) -> std::io::Result<PathBu
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
     writeln!(f, "{head}{sig}\tmarked boot on {} take {}, {}", &v.sha1[..12.min(v.sha1.len())], v.take, v.day)?;
     Ok(path)
+}
+
+// -- ranking and replaying ----------------------------------------------------------------
+
+fn takes_of<'a>(report: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
+    report.get(field).and_then(Value::as_array).into_iter().flatten()
+}
+
+fn field<'a>(t: &'a Value, k: &str) -> &'a str {
+    t.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+/// A dump's takes after the verdicts on them (design section 7, How they are ranked):
+/// `none` drops every take of its kind, `bad` drops a take, `ok` or `best` brings back a
+/// take the rules turned down (after the kept ones), and `best` goes first. Each take comes
+/// back with its new rank, 1 first in each kind. A contributed take comes back as a
+/// turned-down one does, after them.
+pub fn ranked(report: &Value, lines: &[Verdict]) -> Vec<Value> {
+    let (system, sha1) = (report.get("system").and_then(Value::as_str), report.get("sha1").and_then(Value::as_str));
+    let mut mine: HashMap<(&str, &str), &str> = HashMap::new();
+    for v in lines.iter().filter(|v| Some(v.system.as_str()) == system && Some(v.sha1.as_str()) == sha1) {
+        mine.insert((&v.kind, &v.take), &v.verdict);
+    }
+    let said = |kind: &str, take: &str| mine.get(&(kind, take)).copied();
+    let mut out = Vec::new();
+    for kind in KINDS {
+        if said(kind, "*") == Some("none") {
+            continue;
+        }
+        let mut kept: Vec<&Value> = takes_of(report, "takes").filter(|t| field(t, "kind") == kind).collect();
+        kept.sort_by(|a, b| a["rank"].as_f64().unwrap_or(0.0).total_cmp(&b["rank"].as_f64().unwrap_or(0.0)));
+        let back = takes_of(report, "rejects")
+            .chain(takes_of(report, "contributed"))
+            .filter(|t| field(t, "kind") == kind && matches!(said(kind, field(t, "take")), Some("ok" | "best")));
+        let mut these: Vec<&Value> = kept.into_iter().chain(back).filter(|t| said(kind, field(t, "take")) != Some("bad")).collect();
+        these.sort_by_key(|t| said(kind, field(t, "take")) != Some("best"));
+        for (n, t) in these.into_iter().enumerate() {
+            let mut t = t.clone();
+            if let Some(o) = t.as_object_mut() {
+                o.insert("rank".into(), (n + 1).into());
+            }
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// A dump's report in the work folder, None when it has none that reads.
+pub fn report(work: &Path, system: &str, sha1: &str) -> Option<Value> {
+    let path = work.join("takes").join(system).join(sha1.get(..2).unwrap_or(sha1)).join(format!("{sha1}.json"));
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// What `replay` found: `caught` and `missed` (bad takes the rules do and don't turn down),
+/// `wrong` and `passed` (good takes they do and don't), `gone` (no report or no such take
+/// in it), each take with the reasons the rules gave it.
+#[derive(Debug, Default)]
+pub struct Replay {
+    pub caught: Vec<(Verdict, Vec<&'static str>)>,
+    pub missed: Vec<(Verdict, Vec<&'static str>)>,
+    pub wrong: Vec<(Verdict, Vec<&'static str>)>,
+    pub passed: Vec<(Verdict, Vec<&'static str>)>,
+    pub gone: Vec<(Verdict, Vec<&'static str>)>,
+}
+
+/// Judge each take with an ok, best or bad verdict again from the facts its dump's report
+/// saved, with the work folder's known screens.
+pub fn replay(work: &Path, lines: &[Verdict]) -> Replay {
+    let mut out = Replay::default();
+    let mut known: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for v in lines {
+        if v.verdict == "none" {
+            continue;
+        }
+        let r = report(work, &v.system, &v.sha1);
+        let entry = r.as_ref().and_then(|r| {
+            takes_of(r, "takes").chain(takes_of(r, "rejects")).find(|t| field(t, "take") == v.take && field(t, "kind") == v.kind).cloned()
+        });
+        let Some(entry) = entry else {
+            let sent = crate::verify::contributed(work, &v.system, &v.sha1);
+            if !sent.takes.iter().any(|t| field(t, "take") == v.take) {
+                out.gone.push((v.clone(), Vec::new())); // a contributed take has no facts to judge: left out
+            }
+            continue;
+        };
+        let screens = known.entry(v.system.clone()).or_insert_with(|| screens(work, &v.system));
+        let facts = entry.get("facts").cloned().unwrap_or(Value::Object(Default::default()));
+        let reasons = takes::judge(&facts, &v.kind, screens);
+        let good = v.verdict == "ok" || v.verdict == "best";
+        let into = match (good, reasons.is_empty()) {
+            (true, false) => &mut out.wrong,
+            (true, true) => &mut out.passed,
+            (false, false) => &mut out.caught,
+            (false, true) => &mut out.missed,
+        };
+        into.push((v.clone(), reasons));
+    }
+    out
+}
+
+/// The takes marked bad as `boot` whose screen screens/<system>.tsv doesn't know yet, each
+/// with its coarse signature (one per screen).
+pub fn boot_screens(work: &Path, lines: &[Verdict]) -> Vec<(Verdict, String)> {
+    let mut out = Vec::new();
+    let mut known: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for v in lines {
+        if v.verdict != "bad" || v.reason != "boot" {
+            continue;
+        }
+        let Some(r) = report(work, &v.system, &v.sha1).filter(|r| takes::truthy(Some(r))) else { continue };
+        let Some(entry) = takes_of(&r, "takes").chain(takes_of(&r, "rejects")).find(|t| field(t, "take") == v.take) else { continue };
+        let sig = entry.get("facts").and_then(|f| f.get("screen")).filter(|s| takes::truthy(Some(s)));
+        let Some(sig) = sig.and_then(Value::as_str) else { continue };
+        let screens = known.entry(v.system.clone()).or_insert_with(|| screens(work, &v.system));
+        if takes::known_screen(&serde_json::json!({"screen": sig}), screens).is_some() {
+            continue;
+        }
+        screens.push((sig.to_string(), v.take.clone()));
+        out.push((v.clone(), sig.to_string()));
+    }
+    out
+}
+
+/// Add each screen to its system's screens/<system>.tsv, named for the take it came from,
+/// so capture turns it down as `boot` from then on. Returns the files written.
+pub fn add_screens(work: &Path, found: &[(Verdict, String)]) -> std::io::Result<Vec<PathBuf>> {
+    let mut wrote: Vec<PathBuf> = Vec::new();
+    for (v, sig) in found {
+        let path = add_screen(work, v, sig)?;
+        if !wrote.contains(&path) {
+            wrote.push(path);
+        }
+    }
+    Ok(wrote)
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, dev, library, roundtrip, run, systems, verify};
+use crate::{batch, dev, library, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -21,6 +21,15 @@ enum Cmd {
     Capture(CaptureArgs),
     /// make a contributed submission's takes again from your own copy
     Verify(VerifyArgs),
+    /// write a contact sheet of takes to review (static HTML)
+    Sheet(SheetArgs),
+    /// the verdict list: import a contact sheet's, check one, replay the rules over it
+    #[command(subcommand)]
+    Verdicts(VerdictsCmd),
+    /// copy the reviewed takes into masters, with the manifest and verdicts
+    Publish(PublishArgs),
+    /// withdrawn.tsv frame lines for every dump of a game; check a takedown log
+    Takedown(TakedownArgs),
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
@@ -46,6 +55,97 @@ struct VerifyArgs {
     /// work folder (or PICTURE_DISC_WORK)
     #[arg(long)]
     work: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct SheetArgs {
+    /// only this system's dumps
+    #[arg(long, value_parser = system_names())]
+    system: Option<String>,
+    /// N dumps at random, for the check before a release
+    #[arg(long, value_name = "N")]
+    sample: Option<usize>,
+    /// the sample's random seed, to draw the same sample again
+    #[arg(long)]
+    seed: Option<i64>,
+    /// where to write it (default sheet-<system>.html in the work folder)
+    #[arg(long, value_name = "FILE")]
+    out: Option<PathBuf>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum VerdictsCmd {
+    /// read the verdicts a contact sheet saved into the work folder
+    Import {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// add the screens of takes marked boot to screens/<system>.tsv, or don't (default: ask)
+        #[arg(long, value_parser = ["add", "skip"])]
+        screens: Option<String>,
+        /// work folder (or PICTURE_DISC_WORK)
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
+    /// check verdict lists: they parse, one line a take, a file's own system
+    Check {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+    },
+    /// run the rules again over every take with a verdict (what scripts/check-verdicts did)
+    Replay {
+        /// work folder (or PICTURE_DISC_WORK)
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+struct PublishArgs {
+    /// checkout of masters (or PICTURE_DISC_MASTERS): its verdicts and takedown log are read, its frames/ and verdicts/ written
+    #[arg(long, value_name = "DIR")]
+    repo: Option<PathBuf>,
+    /// only these (repeatable)
+    #[arg(long, value_parser = system_names())]
+    system: Vec<String>,
+    /// the day for a take with none, YYYY-MM-DD (default today, UTC)
+    #[arg(long)]
+    day: Option<String>,
+    /// write a folder for your own Liner Notes to --out instead: unlisted and unreviewed takes too; never for a pressing
+    #[arg(long)]
+    own: bool,
+    /// the folder --own writes
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct TakedownArgs {
+    /// the game's title as the DATs give it, before any ( or [
+    #[arg(long)]
+    game: Option<String>,
+    #[arg(long, value_parser = system_names())]
+    system: Option<String>,
+    /// the issue (#12) or a word (mail) the notice came by
+    #[arg(long)]
+    r#ref: Option<String>,
+    /// YYYY-MM-DD (default today)
+    #[arg(long)]
+    day: Option<String>,
+    /// read these DATs instead of fetching the system's (DOS: DOS.dat)
+    #[arg(long, value_name = "FILE")]
+    dat: Vec<PathBuf>,
+    /// who asked and why, for the line's last field (default: what it covers)
+    #[arg(long)]
+    why: Option<String>,
+    /// check takedown logs (masters' withdrawn.tsv) instead
+    #[arg(long, num_args = 1.., value_name = "FILE")]
+    check: Vec<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -334,6 +434,341 @@ fn cmd_verify(a: VerifyArgs) -> i32 {
     result.code()
 }
 
+/// A count with thousands separators, as Python's `{n:,}`.
+pub fn commas(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
+}
+
+/// Path.as_uri(): file:// and the path, each byte but letters, digits, `_.-~/` as %XX.
+pub fn as_uri(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::from("file://");
+    for b in p.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"_.-~/".contains(b) {
+            out.push(char::from(*b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn cmd_sheet(a: SheetArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    let (path, n) = match sheet::build(&work, a.system.as_deref(), a.sample, a.out.as_deref(), a.seed) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("sheet: {e}");
+            return 1;
+        }
+    };
+    if n == 0 {
+        let of = a.system.as_deref().map_or(String::new(), |s| format!(" of {s}"));
+        eprintln!("sheet: no captures{of} in {} yet; wrote an empty sheet at {}", work.display(), path.display());
+        return 1;
+    }
+    println!("sheet: {} dump{} at {}", commas(n as u64), plural(n), as_uri(&sheet::resolve(&path)));
+    0
+}
+
+fn ask(question: &str) -> bool {
+    use std::io::Write;
+    print!("{question} [y/N] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => false,
+        Ok(_) => matches!(line.trim().to_lowercase().as_str(), "y" | "yes"),
+    }
+}
+
+fn cmd_verdicts_import(file: &Path, screens: Option<&str>, work: Option<&Path>) -> i32 {
+    use std::io::IsTerminal;
+    let work = work_folder(work);
+    let new = match verdicts::read(file) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("verdicts: {e}");
+            return 1;
+        }
+    };
+    let problems = verdicts::check(&new, None);
+    if !problems.is_empty() {
+        let mut lines = vec![format!("{} has lines that don't go together:", file.display())];
+        lines.extend(problems);
+        eprintln!("verdicts: {}", lines.join("\n  "));
+        return 1;
+    }
+    let path = work.join("verdicts.tsv");
+    let old = if path.is_file() {
+        match verdicts::read(&path) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("verdicts: {e}");
+                return 1;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let shown = verdicts::sheet_dumps(&std::fs::read_to_string(file).unwrap_or_default());
+    let merged = verdicts::merge(&old, &new, &shown);
+    let before: std::collections::HashMap<_, _> = old.iter().map(|v| (v.key(), v)).collect();
+    let changed = new.iter().filter(|v| before.get(&v.key()) != Some(v)).count();
+    let new_keys: std::collections::HashSet<_> = new.iter().map(|v| v.key()).collect();
+    let cleared = old.iter().filter(|v| shown.contains(&(v.system.clone(), v.sha1.clone())) && !new_keys.contains(&v.key())).count();
+    if let Err(e) = verdicts::write(&path, &merged) {
+        eprintln!("verdicts: {e}");
+        return 1;
+    }
+    let dumps = new.iter().map(|v| (&v.system, &v.sha1)).collect::<std::collections::HashSet<_>>().len();
+    let words = [("ok", "good"), ("best", "to keep"), ("bad", "bad"), ("none", "none fit")];
+    let counts: Vec<String> = words
+        .iter()
+        .filter_map(|(k, w)| {
+            let n = new.iter().filter(|v| v.verdict == *k).count();
+            (n > 0).then(|| format!("{n} {w}"))
+        })
+        .collect();
+    println!(
+        "verdicts: {} read for {} dump{} ({}); {} new or changed{}; {} has {}",
+        commas(new.len() as u64),
+        commas(dumps as u64),
+        plural(dumps),
+        counts.join(", "),
+        commas(changed as u64),
+        if cleared > 0 { format!(", {} cleared", commas(cleared as u64)) } else { String::new() },
+        path.display(),
+        commas(merged.len() as u64)
+    );
+    let boots = verdicts::boot_screens(&work, &merged);
+    if !boots.is_empty() {
+        let names: std::collections::BTreeSet<&str> = boots.iter().map(|(v, _)| v.system.as_str()).collect();
+        let n = boots.len();
+        let found = format!(
+            "{n} take{} marked boot show {} screens/{}.tsv doesn't know",
+            plural(n),
+            if n == 1 { "a screen" } else { "screens" },
+            names.into_iter().collect::<Vec<_>>().join(".tsv, screens/")
+        );
+        let question = format!("{found}. Add {}, so captures turn it down from now on?", if n > 1 { "them" } else { "it" });
+        if screens == Some("add") || (screens.is_none() && std::io::stdin().is_terminal() && ask(&question)) {
+            match verdicts::add_screens(&work, &boots) {
+                Ok(files) => {
+                    for f in files {
+                        println!("verdicts: added to {}", f.display());
+                    }
+                }
+                Err(e) => {
+                    eprintln!("verdicts: {e}");
+                    return 1;
+                }
+            }
+        } else if screens.is_none() {
+            println!("verdicts: {found}; run again with --screens add to add them");
+        }
+    }
+    let r = verdicts::replay(&work, &merged);
+    println!(
+        "verdicts: the rules catch {} of {} bad takes and turn down {} of {} good ones",
+        r.caught.len(),
+        r.caught.len() + r.missed.len(),
+        r.wrong.len(),
+        r.wrong.len() + r.passed.len()
+    );
+    0
+}
+
+fn cmd_verdicts_check(files: &[PathBuf]) -> i32 {
+    let mut failed = false;
+    for name in files {
+        let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let problems = match verdicts::read(name) {
+            Ok(lines) => verdicts::check(&lines, systems::get(&stem).map(|s| s.id)),
+            Err(e) => vec![e],
+        };
+        for p in &problems {
+            eprintln!("{}: {p}", name.display());
+        }
+        failed |= !problems.is_empty();
+    }
+    i32::from(failed)
+}
+
+/// scripts/check-verdicts: the rules run again over the work folder's verdicts. Fails only
+/// on a list it can't read or whose lines don't go together.
+fn cmd_verdicts_replay(work: Option<&Path>) -> i32 {
+    let work = work_folder(work);
+    let path = work.join("verdicts.tsv");
+    if !path.is_file() {
+        println!("verdicts: none in {}, nothing to replay", work.display());
+        return 0;
+    }
+    let lines = match verdicts::read(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("verdicts: {e}");
+            return 1;
+        }
+    };
+    let problems = verdicts::check(&lines, None);
+    if !problems.is_empty() {
+        for p in problems {
+            eprintln!("verdicts: {}: {p}", path.display());
+        }
+        return 1;
+    }
+    let r = verdicts::replay(&work, &lines);
+    let gone = if r.gone.is_empty() { String::new() } else { format!("; {} takes have no report", r.gone.len()) };
+    println!(
+        "verdicts: the rules catch {} of {} bad takes and turn down {} of {} good ones{gone}",
+        r.caught.len(),
+        r.caught.len() + r.missed.len(),
+        r.wrong.len(),
+        r.wrong.len() + r.passed.len()
+    );
+    for (v, reasons) in &r.wrong {
+        println!("  good, turned down ({}): {} {} {} {}", reasons.join("+"), v.system, v.sha1, v.kind, v.take);
+    }
+    for (v, _) in &r.missed {
+        let reason = if v.reason.is_empty() { "no reason" } else { &v.reason };
+        println!("  bad ({reason}), not caught: {} {} {} {}", v.system, v.sha1, v.kind, v.take);
+    }
+    0
+}
+
+/// --repo, else PICTURE_DISC_MASTERS: a checkout of masters (Deep-Cuts/masters).
+fn masters_repo(arg: Option<&Path>) -> Option<PathBuf> {
+    match arg {
+        Some(a) => Some(expand(a)),
+        None => std::env::var_os("PICTURE_DISC_MASTERS").filter(|v| !v.is_empty()).map(|v| expand(Path::new(&v))),
+    }
+}
+
+fn cmd_publish(a: PublishArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    let repo = masters_repo(a.repo.as_deref());
+    if let Some(r) = repo.as_ref().filter(|r| !r.is_dir()) {
+        eprintln!("publish: {} isn't a folder", r.display());
+        return 1;
+    }
+    let today = {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        publish::utc_day(secs)
+    };
+    let day = a.day.clone().filter(|d| !d.is_empty()).unwrap_or(today);
+    let p = match publish::build(&work, repo.as_deref(), &a.system, a.own, a.out.as_deref(), &day) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("publish: {e}");
+            return 1;
+        }
+    };
+    let dumps = p.rows.iter().map(|t| (&t.system, &t.sha1)).collect::<std::collections::HashSet<_>>().len();
+    let mut why: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    for r in &p.refused {
+        *why.entry(r[4].as_str()).or_default() += 1;
+    }
+    let changed = if p.own {
+        format!("{} PNGs", commas(p.added.len() as u64))
+    } else {
+        format!("{} PNGs in, {} out, {} verdicts", commas(p.added.len() as u64), commas(p.removed.len() as u64), commas(p.verdicts as u64))
+    };
+    let refused = if why.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; refused {} ({})",
+            why.iter().map(|(w, n)| format!("{n} {w}")).collect::<Vec<_>>().join(", "),
+            work.join("refused.tsv").display()
+        )
+    };
+    println!(
+        "publish: {} takes of {} dumps in {} ({changed}){refused}",
+        commas(p.rows.len() as u64),
+        commas(dumps as u64),
+        p.root.display()
+    );
+    if !p.read_withdrawn {
+        eprintln!("publish: no takedown log read (name masters with --repo or PICTURE_DISC_MASTERS)");
+    }
+    if !p.own {
+        println!("publish: look over `git -C {} status`, then commit and push masters", p.root.display());
+    }
+    0
+}
+
+fn cmd_takedown(a: TakedownArgs) -> i32 {
+    if !a.check.is_empty() {
+        let mut failed = false;
+        for name in &a.check {
+            let problems = match takedowns::read(name) {
+                Ok(lines) => takedowns::check(&lines),
+                Err(e) => vec![e],
+            };
+            for p in &problems {
+                eprintln!("{}: {p}", name.display());
+            }
+            failed |= !problems.is_empty();
+        }
+        return i32::from(failed);
+    }
+    let (Some(game), Some(system), Some(r#ref)) = (a.game.as_deref(), a.system.as_deref(), a.r#ref.as_deref()) else {
+        eprintln!("takedown: --game, --system and --ref go together (or --check FILE)");
+        return 2;
+    };
+    if game.is_empty() || r#ref.is_empty() {
+        eprintln!("takedown: --game, --system and --ref go together (or --check FILE)");
+        return 2;
+    }
+    let dats = if a.dat.is_empty() {
+        takedowns::fetch_dats(system, crate::lists::fetch).map_err(|e| e.to_string())
+    } else {
+        a.dat.iter().map(|d| std::fs::read(d).map_err(|e| format!("{}: {e}", d.display()))).collect()
+    };
+    let dats = match dats {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("takedown: can't read the DATs: {e}");
+            return 1;
+        }
+    };
+    let day = a.day.clone().filter(|d| !d.is_empty()).unwrap_or_else(publish::today);
+    let (mut found, names) = takedowns::game_lines(&dats, system, game, r#ref, &day);
+    if let Some(why) = a.why.as_deref().filter(|w| !w.is_empty()) {
+        for t in &mut found {
+            t.why = why.to_string();
+        }
+    }
+    if found.is_empty() {
+        let near = if names.is_empty() { String::new() } else { format!("; entries and titles near it: {}", names.join("; ")) };
+        eprintln!("takedown: no {system} game titled {} has a dump to take down{near}", crate::json::py_repr(game));
+        return 1;
+    }
+    let what = if systems::get(system).is_some_and(|s| !s.programs_dat.is_empty()) { "programs" } else { "sha1s" };
+    eprintln!("takedown: {} {what} from {} entries: {}", found.len(), names.len(), names.join("; "));
+    for t in found {
+        println!("{}", t.line());
+    }
+    0
+}
+
 fn cmd_dev(d: Dev) -> i32 {
     match d {
         Dev::Formats { work, out } => {
@@ -393,6 +828,12 @@ pub fn main() -> i32 {
     match cli.command {
         Cmd::Capture(a) => cmd_capture(a),
         Cmd::Verify(a) => cmd_verify(a),
+        Cmd::Sheet(a) => cmd_sheet(a),
+        Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
+        Cmd::Verdicts(VerdictsCmd::Check { files }) => cmd_verdicts_check(&files),
+        Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),
+        Cmd::Publish(a) => cmd_publish(a),
+        Cmd::Takedown(a) => cmd_takedown(a),
         Cmd::Child => run::child_main(),
         Cmd::Dev(d) => cmd_dev(d),
     }

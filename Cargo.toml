@@ -17,7 +17,11 @@ sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 clap = { version = "4", features = ["derive"] }
-toml = { version = "0.8", default-features = false, features = ["parse"] }
+toml = { version = "0.8", default-features = false, features = ["parse", "preserve_order"] }
+# HTTPS for `takedown --game` and `cores build` (CWSDPMI): rustls on ring, not aws-lc,
+# which would be a C library beside zlib.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [profile.release]
 debug = "line-tables-only"

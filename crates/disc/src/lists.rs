@@ -10,6 +10,58 @@ use std::path::{Path, PathBuf};
 
 use crate::systems;
 
+/// Where a list's DAT is fetched from (lists.RAW).
+pub const RAW: &str = "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{list}/{name}";
+/// Where a system's program DAT is fetched from (lists.PROGRAM_RAW).
+pub const PROGRAM_RAW: &str = "https://raw.githubusercontent.com/libretro/libretro-database/master/dat/{name}";
+
+/// Why a fetch failed: the server's status, or anything else.
+#[derive(Debug)]
+pub enum FetchError {
+    Status(u16),
+    Other(String),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            FetchError::Status(code) => write!(f, "HTTP Error {code}"),
+            FetchError::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// A file over HTTPS (lists.fetch): 120 s at most, any size a DAT has. rustls runs on
+/// ring, whose provider rustls deprecates for lacking post-quantum key exchange; what comes
+/// this way is public and checked by its hash (CWSDPMI) or blob sha (lists), and the other
+/// provider, aws-lc, is a C library (docs/rust.md, "Dependencies").
+#[allow(deprecated)]
+pub fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
+    let tls = ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(120))).tls_config(tls).build().into();
+    match agent.get(url).header("User-Agent", "picture-disc").call() {
+        Ok(mut r) => r.body_mut().with_config().limit(1 << 30).read_to_vec().map_err(|e| FetchError::Other(e.to_string())),
+        Err(ureq::Error::StatusCode(code)) => Err(FetchError::Status(code)),
+        Err(e) => Err(FetchError::Other(e.to_string())),
+    }
+}
+
+/// urllib.parse.quote(s): every byte but letters, digits, `_.-~` and `/` as %XX.
+pub fn quote(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"_.-~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// A dump two lists name counts as the first's.
 pub const LISTS: [&str; 4] = ["no-intro", "redump", "tosec", "homebrew"];
 pub const HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every dump in libretro-database's metadat/{path}\n";

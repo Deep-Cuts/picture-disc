@@ -128,7 +128,7 @@ pub fn submission_path(work: &Path, system: &str, sha1: &str) -> PathBuf {
 
 /// A submission's text: indented by one, keys sorted, non-ASCII as it is.
 pub fn submission_text(sub: &Value) -> String {
-    dumps_with(sub, Dumps { indent: Some(1), sort_keys: true, ascii: false }) + "\n"
+    dumps_with(sub, Dumps { indent: Some(1), sort_keys: true, ascii: false, compact: false }) + "\n"
 }
 
 /// Write a capture's submission to <work>/submissions/<system>-<sha1>.json. Err when there
@@ -442,7 +442,7 @@ fn add(work: &Path, sub: &Value, fresh: &[&Value], by: &str, r#ref: &str, day: &
     data.recipes = sorted.into_iter().collect();
     std::fs::create_dir_all(path.parent().expect("a folder"))?;
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, dumps_with(&data.to_value(), Dumps { indent: Some(1), sort_keys: true, ascii: true }) + "\n")?;
+    std::fs::write(&tmp, dumps_with(&data.to_value(), Dumps { indent: Some(1), sort_keys: true, ascii: true, compact: false }) + "\n")?;
     std::fs::rename(&tmp, &path)
 }
 
@@ -509,7 +509,7 @@ pub fn today() -> String {
 }
 
 /// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
-fn civil(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;

@@ -5,6 +5,7 @@
 pub mod batch;
 pub mod cli;
 pub mod cores;
+pub mod dat;
 pub mod dev;
 pub mod dos;
 pub mod json;
@@ -14,7 +15,9 @@ pub mod pixels;
 pub mod publish;
 pub mod roundtrip;
 pub mod run;
+pub mod sheet;
 pub mod systems;
+pub mod takedowns;
 pub mod takes;
 pub mod trace;
 pub mod verdicts;

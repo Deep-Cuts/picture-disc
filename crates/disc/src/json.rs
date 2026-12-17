@@ -125,17 +125,19 @@ pub fn dumps(v: &Value, indent: Option<usize>) -> String {
     dumps_with(v, Dumps { indent, ..Dumps::default() })
 }
 
-/// `json.dumps`' other arguments: `indent`, `sort_keys`, and `ensure_ascii` (true by default).
+/// `json.dumps`' other arguments: `indent`, `sort_keys`, `ensure_ascii` (true by default),
+/// and `compact` for `separators=(",", ":")`.
 #[derive(Clone, Copy, Debug)]
 pub struct Dumps {
     pub indent: Option<usize>,
     pub sort_keys: bool,
     pub ascii: bool,
+    pub compact: bool,
 }
 
 impl Default for Dumps {
     fn default() -> Self {
-        Dumps { indent: None, sort_keys: false, ascii: true }
+        Dumps { indent: None, sort_keys: false, ascii: true, compact: false }
     }
 }
 
@@ -153,7 +155,8 @@ fn write(out: &mut String, v: &Value, how: Dumps, depth: usize) {
             out.push_str(&" ".repeat(n * depth));
         }
     };
-    let sep = if how.indent.is_some() { "," } else { ", " };
+    let sep = if how.indent.is_some() || how.compact { "," } else { ", " };
+    let colon = if how.compact { ":" } else { ": " };
     match v {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -185,7 +188,7 @@ fn write(out: &mut String, v: &Value, how: Dumps, depth: usize) {
                 }
                 newline(out, depth + 1);
                 string(out, k, how.ascii);
-                out.push_str(": ");
+                out.push_str(colon);
                 write(out, x, how, depth + 1);
             }
             newline(out, depth);
@@ -299,7 +302,7 @@ mod tests {
         assert_eq!(dumps(&v, None), "{\"a\": [1, 2.5, \"\\u00e9\"], \"b\": {}, \"c\": []}");
         assert_eq!(dumps(&v, Some(1)), "{\n \"a\": [\n  1,\n  2.5,\n  \"\\u00e9\"\n ],\n \"b\": {},\n \"c\": []\n}");
         assert_eq!(dumps(&json!("😀"), None), "\"\\ud83d\\ude00\"");
-        let how = Dumps { indent: Some(1), sort_keys: true, ascii: false };
+        let how = Dumps { indent: Some(1), sort_keys: true, ascii: false, compact: false };
         assert_eq!(
             dumps_with(&json!({"b": "é", "a": {"d": 1, "c": 2}}), how),
             "{\n \"a\": {\n  \"c\": 2,\n  \"d\": 1\n },\n \"b\": \"é\"\n}"
