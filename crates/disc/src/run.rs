@@ -337,9 +337,8 @@ pub struct Job {
     pub purity: Option<crate::purity::Ask>,
 }
 
-/// The systems the Rust build picks takes on by rule (the pad systems and the C64); the
-/// others name frames with --at until their tasks port their pickers.
-pub const PICKS: [&str; 5] = ["gb", "gbc", "nes", "c64", "zx"];
+/// The systems the Rust build picks takes on by rule.
+pub const PICKS: [&str; 6] = ["gb", "gbc", "nes", "c64", "zx", "dos"];
 
 /// Why a child's capture failed, as `_classify` sorts it.
 #[derive(Debug)]
@@ -347,6 +346,9 @@ pub enum Failure {
     Core(CoreError),
     Unreadable(String),
     Launch(String, Vec<String>),
+    /// A system without a state from power-on (System.boot_state) whose game never got far
+    /// enough for one: what it says, and what the screen said (run.NeverRan).
+    NeverRan(String, String),
     /// Python's ValueError and anything else: "core", with the type's name in front.
     Other(String),
 }
@@ -371,9 +373,26 @@ impl Failure {
             }
             Failure::Unreadable(d) => json!({"ok": false, "error": "unreadable", "detail": d}),
             Failure::Launch(d, p) => json!({"ok": false, "error": "launch", "detail": d, "programs": p}),
+            Failure::NeverRan(d, text) if text.is_empty() => json!({"ok": false, "error": "never ran", "detail": d}),
+            Failure::NeverRan(d, text) => json!({"ok": false, "error": "never ran", "detail": d, "text": text}),
             Failure::Other(d) => json!({"ok": false, "error": "core", "detail": d}),
         }
     }
+}
+
+/// The failure of a game that never ran long enough to save a state, by the screen's text
+/// ("" when the system reads none): DOSBox Pure saves states only while a program runs, so
+/// a game that stops at once (no DPMI host, the wrong machine) leaves nothing to pick from.
+fn never_ran(text: String) -> Failure {
+    static PROMPT: std::sync::LazyLock<fancy_regex::Regex> =
+        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"[A-Z]:\\[^>]*>\S*$").expect("a pattern of run.py's"));
+    let said = crate::images::py_lines(&text)
+        .iter()
+        .rev()
+        .map(|l| PROMPT.replace_all(l, "").trim().to_string())
+        .find(|l| !l.is_empty())
+        .map_or(String::new(), |l| format!("; the screen said: {l}"));
+    Failure::NeverRan(format!("the game never ran long enough to save a state{said}"), text)
 }
 
 fn py_io_name(e: &std::io::Error) -> &'static str {
@@ -488,12 +507,6 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         let Some(r) = walk::walk_of(system.id).filter(|_| !has_inputs) else {
             return Err(Failure::Other("ValueError: a walk is for a system with moves, and its script only pins options".into()));
         };
-        if r.text == Some(walk::Reader::Dos) {
-            return Err(Failure::Other(format!(
-                "ValueError: walking {} games isn't in the Rust build yet; run ./picture-disc",
-                system.name
-            )));
-        }
         if let Some((pins, inputs)) = r.boot.and_then(|b| b(&dump.name, &dump.data)) {
             boot_pins = pins;
             started = inputs;
@@ -609,11 +622,11 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         let check = f == check_at + STATE_CHECK;
         let look = trace.as_ref().is_some_and(|t| want || t.looks_at(f));
         let read = sample || want || check || look;
-        let t = retro::sys::process_cpu();
+        let t = retro::sys::thread_cpu();
         let keys = pressed.get(&f).unwrap_or(&none);
         let ran = if read { core.run(1, keys) } else { core.pass(1, keys) };
         ran?;
-        emu += retro::sys::process_cpu() - t;
+        emu += retro::sys::thread_cpu() - t;
         if f == check_at {
             state = core.save().ok();
         }
@@ -729,6 +742,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let mut missed: Vec<String> = options.iter().filter(|(k, v)| core.option(k).as_ref() != Some(v)).map(|(k, _)| k.clone()).collect();
     missed.sort();
     let refused = core.refused();
+    let emu = emulation(emu);
     core.close();
     let mut report = Map::new();
     report.insert("ok".into(), true.into());
@@ -776,7 +790,13 @@ pub struct Ran<'a> {
     pub cpu0: f64,
 }
 
-/// The core with the CPU spent inside it counted: a report's `cpu.emulation`.
+/// The CPU spent in the core: `inside`, this thread's inside its calls, and all of every
+/// other thread's, which are the core's own (DOSBox Pure runs DOS on one).
+fn emulation(inside: f64) -> f64 {
+    inside + (retro::sys::process_cpu() - retro::sys::thread_cpu()).max(0.0)
+}
+
+/// The core with this thread's CPU spent inside it counted (emulation).
 pub struct Timed {
     pub core: Core,
     pub emu: f64,
@@ -784,9 +804,9 @@ pub struct Timed {
 
 impl pick::Machine for Timed {
     fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
-        let t = retro::sys::process_cpu();
+        let t = retro::sys::thread_cpu();
         let r = self.core.run(frames, pressed);
-        self.emu += retro::sys::process_cpu() - t;
+        self.emu += retro::sys::thread_cpu() - t;
         r
     }
 
@@ -802,9 +822,9 @@ impl pick::Machine for Timed {
     }
 
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
-        let t = retro::sys::process_cpu();
+        let t = retro::sys::thread_cpu();
         let r = self.core.restore(state);
-        self.emu += retro::sys::process_cpu() - t;
+        self.emu += retro::sys::thread_cpu() - t;
         r
     }
 
@@ -934,6 +954,12 @@ pub fn picked(
             (result, lines, None, "play", inputs)
         }
     };
+    if !system.boot_state && lines.iter().all(|l| l.samples.is_empty()) {
+        let reader = (system.font == "dos").then_some(walk::Reader::Dos);
+        let text = pick::screen_text(&session.core.core, reader);
+        session.core.core.close();
+        return Err(never_ran(text));
+    }
     std::fs::create_dir_all(&job.out).map_err(Failure::io)?;
     let credit = pixels::credit(system.id, ran.sha1);
     let mut colours = pixels::ColourSet::default();
@@ -1048,7 +1074,7 @@ pub fn picked(
     };
     let states = json!({"bytes": main.states.values().next().map_or(0, retro::State::len), "repeats": repeats});
     let mut report = report_head(&session.core.core, &ran, recipe)?;
-    let emu = session.core.emu;
+    let emu = emulation(session.core.emu);
     session.core.core.close();
     report.insert("lines".into(), others);
     report.insert("timeline".into(), timeline);
@@ -1391,6 +1417,22 @@ mod tests {
             let canon = "{\"core\":\"gambatte\",\"inputs\":[[1,\"a\",2]],\"options\":{\"z\":\"é\"},\"runner\":1}";
             hex(&Sha256::digest(canon.as_bytes()))[..12].to_string()
         });
+    }
+
+    #[test]
+    fn a_game_that_never_ran() {
+        // test_dos.py's test_errors: what the screen said last, DOS's prompt aside
+        let png = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/dos-prompt.png");
+        let (w, h, px) = crate::dev::read_png(&std::fs::read(png).unwrap()).unwrap();
+        let r = never_ran(crate::dos::text(&px, w, h)).report();
+        assert_eq!(r["error"], "never ran");
+        assert!(r["detail"].as_str().unwrap().contains("the screen said: Load error: no DPMI"), "{r}");
+        assert_eq!(
+            never_ran(String::new()).report(),
+            json!({"ok": false, "error": "never ran", "detail": "the game never ran long enough to save a state"})
+        );
+        let r = Failure::Launch("2 programs".into(), vec!["A.EXE".into(), "B.EXE".into()]).report();
+        assert_eq!((&r["error"], &r["programs"]), (&json!("launch"), &json!(["A.EXE", "B.EXE"])));
     }
 
     #[test]
