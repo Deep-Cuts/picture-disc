@@ -610,6 +610,11 @@ it is.
 
 ## 10. The frames dataset
 
+**Revised 2026-12-16:** there is no frames repository. Reviewed frames,
+verdicts and takedowns live in the private `Deep-Cuts/masters`, and pressings
+publishes them (Liner Notes' `docs/design/masters.md`). What follows is the
+earlier plan, until the publishing task rewrites it.
+
 ### A release
 
 Recommendation: a release of `Deep-Cuts/picture-disc-frames` each month,
