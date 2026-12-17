@@ -192,6 +192,24 @@ SYSTEMS: dict[str, System] = {s.id: s for s in (
         clicks=((-48, 64), (48, 64))),
 )}
 
+# Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its frames,
+# verdicts and takedown log, publish.py) and the folders publish writes use Liner Notes' ids; the
+# work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
+LINER_NOTES = {"zx": "zxspectrum"}
+_OURS = {v: k for k, v in LINER_NOTES.items()}
+
+
+def liner_notes_id(system: str) -> str:
+    """The id Liner Notes and masters give one of these systems."""
+    return LINER_NOTES.get(system, system)
+
+
+def from_liner_notes(system: str) -> str | None:
+    """The system Picture Disc captures that Liner Notes' id names, or None."""
+    sid = _OURS.get(system, None if system in LINER_NOTES else system)
+    return sid if sid in SYSTEMS else None
+
+
 # Never captured (design, recorded decisions 4 and 9): systems whose games
 # are encrypted with the console's keys, and every current-generation
 # machine. The ids are only labels for this list and the test that keeps

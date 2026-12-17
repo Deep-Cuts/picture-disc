@@ -1,15 +1,19 @@
-"""The takedown list, and every dump of a game a notice names (design section 11).
+"""The takedown log, masters' `withdrawn.tsv`, and every dump of a game a notice names (design section 11).
 
-`takedowns.tsv` lives in the frames repository, one line per subject,
-tab-separated: system, subject, ref, day, note (`# ` lines are comments). A
-subject is `sha1:<40 hex>` (every take of a dump), `take:<40 hex>:<16 hex>`
-(one take) or, for a system named by its programs (DOS), `program:<8 hex>:<size>`
-(every dump that one of the programs that could start it is: the crc32 and size
-DOS.dat gives, as lists.program_keys keeps them). `publish` leaves out every
-subject on the list, in this release and every later one, and copies the list
-into the release (`release_text`: a program line goes in as a comment, followed
-by a `sha1:` line for each dump it took down, so a reader of format 1 sees only
-the subjects it knows).
+Masters (the private Deep-Cuts/masters, Liner Notes' docs/design/masters.md section 7) keeps one
+takedown log for text and frames alike, by hand: one withdrawal a line, six tab-separated fields,
+`kind, system, key, day, ref, why` (`#` lines are comments). `system` is a Liner Notes id
+(systems.liner_notes_id: `zxspectrum`, not `zx`), or empty for every system. Picture Disc reads its
+`frame` lines, whose key is
+
+    <sha1>                    every take of a dump (by its sha1 or, NES, its headerless sha1)
+    <sha1>/<take>             one take
+    program:<crc32>:<size>    (DOS) every dump that one of the programs that could start it is:
+                              the crc32 and size DOS.dat gives, as lists.program_keys keeps them
+
+and checks the other kinds (article, item, dump, picture) only for their shape, since Liner Notes
+reads them. `publish` refuses to copy in a frame a line covers, and masters' check fails a push
+that holds one, so a frame stays out for good even when the same dump is captured again.
 
 A notice names a game, not a hash. `game_lines` finds every dump of the game
 in the system's DATs (libretro-database's No-Intro, Redump, TOSEC and
@@ -17,10 +21,10 @@ homebrew), so the owner can add a line for each. libretro-database's DATs
 carry no clone groups, so a game is every entry whose title, the name before
 its first `(` or `[`, is the one asked for: "Thwaite (World)" and
 "Thwaite (World) (Rev 1)" are one game. A NES DAT lists each dump with its
-header and without (`.unh`); both sha1s go on the list, and publish checks a
+header and without (`.unh`); both sha1s go on the log, and publish checks a
 dump's headerless sha1 too, so a copy whose header differs is still caught.
 The game's name is only printed for the owner to read, never written: the
-list carries IDs, as the index does.
+log carries IDs, as the manifest does.
 
 A DOS game is named by its main program, not by a dump's sha1 (lists.py), and
 DOS.dat's entries each name one file. So for DOS `game_lines` reads DOS.dat
@@ -40,101 +44,92 @@ from pathlib import Path
 
 from . import lists, systems
 
-HEADER = "# Picture Disc takedowns, format 1: system, subject, ref, day, note"
-SUBJECT = re.compile(r"sha1:(?P<dump>[0-9a-f]{40})|take:(?P<of>[0-9a-f]{40}):(?P<take>[0-9a-f]{16})"
-                     r"|program:(?P<program>[0-9a-f]{8}:[1-9][0-9]*)")
+FIELDS = ("kind", "system", "key", "day", "ref", "why")
+KINDS = ("article", "item", "dump", "picture", "frame")
+FRAME_KEY = re.compile(r"(?P<dump>[0-9a-f]{40})(?:/(?P<take>[0-9a-f]{16}))?"
+                       r"|program:(?P<program>[0-9a-f]{8}:[1-9][0-9]*)")
+SYSTEM = re.compile(r"[a-z0-9_-]*")
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 GAME = re.compile(rb'game \(\s*name "((?:[^"\\]|\\.)*)"(.*?)\n\)', re.S)
 
 
 @dataclass(frozen=True)
 class Takedown:
-    system: str
-    subject: str
-    ref: str
+    kind: str
+    system: str   # a Liner Notes id, or "" for every system
+    key: str
     day: str
-    note: str
+    ref: str
+    why: str
 
     def line(self) -> str:
-        return "\t".join((self.system, self.subject, self.ref, self.day, self.note))
+        return "\t".join((self.kind, self.system, self.key, self.day, self.ref, self.why))
 
 
 def read(path: str | Path) -> list[Takedown]:
-    """The lines of a takedown list. Raises ValueError naming the first bad line."""
+    """The lines of a takedown log. Raises ValueError naming the first bad line: a takedown
+    must never be missed quietly."""
     out = []
-    for n, line in enumerate(Path(path).read_text().splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
         cells = line.split("\t")
-        cells += [""] * (5 - len(cells))
-        t = Takedown(*cells[:5])
-        m = SUBJECT.fullmatch(t.subject)
-        if (len(cells) > 5 or t.system not in systems.SYSTEMS or not m or not t.ref or not DAY.fullmatch(t.day)
-                or (m.group("program") and not systems.SYSTEMS[t.system].programs_dat)):
-            raise ValueError(f"{path}:{n}: not a takedown line: {line!r}")
+        if len(cells) != len(FIELDS):
+            raise ValueError(f"{path}:{n}: a withdrawal is kind, system, key, day, ref and why, "
+                             f"separated by tabs: {line!r}")
+        t = Takedown(*(c.strip() for c in cells))
+        if t.kind == "frame":
+            t = Takedown(t.kind, t.system, t.key.lower(), t.day, t.ref, t.why)
+        m = FRAME_KEY.fullmatch(t.key) if t.kind == "frame" else None
+        sid = systems.from_liner_notes(t.system) if t.system else ""
+        named_by_programs = sid == "" or (sid is not None and systems.SYSTEMS[sid].programs_dat)
+        if (t.kind not in KINDS or not t.key or not SYSTEM.fullmatch(t.system) or not DAY.fullmatch(t.day)
+                or (t.kind == "frame" and not m) or (m and m.group("program") and not named_by_programs)):
+            raise ValueError(f"{path}:{n}: not a withdrawal: {line!r}")
         out.append(t)
     return out
 
 
 def check(lines: list[Takedown]) -> list[str]:
-    """What is wrong with a list beyond its lines' shape: a subject listed twice."""
+    """What is wrong with a log beyond its lines' shape: a withdrawal listed twice."""
     seen, out = set(), []
     for t in lines:
-        if (t.system, t.subject) in seen:
-            out.append(f"listed twice: {t.system} {t.subject}")
-        seen.add((t.system, t.subject))
+        if (t.kind, t.system, t.key) in seen:
+            out.append(f"listed twice: {t.kind} {t.system or '(every system)'} {t.key}")
+        seen.add((t.kind, t.system, t.key))
     return out
 
 
 class Gone:
-    """What a takedown list keeps out, asked one dump or take at a time."""
+    """What a takedown log keeps out of the frames, asked one dump or take at a time by
+    Picture Disc's system id. A line with no system covers every system."""
 
     def __init__(self, lines: list[Takedown] = ()):
         self.dumps: set[tuple[str, str]] = set()
         self.takes: set[tuple[str, str, str]] = set()
         self.programs: set[tuple[str, str]] = set()
         for t in lines:
-            m = SUBJECT.fullmatch(t.subject)
-            if m.group("dump"):
-                self.dumps.add((t.system, m.group("dump")))
-            elif m.group("program"):
-                self.programs.add((t.system, m.group("program")))
+            if t.kind != "frame":
+                continue
+            sid = "" if not t.system else systems.from_liner_notes(t.system)
+            if sid is None:   # a system Picture Disc doesn't capture
+                continue
+            m = FRAME_KEY.fullmatch(t.key)
+            if m.group("program"):
+                self.programs.add((sid, m.group("program")))
+            elif m.group("take"):
+                self.takes.add((sid, m.group("dump"), m.group("take")))
             else:
-                self.takes.add((t.system, m.group("of"), m.group("take")))
+                self.dumps.add((sid, m.group("dump")))
 
     def dump(self, system: str, *sha1s: str | None, programs: list[str] | tuple[str, ...] = ()) -> bool:
         """Whether a dump is taken down, by its sha1 or its headerless sha1, or (DOS) by one of
         the programs that could start it, as crc32:size (dos.program_keys)."""
-        return (any(s and (system, s) in self.dumps for s in sha1s)
-                or any((system, k) in self.programs for k in programs))
+        return (any(s and ((system, s) in self.dumps or ("", s) in self.dumps) for s in sha1s)
+                or any((system, k) in self.programs or ("", k) in self.programs for k in programs))
 
     def take(self, system: str, sha1: str, take: str) -> bool:
-        return (system, sha1, take) in self.takes
-
-
-def release_text(text: str, programs: dict[str, list[str]]) -> str:
-    """A list as a release carries it: the same text, except that each `program:` line
-    becomes a comment followed by a `sha1:` line for each dump of its system whose programs
-    (sha1 -> crc32:size, from the scan) hold it, unless the list has that dump already.
-    Liner Notes and any other reader of format 1 then see only dumps and takes. `text` is a
-    list `read` took."""
-    lines = []
-    for raw in text.splitlines():
-        cells = raw.split("\t") + [""] * 4
-        lines.append(Takedown(*cells[:5]) if raw.strip() and not raw.startswith("#") else None)
-    have = {(t.system, t.subject) for t in lines if t}
-    out = []
-    for raw, t in zip(text.splitlines(), lines):
-        m = SUBJECT.fullmatch(t.subject) if t else None
-        if not (m and m.group("program")):
-            out.append(raw)
-            continue
-        out.append("# " + raw)
-        for sha1 in sorted(s for s, keys in programs.items() if m.group("program") in keys):
-            if (t.system, f"sha1:{sha1}") not in have:
-                have.add((t.system, f"sha1:{sha1}"))
-                out.append(Takedown(t.system, f"sha1:{sha1}", t.ref, t.day, f"its program {t.subject}").line())
-    return "\n".join(out) + "\n" if out else ""
+        return (system, sha1, take) in self.takes or ("", sha1, take) in self.takes
 
 
 def title(name: str) -> str:
@@ -182,8 +177,9 @@ def game_lines(dats: list[bytes], system: str, game: str, ref: str, day: str) ->
                 near.add(name.split(" (")[0])
     if not sha1s:
         return [], sorted(near)[:20]
-    note = f"every dump of the game named in {ref}"
-    return [Takedown(system, f"sha1:{s}", ref, day, note) for s in sha1s], sorted(set(names))
+    why = f"every dump of the game named in {ref}"
+    lid = systems.liner_notes_id(system)
+    return [Takedown("frame", lid, s, day, ref, why) for s in sha1s], sorted(set(names))
 
 
 def entries(dat: bytes) -> list[tuple[str, bytes]]:
@@ -217,5 +213,6 @@ def program_lines(dats: list[bytes], system: str, game: str, ref: str, day: str)
                 names.append(f"{name} ({about}): {file}{image}" if about else f"{name}: {file}{image}")
     if not keys:
         return [], sorted(set(names)) if names else sorted(near)[:20]
-    note = f"every dump started by a program of the game named in {ref}"
-    return [Takedown(system, f"program:{k}", ref, day, note) for k in keys], sorted(set(names))
+    why = f"every dump started by a program of the game named in {ref}"
+    lid = systems.liner_notes_id(system)
+    return [Takedown("frame", lid, f"program:{k}", day, ref, why) for k in keys], sorted(set(names))
