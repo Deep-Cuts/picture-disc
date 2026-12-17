@@ -369,6 +369,20 @@ pub fn programs(files: &Files) -> io::Result<Vec<String>> {
     Ok(out)
 }
 
+/// The programs that could start the game, as libretro-database's DOS.dat names a game's
+/// main program (`<crc32>:<size>`, dos.program_keys). A game with disk images is refused
+/// before this (startable), so only its own files are looked at.
+pub fn program_keys(files: &Files) -> io::Result<Vec<String>> {
+    let mut keys: Vec<String> = Vec::new();
+    for p in programs(files)? {
+        let k = key(&files[&p])?;
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    Ok(keys)
+}
+
 /// The disk images the game's files hold: not read by the Rust host yet.
 fn has_images(files: &Files) -> bool {
     files.keys().any(|n| ends_with_any(n, &CD)) || files.iter().any(|(n, d)| ends_with_any(n, &DISK) && floppy(d.len()))
