@@ -18,7 +18,7 @@
 # Each chunk's log is ../<system>-chunk-<n>.log. It refuses to start while another
 # picture-disc batch holds a place: one library batch at a time.
 #
-# A system the Rust build captures (GB, GBC and NES, whose parity is done) runs
+# A system the Rust build captures (GB, GBC, NES and the C64, whose parity is done) runs
 # picture-disc-rs, the binary the place image builds (docs/rust.md, "How the two
 # live side by side"); the others run ./picture-disc. HOST=python or HOST=rust
 # runs every system on one.
@@ -29,7 +29,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
 place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20} host=${HOST:-}
-rust_systems=" gb gbc nes "
+rust_systems=" gb gbc nes c64 "
 
 # The command that batches a system on the place.
 batcher() {
