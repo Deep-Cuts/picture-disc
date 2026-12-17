@@ -32,6 +32,16 @@
       own holding only the owner's scan and lists; Rust makes the submissions again from
       the owner's reports, and Python verifies those. Outputs, exit codes, contributed
       takes and their PNGs are compared.
+  scripts/parity review --out DIR [--day D] [NAME ...]
+      Review and publish on the test ROMs: Python captures each into DIR/owner (kept
+      when there), one dump's takes come in as a contribution instead, and a made-up
+      set of verdicts, lists and takedowns (masters' and the work folder's) goes over
+      it. Then Python and Rust each, in a copy of their own: the contact sheet (its
+      data, the page's id aside), `verdicts import` of a sheet's file, the replay,
+      `publish` into a scratch masters, again after a verdict changes, `publish --own`,
+      `takedown --check` and `takedown --game` on fetched DATs; outputs, exit codes and
+      every file written are compared, and Liner Notes' `press check-masters` (with
+      LINER_NOTES, else ../liner-notes) checks each masters.
 
 Cores come from --cores, else PICTURE_DISC_CORES, else <work>/cores, as capture's do.
 Run it under `LOWPRIO_HERE=1 lowprio` on the desktop. Exit 0 when nothing differs, 1
@@ -509,6 +519,216 @@ def bench(files_: list[Path], system_id: str, fmt: str, seconds: float) -> int:
     return 0
 
 
+# -- review and publish ------------------------------------------------------------------
+
+LINER_NOTES = Path(os.environ.get("LINER_NOTES", ROOT.parent / "liner-notes"))
+FAIR_USE = ("# Masters (scratch)\n\n## Fair use\n\nPictures ship only as fair use, for criticism, review, news "
+            "reporting or teaching, never for\ncommercial use. We claim no rights in them. A takedown request "
+            "is honoured at once.\n")
+
+
+def owner_captures(out: Path, names: list[str], cores: str | None) -> tuple[Path, list]:
+    """DIR/owner: the test ROMs captured by Python with picking, and shared (kept when there)."""
+    from picturedisc import library
+    owner = out / "owner"
+    games = [ROMS / GAMES[n] for n in (names or GAMES)]
+    scanned = []
+    for g in games:
+        scanned += [e for e in library.scan(g.parent, owner) if e.sha1 and Path(e.path).name == g.name]
+    keep_listed(owner, scanned)
+    if not (owner / "takes").is_dir():
+        for g in games:
+            print(f"== {g.parent.name}: capture --share", flush=True)
+            argv = PYTHON + ["capture", "--share", "--work", str(owner)] + (["--cores", cores] if cores else []) + [str(g)]
+            r = subprocess.run(argv, capture_output=True, text=True)
+            sys.stdout.write(r.stdout)
+            sys.stderr.write(r.stderr)
+    return owner, scanned
+
+
+def review_base(out: Path, owner: Path, scanned: list, cores: str | None) -> tuple[Path, Path, dict]:
+    """The work folder and masters both implementations start from: the owner's captures with
+    one dump's takes contributed instead, kept lists for all but one dump, verdicts in masters
+    and in the work folder, a takedown log, and a sheet's file to import."""
+    import shutil
+    from picturedisc import systems, takedowns, verdicts
+    base, masters = out / "base" / "work", out / "base" / "masters"
+    shutil.rmtree(out / "base", ignore_errors=True)
+    shutil.copytree(owner, base)
+    reports = sorted((json.loads(p.read_text()) for p in (base / "takes").rglob("*.json")),
+                     key=lambda r: (r["system"], r["sha1"]))
+    reports = [r for r in reports if r.get("ok") and r.get("takes")]
+    # One NES dump's takes arrive as a contribution: verified into a folder of its own, its
+    # report taken out of the base.
+    subs = sorted((owner / "submissions").glob("nes-*.json"))
+    contributed = None
+    if subs:
+        contrib = fresh(owner, out / "base" / "contrib")
+        code, said = run_verify(PYTHON, subs[0], contrib, cores)
+        print(f"== contribution {subs[0].stem}: {code}\n{said.rstrip()}")
+        contributed = subs[0].stem.split("-", 1)[1]
+        shutil.copytree(contrib / "contributed", base / "contributed")
+        shutil.copytree(contrib / "frames", base / "frames", dirs_exist_ok=True)
+        (base / "takes" / "nes" / contributed[:2] / f"{contributed}.json").unlink()
+    keep_listed(base, [e for e in scanned if e.sha1 != reports[-1]["sha1"]])   # the last one unlisted
+    for d in ("data", "frames", "verdicts"):
+        (masters / d).mkdir(parents=True)
+        (masters / d / ".gitkeep").write_text("")
+    (masters / "README.md").write_text(FAIR_USE)
+    mine, theirs, plan = [], [], {"later": None}
+    for n, r in enumerate(reports):
+        sid, sha1 = r["system"], r["sha1"]
+        if sha1 == contributed:
+            continue
+        titles = [t for t in r["takes"] if t["kind"] == "title"]
+        snaps = [t for t in r["takes"] if t["kind"] == "snap"]
+        for i, t in enumerate(titles):
+            (theirs if i == 0 else mine).append(verdicts.Verdict(sid, sha1, "title", t["take"], "best" if i == 0 else "ok",
+                                                                 "", "#1", "2026-12-17"))
+        for i, t in enumerate(snaps):
+            if i == 1:
+                mine.append(verdicts.Verdict(sid, sha1, "snap", t["take"], "bad", "story", "", "2026-12-17"))
+            elif i < 3:
+                theirs.append(verdicts.Verdict(sid, sha1, "snap", t["take"], "ok", "", "", "2026-12-17"))
+            if i == 0 and plan["later"] is None:
+                plan["later"] = (sid, sha1, t["take"])
+        for t in r.get("rejects", [])[:1]:
+            mine.append(verdicts.Verdict(sid, sha1, t["kind"], t["take"], "ok", "", "", "2026-12-17"))
+        if n == 1:
+            mine.append(verdicts.Verdict(sid, sha1, "snap", "*", "none", "wrong", "#2", "2026-12-17"))
+    if contributed:
+        for t in json.loads((base / "contributed" / "nes" / f"{contributed}.json").read_text())["takes"]:
+            mine.append(verdicts.Verdict("nes", contributed, t["kind"], t["take"], "ok", "", "#1", "2026-12-17"))
+    verdicts.write(base / "verdicts.tsv", mine)
+    for sid in sorted({v.system for v in theirs}):
+        lid = systems.liner_notes_id(sid)
+        verdicts.write(masters / "verdicts" / f"{lid}.tsv",
+                       [verdicts.Verdict(lid, *[getattr(v, f) for f in ("sha1", "kind", "take", "verdict", "reason",
+                                                                         "ref", "day")]) for v in theirs if v.system == sid])
+    log = ["# The takedown log: kind, system, key, day, ref, why"]
+    first, second = reports[0], reports[2]
+    log.append(f"frame\t{systems.liner_notes_id(first['system'])}\t{first['sha1']}/{first['takes'][0]['take']}"
+               "\t2026-12-17\t#9\ta take")
+    log.append(f"frame\t\t{second['sha1']}\t2026-12-17\t#9\ta dump, every system")
+    log.append("article\t\tSome Title\t2026-12-17\t#9\tnot a frame")
+    dos = next((e for e in scanned if e.system == "dos" and e.programs), None)
+    if dos:
+        log.append(f"frame\tdos\tprogram:{dos.programs[0]}\t2026-12-17\tmail\ta program")
+    (masters / "withdrawn.tsv").write_text("\n".join(log) + "\n")
+    assert not takedowns.check(takedowns.read(masters / "withdrawn.tsv"))
+    # A sheet's file: two dumps shown, one take marked boot (its screen added on import).
+    shown = [r for r in reports if r["sha1"] != contributed][3:5]
+    lines = [verdicts.HEADER, "# sheet: " + " ".join(f"{r['system']}:{r['sha1']}" for r in shown)]
+    for r in shown:
+        for i, t in enumerate(r["takes"]):
+            v = verdicts.Verdict(r["system"], r["sha1"], t["kind"], t["take"], "bad" if i == 0 else "ok",
+                                 "boot" if i == 0 else "", "", "2026-12-17")
+            lines.append(v.line())
+    (out / "base" / "saved.tsv").write_text("\n".join(lines) + "\n")
+    return base, masters, plan
+
+
+def review_run(cmd: list[str], here: Path, base: Path, masters: Path, plan: dict, day: str,
+               dats: list[tuple[str, str, Path | None]]) -> dict[str, tuple[int, str]]:
+    """Every review and publish step with one implementation in `here`; each step's exit code
+    and output, with `here` written as <here>."""
+    import shutil
+    from picturedisc import verdicts
+    shutil.rmtree(here, ignore_errors=True)
+    work, repo = here / "work", here / "masters"
+    shutil.copytree(base, work)
+    shutil.copytree(masters, repo)
+    saved = here / "saved.tsv"
+    shutil.copy(base.parent / "saved.tsv", saved)
+    said = {}
+
+    def step(name, argv):
+        r = subprocess.run(argv, capture_output=True, text=True)
+        said[name] = (r.returncode, (r.stdout + r.stderr).replace(str(here), "<here>"))
+
+    rust = cmd == RUST
+    step("sheet", cmd + ["sheet", "--work", str(work), "--out", str(here / "sheets" / "all.html")])
+    step("sheet nes", cmd + ["sheet", "--work", str(work), "--system", "nes"])
+    step("sheet empty", cmd + ["sheet", "--work", str(here / "nowhere"), "--out", str(here / "sheets" / "none.html")])
+    step("import", cmd + ["verdicts", "import", str(saved), "--work", str(work), "--screens", "add"])
+    step("check", cmd + ["verdicts", "check", str(work / "verdicts.tsv")] + [str(p) for p in sorted((repo / "verdicts").glob("*.tsv"))])
+    step("replay", (cmd + ["verdicts", "replay"] if rust else [sys.executable, str(ROOT / "scripts" / "check-verdicts")])
+         + ["--work", str(work)])
+    step("publish", cmd + ["publish", "--work", str(work), "--repo", str(repo), "--day", day])
+    step("publish again", cmd + ["publish", "--work", str(work), "--repo", str(repo), "--day", day])
+    if plan["later"]:
+        sid, sha1, take = plan["later"]
+        old = verdicts.read(work / "verdicts.tsv")
+        verdicts.write(work / "verdicts.tsv", verdicts.merge(old, [verdicts.Verdict(sid, sha1, "snap", take, "bad", "other",
+                                                                                     "", "2026-12-17")]))
+    step("publish after", cmd + ["publish", "--work", str(work), "--repo", str(repo), "--day", day])
+    step("publish nes", cmd + ["publish", "--work", str(work), "--repo", str(repo), "--day", day, "--system", "nes"])
+    step("own", cmd + ["publish", "--work", str(work), "--own", "--out", str(here / "own"), "--day", day])
+    step("takedown check", cmd + ["takedown", "--check", str(repo / "withdrawn.tsv")])
+    for system, game, dat in dats:
+        argv = cmd + ["takedown", "--game", game, "--system", system, "--ref", "#5", "--day", day]
+        step(f"takedown {system} {game}", argv + (["--dat", str(dat)] if dat else []))
+    if (LINER_NOTES / "linernotes" / "masters.py").is_file():
+        r = subprocess.run([sys.executable, "-m", "linernotes", "press", "check-masters", str(repo)], cwd=LINER_NOTES,
+                           env=dict(os.environ, LINER_NOTES_DATA=str(here / "ln-data")), capture_output=True, text=True)
+        said["press check-masters"] = (r.returncode, "")   # its words name the folder
+    return said
+
+
+def review(out: Path, names: list[str], cores: str | None, day: str) -> int:
+    from picturedisc import takedowns
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    owner, scanned = owner_captures(out, names, cores)
+    base, masters, plan = review_base(out, owner, scanned, cores)
+    # DATs fetched once for `takedown --game --dat`, and two systems fetched by each.
+    dats = []
+    for system, game in (("nes", "Thwaite"), ("gb", "Libbet and the Magic Floor"), ("zx", "Snake"), ("dos", "ZZT")):
+        path = out / "base" / f"{system}.dats"
+        path.mkdir(exist_ok=True)
+        for i, d in enumerate(takedowns.fetch_dats(system)):
+            (path / f"{i}.dat").write_bytes(d)
+        for f in sorted(path.glob("*.dat")):
+            dats.append((system, game, f))
+    dats += [("gb", "Libbet and the Magic Floor", None), ("nes", "Nova the Squirrel", None)]
+    said = {}
+    for name, cmd in (("python", PYTHON), ("rust", RUST)):
+        said[name] = review_run(cmd, out / name, base, masters, plan, day, dats)
+    status = 0
+    for step in said["python"]:
+        a, b = said["python"][step], said["rust"].get(step)
+        mark = "same" if a == b else "DIFFERS"
+        print(f"{step}: python {a[0]}, rust {b[0] if b else '-'}: {mark}")
+        if a != b:
+            status = 1
+            print(f"  python: {a[1]!r}\n  rust:   {b[1] if b else None!r}")
+    py, rs = out / "python", out / "rust"
+    # The sheets: the data the same but the page's id; the page around it the same.
+    for rel in sorted(p.relative_to(py).as_posix() for p in py.rglob("*.html")):
+        import re
+        pages = [(x / rel).read_text() if (x / rel).is_file() else "" for x in (py, rs)]
+        blobs = [re.search(r'<script id="data" type="application/json">(.*?)</script>', p, re.S) for p in pages]
+        data = [json.loads(m.group(1)) if m else None for m in blobs]
+        for d in data:
+            if d:
+                d.pop("id", None)
+        found = []
+        differ(data[0], data[1], "", found)
+        if [re.sub(r'(<script id="data" type="application/json">).*?(</script>)', r"\1\2", p, flags=re.S) for p in pages][0] \
+                != [re.sub(r'(<script id="data" type="application/json">).*?(</script>)', r"\1\2", p, flags=re.S) for p in pages][1]:
+            found.append("the page around the data")
+        print(f"sheet {rel}: {len((data[0] or {}).get('dumps', []))} dumps, {'the same data' if not found else found}")
+        status |= bool(found)
+    skip = {p for p in files(py) | files(rs) if p.endswith(".html")}
+    for f in same_bytes(py, rs):
+        if f.split(":")[0] not in skip:
+            print(f"files: {f}")
+            status = 1
+    print(f"review: {len(files(py))} files written by Python, {len(files(rs))} by Rust; "
+          f"{'nothing differs' if status == 0 else 'differences above'}")
+    return status
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -543,7 +763,14 @@ def main() -> int:
     b.add_argument("--system", default="c64")
     b.add_argument("--format", default="xrgb8888", choices=("xrgb8888", "rgb565", "0rgb1555"))
     b.add_argument("--seconds", type=float, default=0.5)
+    w = sub.add_parser("review", help="sheet, verdicts, publish and takedowns by both, on the test ROMs")
+    w.add_argument("names", nargs="*")
+    w.add_argument("--out", type=Path, required=True)
+    w.add_argument("--cores")
+    w.add_argument("--day", default="2026-12-17")
     args = ap.parse_args()
+    if args.command == "review":
+        return review(args.out, args.names, args.cores, args.day)
     if args.command == "formats":
         return formats(args.work, args.out)
     if args.command == "verify":
