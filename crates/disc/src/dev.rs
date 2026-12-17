@@ -49,7 +49,7 @@ pub fn timeline(
         timeline: Some(abs(timeline)),
         screens: None,
     };
-    run::supervise(&job, run::WALL_SECONDS, false)
+    run::supervise(&job, run::WALL_SECONDS, None)
 }
 
 /// A PNG as Picture Disc writes it (8-bit RGB, or indexed at 1, 2, 4 or 8 bits, every
