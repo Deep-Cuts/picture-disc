@@ -693,6 +693,46 @@ text reader (task bd3c3826) and are refused until then.
   against 399 s, 1,292 dumps an hour against 551. `scripts/library-run`
   now batches the C64 with `picture-disc-rs`.
 
+## What the Spectrum port measured (2026-12-17)
+
+Task c7928dff ported zx.py (`disc::zx`): `.tap` and `.tzx` blocks, the
+loading screens on a tape and the watch that waits for one, the ROM font
+check and what a poke changed, with the walker's Spectrum keys and the
+`loading` line in the session. The Spectrum picks takes by rule in
+`capture`, `batch` and `dev timeline`; DOS is the last that doesn't.
+
+- **Fixtures:** `scripts/parity picks oneway 666 snakez80 snake` (the first
+  three walked, Snake by its per-dump script): reports aside timing, PNGs
+  and fixtures the same in both builds, and the fixtures the same as
+  tests/fixtures'.
+- **Tests:** test_zx.py's cases are in `crates/disc/tests/zx.rs`, but for
+  two that mock the Python core's keyboard calls (`test_keys_and_ports`,
+  `test_a_restore_lets_go_first`). Two tests run the pinned Fuse: the
+  walks and Snake's script, and Snake's `.z80` made again from its tape.
+- **Proof set:** `scripts/parity batch --system zx` on the 53 files of
+  `tests/proof/zx.txt` (zx.md's six games, Snake's snapshot and 46 library
+  dumps drawn at random over `.tzx`, `.tap`, `.z80` and `.sna`): 0 of 53
+  differ, 66 takes, 177 PNGs with the rejects, `runs.tsv`'s rows included;
+  11 dumps keep no take in either. GLAZX by its old hand script is the
+  same too. A tape cut off inside a block's header raised an IndexError in
+  Python, now read as far as it goes in both.
+- **Speed,** CPU a dump on the desktop under `LOWPRIO_HERE=1 lowprio`, 120 s
+  of game, the same run:
+
+| Build | Median | Mean | 90th percentile | All 53 | Emulation share |
+|---|---|---|---|---|---|
+| Python | 7.25 s | 7.81 s | 10.12 s | 414 s | not recorded |
+| Rust | 1.01 s | 1.47 s | 3.27 s | 78 s | 89% (71% at the least) |
+
+  Seven times less at the median, under the 3 s target. The first run had
+  the share at 75%: a profile put a fifth of the dump in the walker's
+  `shown_apart`, which counted colours in a `HashMap`. It counts them in
+  `pixels::Tally` now (1.19 s to 1.01 s). The 11 dumps still under 80%
+  are among the cheapest, 0.3 to 0.8 s each.
+- **Batch:** 14.9 s of wall at 6 jobs against 74.4 s, 12,848 dumps an hour
+  against 2,565. `scripts/library-run` now batches the Spectrum with
+  `picture-disc-rs`.
+
 ## What the pixel port measured (2026-12-17)
 
 Task f2ecae53 ported frames.py's measures, signatures and pixel rules,
