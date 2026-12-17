@@ -246,9 +246,12 @@ enum CoresCmd {
         /// build dosbox_pure without fetching CWSDPMI
         #[arg(long)]
         no_cwsdpmi: bool,
-        /// the patches folder, cores/patches/<core>/*.patch (default: this repository's)
+        /// the folder cores.toml's patches are in (default: this repository's cores/patches)
         #[arg(long, value_name = "DIR")]
         patches: Option<PathBuf>,
+        /// build from the pinned commits alone, as scripts/build-cores does
+        #[arg(long, conflicts_with = "patches")]
+        unpatched: bool,
     },
     /// say which cores are built at their pins; fails when one a system runs isn't
     Check {
@@ -1087,9 +1090,12 @@ fn cmd_cores(c: CoresCmd) -> i32 {
     let folder = |out: Option<PathBuf>| out.map_or_else(|| cores_folder(None, &work_folder(None)), |o| expand(&o));
     match c {
         CoresCmd::Check { out } => cores::check(&folder(out)),
-        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches } => {
+        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches, unpatched } => {
             let out = folder(out);
-            let pins = cores::pins();
+            let mut pins = cores::pins();
+            if unpatched {
+                pins.values_mut().for_each(|p| p.patches.clear());
+            }
             let names = if names.is_empty() { cores::used() } else { names };
             let unknown: Vec<&str> = names.iter().map(String::as_str).filter(|n| !pins.contains_key(*n) && *n != cores::CWSDPMI).collect();
             if !unknown.is_empty() {

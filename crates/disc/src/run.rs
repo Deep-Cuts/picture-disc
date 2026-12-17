@@ -710,6 +710,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         ("frames".into(), total.into()),
         ("bios".into(), Value::Null),
     ];
+    recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
     recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.has_devices(), dump.disks.as_deref()));
     if let Some(w) = &walker {
         recipe.push(("inputs".into(), inputs_value(&w.inputs)));
@@ -838,6 +839,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("frames".into(), frames.into()),
         ("bios".into(), Value::Null),
     ];
+    recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
     recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.has_devices(), ran.disks));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));

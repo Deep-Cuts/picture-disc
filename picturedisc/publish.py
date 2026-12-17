@@ -244,8 +244,8 @@ def build(work: Path, repo: Path | None = None, only: list[str] | None = None, o
             continue
         recipe = r.get("recipe")
         if recipe is not None:   # the owner's capture (a dump may have only contributed takes)
-            pin = pins.get(recipe.get("core"), {}).get("commit")
-            if r.get("recipe_id") != run.recipe_id(recipe) or (not own and (pin is None or recipe.get("core_commit") != pin)):
+            pinned = cores.at_pin(pins.get(recipe.get("core")), recipe.get("core_commit"), recipe.get("core_patches"))
+            if r.get("recipe_id") != run.recipe_id(recipe) or (not own and not pinned):
                 refuse("*", "*", "unpinned")
                 continue
         ranked = verdicts.ranked(r, lines)
@@ -268,8 +268,8 @@ def build(work: Path, repo: Path | None = None, only: list[str] | None = None, o
             if not made:
                 refuse(kind, take, "no line")
                 continue
-            pin = pins.get(made.get("core"), {}).get("commit")
-            if not own and (pin is None or made.get("core_commit") != pin):   # a contributed take's
+            pinned = cores.at_pin(pins.get(made.get("core")), made.get("core_commit"), made.get("core_patches"))
+            if not own and not pinned:   # a contributed take's
                 refuse(kind, take, "unpinned")
                 continue
             try:

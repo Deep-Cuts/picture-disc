@@ -98,10 +98,27 @@ class PinsTest(unittest.TestCase):
             self.assertEqual(cores.pins(path)["x"]["commit"], "a" * 40)
             for bad in (good.replace("a" * 40, "abc"), good.replace("x_libretro", "y_libretro"),
                         good.replace('make = ["make"]', 'make = "make"'), good + 'ships = true\n',
-                        good.replace('licence_file = "COPYING"\n', "")):
+                        good.replace('licence_file = "COPYING"\n', ""), good + 'patches = ["a.patch"]\n',
+                        good + 'patches = [{ file = "s/a.patch", sha256 = "abc", changes_frames = false }]\n'):
                 path.write_text(bad)
                 with self.assertRaises(ValueError):
                     cores.pins(path)
+
+
+    def test_only_patches_that_change_frames_make_another_pin(self):
+        # As crates/disc/tests/cores.rs checks it.
+        pure, keys = {"name": "1-pure.patch", "sha256": "b" * 12}, {"name": "2-keys.patch", "sha256": "c" * 12}
+        pin = {"commit": "a" * 40, "patches": [
+            {"file": "s/1-pure.patch", "sha256": "b" * 64, "changes_frames": False},
+            {"file": "s/2-keys.patch", "sha256": "c" * 64, "changes_frames": True}]}
+        for patches, good in (([pure, keys], True), ([keys], True), ([pure], False), (None, False),
+                              ([keys, dict(pure, name="3-else.patch")], False), ([keys, dict(pure, sha256="b")], False),
+                              ([keys, dict(pure, sha256="c" * 12)], False), ("patched", False), (["x"], False)):
+            with self.subTest(patches=patches):
+                self.assertEqual(cores.at_pin(pin, "a" * 40, patches), good)
+        self.assertFalse(cores.at_pin(pin, "d" * 40, [pure, keys]))
+        self.assertFalse(cores.at_pin(None, None))
+        self.assertTrue(cores.at_pin(cores.pins()["vice_x64sc"], cores.pins()["vice_x64sc"]["commit"]))
 
 
 class RecordTest(unittest.TestCase):
@@ -120,6 +137,15 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(cores.record_path(self.so).name, "gambatte_libretro.json")
         self.write_record(commit="c" * 40, sha256=hashlib.sha256(b"not really a core").hexdigest())
         self.assertEqual(cores.commit(self.so), "c" * 40)
+
+    def test_a_recipe_names_the_patches_in_the_core(self):
+        # A core `picture-disc-rs cores build` patched; one built without any says nothing.
+        digest = hashlib.sha256(b"not really a core").hexdigest()
+        self.write_record(commit="c" * 40, sha256=digest, patches=[{"name": "0001-a.patch", "sha256": "d" * 64}])
+        self.assertEqual(cores.recipe_patches(self.so),
+                         {"core_patches": [{"name": "0001-a.patch", "sha256": "d" * 12}]})
+        self.write_record(commit="c" * 40, sha256=digest)
+        self.assertEqual(cores.recipe_patches(self.so), {})
 
     def test_no_record_no_commit(self):
         self.assertIsNone(cores.commit(self.so))

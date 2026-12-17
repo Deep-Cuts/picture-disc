@@ -77,7 +77,7 @@ what changes in the port.
 | `sheet.py` + `sheet.html` | `disc::sheet` | The page is the same file, built into the binary (`include_str!`) |
 | `verdicts.py`, `publish.py`, `takedowns.py`, `verify.py` | the same names | As is |
 | `cli.py`, `picture-disc` | `clap`, the binary | Same commands |
-| `scripts/build-cores` | `picture-disc cores build`, `cores check` | Applies `cores/patches/<core>/*.patch` and records them |
+| `scripts/build-cores` | `picture-disc cores build`, `cores check` | Applies the patches `cores.toml` lists for a core and records them |
 | `scripts/check-verdicts` | `picture-disc verdicts replay` | `make check` runs it on the work folder, as now |
 | `scripts/check-repo` | a Rust test in `crates/disc/tests/` | Same rules, plus `Cargo.lock` |
 | `scripts/record-fixtures` | `picture-disc dev record-fixtures` | A hidden `dev` command, with `dev purity` and `dev bench` |
@@ -263,8 +263,9 @@ callbacks, `retro_init`, `retro_get_system_info`, the load and the ports, in
   core options version 0 with `SET_VARIABLES` and `GET_VARIABLE`, the
   keyboard callback, input device capabilities, disk control (the extended
   table), serialization quirks, and the calls noted and ignored. Answering
-  a call Python refuses can change what a core does, so new answers wait
-  for the patch tasks (`GET_AUDIO_VIDEO_ENABLE`, task e2669192).
+  a call Python refuses can change what a core does. One was added since:
+  `GET_AUDIO_VIDEO_ENABLE` (task e2669192), which none of the cores asks
+  unpatched.
 - **The perf interface** is seven plain functions returning 0 or doing
   nothing, with no lock: VICE calls them about 320 times a frame, and the
   pinned answers are constants.
@@ -397,22 +398,40 @@ risk to the exactness x64sc is run for.
 
 ### How a patched core is named
 
-- **`cores.toml`** lists each core's patches in order, with each patch's
-  sha256 and `changes_frames`: false only once a purity check (RAM after
-  every frame, the picture every 6th, on the walk set with and without
-  fire) has shown it gives the same frames.
-- **`cores build`** clones the pin, applies `cores/patches/<core>/*.patch`
-  in name order with `git apply`, builds, and writes the patches' names and
-  sha256s into the build record beside the `.so`.
+- **`cores.toml`** lists each core's patches in order (`patches`), each by
+  its file, its sha256 and `changes_frames`: false only once a purity check
+  (`dev purity`: RAM after every frame, the picture every 6th, on the walk
+  set with and without fire) has shown it gives the same frames. The files
+  sit in a folder per source (`cores/patches/vice/`), not per core:
+  `vice_x64sc` and `vice_x64` are built from one source, and only
+  `vice_x64sc` lists the patch (the silent SID saves x64 nothing, and the
+  patch was never checked on x64's walk set).
+- **`cores build`** clones the pin, applies the listed patches with `git
+  apply`, stopping on a file whose sha256 isn't the listed one, builds, and
+  writes the patches' names and sha256s into the build record beside the
+  `.so`. `--unpatched` builds the pin alone. `cores check` says which
+  patches a core was built with: a pure one missing is still at the pin
+  (slower), a frame-changing one missing, or one the pin doesn't list, is
+  not.
 - **The recipe** gains `core_patches` (each patch's name and the first 12
   hex digits of its sha256) when the core has any, and only then, so every
-  recipe made without patches keeps its id.
+  recipe made without patches keeps its id. Python writes it too, from the
+  same record.
 - **The pin check and `verify`** compare a core's commit and its
   frame-changing patches. A pure patch is recorded but doesn't make another
   pin: a take captured before the silent SID verifies on the patched core
   and stays publishable, and the reverse. A frame-changing patch is a new
   pin; `verify` refuses a recipe whose frame-changing patches the local
-  build lacks, and `cores build --patches <list>` can build the older set.
+  build lacks. A patch a recipe has named is never edited: a fix to it is
+  another patch on top.
+- **Python beside it, until cutover.** `scripts/build-cores` applies no
+  patch, so the two builds of `vice_x64sc` have the same file name and live
+  in two cores folders; `PICTURE_DISC_CORES` (or `--cores`) says which a
+  capture runs. Python reads the same pins, records `core_patches` when it
+  is given a patched core, and runs it as before: it refuses
+  `GET_AUDIO_VIDEO_ENABLE`, so the core draws and sounds every frame. Python
+  and Rust are compared on the unpatched folder, since on a patched core
+  Python's report lists the refused call and Rust's doesn't.
 - **GPL.** VICE is GPL-2.0-or-later, and so are the patches; they live in
   `cores/patches/vice/` with a README saying so, published with the repo,
   which is the source offer for anyone who builds a core from them. No core
@@ -792,10 +811,9 @@ until cutover), `publish` into masters and `--own`, `takedown --game` and
 - **Speed:** on that work folder (15 dumps), `publish` 16 ms against 94,
   `sheet` 7 against 73, the replay 4 against 64; Python's is mostly start
   up at this size.
-- **Patches** are applied from `cores/patches/<core>/` by the core's own
-  name, so `cores/patches/vice/` reaches no build yet; task e2669192 names
-  where VICE's patches go. Python's build-cores applies none, so the
-  records agree today.
+- **Patches:** none then. Task e2669192 settled where VICE's go (section 4,
+  "How a patched core is named"); compare with Python's build-cores under
+  `--unpatched`.
 - **Not the same by design:** the sheet's sample draws (`--sample`) from
   its own generator, not Python's `random`; the takedown log's titles fold
   case as lower case does plus the folds it lacks (ß, ς and the like),

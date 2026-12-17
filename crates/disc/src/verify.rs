@@ -249,14 +249,9 @@ pub fn problems(sub: &Value, pins: &BTreeMap<String, Pin>) -> Vec<String> {
             ));
             continue;
         }
-        let pin = pins.get(system.core).map(|p| p.commit.as_str());
-        let at_pin = match (recipe.get("core_commit").filter(|v| !v.is_null()), pin) {
-            (None, None) => true,
-            (Some(Value::String(c)), Some(p)) => c == p,
-            _ => false,
-        };
-        if !at_pin {
-            let short: String = pin.unwrap_or("none").chars().take(12).collect();
+        let pin = pins.get(system.core);
+        if !pin.is_some_and(|p| p.made(recipe)) {
+            let short: String = pin.map_or("none", |p| p.commit.as_str()).chars().take(12).collect();
             out.push(format!("recipe {rid}: its core wasn't built at the pin ({short}); scripts/build-cores builds it there"));
         }
         if let Err(e) = script(recipe) {
@@ -589,12 +584,12 @@ pub fn verify(
         return Outcome::said("waits", vec![format!("there's no copy of {sid} {sha1} here yet: the submission waits until there is")]);
     };
     let core = cores_dir.join(format!("{}_libretro.so", system.core));
-    let pin = pins[system.core].commit.as_str();
-    let built = core.is_file() && cores::sha256(&core).ok().and_then(|d| cores::commit(&core, &d)).as_deref() == Some(pin);
+    let pin = &pins[system.core];
+    let built = core.is_file() && cores::sha256(&core).ok().and_then(|d| cores::record(&core, &d)).is_some_and(|r| pin.built(&r));
     if !built {
         return Outcome::said(
             "error",
-            vec![format!("{} isn't {} built at its pin {}: scripts/build-cores builds it", core.display(), system.core, &pin[..12])],
+            vec![format!("{} isn't {} built at its pin {}: scripts/build-cores builds it", core.display(), system.core, &pin.commit[..12])],
         );
     }
     let capture: &Capture = capture.unwrap_or(&run_capture);

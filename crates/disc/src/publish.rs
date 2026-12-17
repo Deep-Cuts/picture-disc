@@ -387,9 +387,8 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             continue;
         }
         if let Some(recipe) = r.get("recipe").filter(|v| !v.is_null()) {
-            let pin = pins.get(s(recipe, "core")).map(|p| p.commit.as_str());
             let id_ok = r.get("recipe_id").and_then(Value::as_str).is_some_and(|id| run::recipe_id(recipe).is_ok_and(|mine| mine == id));
-            let pinned = pin.is_some_and(|p| recipe.get("core_commit").and_then(Value::as_str) == Some(p));
+            let pinned = pins.get(s(recipe, "core")).is_some_and(|p| p.made(recipe));
             if !id_ok || (!own && !pinned) {
                 refuse(&mut pub_.refused, "*", "*", "unpinned");
                 continue;
@@ -421,8 +420,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
                 refuse(&mut pub_.refused, kind, take, "no line");
                 continue;
             };
-            let pin = pins.get(s(&made, "core")).map(|p| p.commit.as_str());
-            if !own && !pin.is_some_and(|p| made.get("core_commit").and_then(Value::as_str) == Some(p)) {
+            if !own && !pins.get(s(&made, "core")).is_some_and(|p| p.made(&made)) {
                 refuse(&mut pub_.refused, kind, take, "unpinned");
                 continue;
             }

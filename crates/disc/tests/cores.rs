@@ -62,9 +62,65 @@ fn test_a_bad_pin_is_refused() {
         GOOD.replace("make = [\"make\"]", "make = \"make\""),
         format!("{GOOD}ships = true\n"),
         GOOD.replace("licence_file = \"COPYING\"\n", ""),
+        format!("{GOOD}patches = [\"a.patch\"]\n"),
+        format!("{GOOD}patches = [{{ file = \"s/a.patch\", sha256 = \"abc\", changes_frames = false }}]\n"),
+        format!("{GOOD}patches = [{{ file = \"s/a.patch\", sha256 = \"{}\" }}]\n", "b".repeat(64)),
+        format!("{GOOD}patches = [{0}, {0}]\n", listed("s/a.patch", &"b".repeat(64), false)),
     ] {
         assert!(cores::pins_from(&bad).is_err(), "{bad}");
     }
+}
+
+/// A patch as cores.toml lists it.
+fn listed(file: &str, sha256: &str, changes_frames: bool) -> String {
+    format!("{{ file = \"{file}\", sha256 = \"{sha256}\", changes_frames = {changes_frames} }}")
+}
+
+#[test]
+fn test_the_pins_patches_are_the_files_kept() {
+    // Every patch in cores/patches is one a core is built with, as it was when it was pinned.
+    let root = Path::new(cores::PATCHES);
+    let mut pinned = std::collections::BTreeSet::new();
+    for (name, pin) in cores::pins() {
+        for p in &pin.patches {
+            assert_eq!(cores::sha256(&root.join(&p.file)).unwrap(), p.sha256, "{name}: {}", p.file);
+            pinned.insert(root.join(&p.file));
+        }
+    }
+    let mut kept = std::collections::BTreeSet::new();
+    for folder in std::fs::read_dir(root).unwrap().flatten().filter(|e| e.path().is_dir()) {
+        kept.extend(
+            std::fs::read_dir(folder.path()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch")),
+        );
+    }
+    assert_eq!(kept, pinned);
+    assert!(!cores::pins()["vice_x64sc"].patches.is_empty());
+    assert!(cores::pins()["vice_x64"].patches.is_empty()); // the same source, built without
+}
+
+#[test]
+fn test_only_patches_that_change_frames_make_another_pin() {
+    let (pure, keys) = ("b".repeat(64), "c".repeat(64));
+    let toml = format!("{GOOD}patches = [{}, {}]\n", listed("s/1-pure.patch", &pure, false), listed("s/2-keys.patch", &keys, true));
+    let pin = &cores::pins_from(&toml).unwrap()["x"];
+    let commit = "a".repeat(40);
+    let one = |name: &str, sha: &str| serde_json::json!({"name": name, "sha256": sha});
+    let (p, k) = (one("1-pure.patch", &pure[..12]), one("2-keys.patch", &keys[..12]));
+    let at = |patches: serde_json::Value| pin.at(Some(&commit), Some(&patches));
+    assert!(at(serde_json::json!([p, k])));
+    assert!(at(serde_json::json!([k]))); // made before the pure patch: the same frames
+    assert!(at(serde_json::json!([one("1-pure.patch", &pure), one("2-keys.patch", &keys)]))); // a build record's
+    assert!(!at(serde_json::json!([p]))); // without the one that changes them
+    assert!(!pin.at(Some(&commit), None));
+    assert!(!at(serde_json::json!([k, one("3-else.patch", &pure[..12])]))); // one the pin doesn't list
+    assert!(!at(serde_json::json!([k, one("1-pure.patch", &keys[..12])]))); // another version of it
+    assert!(!at(serde_json::json!([k, one("1-pure.patch", "b")]))); // too short to name one
+    assert!(!at(serde_json::json!("patched")));
+    assert!(!pin.at(Some(&"d".repeat(40)), Some(&serde_json::json!([p, k]))));
+    // A pin with only a pure patch takes a recipe from before it, as C64 captures so far are.
+    let vice = &cores::pins()["vice_x64sc"];
+    assert!(vice.made(&serde_json::json!({"core_commit": vice.commit})));
+    assert!(vice.patches.iter().all(|p| !p.changes_frames));
 }
 
 #[test]
@@ -111,14 +167,20 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     git(&src, &["commit", "-q", "-m", "one"]);
     let commit = git(&src, &["rev-parse", "HEAD"]);
     let when = git(&src, &["log", "-1", "--format=%ct"]);
-    let toml = GOOD.replace(&"a".repeat(40), &commit).replace("https://example.org/x", &format!("file://{}", src.display()));
-    let pin = cores::pins_from(&toml).unwrap().remove("x").unwrap();
-    // Two patches, applied in name order: the second needs the first.
+    // Two patches, applied in the order the pin lists them: the second needs the first.
     let patches = dir.join("patches").join("x");
     std::fs::create_dir_all(&patches).unwrap();
     std::fs::write(patches.join("0002-second.patch"), "--- a/COPYING\n+++ b/COPYING\n@@ -1,2 +1,3 @@\n GPL\n first\n+second\n").unwrap();
     std::fs::write(patches.join("0001-first.patch"), "--- a/COPYING\n+++ b/COPYING\n@@ -1 +1,2 @@\n GPL\n+first\n").unwrap();
-    std::fs::write(patches.join("notes.txt"), "not a patch\n").unwrap();
+    std::fs::write(patches.join("0003-unlisted.patch"), "not in the pin\n").unwrap();
+    let sha = |f: &str| cores::sha256(&patches.join(f)).unwrap();
+    let toml = GOOD.replace(&"a".repeat(40), &commit).replace("https://example.org/x", &format!("file://{}", src.display()));
+    let toml = format!(
+        "{toml}patches = [{}, {}]\n",
+        listed("x/0001-first.patch", &sha("0001-first.patch"), false),
+        listed("x/0002-second.patch", &sha("0002-second.patch"), true)
+    );
+    let pin = cores::pins_from(&toml).unwrap().remove("x").unwrap();
     let out = dir.join("cores");
     let rec = cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("patches")).unwrap();
     let so = out.join("x_libretro.so");
@@ -135,9 +197,24 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     assert_eq!(cores::commit(&so, &cores::sha256(&so).unwrap()), Some(commit.clone()));
     let written = std::fs::read_to_string(cores::record_path(&so)).unwrap();
     assert!(written.starts_with("{\n \"core\": \"x\",\n") && written.ends_with("}\n"));
-    // No patches folder for a core: built as pinned, and its record says nothing of patches.
+    // What a recipe says of it, and that it is the pin.
+    let digest = cores::sha256(&so).unwrap();
+    let said = cores::recipe_patches(&so, &digest).unwrap();
+    assert_eq!(said[1], serde_json::json!({"name": "0002-second.patch", "sha256": sha("0002-second.patch")[..12]}));
+    assert!(pin.built(&rec) && pin.at(Some(&commit), Some(&said)));
+    // A patch changed since it was pinned, or missing, stops the build.
+    std::fs::write(patches.join("0002-second.patch"), "--- a/COPYING\n+++ b/COPYING\n@@ -1 +1,2 @@\n GPL\n+other\n").unwrap();
+    assert!(cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("patches")).unwrap_err().contains("isn't the patch"));
+    assert!(cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("nowhere")).is_err());
+    // Without patches (--unpatched): as pinned, its record and a recipe say nothing of patches,
+    // and it isn't this pin, whose second patch changes frames.
+    let mut pin = pin;
+    let patched = pin.clone();
+    pin.patches.clear();
     let rec = cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("nowhere")).unwrap();
     assert!(rec.get("patches").is_none());
+    assert_eq!(cores::recipe_patches(&so, &cores::sha256(&so).unwrap()), None);
+    assert!(pin.built(&rec) && !patched.built(&rec));
     assert_eq!(std::fs::read_to_string(out.join("x_libretro.LICENSE")).unwrap(), "GPL\n");
     // A pin that names another commit than the one fetched stops the build.
     let mut wrong = pin.clone();

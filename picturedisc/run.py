@@ -547,6 +547,7 @@ def boot(args) -> dict:
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),  # None: not built by build-cores
+              **cores.recipe_patches(args.core, core_sha256),
               "options": core.options(), "policy": "walk" if walker else "script" if script else "boot",
               "policy_version": 1, "frames": total, "bios": None,
               **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices), dump.disks)}
@@ -723,6 +724,7 @@ def picked(args, core, dump, system, script, walker, av, options, cpu0) -> dict:
     recipe = {"runner": RUNNER, "core": Path(args.core).name.removesuffix("_libretro.so"),
               "core_version": core.version, "core_sha256": core_sha256,
               "core_commit": cores.commit(args.core, core_sha256),
+              **cores.recipe_patches(args.core, core_sha256),
               "options": core.options(), "policy": policy, "policy_version": 1, "frames": last,
               "bios": None, **wiring(system, dump.name, dump.start, core.clock is not None, bool(core.devices), dump.disks)}
     inputs = walker.inputs if walker is not None else script["inputs"] if script else \

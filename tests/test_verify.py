@@ -107,6 +107,10 @@ class RecipeTest(unittest.TestCase):
         rid = run.recipe_id(other)
         odd = dict(sub, recipes={rid: other}, takes=[dict(sub["takes"][2], recipe=rid)])
         self.assertRegex(verify.problems(odd, pins)[0], "wasn't built at the pin")
+        patched = recipe(PLAYED, core_patches=[{"name": "0009-mine.patch", "sha256": "0" * 12}])
+        rid = run.recipe_id(patched)                          # one the pin doesn't list could give other frames
+        odd = dict(sub, recipes={rid: patched}, takes=[dict(sub["takes"][2], recipe=rid)])
+        self.assertRegex(verify.problems(odd, pins)[0], "wasn't built at the pin")
         old = recipe(PLAYED, runner=0)
         rid = run.recipe_id(old)
         self.assertRegex(verify.problems(dict(sub, recipes={rid: old}, takes=[dict(sub["takes"][2], recipe=rid)]),

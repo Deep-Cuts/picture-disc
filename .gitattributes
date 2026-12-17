@@ -1,0 +1,2 @@
+# Their sha256s are pinned in cores/cores.toml, CRLF lines and all.
+*.patch -text
