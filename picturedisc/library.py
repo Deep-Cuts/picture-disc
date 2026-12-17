@@ -132,7 +132,10 @@ def read(path: str | Path, system: str | None = None) -> Dump:
     else:
         if size > READ_LIMIT:   # a file read whole; a DOS game's own limits are dos.unpack's
             raise DumpError(f"over {READ_LIMIT >> 20} MB")
-        name, data = path.name, path.read_bytes()
+        try:
+            name, data = path.name, path.read_bytes()
+        except OSError as e:   # a file its folder lists but this user may not open (rime's, 2026-12-17)
+            raise DumpError(f"can't read: {e.strerror}") from e
     found = systems.by_extension(name, data)
     if want and found and found.id != want.id and Path(name).suffix.lower() == ".tap":
         raise NoGame(f"a {found.name} tape, not a {want.name} one")  # both call their tapes .tap
@@ -233,6 +236,8 @@ class Hashes:
         e = self.files.get(f"{want}\t{path}")
         if e and e.system == "dos" and (e.programs is None or e.keyed < KEYED):
             return None   # read before DOS games were named by their programs, or a CD by its track: read again
+        if e and (e.error or "").startswith("can't read"):
+            return None   # a file it couldn't open is tried again: its permissions may be fixed, its time not
         return e if e and e.size == size and e.mtime == mtime else None
 
     def programs(self) -> dict[str, list[str]]:
