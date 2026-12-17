@@ -392,8 +392,9 @@ built or measured:
   (`src/fceu.c`, which skips the PPU's line rendering), and its libretro
   port always passes 0 (`src/drivers/libretro/libretro.c`). Honouring the
   call is a one-line change; whether sprite 0 hits and the mappers' scanline
-  counters come out the same on a skipped frame needs the same purity check. It exposes the NES's 2 KB of RAM; the
-  nametables and pattern tables (the NES's "screen state") are not exposed.
+  counters come out the same on a skipped frame needs the same purity check.
+  It exposes the NES's 2 KB of RAM; the nametables and pattern tables (the
+  NES's "screen state") are not exposed.
 - **gambatte** draws each pixel into the frontend's buffer as the PPU runs
   (`gb.runFor(video_buf, ...)`), so skipping a frame means a PPU change;
   small gain. It exposes RAM bank 0 only, not VRAM or OAM, which would be a
