@@ -15,4 +15,5 @@ pub mod run;
 pub mod systems;
 pub mod takes;
 pub mod verdicts;
+pub mod verify;
 pub mod zip;

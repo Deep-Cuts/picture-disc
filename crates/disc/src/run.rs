@@ -173,6 +173,43 @@ pub fn recipe_id(recipe: &Value) -> Result<String, String> {
     Ok(hex(&Sha256::digest(canonical(recipe)?.as_bytes()))[..12].to_string())
 }
 
+/// Frame number -> the buttons held on it, for inputs as JSON ([frame, buttons, hold] each).
+/// A step that isn't one is left out.
+pub fn held_value(inputs: &Value) -> BTreeMap<u64, BTreeSet<String>> {
+    let steps: Vec<(u64, String, u64)> = inputs
+        .as_array()
+        .map(|a| a.iter().filter_map(|s| Some((s.get(0)?.as_u64()?, s.get(1)?.as_str()?.to_string(), s.get(2)?.as_u64()?))).collect())
+        .unwrap_or_default();
+    held(&steps)
+}
+
+/// The recipe that makes a take (run.take_recipe): run from power-on with its presses, the
+/// take is its frame `frame`. A take whose line pressed what the capture's main line did up
+/// to its frame gets the capture's recipe; any other the same recipe with its own line's
+/// presses (`lines` in the report). None when its line's presses aren't known: a report from
+/// before `lines` was kept, for a take on the line Start led to.
+pub fn take_recipe(report: &Value, take: &Value) -> Option<Value> {
+    let recipe = report.get("recipe").filter(|r| r.as_object().is_some_and(|o| !o.is_empty())).cloned().unwrap_or(json!({}));
+    let empty = json!([]);
+    let main = recipe.get("inputs").filter(|i| !i.is_null() && *i != &json!([])).unwrap_or(&empty).clone();
+    let known = report.get("lines").and_then(Value::as_object);
+    let line = take.get("line").and_then(Value::as_str);
+    let inputs = match (line, known) {
+        (Some(l), Some(k)) if k.contains_key(l) => k[l].clone(),
+        (Some("boot"), _) => json!([]),
+        (Some("landing"), _) => return None,
+        _ => main.clone(), // the main line, or a tape's loading screen caught on it
+    };
+    let frame = take.get("frame").and_then(Value::as_u64).unwrap_or(0);
+    let upto = |ins: &Value| held_value(ins).into_iter().filter(|(f, _)| *f <= frame).collect::<BTreeMap<_, _>>();
+    if upto(&inputs) == upto(&main) {
+        return Some(recipe);
+    }
+    let mut out = recipe;
+    out.as_object_mut().expect("a recipe is an object").insert("inputs".into(), inputs);
+    Some(out)
+}
+
 /// The name the core is told the dump has: its own, or for a system with `plain_name`
 /// game.<its extension> (or its `content`), so a file renamed in a library gives the
 /// same frames.
