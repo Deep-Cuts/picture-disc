@@ -82,13 +82,18 @@ that has to run on the desktop (its own cores, `scripts/record-fixtures`, a
 window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
 
 - **The image** is `docker/yard.Dockerfile`: Debian trixie, Python 3.13,
-  and the five cores `scripts/build-cores` builds at their pins, in
-  `/opt/picture-disc/cores` (`PICTURE_DISC_CORES`). No code is in it; the
+  the five cores `scripts/build-cores` builds at their pins, in
+  `/opt/picture-disc/cores` (`PICTURE_DISC_CORES`), and the Rust binary
+  `picture-disc-rs` on the PATH, built in a stage of its own with Debian's
+  Rust (docs/rust.md, "The place image"). No Python code is in it; the
   synced tree is mounted at `/src`. Its first build on hoarfrost took 2 min
   (the cores 36 s of it). It is built again only when the Dockerfile,
   `cores/cores.toml`, `scripts/build-cores` or `picturedisc/cores.py`
-  changes, or `dos.py`, which only fetches CWSDPMI again. The image is tagged
-  `yard/<folder>`, so run from a folder named `picture-disc` to reuse it.
+  changes, or `dos.py`, which only fetches CWSDPMI again, or the Rust
+  workspace (`crates/`, `Cargo.toml`, `Cargo.lock`) or
+  `picturedisc/sheet.html`, which rebuild only the binary. The image is
+  tagged `yard/<folder>`, so run from a folder named `picture-disc` to
+  reuse it.
 - **The work folder** is `work/` in the checkout (`PICTURE_DISC_WORK=work`
   in the image). It goes to the place with the tree, so a batch picks up
   where the last one stopped, and comes back when the job ends, failed or
