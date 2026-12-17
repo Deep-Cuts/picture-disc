@@ -688,9 +688,15 @@ class Walk:
     def titles(self, found: list[dict]) -> None:
         """Up to TITLES titles from `found` ({line, index, how}, best first: the probe's or
         the presses' pick, the screen Start leads to, the still fallback's). A page of text
-        is a title only when no other title passes, and then only one."""
+        is a title only when no other title passes, and then only one. A `spare` one (the
+        screen Start leads to, the still fallback beside a pick) is looked at only while no
+        picture has passed before it: beside a title the probe found it was a menu, a stage's
+        card, the first screen of play or a story picture in 13 of 18 GB, GBC and NES games
+        (2026-12-17)."""
         passed = []
         for f in found:
+            if f.get("spare") and any(not takes.is_text(t["facts"]) for t in passed):
+                continue
             s = self.lines[f["line"]][f["index"]]
             t = {"kind": "title", "line": f["line"], "index": f["index"], "frame": s.frame, "how": f["how"],
                  "facts": {"bg": s.bg, "detail": s.detail, "colours": s.colours, "diff": s.diff}}
@@ -770,12 +776,12 @@ def found_titles(lines: dict[str, list[takes.Sample]], fps: int, title: dict | N
     if title:
         out.append({"line": title_line, "index": title["index"], "how": title["how"]})
     if landing:
-        out.append({"line": "landing", "index": len(lines["landing"]) - 1, "how": "after start"})
+        out.append({"line": "landing", "index": len(lines["landing"]) - 1, "how": "after start", "spare": True})
     if title_line == "boot" or title is None:
         samples = lines[title_line]
         i = takes.still_title(samples[:play] if play is not None else samples, fps)
         if i is not None and not (title and i == title["index"]):
-            out.append({"line": title_line, "index": i, "how": "still"})
+            out.append({"line": title_line, "index": i, "how": "still", "spare": title is not None})
     return out
 
 
