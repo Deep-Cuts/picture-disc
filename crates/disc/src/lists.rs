@@ -2,8 +2,9 @@
 //!
 //! Only the sha1s are kept: `<work>/lists/<list>/<DAT name>.tsv`, one sha1 a line under a
 //! header that holds the blob sha. DOS games are named by their programs: the list
-//! `libretro-dos`, kept as `<crc32>:<size>` keys under the same header. Fetching the DATs
-//! (`lists update`) comes with task 0609ed14.
+//! `libretro-dos`, kept as `<crc32>:<size>` keys under the same header. `update` lists
+//! each list's folder through GitHub's contents API and fetches a DAT only when its blob
+//! sha moved, checking the bytes against that sha (lists.update).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -113,6 +114,160 @@ pub fn write(path: &Path, source: &str, blob: &str, keys: &[String], header: &st
     std::fs::rename(&tmp, path)
 }
 
+/// Where GitHub lists a list's folder (lists.LISTING).
+pub const LISTING: &str = "https://api.github.com/repos/libretro/libretro-database/contents/metadat/{list}";
+/// Where GitHub lists a program DAT (lists.PROGRAM_FILE).
+pub const PROGRAM_FILE: &str = "https://api.github.com/repos/libretro/libretro-database/contents/dat/{name}";
+
+/// The sha GitHub lists for a file with these bytes (git's blob id).
+pub fn blob_sha(data: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    let mut h = Sha1::new();
+    h.update(format!("blob {}\0", data.len()).as_bytes());
+    h.update(data);
+    crate::pixels::hex(&h.finalize())
+}
+
+/// Why a list couldn't be brought up to date: GitHub couldn't be read, or gave something
+/// other than it should (OSError and ValueError in the Python version).
+#[derive(Debug)]
+pub struct UpdateError(pub String);
+
+impl std::fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<FetchError> for UpdateError {
+    fn from(e: FetchError) -> Self {
+        UpdateError(e.to_string())
+    }
+}
+
+impl From<std::io::Error> for UpdateError {
+    fn from(e: std::io::Error) -> Self {
+        UpdateError(crate::library::strerror(&e))
+    }
+}
+
+fn parse(data: &[u8]) -> Result<serde_json::Value, UpdateError> {
+    serde_json::from_slice(data).map_err(|e| UpdateError(e.to_string()))
+}
+
+/// Python's str() of a JSON value, cut to 200 characters, for a message.
+fn shown(v: &serde_json::Value) -> String {
+    crate::json::py_repr_value(v).chars().take(200).collect()
+}
+
+/// What `update` did: paths as <list>/<name>.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    pub fetched: Vec<String>,
+    pub same: Vec<String>,
+    pub gone: Vec<String>,
+}
+
+/// A fetcher: the bytes at a URL.
+pub type Get<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, FetchError>;
+
+/// Bring the kept program list of one DAT in libretro-database's dat/ (DOS) up to date,
+/// asking GitHub for its blob sha and fetching it only when that moved. Returns
+/// "fetched", "same" or "gone".
+pub fn programs(work: &Path, name: &str, get: Get, log: &mut dyn FnMut(String)) -> Result<&'static str, UpdateError> {
+    let path = kept(work, PROGRAMS, name);
+    let file = quote(&format!("{name}.dat"));
+    let info = match get(&PROGRAM_FILE.replace("{name}", &file)) {
+        Ok(b) => Some(parse(&b)?),
+        Err(FetchError::Status(404)) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let sha = info.as_ref().and_then(|i| i.as_object()).and_then(|o| o.get("sha")).and_then(|s| s.as_str()).map(String::from);
+    let Some(sha) = sha else {
+        if let Some(i) = info {
+            return Err(UpdateError(format!("GitHub's entry for dat/{name}.dat is not a file: {}", shown(&i))));
+        }
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        return Ok("gone");
+    };
+    if blob_of(&path).as_deref() == Some(sha.as_str()) {
+        return Ok("same");
+    }
+    let data = get(&PROGRAM_RAW.replace("{name}", &file))?;
+    if blob_sha(&data) != sha {
+        return Err(UpdateError(format!("dat/{name}.dat isn't the file GitHub listed (blob sha differs)")));
+    }
+    let keys = crate::dat::program_keys(&data);
+    write(&path, &format!("{name}.dat"), &sha, &keys, PROGRAM_HEADER)?;
+    log(format!("{PROGRAMS}/{name}: {} programs", crate::cli::commas(keys.len() as u64)));
+    Ok("fetched")
+}
+
+/// Bring the kept lists of these systems (default all) up to libretro-database's. On an
+/// error what was kept stays.
+pub fn update(work: &Path, system_ids: &[String], get: Get, log: &mut dyn FnMut(String)) -> Result<Done, UpdateError> {
+    let chosen: Vec<&systems::System> = if system_ids.is_empty() {
+        systems::systems().iter().collect()
+    } else {
+        system_ids.iter().filter_map(|id| systems::get(id)).collect()
+    };
+    let names: BTreeSet<&str> = chosen.iter().flat_map(|s| s.lists.iter().copied()).collect();
+    let dats: BTreeSet<&str> = chosen.iter().map(|s| s.programs_dat).filter(|d| !d.is_empty()).collect();
+    let mut done = Done::default();
+    for dat in dats {
+        let what = programs(work, dat, get, log)?;
+        let into = match what {
+            "fetched" => &mut done.fetched,
+            "same" => &mut done.same,
+            _ => &mut done.gone,
+        };
+        into.push(format!("{PROGRAMS}/{dat}"));
+    }
+    if names.is_empty() {
+        return Ok(done);
+    }
+    for list in LISTS {
+        let listing = parse(&get(&LISTING.replace("{list}", list))?)?;
+        let Some(entries) = listing.as_array() else {
+            return Err(UpdateError(format!("GitHub's listing of {list} is not a list: {}", shown(&listing))));
+        };
+        let mut blobs: HashMap<String, String> = HashMap::new();
+        for e in entries {
+            let name = e.get("name").map_or(String::new(), crate::batch::py_str);
+            if e.get("type").and_then(|t| t.as_str()) == Some("file") && name.ends_with(".dat") {
+                if let Some(sha) = e.get("sha").and_then(|s| s.as_str()) {
+                    blobs.insert(name[..name.len() - 4].to_string(), sha.to_string());
+                }
+            }
+        }
+        for name in &names {
+            let (path, at) = (kept(work, list, name), format!("{list}/{name}"));
+            let Some(blob) = blobs.get(*name) else {
+                if path.exists() {
+                    std::fs::remove_file(&path)?;
+                    done.gone.push(at);
+                }
+                continue;
+            };
+            if blob_of(&path).as_deref() == Some(blob.as_str()) {
+                done.same.push(at);
+                continue;
+            }
+            let data = get(&RAW.replace("{list}", list).replace("{name}", &quote(&format!("{name}.dat"))))?;
+            if blob_sha(&data) != *blob {
+                return Err(UpdateError(format!("{at}.dat isn't the file GitHub listed (blob sha differs)")));
+            }
+            let hashes = crate::dat::sha1s(&data);
+            write(&path, &format!("{at}.dat"), blob, &hashes, HEADER)?;
+            log(format!("{at}: {} sha1s", crate::cli::commas(hashes.len() as u64)));
+            done.fetched.push(at);
+        }
+    }
+    Ok(done)
+}
+
 /// The kept lists of a work folder, read once per system.
 pub struct Lists {
     work: PathBuf,
@@ -194,6 +349,44 @@ mod tests {
         assert_eq!(lists.lookup("nes", &a, Some(&b), &[]), Some("no-intro"));
         assert_eq!(lists.lookup("nes", &c, None, &[]), None);
         assert!(!lists.read("gb"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn updates() {
+        // lists.update against a made-up GitHub: fetched, then the same, then gone
+        let dir = std::env::temp_dir().join(format!("pd-update-{}", std::process::id()));
+        let gb = systems::get("gb").unwrap();
+        let dat = format!("game (\n\trom ( name \"x.gb\" sha1 {} )\n)\n", "AB".repeat(20)).into_bytes();
+        let blob = blob_sha(&dat);
+        let listing = |with: bool| {
+            let mut v = vec![serde_json::json!({"name": "README.md", "type": "file", "sha": "0"})];
+            if with {
+                v.push(serde_json::json!({"name": format!("{}.dat", gb.lists[0]), "type": "file", "sha": blob}));
+            }
+            serde_json::to_vec(&v).unwrap()
+        };
+        let there = std::cell::Cell::new(true);
+        let get = |url: &str| -> Result<Vec<u8>, FetchError> {
+            if url.starts_with("https://api.github.com/repos/libretro/libretro-database/contents/metadat/") {
+                Ok(listing(there.get() && url.ends_with("/no-intro")))
+            } else if url.starts_with("https://raw.githubusercontent.com/") && url.ends_with(&quote(&format!("{}.dat", gb.lists[0]))) {
+                Ok(dat.clone())
+            } else {
+                Err(FetchError::Status(404))
+            }
+        };
+        let mut logged = Vec::new();
+        let ids = vec!["gb".to_string()];
+        let done = update(&dir, &ids, &get, &mut |l| logged.push(l)).unwrap();
+        assert_eq!(done.fetched, vec![format!("no-intro/{}", gb.lists[0])]);
+        assert_eq!(logged, vec![format!("no-intro/{}: 1 sha1s", gb.lists[0])]);
+        assert_eq!(read_keys(&kept(&dir, "no-intro", gb.lists[0])).unwrap().into_iter().collect::<Vec<_>>(), vec!["ab".repeat(20)]);
+        let again = update(&dir, &ids, &get, &mut |_| {}).unwrap();
+        assert_eq!((again.fetched.len(), again.same.len()), (0, 1));
+        there.set(false);
+        let gone = update(&dir, &ids, &get, &mut |_| {}).unwrap();
+        assert_eq!(gone.gone, vec![format!("no-intro/{}", gb.lists[0])]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -8,6 +8,7 @@ pub mod cores;
 pub mod dat;
 pub mod dev;
 pub mod dos;
+pub mod images;
 pub mod json;
 pub mod library;
 pub mod lists;
