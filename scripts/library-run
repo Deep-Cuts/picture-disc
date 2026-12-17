@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Batch rime's whole library folder of each system named on a Switchyard place, in
+# chunks of 2500 dumps (docs/batches.md, "On a place"). Each chunk brings work/ back
+# and the next resumes from it; a system is done when a chunk finds nothing left to
+# capture, and the run stops after two failed chunks in a row.
+#
+#   scripts/library-run gb gbc nes
+#
+# Run it from a checkout of its own that nothing commits from (its work/ is
+# untracked and grows to the library's frames), in a folder named picture-disc so the
+# place reuses its image, and under systemd-run so it outlives the shell:
+#
+#   git clone ~/Sites/picture-disc /scratch/picture-disc/library-pads/picture-disc
+#   cd /scratch/picture-disc/library-pads/picture-disc
+#   systemd-run --user --unit pd-pads-library -p WorkingDirectory="$PWD" \
+#     bash -c 'scripts/library-run gb gbc nes >> ../run.log 2>&1'
+#
+# Each chunk's log is ../<system>-chunk-<n>.log. It refuses to start while another
+# picture-disc batch holds a place: one library batch at a time.
+#
+# Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500).
+set -u
+cd "$(dirname "$0")/.." || exit 1
+export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
+place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500}
+
+[ $# -gt 0 ] || { echo "usage: scripts/library-run SYSTEM..." >&2; exit 2; }
+[ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the place builds an image of its own" >&2
+if yard places 2>/dev/null | grep -q 'picture-disc-batch'; then
+  echo "error: a picture-disc batch already holds a place (yard places): one at a time" >&2
+  exit 1
+fi
+git pull --ff-only || exit 1
+./picture-disc lists update || exit 1   # names each dump's list as it is captured
+
+for sys in "$@"; do
+  fails=0
+  for i in $(seq 1 20); do
+    log=../$sys-chunk-$i.log
+    echo "=== $sys chunk $i $(date -Is)"
+    yard exec --on "$place" --mem "$mem" -- sh -c "./picture-disc batch \"\$YARD_VOLUME_ROMS/library/$sys\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
+    code=$?
+    tail -4 "$log"
+    echo "=== $sys chunk $i exit $code $(date -Is)"
+    if grep -q 'to capture 0\b' "$log"; then echo "=== $sys done: nothing left"; break; fi
+    if [ $code -ne 0 ]; then
+      fails=$((fails + 1))
+      [ $fails -ge 2 ] && { echo "=== stopping: two failed chunks of $sys"; exit 1; }
+    else
+      fails=0
+    fi
+  done
+done
