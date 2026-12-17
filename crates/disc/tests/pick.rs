@@ -88,9 +88,42 @@ fn replay(data: &Value) -> pick::Picked {
     pick::replay(data, &[]).expect("the fixture answers everything asked")
 }
 
+/// The Spectrum fixtures' picks and takes, as test_pick.py's EXPECTED and TAKES give them.
+fn spectrum() -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "snake",
+            json!({"title": {"line": "script", "frame": 282, "how": "last screen left"}, "snap": {"line": "script", "frame": 2874}}),
+            json!({"takes": [["title", 1, "script", 282, "1e09e34fcb3d8612"], ["snap", 1, "script", 2874, "3beca70e070c03a3"]],
+                   "rejects": [["snap", "script", 2898, ["duplicate"], "ed9055c8f82e2e67"]]}),
+        ),
+        (
+            "snakez80",
+            json!({"title": {"line": "walk", "frame": 546, "how": "last screen left"}, "snap": {"line": "walk", "frame": 654}}),
+            json!({"takes": [["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
+                   "rejects": [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"],
+                               ["snap", "walk", 1260, ["still"], "0343e41123b829f0"],
+                               ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"]]}),
+        ),
+        (
+            "oneway",
+            json!({"title": {"line": "walk", "frame": 1224, "how": "last screen left"}, "snap": {"line": "walk", "frame": 1422}}),
+            json!({"takes": [["title", 1, "walk", 1224, "2470d2b0a35e60c7"], ["snap", 1, "walk", 1422, "a1af39f4ba23d0ea"]],
+                   "rejects": [["snap", "walk", 1428, ["duplicate"], "b28dc77ebb3b2b77"]]}),
+        ),
+        (
+            "666",
+            json!({"title": {"line": "walk", "frame": 2832, "how": "last screen left"}, "snap": {"line": "walk", "frame": 2940}}),
+            json!({"takes": [["title", 1, "loading", 5, "40673260a28dd8c8"], ["snap", 1, "walk", 2940, "b699581544dd3db7"]],
+                   "rejects": [["title", "walk", 2832, ["text"], "cacc4427063fdf5f"],
+                               ["snap", "walk", 2964, ["duplicate"], "ee40f17b83dc2bb7"]]}),
+        ),
+    ]
+}
+
 #[test]
-fn each_pad_fixture_picks_and_keeps_what_it_did() {
-    for (name, picked, kept) in pads() {
+fn each_pad_and_spectrum_fixture_picks_and_keeps_what_it_did() {
+    for (name, picked, kept) in pads().into_iter().chain(spectrum()) {
         let data = fixture(name);
         let r = replay(&data);
         assert_eq!(pick::picked(&r), picked, "{name}: picks");
