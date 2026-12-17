@@ -31,6 +31,7 @@ import re
 import resource
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -363,6 +364,58 @@ def _classify(e: Exception) -> dict:
     return {"error": "core", "detail": f"{type(e).__name__}: {e}"}
 
 
+LOOK = 120   # --timeline with --at: the pixel rules read every LOOK-th frame from SAMPLE on
+
+
+class Trace:
+    """What the pixel measures and rules make of a run's frames: `--timeline` with `--at`,
+    for scripts/parity to hold the Rust build to value for value (its trace.rs). Every
+    sample's measures, its signature's digest and how far it is from the sample before
+    (takes.differ, takes.apart); every LOOK-th frame from SAMPLE on and every frame named,
+    the pixel rules (take id, frames.text_page, frames.screen, frames.bars); at the same
+    samples, the title's fixed part were it the title (takes.logo)."""
+
+    def __init__(self, system, fps: float):
+        self.system, self.fps = system, round(fps)
+        self.palette: dict[int, int] = {}
+        self.samples, self.widths, self.rows, self.looks = [], [], [], []
+
+    def looks_at(self, f: int) -> bool:
+        return f % LOOK == SAMPLE
+
+    @staticmethod
+    def digest(sig) -> str:
+        return hashlib.sha256(struct.pack(f">{len(sig)}I", *sig)).hexdigest()[:16]
+
+    def sample(self, f: int, m: dict, px: list[int], w: int, h: int) -> None:
+        from array import array
+
+        from . import takes
+        sig = takes.signature(px, w, h, self.palette)
+        last = self.samples[-1].sig if self.samples else array("I")
+        self.rows.append([f, m["bg"], m["detail"], m["colours"], m["diff"], self.digest(sig),
+                          takes.differ(sig, last), takes.apart(sig, last)])
+        self.widths.append(len(range(takes.SIG // 2, w, takes.SIG)))
+        self.samples.append(takes.Sample(f, m["bg"], m["detail"], m["colours"], m["diff"], sig))
+
+    def look(self, f: int, px: list[int], w: int, h: int) -> None:
+        from . import frames
+        if self.system.greys:
+            px = frames.snap_greys(px)
+        glyphs, filled = frames.text_page(px, w, h)
+        self.looks.append({"frame": f, "take": frames.take_id(w, h, px), "glyphs": glyphs, "filled": filled,
+                           "screen": frames.screen(px, w, h), "bars": frames.bars(px, w, h, self.system.border)})
+
+    def write(self, path) -> None:
+        from . import takes
+        logos = [[s.frame, takes.logo(self.samples, i, self.fps, self.widths[i])]
+                 for i, s in enumerate(self.samples) if self.looks_at(s.frame)]
+        Path(path).write_text(json.dumps({
+            "every": SAMPLE, "fps": self.fps,
+            "fields": ["frame", "bg", "detail", "colours", "diff", "sig", "differ", "apart"],
+            "samples": self.rows, "palette": len(self.palette), "looks": self.looks, "logos": logos}) + "\n")
+
+
 def boot(args) -> dict:
     from . import cores, frames, library, systems
     from .core import PIXEL_FORMATS, Core, CoreError, sha256
@@ -438,6 +491,7 @@ def boot(args) -> dict:
     state = None
     state_frame = None
     emu = 0.0
+    trace = Trace(system, av["fps"]) if getattr(args, "timeline", None) else None
     for f in range(1, total + 1):
         t = time.process_time()
         core.run(1, pressed.get(f, frozenset()))
@@ -449,10 +503,11 @@ def boot(args) -> dict:
                 state = None
         if core.frame is None:
             continue
-        if f % SAMPLE == 0 or f in wanted or f == check_at + STATE_CHECK:
+        look = trace is not None and (f in wanted or trace.looks_at(f))
+        if f % SAMPLE == 0 or f in wanted or f == check_at + STATE_CHECK or look:
             fr = core.frame
             every = frames.step(fr.width, system.halve)
-            px = frames.to_rgb(fr) if every == 1 or f in wanted or f == check_at + STATE_CHECK else None
+            px = frames.to_rgb(fr) if every == 1 or f in wanted or f == check_at + STATE_CHECK or look else None
             if f % SAMPLE == 0:
                 if every > 1:
                     inner, w, h = frames.to_rgb(fr, every), len(range(0, fr.width, every)), \
@@ -461,6 +516,8 @@ def boot(args) -> dict:
                     inner, w, h = frames.inner(px, fr.width, fr.height, system.inner)
                 m, previous = frames.measures(inner, w, h, previous, system.cells)
                 samples.append([f, m["bg"], m["detail"], m["colours"], m["diff"]])
+                if trace is not None:
+                    trace.sample(f, m, inner, w, h)
                 if walker:
                     whole = None if px is None or inner is px else frames.grid(px, fr.width, fr.height)
                     for start, buttons, hold in walker.observe(f, previous, whole):
@@ -468,6 +525,8 @@ def boot(args) -> dict:
                             pressed[g] = pressed.get(g, frozenset()) | frozenset(buttons.split("+"))
             if f == check_at + STATE_CHECK:
                 state_frame = frames.take_id(fr.width, fr.height, px)
+            if look:
+                trace.look(f, px, fr.width, fr.height)
             if f in wanted:
                 if system.greys:
                     px = frames.snap_greys(px)
@@ -477,6 +536,8 @@ def boot(args) -> dict:
                 written.append({"frame": f, "take": take, "width": fr.width, "height": fr.height,
                                 "colours": len(set(px)), "bytes": len(data), "file": f"{take}.png"})
 
+    if trace is not None:
+        trace.write(args.timeline)
     # A restored state must run to the same frame, or nothing found later can be made again.
     states = {"bytes": len(state) if state else 0, "repeats": None}
     if state and state_frame:

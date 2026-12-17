@@ -599,6 +599,43 @@ are in. Each task's note says what done looks like.
   is part of task d646ccf3; if it is a load through VICE's traps in
   progress, the key patch may need a rule against saving mid-load.
 
+## What the pixel port measured (2026-12-17)
+
+Task f2ecae53 ported frames.py's measures, signatures and pixel rules,
+takes.py's `differ`, `apart` and `logo`, the take id and the PNG writer
+(`disc::pixels`, `disc::takes`). A sample is converted once into a buffer
+the `Sampler` keeps, at the measures' step; the step-2 grid gives `bg`,
+`detail` and `diff` in slice comparisons the compiler vectorises, the
+signature is read off the same grid (every 4th pixel from 2 lies on it),
+and colours are counted in a 2^24-bit set, runs of one colour skipped 16
+pixels at a time. Nothing is allocated per sample.
+
+- **Parity:** a run with frames named and a timeline (Python's
+  `run.capture(at=..., timeline=...)`, Rust's `dev timeline`) now writes a
+  pixel trace in both builds (every sample's measures, its signature's digest, `differ`
+  and `apart` against the sample before; the take id, glyph cells, coarse
+  signature and border bars on every 120th frame and the frames named; the
+  title's fixed part, `logo`, at the same samples). `scripts/parity traces`
+  compares them: the 17 test games, `--at` and script replay, 34 traces, 0
+  differences (31,306 samples, 1,748 looks).
+- **Speed:** `picture-disc-rs dev bench` and `scripts/parity bench` time
+  the same calls on the same frames (the takes those runs wrote), under
+  `LOWPRIO_HERE=1 lowprio`, microseconds a call:
+
+| Frame | Sample, Python | Sample, Rust | Text page | Screen | Take id | PNG |
+|---|---|---|---|---|---|---|
+| C64 384x272 (XRGB8888) | 4,747 | 34.8 (136x) | 10,297 / 31.6 | 5,499 / 31.4 | 691 / 162 | 11,918 / 1,517 |
+| DOS 640x400 (halved) | 2,415 | 37.9 (64x) | 21,242 / 73.4 | 9,863 / 72.6 | 1,667 / 400 | 26,451 / 2,801 |
+| GBC 160x144 (RGB565) | 1,088 | 21.4 (51x) | 2,393 / 16.0 | 1,698 / 9.1 | 181 / 36 | 2,931 / 560 |
+| NES 256x240 (XRGB8888) | 3,845 | 23.1 (167x) | 5,632 / 20.5 | 4,241 / 19.6 | 433 / 96 | 8,809 / 2,041 |
+| ZX 320x240 (RGB565, inner) | 2,417 | 29.6 (82x) | 5,903 / 24.7 | 3,388 / 23.1 | 522 / 121 | 6,276 / 787 |
+
+  A sample is a conversion, the measures and the signature. The C64's,
+  the target of 50 us, is 35 us: 5 us converting, 20 us measuring (7 of
+  them counting colours), 9 us numbering the signature's colours. The take
+  id is SHA-256 at about 2 GB/s and the PNG is zlib at level 9, both only
+  on kept frames.
+
 ## What the spike showed (2026-12-17)
 
 A 200-line Rust host in `/tmp/pd-rust-spike` (deleted after) loaded
