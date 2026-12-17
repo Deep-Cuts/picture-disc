@@ -7,7 +7,8 @@
       every PNG and every other file byte for byte, runs.tsv left out.
   scripts/parity run [--at F ...] [--script S] [--seconds X] [--system S] --out DIR FILE ...
       Capture the files with both (./picture-disc and target/release/picture-disc-rs)
-      into DIR/python and DIR/rust, then compare them.
+      into DIR/python and DIR/rust, then compare them. With no frames named both pick
+      takes by rule (the Rust build on the systems it picks for: GB, GBC, NES).
   scripts/parity tests --out DIR [NAME ...]
       The test set: every game in tests/roms and the made-up C64 games tests/c64prog.py
       builds, each at five frames and as a script replay of its fixture's presses (with
@@ -17,6 +18,13 @@
       pixel trace (`--timeline` with `--at`: every sample's measures and signature, the
       pixel rules on every 120th frame and the frames named, the title's fixed part) from
       each build, compared value for value.
+  scripts/parity picks --out DIR [NAME ...]
+      Takes picked by rule on the pad test ROMs (libbet, ucity, thwaite, nova, and
+      thwaite-script: Thwaite run on the pad policy's own presses), by both builds with
+      the fixture each run makes (`--timeline` with no frames named), for as long as
+      scripts/record-fixtures runs them: reports parsed,
+      timing aside, every PNG and both fixtures byte for byte, and each fixture against
+      the one in tests/fixtures.
   scripts/parity bench [--system S] [--format F] PNG ...
       Time the pixel pass on Picture Disc's own PNGs, as frames of system S in the core's
       pixel format F, in both builds: microseconds a call, side by side.
@@ -447,6 +455,75 @@ def traces(out: Path, names: list[str], cores: str | None) -> int:
     return 1 if found else status
 
 
+PADS = ("libbet", "ucity", "thwaite", "nova", "thwaite-script")
+
+
+def picks(out: Path, names: list[str], cores: str | None) -> int:
+    from picturedisc import library, run
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    folder = Path(cores or os.environ.get("PICTURE_DISC_CORES") or "")
+    chosen = names or list(PADS)
+    found, status, reports = 0, 0, {}
+    with tempfile.TemporaryDirectory(prefix="pd-parity-") as tmp:
+        for name in chosen:
+            if name not in PADS:
+                sys.exit(f"parity: no pad test game {name}")
+            game = ROMS / GAMES["thwaite" if name == "thwaite-script" else name]
+            system = library.read(game).system
+            core = folder / f"{system.core}_libretro.so"
+            secs, pinned = float(run.BOOT_SECONDS), None  # what scripts/record-fixtures runs
+            if name == "thwaite-script":  # as scripts/record-fixtures makes it
+                r = reports.get("thwaite") or json.loads((FIXTURES / "thwaite.json").read_text())
+                recipe = r["recipe"] if "recipe" in r else None
+                inputs = recipe["inputs"] if recipe else r["inputs"]
+                frames = recipe["frames"] if recipe else max(f + h for f, _, h in inputs)
+                pinned = Path(tmp) / "thwaite-script.json"
+                pinned.write_text(json.dumps({"note": "Thwaite's pad-policy presses", "inputs": inputs}))
+                secs = (frames + 30) / r["av"]["fps"] if recipe else secs
+            here = out / name
+            for h in ("python", "rust"):
+                (here / h).mkdir(parents=True, exist_ok=True)
+            rp = run.capture(core, game, here / "python", seconds=secs, script=pinned, timeline=here / "python.json")
+            reports[name] = rp
+            argv = RUST + ["dev", "timeline", "--core", str(core), "--rom", str(game), "--out", str(here / "rust"),
+                           "--seconds", repr(secs), "--timeline", str(here / "rust.json")]
+            if pinned:
+                argv += ["--script", str(pinned)]
+            r = subprocess.run(argv, capture_output=True, text=True)
+            rr = json.loads(r.stdout) if r.stdout.strip() else {"ok": False, "detail": r.stderr}
+            if not (rp.get("ok") and rr.get("ok")):
+                print(f"{name}: a capture failed: python {rp.get('detail', 'ok')}, rust {rr.get('detail', 'ok')}")
+                status = 2
+                continue
+            diffs: list[str] = []
+            a, b = dict(rp), dict(rr)
+            for x in (a, b):
+                for k in TIMING:
+                    x.pop(k, None)
+            differ(a, b, "report.", diffs)
+            pa, pr = files(here / "python"), files(here / "rust")
+            for rel in sorted(pa | pr):
+                if rel not in pa or rel not in pr:
+                    diffs.append(f"{rel}: only in {'rust' if rel in pr else 'python'}")
+                elif (here / "python" / rel).read_bytes() != (here / "rust" / rel).read_bytes():
+                    diffs.append(f"{rel}: the bytes differ")
+            fa, fr = ((here / f"{h}.json").read_bytes() for h in ("python", "rust"))
+            if fa != fr:
+                differ(json.loads(fa), json.loads(fr), "fixture.", diffs)
+                diffs.append("fixture: the bytes differ")
+            kept = FIXTURES / f"{name}.json"
+            same = "the same as" if kept.read_bytes() == fa else "unlike"
+            found += bool(diffs)
+            for d in diffs[:20]:
+                print(f"{name}: {d}")
+            print(f"{name}: {len(rp['takes'])} takes, {len(rp['rejects'])} rejects, {len(pa)} PNGs, "
+                  f"{'the same' if not diffs else f'{len(diffs)} differences'}; fixture {same} tests/fixtures; "
+                  f"cpu {rp['cpu']['total']:.2f} s python, {rr['cpu']['total']:.2f} s rust", flush=True)
+    print(f"parity: {found} of {len(chosen)} picks differ")
+    return 1 if found else status
+
+
 def bench(files_: list[Path], system_id: str, fmt: str, seconds: float) -> int:
     """The Rust build's `dev bench` and the same calls timed in Python, side by side."""
     import time
@@ -758,6 +835,10 @@ def main() -> int:
     tr.add_argument("names", nargs="*")
     tr.add_argument("--out", type=Path, required=True)
     tr.add_argument("--cores")
+    p = sub.add_parser("picks", help="takes picked by rule on the pad test ROMs by both builds, compared")
+    p.add_argument("names", nargs="*")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--cores")
     b = sub.add_parser("bench", help="time the pixel pass in both builds")
     b.add_argument("files", nargs="+", type=Path)
     b.add_argument("--system", default="c64")
@@ -777,13 +858,13 @@ def main() -> int:
         return verify_both(args.out, args.names, args.cores)
     if args.command == "traces":
         return traces(args.out, args.names, args.cores)
+    if args.command == "picks":
+        return picks(args.out, args.names, args.cores)
     if args.command == "bench":
         return bench(args.files, args.system, args.format, args.seconds)
     if args.command == "compare":
         return report(args.a, args.b)
     if args.command == "run":
-        if not args.at:
-            sys.exit("parity: name frames with --at (the Rust build doesn't pick yet)")
         ok = both(args.out, args.files, args.at, args.script, args.seconds, args.system, args.cores)
         return max(report(args.out / "python", args.out / "rust"), 0 if ok else 2)
     return tests(args.out, args.names, args.cores)
