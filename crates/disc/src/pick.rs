@@ -31,6 +31,7 @@ use crate::probe::{self, Title, AFTER, LEFT, PRESS};
 use crate::run::SAMPLE;
 use crate::systems::System;
 use crate::takes::{self, apart, differ, is_text, judge, Candidate, Facts, Sample};
+use crate::zx;
 use retro::{CoreError, Frame, Spill, State};
 
 /// Frames a key is tapped for, against holding it (number keys), and a click held.
@@ -407,8 +408,15 @@ impl<M: Machine> Session<M> {
     }
 
     /// Run `line` on to frame `upto`, sampling every SAMPLE frames and saving a state every
-    /// `every` (and one at power-on). `observer` may add presses from the next frame.
-    pub fn extend(&mut self, line: &mut Line, upto: u64, mut observer: Option<&mut dyn Observer>) -> Result<(), Error> {
+    /// `every` (and one at power-on). `observer` may add presses from the next frame. `watch`
+    /// is shown every frame before the line's first press (a tape's loading screen).
+    pub fn extend(
+        &mut self,
+        line: &mut Line,
+        upto: u64,
+        mut observer: Option<&mut dyn Observer>,
+        mut watch: Option<&mut zx::Watch>,
+    ) -> Result<(), Error> {
         if line.at == 0 && !line.states.contains_key(&0) && self.system.boot_state {
             if let Ok(s) = self.core.save() {
                 line.states.insert(0, self.keep(s)?);
@@ -419,6 +427,11 @@ impl<M: Machine> Session<M> {
         let reader = if observer.is_some() { crate::walk::walk_of(self.system.id).and_then(|w| w.text) } else { None };
         for f in line.at + 1..=upto {
             self.run_at(&line.pressed, f)?;
+            if let Some(w) = watch.as_deref_mut().filter(|w| !w.done(f)) {
+                if line.pressed.keys().next().is_none_or(|&first| f < first) && self.core.with_frame(|fr| w.look(fr)).is_some() {
+                    w.keep(f, self.core.save().ok());
+                }
+            }
             // Without a state from power-on (System.boot_state), samples wait for the first
             // state: a frame before it can't be made again.
             if f % SAMPLE == 0 && (!line.states.is_empty() || self.system.boot_state) {
@@ -466,6 +479,28 @@ impl<M: Machine> Session<M> {
 
     fn keep(&mut self, state: Vec<u8>) -> Result<State, Error> {
         self.spill.keep(state).map_err(|e| Error::Other(format!("OSError: {e}")))
+    }
+
+    /// A line that shares `line`'s frames up to `frame` and has one sample, on `frame`, which
+    /// need not be a sample frame: the moment a loading screen showed (zx::Watch). `state` is
+    /// the core's state the frame before (Fuse's from a tape still loading don't restore, so
+    /// the line's own won't do).
+    pub fn catch(&mut self, line: &Line, frame: u64, name: &str, state: &[u8]) -> Result<Line, Error> {
+        let t = frame - 1;
+        let mut new = Line::with_pressed(name, line.pressed.range(..=frame).map(|(&f, b)| (f, b.clone())).collect());
+        (new.start, new.at) = (t, frame);
+        new.states.insert(t, self.keep(state.to_vec())?);
+        self.core.restore(state)?;
+        self.run_at(&new.pressed, frame)?;
+        let s = self.screen(false)?;
+        let sig = self.sig_of(&s.px);
+        self.sampler.px = s.px;
+        let mut grid = Grid::default();
+        let m = self.sampler.measure(None, self.system.cells, &mut grid);
+        new.prev = Some(Rc::new(grid));
+        new.index.insert(frame, 0);
+        new.samples = Rc::new(vec![Sample { frame, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig }]);
+        Ok(new)
     }
 
     /// A new line that shares `line`'s first `at` frames (a state frame) and goes on from there.
@@ -762,11 +797,26 @@ impl<M: Machine> Session<M> {
     }
 
     /// Whether what answered a poke is words in the machine's own font, on a system that
-    /// reads one (the Spectrum's ROM font, DOS's): not ported yet, so those systems don't
-    /// pick in the Rust build (tasks c7928dff, bd3c3826).
-    fn words(&mut self, _other: &Shot) -> Result<bool, Error> {
+    /// reads one: on the Spectrum BASIC's own screen, whose prompt types the keys a poke
+    /// holds, or cells changed between the poke's two screens (the core's frame and `other`)
+    /// that show letters on either more than anything else (a menu's choice toggled). DOS's
+    /// font isn't ported yet (task bd3c3826).
+    fn words(&mut self, other: &Shot) -> Result<bool, Error> {
         match self.system.font {
-            "rom" | "dos" => Err(Error::Other(format!("reading words in the {} font isn't in the Rust build yet", self.system.font))),
+            "rom" => {
+                let now = self.shot()?;
+                let (px, w, h) = (now.rgb(1)?, now.width as usize, now.height as usize);
+                let text = zx::text(&px, w, h, zx::Font::rom());
+                if zx::basic_screen(&px, text.rom, text.filled) {
+                    return Ok(true);
+                }
+                if (other.width, other.height) != (now.width, now.height) {
+                    return Ok(false);
+                }
+                let (words, rest) = zx::changed_words(&other.rgb(1)?, &px, w, h, zx::Font::rom());
+                Ok(words > 0 && words >= rest)
+            }
+            "dos" => Err(Error::Other(format!("reading words in the {} font isn't in the Rust build yet", self.system.font))),
             _ => Ok(false),
         }
     }
@@ -798,7 +848,7 @@ impl<M: Machine> Session<M> {
     pub fn land(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
         let mut line = self.fork(boot, t, "landing")?;
         line.press(t + 1, "start", PRESS);
-        self.extend(&mut line, t + PRESS + AFTER + self.fps as u64, None)?;
+        self.extend(&mut line, t + PRESS + AFTER + self.fps as u64, None, None)?;
         Ok(line)
     }
 
@@ -815,10 +865,16 @@ impl<M: Machine> Session<M> {
         let font = self.system.font;
         let r = &self.pixels[&key];
         let (px, w, h) = (&r.pixels, r.width as usize, r.height as usize);
-        if font == "rom" || font == "dos" {
-            return Err(Error::Other(format!("reading the {font} font isn't in the Rust build yet")));
-        }
-        let (glyphs, filled) = pixels::text_page_with(px, w, h, self.sampler.tally());
+        let mut machine = false;
+        let (glyphs, filled) = match font {
+            "rom" => {
+                let text = zx::text(px, w, h, zx::Font::rom());
+                machine = zx::basic_screen(px, text.rom, text.filled);
+                (text.any, text.filled)
+            }
+            "dos" => return Err(Error::Other(format!("reading the {font} font isn't in the Rust build yet"))),
+            _ => pixels::text_page_with(px, w, h, self.sampler.tally()),
+        };
         let mut facts = Facts::new();
         facts.insert("take".into(), pixels::take_id(r.width, r.height, px).into());
         facts.insert("width".into(), r.width.into());
@@ -827,6 +883,9 @@ impl<M: Machine> Session<M> {
         facts.insert("glyphs".into(), glyphs.into());
         facts.insert("filled".into(), filled.into());
         facts.insert("screen".into(), pixels::screen(px, w, h).into());
+        if machine {
+            facts.insert("machine".into(), true.into());
+        }
         if !r.words.is_empty() {
             facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
         }
@@ -840,7 +899,7 @@ impl<M: Machine> Session<M> {
 
     /// The frame again, as a take: its pixels, and whether it matched its sample.
     pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
-        if ["zx", "dos"].contains(&self.system.id) {
+        if self.system.id == "dos" {
             return Err(Error::Other(format!("reading {}'s screen text isn't in the Rust build yet", self.system.name)));
         }
         self.goto(line, frame)?;
@@ -924,7 +983,7 @@ impl<M: Machine> Oracle for Live<'_, M> {
             let mut played = self.session.fork(&boot, branch, "played")?;
             played.press(branch + 1, "start", PRESS);
             let mut policy = Policy::new(fps, branch + PRESS + 1, SAMPLE);
-            self.session.extend(&mut played, branch + PLAY_SECONDS * fps as u64, Some(&mut policy))?;
+            self.session.extend(&mut played, branch + PLAY_SECONDS * fps as u64, Some(&mut policy), None)?;
             Ok(played)
         })();
         self.lines.insert(0, boot);
@@ -959,7 +1018,7 @@ impl<M: Machine> Oracle for Live<'_, M> {
 /// and the lines, in the order they were made.
 pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(String, String)]) -> Result<(Picked, Vec<Line>), Error> {
     let mut boot = Line::new("boot");
-    session.extend(&mut boot, boot_frames, None)?;
+    session.extend(&mut boot, boot_frames, None, None)?;
     let (samples, states): (Samples, Vec<u64>) = (boot.samples.clone(), boot.states.keys().copied().collect());
     let fps = session.fps;
     let mut live = Live { session, lines: vec![boot], main: "boot".into() };
@@ -968,7 +1027,8 @@ pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(S
 }
 
 /// Pick the takes of a line with its own presses: a walk (`walker`, whose presses they
-/// are once it has run) or a script's (`presses`).
+/// are once it has run) or a script's (`presses`). `watch` looks for a tape's loading screen
+/// before the first press; the frame that showed it becomes the `loading` line, a title.
 #[allow(clippy::too_many_arguments)]
 pub fn walked<M: Machine>(
     session: &mut Session<M>,
@@ -978,22 +1038,29 @@ pub fn walked<M: Machine>(
     presses: &[Press],
     first: bool,
     screens: &[(String, String)],
+    mut watch: Option<&mut zx::Watch>,
 ) -> Result<(Picked, Vec<Line>, Option<usize>), Error> {
     let presses = match walker {
         Some(w) => {
-            session.extend(&mut line, upto, Some(&mut *w))?;
+            session.extend(&mut line, upto, Some(&mut *w), watch.as_deref_mut())?;
             w.inputs.clone()
         }
         None => {
-            session.extend(&mut line, upto, None)?;
+            session.extend(&mut line, upto, None, watch.as_deref_mut())?;
             presses.to_vec()
         }
     };
+    let loading = match watch.as_ref().and_then(|w| Some((w.found?, w.state()?))) {
+        Some((frame, state)) => Some(session.catch(&line, frame, "loading", state)?),
+        None => None,
+    };
+    let caught = loading.as_ref().map(|l| l.samples.clone());
     // The signature's width as the line ended: the fixture must replay with this one.
     let width = session.sig_width();
     let (name, samples) = (line.name.clone(), line.samples.clone());
     let (fps, system) = (session.fps, session.system);
-    let mut live = Live { session, lines: vec![line], main: name.clone() };
+    let lines = std::iter::once(line).chain(loading).collect();
+    let mut live = Live { session, lines, main: name.clone() };
     let result = decide_line(
         &name,
         samples,
@@ -1002,7 +1069,7 @@ pub fn walked<M: Machine>(
         first,
         &mut live,
         screens,
-        None,
+        caught,
         system.waits,
         width,
         system.titles_left,
