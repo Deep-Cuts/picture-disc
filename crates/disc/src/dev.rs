@@ -1,7 +1,8 @@
 //! `picture-disc-rs dev`: hidden commands for the port itself (docs/rust.md, "How each
 //! phase is measured"). `dev timeline` runs a capture with `--at` that writes what the
-//! pixel measures and rules made of it (trace.rs), for scripts/parity to compare with the
-//! Python runner's; `dev bench` times the pixel pass on fixed frames, Picture Disc's own
+//! pixel measures and rules made of it (trace.rs), or without that writes what the
+//! pickers read and were told (a test fixture, pick.rs), for scripts/parity to compare
+//! with the Python runner's; `dev bench` times the pixel pass on fixed frames, Picture Disc's own
 //! PNGs, and prints microseconds per call as JSON lines.
 
 use std::io::Read;
@@ -15,7 +16,8 @@ use crate::run::{self, Job};
 use crate::systems::{self, System};
 use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 
-/// A capture of frames named, its pixel trace written to `timeline`: the report.
+/// A capture of frames named, its pixel trace written to `timeline`, or picked, its
+/// fixture written there: the report.
 #[allow(clippy::too_many_arguments)]
 pub fn timeline(
     core: &Path,
@@ -45,6 +47,7 @@ pub fn timeline(
         programs: None,
         parent: Some(retro::sys::pid()),
         timeline: Some(abs(timeline)),
+        screens: None,
     };
     run::supervise(&job, run::WALL_SECONDS, false)
 }

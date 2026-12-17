@@ -1,0 +1,543 @@
+//! Deciding the takes from what the pickers were told (pick.py's decide_pad, decide_line,
+//! gameplay and the Walk): no core here, only an Oracle to ask, which is a live session or
+//! a fixture (pick.rs).
+
+use super::*;
+
+/// A line's samples, shared between the line and the pickers.
+pub type Samples = Rc<Vec<Sample>>;
+
+/// What the pickers ask the core, live or read back from a fixture.
+pub trait Oracle {
+    /// The signature a Start probe from state t ends on.
+    fn probe(&mut self, t: u64) -> Result<Vec<u32>, Error> {
+        Err(missing(format!("probe {t}")))
+    }
+    /// Play from state `branch` (Start, then the pad policy): the played line's samples.
+    fn play_from(&mut self, branch: u64) -> Result<Samples, Error> {
+        Err(missing(format!("play from {branch}")))
+    }
+    /// The samples of the line Start leads to from state t.
+    fn land(&mut self, t: u64) -> Result<Samples, Error> {
+        Err(missing(format!("land from {t}")))
+    }
+    fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error>;
+    fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
+        Err(missing(format!("effect {}", press.frame)))
+    }
+    fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error>;
+}
+
+/// Lines by name, in the order they were made.
+pub type Lines = Vec<(String, Samples)>;
+
+pub(super) fn line_of<'a>(lines: &'a Lines, name: &str) -> &'a Samples {
+    &lines.iter().find(|(n, _)| n == name).expect("a line the pickers made").1
+}
+
+/// A take, kept or turned down: where it is, how it was found or scored, its facts, and
+/// its rank (kept) or reasons (turned down).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Take {
+    pub kind: &'static str,
+    pub line: String,
+    pub index: usize,
+    pub frame: u64,
+    pub how: Option<String>,
+    pub score: Option<f64>,
+    pub moving: Option<bool>,
+    pub parts: Option<Facts>,
+    pub source: Option<&'static str>,
+    pub facts: Facts,
+    pub rank: usize,
+    pub reasons: Vec<String>,
+}
+
+impl Take {
+    pub fn id(&self) -> &str {
+        self.facts.get("take").and_then(Value::as_str).unwrap_or("")
+    }
+
+    pub fn reason(&self) -> &str {
+        self.reasons.first().map_or("", String::as_str)
+    }
+}
+
+/// A place a title may be: the line, the sample, how it was found, and whether it is a
+/// spare (looked at only while no picture passed before it).
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub line: String,
+    pub index: usize,
+    pub how: String,
+    pub spare: bool,
+}
+
+/// Down the candidates best first, keeping takes by the rules and the variety rule
+/// (design section 7) and reporting the best of what the rules turned down.
+pub struct Walk<'a> {
+    lines: &'a Lines,
+    fps: u32,
+    screens: &'a [(String, String)],
+    /// A poke that answers found what changed wasn't words (decide_line).
+    pictures: bool,
+    pub titles: Vec<Take>,
+    pub snaps: Vec<Take>,
+    pub rejects: Vec<Take>,
+    pub tried: Vec<Value>,
+    failed: Vec<(String, u64)>,
+    /// Renders spent on rejects, by kind and reason.
+    looked: HashMap<(&'static str, String), usize>,
+}
+
+impl<'a> Walk<'a> {
+    pub fn new(lines: &'a Lines, fps: u32, screens: &'a [(String, String)], pictures: bool) -> Walk<'a> {
+        Walk {
+            lines,
+            fps,
+            screens,
+            pictures,
+            titles: Vec::new(),
+            snaps: Vec::new(),
+            rejects: Vec::new(),
+            tried: Vec::new(),
+            failed: Vec::new(),
+            looked: HashMap::new(),
+        }
+    }
+
+    fn sig(&self, t: &Take) -> &[u32] {
+        &line_of(self.lines, &t.line)[t.index].sig
+    }
+
+    /// Too like each other to keep both: under VARIETY apart, or under GAP seconds apart on
+    /// one line.
+    fn close(&self, a: &Take, b: &Take) -> bool {
+        if a.line == b.line && (a.frame.abs_diff(b.frame) as f64) < takes::GAP * self.fps as f64 {
+            return true;
+        }
+        apart(self.sig(a), self.sig(b)) < takes::VARIETY
+    }
+
+    /// Report a turned-down take, at most REJECTS of each kind and reason, none close to one
+    /// reported already.
+    fn reject(&mut self, oracle: &mut dyn Oracle, mut t: Take, mut reasons: Vec<String>) -> Result<(), Error> {
+        let same: Vec<&Take> = self.rejects.iter().filter(|r| r.kind == t.kind).collect();
+        if same.iter().filter(|r| r.reason() == reasons[0]).count() >= takes::REJECTS || same.iter().any(|r| self.close(&t, r)) {
+            return Ok(());
+        }
+        if !t.facts.contains_key("take") {
+            let key = (t.kind, reasons[0].clone());
+            let tries = self.looked.get(&key).copied().unwrap_or(0);
+            if tries >= 2 * takes::REJECTS {
+                return Ok(()); // renders spent on this reason; the rest are likely the same pictures
+            }
+            self.looked.insert(key, tries + 1);
+            let seen = oracle.look(&t.line, t.frame)?;
+            t.facts.extend(seen);
+            let extra: Vec<String> =
+                judge(&t.facts, t.kind, self.screens).into_iter().filter(|r| !reasons.iter().any(|x| x == r)).map(String::from).collect();
+            reasons.extend(extra);
+        }
+        if self.ids(false).contains(t.id()) {
+            return Ok(()); // the very picture is in the report already
+        }
+        t.reasons = reasons;
+        self.rejects.push(t);
+        Ok(())
+    }
+
+    fn ids(&self, kept_only: bool) -> BTreeSet<String> {
+        let kept = self.titles.iter().chain(&self.snaps);
+        let all: Box<dyn Iterator<Item = &Take>> = if kept_only { Box::new(kept) } else { Box::new(kept.chain(&self.rejects)) };
+        all.map(|t| t.id().to_string()).collect()
+    }
+
+    /// Poke a frame on a line with input; None when it can't be tried (out of pokes, or
+    /// within a second of a failed poke).
+    fn answers(&mut self, oracle: &mut dyn Oracle, t: &Take) -> Result<Option<bool>, Error> {
+        if self.failed.iter().any(|(line, f)| *line == t.line && t.frame.abs_diff(*f) <= self.fps as u64) {
+            return Ok(None);
+        }
+        if self.tried.len() >= takes::POKES {
+            return Ok(None);
+        }
+        let ok = oracle.poke(&t.line, t.index)?;
+        self.tried.push(json!({"line": t.line, "frame": t.frame, "score": t.score.map_or(Value::Null, float), "answers": ok}));
+        if !ok {
+            self.failed.push((t.line.clone(), t.frame));
+        }
+        Ok(Some(ok))
+    }
+
+    fn consider(&mut self, oracle: &mut dyn Oracle, mut t: Take) -> Result<(), Error> {
+        if t.line != "boot" {
+            // an attract demo is taken as it is: no input made it
+            let Some(ok) = self.answers(oracle, &t)? else { return Ok(()) };
+            t.facts.insert("answers".into(), ok.into());
+            if !ok {
+                return self.reject(oracle, t, vec!["story".into()]);
+            }
+            if self.pictures {
+                t.facts.insert("plays".into(), true.into());
+            }
+        }
+        let seen = oracle.look(&t.line, t.frame)?;
+        t.facts.extend(seen);
+        let reasons = judge(&t.facts, "snap", self.screens);
+        if reasons.is_empty() {
+            self.snaps.push(t);
+            Ok(())
+        } else {
+            self.reject(oracle, t, reasons.into_iter().map(String::from).collect())
+        }
+    }
+
+    /// Up to SNAPS gameplay takes, best score first: no two close (VARIETY, GAP), and no
+    /// more than PER_SOURCE from one source while the other has candidates left.
+    pub fn snaps(&mut self, oracle: &mut dyn Oracle, judged: &[Candidate]) -> Result<(), Error> {
+        let take = |c: &Candidate| Take {
+            kind: "snap",
+            line: c.line.clone(),
+            index: c.index,
+            frame: c.frame,
+            how: None,
+            score: Some(c.score),
+            moving: Some(c.moving),
+            parts: Some(c.parts.clone()),
+            source: Some(source(&c.line)),
+            facts: c.facts.clone(),
+            rank: 0,
+            reasons: Vec::new(),
+        };
+        let mut left: HashMap<&str, i64> = HashMap::from([("attract", 0), ("played", 0)]);
+        for c in judged.iter().filter(|c| c.reasons.is_empty()) {
+            *left.get_mut(source(&c.line)).expect("two sources") += 1;
+        }
+        let mut deferred = Vec::new();
+        for c in judged {
+            if self.snaps.len() >= takes::SNAPS {
+                break;
+            }
+            let t = take(c);
+            if !c.reasons.is_empty() {
+                self.reject(oracle, t, c.reasons.iter().map(|r| r.to_string()).collect())?;
+                continue;
+            }
+            let src = t.source.expect("a snap's source");
+            *left.get_mut(src).expect("two sources") -= 1;
+            if self.snaps.iter().any(|k| self.close(&t, k)) {
+                self.reject(oracle, t, vec!["duplicate".into()])?;
+                continue;
+            }
+            let other = if src == "attract" { "played" } else { "attract" };
+            if self.snaps.iter().filter(|k| k.source == Some(src)).count() >= takes::PER_SOURCE && left[other] > 0 {
+                deferred.push(t);
+                continue;
+            }
+            self.consider(oracle, t)?;
+        }
+        for t in deferred {
+            if self.snaps.len() >= takes::SNAPS {
+                break;
+            }
+            if self.snaps.iter().any(|k| self.close(&t, k)) {
+                self.reject(oracle, t, vec!["duplicate".into()])?;
+                continue;
+            }
+            self.consider(oracle, t)?;
+        }
+        Ok(())
+    }
+
+    /// Up to TITLES titles from `found` (best first). A page of text is a title only when no
+    /// other title passes, and then only one. A spare one is looked at only while no picture
+    /// has passed before it.
+    pub fn titles(&mut self, oracle: &mut dyn Oracle, found: &[Found]) -> Result<(), Error> {
+        let mut passed: Vec<Take> = Vec::new();
+        for f in found {
+            if f.spare && passed.iter().any(|t| !is_text(&t.facts, "title")) {
+                continue;
+            }
+            let s = &line_of(self.lines, &f.line)[f.index];
+            let mut facts = Facts::new();
+            facts.insert("bg".into(), float(s.bg));
+            facts.insert("detail".into(), float(s.detail));
+            facts.insert("colours".into(), s.colours.into());
+            facts.insert("diff".into(), float(s.diff));
+            if f.how == "probe" {
+                facts.insert("start".into(), true.into()); // Start left it: a title, whatever its words
+            }
+            let mut t = Take {
+                kind: "title",
+                line: f.line.clone(),
+                index: f.index,
+                frame: s.frame,
+                how: Some(f.how.clone()),
+                score: None,
+                moving: None,
+                parts: None,
+                source: None,
+                facts,
+                rank: 0,
+                reasons: Vec::new(),
+            };
+            if passed.iter().any(|k| self.close(&t, k)) {
+                self.reject(oracle, t, vec!["duplicate".into()])?;
+                continue;
+            }
+            let seen = oracle.look(&t.line, t.frame)?;
+            t.facts.extend(seen);
+            let mut alone = t.facts.clone();
+            alone.insert("alone".into(), true.into());
+            let reasons = judge(&alone, "title", self.screens);
+            if !reasons.is_empty() {
+                self.reject(oracle, t, reasons.into_iter().map(String::from).collect())?;
+                continue;
+            }
+            passed.push(t);
+        }
+        let words: Vec<bool> = passed.iter().map(|t| is_text(&t.facts, "title")).collect();
+        let pictures: Vec<usize> = (0..passed.len()).filter(|&i| !words[i]).collect();
+        let keep: Vec<usize> = if pictures.is_empty() {
+            (0..passed.len()).filter(|&i| words[i]).take(1).collect()
+        } else {
+            pictures.iter().copied().take(takes::TITLES).collect()
+        };
+        for (i, mut t) in passed.into_iter().enumerate() {
+            t.facts.insert("alone".into(), pictures.is_empty().into());
+            if keep.contains(&i) {
+                self.titles.push(t);
+            } else if words[i] {
+                self.reject(oracle, t, vec!["text".into()])?;
+            }
+            // a third picture passed too: not bad, just past the two titles kept
+        }
+        Ok(())
+    }
+
+    /// The kept takes, ranked, and the rejects whose pictures weren't kept.
+    pub fn result(&self) -> (Vec<Take>, Vec<Take>) {
+        let mut out = Vec::new();
+        for kind in [&self.titles, &self.snaps] {
+            for (rank, t) in kind.iter().enumerate() {
+                out.push(Take { rank: rank + 1, ..t.clone() });
+            }
+        }
+        let kept = self.ids(true);
+        (out, self.rejects.iter().filter(|r| !kept.contains(r.id())).cloned().collect())
+    }
+}
+
+/// What picking decided: the title found, the candidates, the pokes tried, the takes kept
+/// and turned down.
+#[derive(Clone, Debug, Default)]
+pub struct Picked {
+    pub title: Option<Title>,
+    pub title_line: Option<String>,
+    pub logo_cells: usize,
+    pub candidates: usize,
+    pub ranked: Vec<Value>,
+    pub snap: Option<Candidate>,
+    pub poked: Vec<Value>,
+    pub takes: Vec<Take>,
+    pub rejects: Vec<Take>,
+    pub branch: Option<u64>,
+    /// The screen Start led to answered the pad: (its last sample's frame, the answer).
+    pub landing: Option<(u64, bool)>,
+    pub play: Option<u64>,
+}
+
+/// The takes, given the title: gameplay candidates on every line with their facts and
+/// reasons, ranked, then walked; and the titles in `found`.
+#[allow(clippy::too_many_arguments)]
+pub fn gameplay(
+    lines: &Lines,
+    fps: u32,
+    title: Option<Title>,
+    title_line: &str,
+    after: &BTreeMap<String, u64>,
+    oracle: &mut dyn Oracle,
+    found: &[Found],
+    screens: &[(String, String)],
+    width: Option<usize>,
+    pictures: bool,
+) -> Result<Picked, Error> {
+    let samples = line_of(lines, title_line);
+    let tsample = title.as_ref().map(|t| &samples[t.index]);
+    let cells = title.as_ref().map_or(Vec::new(), |t| takes::logo(samples, t.index, fps, width, t.press));
+    let gameplay_lines: Vec<(&str, &[Sample])> =
+        lines.iter().filter(|(n, _)| !TITLE_LINES.contains(&n.as_str())).map(|(n, s)| (n.as_str(), s.as_slice())).collect();
+    let every = takes::judged(tsample, &cells, &gameplay_lines, fps, after);
+    let ranked: Vec<&Candidate> = every.iter().filter(|c| c.reasons.is_empty()).collect();
+    let mut walk = Walk::new(lines, fps, screens, pictures);
+    walk.titles(oracle, found)?;
+    walk.snaps(oracle, &every)?;
+    let (kept, rejects) = walk.result();
+    let snap = kept
+        .iter()
+        .find(|t| t.kind == "snap")
+        .and_then(|first| ranked.iter().find(|c| c.line == first.line && c.frame == first.frame).map(|c| (*c).clone()));
+    Ok(Picked {
+        title_line: title.as_ref().map(|_| title_line.to_string()),
+        title,
+        logo_cells: cells.len(),
+        candidates: ranked.len(),
+        ranked: ranked
+            .iter()
+            .take(8)
+            .map(|c| json!({"line": c.line, "frame": c.frame, "score": float(c.score), "moving": c.moving, "parts": c.parts}))
+            .collect(),
+        snap,
+        poked: walk.tried.clone(),
+        takes: kept,
+        rejects,
+        ..Picked::default()
+    })
+}
+
+/// Where titles may be, best first: a tape's loading screen, the screens presses left before
+/// play (`left`), the pick (probe or presses), the screen Start led to (`landing`, when it
+/// didn't answer the pad), and on an untouched boot the still fallback's pick.
+pub fn found_titles(
+    lines: &Lines,
+    fps: u32,
+    title: Option<&Title>,
+    title_line: &str,
+    landing: Option<&str>,
+    play: Option<usize>,
+    left: &[Title],
+) -> Vec<Found> {
+    let mut out = Vec::new();
+    let found = |line: &str, index: usize, how: &str, spare: bool| Found { line: line.into(), index, how: how.into(), spare };
+    if lines.iter().any(|(n, s)| n == "loading" && !s.is_empty()) {
+        out.push(found("loading", 0, "loading screen", false));
+    }
+    out.extend(left.iter().map(|f| found(title_line, f.index, &f.how, false)));
+    if let Some(t) = title {
+        out.push(found(title_line, t.index, &t.how, false));
+    }
+    if landing.is_some() {
+        out.push(found("landing", line_of(lines, "landing").len() - 1, "after start", true));
+    }
+    if title_line == "boot" || title.is_none() {
+        let samples = line_of(lines, title_line);
+        let upto = play.unwrap_or(samples.len());
+        if let Some(i) = takes::still_title(&samples[..upto], fps, 0) {
+            if !title.is_some_and(|t| t.index == i) {
+                out.push(found(title_line, i, "still", title.is_some()));
+            }
+        }
+    }
+    out
+}
+
+/// A pad game's takes: the Start probe, play from the title's state, the screen Start leads
+/// to, then the walk over the candidates.
+pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Oracle, screens: &[(String, String)]) -> Result<Picked, Error> {
+    let title = probe::pad_title(&boot, states, fps, &mut |t| oracle.probe(t))?;
+    let branch = title.as_ref().and_then(|t| t.state).unwrap_or(*states.last().expect("a boot has states"));
+    let played = oracle.play_from(branch)?;
+    let mut lines: Lines = vec![("boot".into(), boot.clone()), ("played".into(), played)];
+    let (mut landing, mut answers) = (None, None);
+    if let Some(t) = title.as_ref().filter(|t| t.how == "probe") {
+        let landed = oracle.land(t.state.expect("a probe's state"))?;
+        let n = landed.len();
+        lines.push(("landing".into(), landed));
+        if n > 0 {
+            let a = oracle.poke("landing", n - 1)?;
+            answers = Some(a);
+            landing = (!a).then_some("landing");
+        }
+    }
+    let found = found_titles(&lines, fps, title.as_ref(), "boot", landing, None, &[]);
+    let after = BTreeMap::from([
+        ("boot".to_string(), title.as_ref().map_or(boot.last().map_or(0, |s| s.frame), |t| t.frame)),
+        ("played".to_string(), branch + PRESS),
+    ]);
+    let mut result = gameplay(&lines, fps, title, "boot", &after, oracle, &found, screens, None, false)?;
+    result.branch = Some(branch);
+    if let Some(a) = answers {
+        // the screen Start led to answers the pad: play, not a title
+        result.landing = Some((line_of(&lines, "landing").last().expect("landed").frame, a));
+    }
+    Ok(result)
+}
+
+/// The takes on a line with its own presses (a walk or a script). `loading` is a tape's
+/// loading screen's one sample; `still` looks for play on still screens too
+/// (System.waits); `width` is the signature's; `left` looks at every screen a press left
+/// before play as a title too (System.titles_left); `pictures` says a poke that answered
+/// found what changed wasn't words.
+#[allow(clippy::too_many_arguments)]
+pub fn decide_line(
+    name: &str,
+    samples: Samples,
+    presses: &[Press],
+    fps: u32,
+    first: bool,
+    oracle: &mut dyn Oracle,
+    screens: &[(String, String)],
+    loading: Option<Samples>,
+    still: bool,
+    width: Option<usize>,
+    left: bool,
+    pictures: bool,
+) -> Result<Picked, Error> {
+    let play = probe::first_play(&samples, presses, fps, &mut |i| oracle.poke(name, i), still)?;
+    let mut title = probe::title_from_presses(&samples, presses, fps, play, &mut |p| oracle.effect(p), first)?;
+    let after = match (play, &title) {
+        (Some(p), _) => samples[p].frame - 1,
+        (None, Some(t)) => t.frame,
+        _ => 0,
+    };
+    let mut lines: Lines = vec![(name.into(), samples.clone())];
+    if let Some(l) = loading.filter(|l| !l.is_empty()) {
+        lines.push(("loading".into(), l));
+    }
+    let mut others: Vec<Title> = Vec::new();
+    if left {
+        // The screen that held still before the first key, first: a DOS game's own title.
+        let start = presses.iter().map(|p| p.frame).min();
+        let before: Vec<Sample> = samples.iter().filter(|s| start.is_none_or(|st| s.frame < st)).cloned().collect();
+        let i = takes::still_title(&before, fps, 0);
+        if let Some(i) = i.filter(|&i| !title.as_ref().is_some_and(|t| t.index == i)) {
+            others.push(Title { index: i, frame: samples[i].frame, state: None, press: None, how: "still before a key".into() });
+        }
+        let skip = title.as_ref().map(|t| t.index);
+        let left_screens = probe::screens_left(&samples, presses, fps, play, &mut |p| oracle.effect(p), skip)?;
+        others.extend(left_screens.into_iter().filter(|f| Some(f.index) != i));
+    }
+    let mut found = found_titles(&lines, fps, title.as_ref(), name, None, play, &others);
+    if let (true, Some(play)) = (left, play) {
+        // A game with no title page opens on its play: a title that looks like the first
+        // play (under APART apart) with no press between that left its screen is play.
+        let mut play_itself = |index: usize| -> Result<bool, Error> {
+            if index >= play || differ(&samples[index].sig, &samples[play].sig) >= takes::APART {
+                return Ok(false);
+            }
+            for p in presses.iter().filter(|p| samples[index].frame < p.frame && p.frame <= samples[play].frame) {
+                if oracle.effect(p)?.is_some_and(|e| e >= LEFT) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        let mut kept = Vec::new();
+        for f in found {
+            if f.line != name || !play_itself(f.index)? {
+                kept.push(f);
+            }
+        }
+        found = kept;
+        if let Some(t) = &title {
+            if play_itself(t.index)? {
+                title = None;
+            }
+        }
+    }
+    let after = BTreeMap::from([(name.to_string(), after)]);
+    let mut result = gameplay(&lines, fps, title, name, &after, oracle, &found, screens, width, pictures)?;
+    result.play = play.map(|p| samples[p].frame);
+    Ok(result)
+}

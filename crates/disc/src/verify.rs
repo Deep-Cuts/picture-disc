@@ -496,7 +496,7 @@ pub type Capture<'a> = dyn Fn(&Path, &Path, &Path, &str, f64, &[i64], &Value) ->
 /// run::capture with a script as JSON: a script it can't read fails as the child's would.
 pub fn run_capture(core: &Path, rom: &Path, out: &Path, system: &str, seconds: f64, at: &[i64], script: &Value) -> Value {
     match run::read_script(script) {
-        Ok(s) => run::capture(core, rom, out, Some(system), seconds, at, Some(&s), None),
+        Ok(s) => run::capture(core, rom, out, Some(system), seconds, at, Some(&s), None, None),
         Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
     }
 }

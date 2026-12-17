@@ -1,0 +1,234 @@
+//! Picking the title and a gameplay frame by rule, decided again from the fixtures in
+//! tests/fixtures (test_pick.py's FixtureTest). No core is loaded: each fixture holds every
+//! sample's measures and signature and every answer the core gave, recorded by
+//! scripts/record-fixtures from the Python runner.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use disc::pick::{self, Error};
+use disc::takes::{self, Sample};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
+}
+
+fn fixture(name: &str) -> Value {
+    let text = std::fs::read_to_string(fixtures().join(format!("{name}.json"))).expect("a fixture");
+    serde_json::from_str(&text).expect("a fixture is JSON")
+}
+
+fn names() -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(fixtures())
+        .expect("tests/fixtures")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| p.file_stem().expect("a name").to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+/// The pad fixtures' picks and takes as test_pick.py's EXPECTED and TAKES give them.
+fn pads() -> Vec<(&'static str, Value, Value)> {
+    vec![
+        (
+            "libbet",
+            json!({"title": {"line": "boot", "frame": 408, "how": "probe"}, "snap": {"line": "played", "frame": 588}}),
+            json!({"takes": [["title", 1, "boot", 408, "fa741a1d6fa17351"], ["snap", 1, "played", 588, "d1137061b7b6a731"]],
+                   "rejects": [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"]]}),
+        ),
+        (
+            "ucity",
+            json!({"title": {"line": "boot", "frame": 60, "how": "probe"}, "snap": null}),
+            json!({"takes": [["title", 1, "boot", 60, "f2d186eafe5b0a40"]],
+                   "rejects": [["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
+                               ["snap", "boot", 2070, ["title", "still"], "3492ba49b4fa2f7a"],
+                               ["snap", "boot", 72, ["fade", "title", "still"], "3cb0868508a563f2"],
+                               ["snap", "played", 204, ["blank", "fade", "text"], "fce7729501bbb092"],
+                               ["snap", "played", 408, ["blank", "fade", "text"], "c031e43288e4eba6"]]}),
+        ),
+        (
+            "thwaite",
+            json!({"title": {"line": "boot", "frame": 12, "how": "probe"}, "snap": {"line": "played", "frame": 318}}),
+            json!({"takes": [["title", 1, "landing", 210, "49db4e2819688d5d"], ["snap", 1, "played", 318, "f98d3090caf063a6"],
+                             ["snap", 2, "played", 2376, "efa0e73e774c44f6"]],
+                   "rejects": [["title", "boot", 12, ["text"], "ee08422ed1f59892"],
+                               ["snap", "played", 150, ["story"], "868b012dda27283c"],
+                               ["snap", "played", 444, ["duplicate"], "5f3ae2aef6494060"],
+                               ["snap", "played", 2634, ["duplicate"], "027819593ff109a6"]]}),
+        ),
+        (
+            "nova",
+            json!({"title": {"line": "boot", "frame": 18, "how": "probe"}, "snap": {"line": "played", "frame": 2364}}),
+            json!({"takes": [["title", 1, "boot", 18, "d6ee6bf875df716c"], ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
+                             ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
+                   "rejects": [["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
+                               ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
+                               ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
+                               ["snap", "played", 102, ["fade", "still", "text"], "4c2b5c66fa6116af"],
+                               ["snap", "played", 360, ["still", "text"], "490899eae92785de"],
+                               ["snap", "played", 1092, ["blank", "fade", "still", "text"], "cb6e550fd62093f2"],
+                               ["snap", "played", 1590, ["blank", "fade", "still", "text"], "b55ea5599b197d91"]]}),
+        ),
+        (
+            "thwaite-script",
+            json!({"title": {"line": "script", "frame": 12, "how": "first screen left"}, "snap": {"line": "script", "frame": 318}}),
+            json!({"takes": [["title", 1, "script", 12, "ee08422ed1f59892"], ["snap", 1, "script", 318, "f98d3090caf063a6"],
+                             ["snap", 2, "script", 2376, "efa0e73e774c44f6"]],
+                   "rejects": [["snap", "script", 312, ["duplicate"], "2d2158b02c1b9c3a"],
+                               ["snap", "script", 2634, ["duplicate"], "027819593ff109a6"]]}),
+        ),
+    ]
+}
+
+fn replay(data: &Value) -> pick::Picked {
+    pick::replay(data, &[]).expect("the fixture answers everything asked")
+}
+
+#[test]
+fn each_pad_fixture_picks_and_keeps_what_it_did() {
+    for (name, picked, kept) in pads() {
+        let data = fixture(name);
+        let r = replay(&data);
+        assert_eq!(pick::picked(&r), picked, "{name}: picks");
+        assert_eq!(pick::summary(&r), kept, "{name}: takes");
+        assert_eq!(data["picked"], picked, "{name}: the fixture was recorded with other picks");
+        assert_eq!(data["takes"], kept, "{name}: the fixture was recorded with other takes");
+    }
+}
+
+/// Every fixture, pads and walks alike, decides what the Python pickers recorded in it.
+#[test]
+fn each_fixture_picks_what_it_recorded() {
+    let names = names();
+    assert_eq!(names.len(), 18, "{names:?}");
+    let mut wrong = Vec::new();
+    for name in &names {
+        let data = fixture(name);
+        match pick::replay(&data, &[]) {
+            Ok(r) => {
+                if pick::picked(&r) != data["picked"] {
+                    wrong.push(format!("{name}: picked {} not {}", pick::picked(&r), data["picked"]));
+                }
+                if pick::summary(&r) != data["takes"] {
+                    wrong.push(format!("{name}: takes {} not {}", pick::summary(&r), data["takes"]));
+                }
+            }
+            Err(e) => wrong.push(format!("{name}: {e}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn up_to_two_titles_and_four_gameplay_takes() {
+    for name in names() {
+        let r = replay(&fixture(&name));
+        let count = |k: &str| r.takes.iter().filter(|t| t.kind == k).count();
+        assert!(count("title") <= takes::TITLES, "{name}");
+        assert!(count("snap") <= takes::SNAPS, "{name}");
+        let ids: std::collections::BTreeSet<&str> = r.takes.iter().map(|t| t.id()).collect();
+        assert_eq!(ids.len(), r.takes.len(), "{name}");
+        for t in &r.rejects {
+            assert!(!t.reasons.is_empty(), "{name}");
+            assert_eq!(t.reason(), t.reasons[0], "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_known_bad_screen_is_turned_down() {
+    // Thwaite's logo menu named a known bad screen goes as `boot`, and the copyright page,
+    // a page of text, is the title after all, being the only one left.
+    let data = fixture("thwaite");
+    let menu = data["looks"]["landing"]["210"]["screen"].as_str().expect("a signature").to_string();
+    let r = pick::summary(&pick::replay(&data, &[(menu, "made-up bad screen".into())]).expect("answers"));
+    assert!(r["rejects"].as_array().expect("rejects").contains(&json!(["title", "landing", 210, ["boot"], "49db4e2819688d5d"])));
+    assert_eq!(r["takes"][0], json!(["title", 1, "boot", 12, "ee08422ed1f59892"]));
+}
+
+#[test]
+fn a_crack_intro_is_never_kept_as_a_title() {
+    let mut data = fixture("c64-hopcut");
+    let intro = &data["looks"]["walk"]["462"];
+    assert_eq!((&intro["words"], &intro["bars"]), (&json!(["PRESENTS", "CRACKED", "GREETINGS"]), &json!(8)));
+    // Without the words it would have been kept, as the one title there is.
+    let words = data["looks"]["walk"]["462"]["words"].clone();
+    for facts in data["looks"]["walk"].as_object_mut().expect("looks").values_mut() {
+        facts.as_object_mut().expect("facts").remove("words");
+    }
+    let first = |d: &Value| pick::summary(&replay(d))["takes"][0].clone();
+    assert_eq!(first(&data), json!(["title", 1, "walk", 462, "e1392a0bd9c1ffcb"]));
+    // PRESENTS alone over the bars is enough; PRESENTS on a plain border isn't.
+    assert_eq!(words[0], "PRESENTS");
+    data["looks"]["walk"]["462"]["words"] = json!(["PRESENTS"]);
+    assert!(pick::summary(&replay(&data))["takes"].as_array().expect("takes").iter().all(|t| t[0] != "title"));
+    data["looks"]["walk"]["462"]["bars"] = json!(1);
+    assert_eq!(first(&data).as_array().expect("a take")[..4], json!(["title", 1, "walk", 462]).as_array().expect("four")[..]);
+}
+
+#[test]
+fn a_story_panel_doesnt_answer_the_pad() {
+    // Thwaite's tutorial panel scores above the missiles; held Right and Left run it the same.
+    let r = replay(&fixture("thwaite"));
+    assert_eq!(r.ranked[0]["frame"], 150);
+    assert!(r.ranked[0]["score"].as_f64().expect("a score") > r.snap.as_ref().expect("a snap").score);
+    assert_eq!(r.poked[0]["answers"], false);
+    assert_eq!(r.poked.last().expect("pokes")["answers"], true);
+}
+
+#[test]
+fn the_city_behind_the_logo_isnt_gameplay() {
+    let r = replay(&fixture("ucity"));
+    assert!(r.logo_cells > 0);
+    assert_eq!(r.candidates, 0);
+}
+
+#[test]
+fn a_puzzle_comes_through_the_still_fallback() {
+    let r = replay(&fixture("libbet"));
+    assert!(!r.snap.expect("a snap").moving);
+}
+
+#[test]
+fn an_answer_the_fixture_lacks_fails_loudly() {
+    let mut data = fixture("nova");
+    data["pokes"] = json!({});
+    assert!(matches!(pick::replay(&data, &[]), Err(Error::Missing(_))));
+}
+
+fn sample(frame: u64, sig: &[u32], diff: f64) -> Sample {
+    Sample { frame, bg: 0.5, detail: 0.3, colours: 8, diff, sig: sig.to_vec() }
+}
+
+#[test]
+fn pack_round_trips() {
+    let samples = vec![sample(6, &[0, 1, 2, 300], 0.0), sample(12, &[5, 5, 5, 70000], 0.25)];
+    assert_eq!(takes::unpack(&takes::pack(&samples, false)).expect("unpacks"), samples);
+}
+
+#[test]
+fn pack_round_trips_signatures_of_two_sizes() {
+    // A DOS game changes its screen's size; its signatures change length with it.
+    let samples = vec![sample(6, &[0, 1, 2, 300], 0.0), sample(12, &[5, 5], 0.0), sample(18, &[7, 8, 9], 0.0)];
+    let packed = takes::pack(&samples, false);
+    assert_eq!(packed["lens"], json!([4, 2, 3]));
+    assert_eq!(takes::unpack(&packed).expect("unpacks"), samples);
+    assert!(takes::pack(&samples[..1], false).get("lens").is_none());
+}
+
+/// The fixtures' packed samples come out byte for byte as Python's lzma and base64 wrote
+/// them: the same liblzma at the same preset.
+#[test]
+fn pack_writes_the_fixtures_bytes() {
+    for name in names() {
+        let data = fixture(&name);
+        for (line, l) in data["lines"].as_object().expect("lines") {
+            let samples = takes::unpack(&l["samples"]).expect("unpacks");
+            assert_eq!(takes::pack(&samples, false), l["samples"], "{name} {line}");
+        }
+    }
+}
