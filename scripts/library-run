@@ -23,11 +23,12 @@
 # live side by side"); the others run ./picture-disc. HOST=python or HOST=rust
 # runs every system on one.
 #
-# Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500), HOST.
+# Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500), CHUNKS (20, the most
+# a system gets in one run), HOST.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
-place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} host=${HOST:-}
+place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20} host=${HOST:-}
 rust_systems=" gb gbc nes "
 
 # The command that batches a system on the place.
@@ -50,7 +51,7 @@ git pull --ff-only || exit 1
 
 for sys in "$@"; do
   fails=0
-  for i in $(seq 1 20); do
+  for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
     cmd=$(batcher "$sys")
     echo "=== $sys chunk $i $(date -Is) ($cmd)"
