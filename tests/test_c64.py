@@ -53,9 +53,30 @@ class C64Test(unittest.TestCase):
         self.assertEqual(c64.options["vice_read_vicerc"], "enabled")
         rc = c64.files["vicerc"]
         self.assertTrue(rc.startswith("[C64SC]\n"))
+        # x64, the alternate, reads the [C64] section: the same lines there.
+        sections = {}
+        for line in rc.splitlines():
+            if line.startswith("["):
+                at = sections.setdefault(line, [])
+            elif line:
+                at.append(line)
+        self.assertEqual(set(sections), {"[C64SC]", "[C64]"})
+        self.assertEqual(sections["[C64SC]"], sections["[C64]"])
         for line in ("RAMInitRandomChance=0", "AutostartDelayRandom=0", "Drive8WobbleFrequency=0",
                      "Drive8WobbleAmplitude=0"):
-            self.assertIn(line, rc.splitlines())
+            self.assertIn(line, sections["[C64]"])
+
+    def test_x64_is_an_alternate_with_x64scs_pictures(self):
+        """x64, VICE's fast C64, runs a dump only when named. Its default draws 16-bit colour:
+        pinned, both cores draw 24-bit. ReSID's sampling isn't pinned: x64sc's resampling
+        is its default, and the fast way changed some games' frames (docs/c64.md, "Speed")."""
+        c64 = systems.SYSTEMS["c64"]
+        self.assertEqual(c64.alternates, ("vice_x64",))
+        self.assertEqual(systems.core_for(c64), "vice_x64sc")
+        self.assertEqual(systems.core_for(c64, "vice_x64"), "vice_x64")
+        self.assertEqual(systems.core_for(systems.SYSTEMS["nes"], "vice_x64"), "fceumm")
+        self.assertEqual(c64.options["vice_gfx_colors"], "24bit")
+        self.assertNotIn("vice_resid_sampling", c64.options)
 
     def test_runs_repeat(self):
         # VICE seeds its random numbers (autostart's delay, every key's) from time(): pinned.

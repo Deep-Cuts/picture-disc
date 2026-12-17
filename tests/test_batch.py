@@ -376,3 +376,25 @@ class BatchOnCoresTest(Fixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AlternateCoreTest(unittest.TestCase):
+    """--core names a core a system runs as an alternate (systems.System.alternates): the
+    C64's fast vice_x64. Other systems keep their own, and a core no system offers is refused."""
+
+    def test_the_systems_that_offer_it_run_it(self):
+        b = batch.Batch(Path("/w"), Path("/cores"), log=lambda m: None, alternate="vice_x64")
+        self.assertEqual(b.core("c64"), Path("/cores/vice_x64_libretro.so"))
+        self.assertEqual(b.core("nes"), Path("/cores/fceumm_libretro.so"))
+        plain = batch.Batch(Path("/w"), Path("/cores"), log=lambda m: None)
+        self.assertEqual(plain.core("c64"), Path("/cores/vice_x64sc_libretro.so"))
+
+    def test_a_core_no_system_offers_is_refused(self):
+        from picturedisc import cli
+        self.assertEqual(cli.alternate("vice_x64", "c64"), "vice_x64")
+        self.assertEqual(cli.alternate("vice_x64", None), "vice_x64")
+        self.assertIsNone(cli.alternate(None, "nes"))
+        with self.assertRaises(ValueError):
+            cli.alternate("vice_x64", "nes")
+        with self.assertRaises(ValueError):
+            cli.alternate("vice_x128", None)

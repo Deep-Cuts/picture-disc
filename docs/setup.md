@@ -19,6 +19,12 @@ core's commit and the sha256 of its `.so`.
 | ZX Spectrum (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
 | DOS (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
 
+`vice_x64`, VICE's fast C64 built from the same commit (`make EMUTYPE=x64`), is
+pinned too but runs a dump only when named: `capture --core vice_x64` or `batch
+--core vice_x64`, into a work folder of its own, since reports are kept by dump,
+not by core. It isn't cycle exact, so some pictures come out otherwise
+([c64.md](c64.md), "Speed"). `scripts/build-cores vice_x64` builds it.
+
 `cores.toml` has the full commits, the build command for each and notes.
 Some cores carry a machine's own ROMs inside them: vice_x64sc holds the
 C64's KERNAL, BASIC and character ROMs, and fuse the Spectrum's. That is a
