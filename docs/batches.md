@@ -115,7 +115,9 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
 - **A whole library folder** is `scripts/library-run <system>...`, the
   command above in chunks until one finds nothing left to capture
   (2026-12-17): it pulls, updates the lists, and logs each chunk beside
-  the checkout. Run it from a clone of its own in a folder named
+  the checkout. GB, GBC and NES batch with `picture-disc-rs`, the others
+  with `./picture-disc` (`HOST=python` or `HOST=rust` for one of them on
+  every system). Run it from a clone of its own in a folder named
   `picture-disc`, under `systemd-run --user` so it outlives the shell;
   its header has the lines. It refuses while another picture-disc batch
   holds a place. The Game Boys and the NES come to about 5 hours of CPU,
