@@ -40,12 +40,11 @@ here is code.
   instructions for getting games. No system whose games need the console's
   keys (Switch, 3DS, Wii U, PS3 and the like). Tests run on freely licensed
   homebrew ROMs kept with their licences (recorded decisions).
-- **Two repositories.** `Deep-Cuts/picture-disc` holds the code (MIT).
-  `Deep-Cuts/picture-disc-frames` holds the verdicts and takedown lists as
-  text, and the frames themselves only as release assets: one tar per system
-  and an index keyed by hash. A takedown on pictures can't reach the code,
-  and a taken-down frame is gone from GitHub the day the next release is cut
-  (recommendation).
+- **The code here, the frames in masters.** `Deep-Cuts/picture-disc` holds
+  the code (MIT) and nothing it makes. Reviewed frames, the verdicts and the
+  takedown log live in the private `Deep-Cuts/masters`, and reach the public
+  only inside a Liner Notes pressing, as fair use (section 10, revised
+  2026-12-16). A takedown on pictures can't reach the code.
 - **Up to six takes per dump:** one or two titles and up to four gameplay
   frames, ranked by local-capture.md's scores, spread out by a variety rule,
   each with a stable id (a hash of its pixels). Bad takes are rejected by
@@ -91,7 +90,8 @@ phases don't reopen them.
 6. **Frames are published apart from the code,** in their own repo or
    release, so a takedown on pictures can't take down the code. There is a
    takedown process, and a frame taken down stays out of every later
-   publish.
+   publish. (Since 2026-12-16 that place is masters and the pressings made
+   from it, section 10.)
 7. **Every frame carries a credit line:** captured by Picture Disc from a
    verified dump; the game belongs to its publisher.
 8. **Captured frames are the preferred shared pictures** for Liner Notes'
@@ -161,20 +161,20 @@ These are in the README in plain words, and the code enforces what it can.
 
 ## 3. Repository layout
 
-Recommendation: two repositories in Deep-Cuts.
+Revised 2026-12-16: the code here, everything it makes for publishing in
+masters (Liner Notes' `docs/design/masters.md`).
 
 | Repo | Holds | Licence |
 |---|---|---|
 | `Deep-Cuts/picture-disc` | The code, tests with homebrew ROMs, the pinned core list and build script, this design | MIT |
-| `Deep-Cuts/picture-disc-frames` | In git: verdicts, takedowns, bad-screen signatures, the README with the credit and takedown process, issue forms. As release assets only: the frames, the index, the recipes | Text: CC0. Frames: no licence (section 10) |
+| `Deep-Cuts/masters` (private) | Everything a pressing is made from; for Picture Disc: the reviewed frames, their manifest, the verdicts and the takedown log (sections 10 and 11) | Text: CC0 when it ships. Frames: no licence |
 
-Why a second repo and not a branch or the data pack: GitHub answers a DMCA
-notice by disabling the named repository, so pictures sharing a repository
-with the code put the code at risk. Pressings is the whole data pack, so the
-same goes for putting the frames there. Why release assets and not files in
-git: deleting a release asset removes it, while a file committed to git
-stays reachable in history until the history is rewritten, which would mean
-force-pushing a public repo after every takedown.
+Why apart: GitHub answers a DMCA notice by disabling the named repository,
+so pictures sharing a repository with the code put the code at risk. Why
+private: a file committed to a public repository stays reachable in its
+history until the history is rewritten; masters' history is nobody's but
+the owner's, and the public sees a frame only inside a pressing, which a
+takedown can replace the same day.
 
 ### The code repo
 
@@ -197,8 +197,8 @@ picturedisc/
   library.py     scan a folder: hash files, zip members and DOS games, match the lists
   batch.py       capture what's missing, paced by CPU time, resumable
   sheet.py       the contact sheet (static HTML, its page in sheet.html)
-  publish.py     build a release: index, recipes, tars, credits, SHA256SUMS; refuse what may not go out
-  takedowns.py   the takedown list, and every dump of a game a notice names
+  publish.py     copy the reviewed takes into masters with the manifest and verdicts; refuse what may not go in
+  takedowns.py   masters' takedown log, and every dump of a game a notice names
   verify.py      a capture's submission; reproduce a submitted take from the same hash
   cli.py         `picture-disc <command>`
 cores/
@@ -216,8 +216,7 @@ docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
 docs/zx.md         the ZX Spectrum: tapes, loading screens, keys, and what it reached (phase 9)
 docs/dos.md        DOS: files, hash, start, setup questions, text, and what it reached (phase 11)
-docs/publishing.md how to build a frames release, what keeps a take out, where uploading stops (phase 7)
-frames-repo/       what goes into Deep-Cuts/picture-disc-frames when the owner creates it (phase 7)
+docs/publishing.md how frames go into masters, what keeps a take out, takedowns (phase 7, 54c190ed)
 ```
 
 Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
@@ -236,8 +235,8 @@ experiment's frontend and pickers were about 600 lines (measured).
 | `sheet --system S [--sample N]` | Write a contact sheet of takes to review |
 | `verdicts import FILE` | Read the verdicts a contact sheet saved |
 | `verdicts check FILE...` | Check verdict lists: they parse, one line a take, a file's own system (added in phase 6) |
-| `publish` | Build the next frames release in a folder; `--check DIR` checks one; `--own` builds one for your own Liner Notes; `--upload` cuts it on GitHub (waits on the owner) |
-| `takedown --game G --system S --ref R` | Takedown lines for every dump of a game; `--check FILE` checks a list (added in phase 7) |
+| `publish --repo DIR` | Copy the reviewed takes into masters with the manifest and verdicts; `--own --out DIR` writes a folder for your own Liner Notes |
+| `takedown --game G --system S --ref R` | `withdrawn.tsv` lines for every dump of a game; `--check FILE` checks a log (added in phase 7) |
 | `capture --share FILE` | Capture, then write a submission of the kept takes (added in phase 12) |
 | `verify SUBMISSION --by LOGIN` | Reproduce a contributed take from your own copy |
 | `cost [--system S]` | What the batches cost so far, from `runs.tsv` (added in phase 5) |
@@ -257,11 +256,12 @@ takes/<system>/<sha1[:2]>/<sha1>.json   one report per dump: recipe, timeline me
                                         candidates, takes, rule verdicts, cpu, error, tries, list
 frames/<system>/<sha1>/<take>.png    the takes kept, and the rejects reported
 scripts/<system>/<sha1>.json  a hand-written script a batch captures that dump with
-screens/<system>.tsv        known bad screens (a copy of the frames repo's), read by capture
-verdicts.tsv                the owner's own verdicts, before they're committed
+screens/<system>.tsv        known bad screens, read by capture (made again from `boot` marks)
+verdicts.tsv                the owner's own verdicts, before publish writes them into masters
 sheet-<system>.html         the contact sheet, frames named by relative path (phase 6)
 runs.tsv                    one line per attempt, for cost and retries
 submissions/<system>-<sha1>.json   what `capture --share` wrote, to paste into the form (phase 12)
+refused.tsv                 the takes the last publish left out, and why
 contributed/<system>/<sha1>.json   takes a contributor sent that verify made again (phase 12)
 ```
 
@@ -487,7 +487,7 @@ the contact sheet, the issue form and the verdict list:
 | `wrong` | the frame is of another game, a menu of a compilation, a crack intro | humans, and a title that is a crack intro by its words or raster bars ([c64.md](c64.md)) |
 | `other` | anything else, said in words | humans only |
 
-**Known bad screens.** `screens/<system>.tsv` in the frames repo lists
+**Known bad screens.** `screens/<system>.tsv` in the work folder lists
 signatures of screens that are never a good take on that system: the C64's
 READY prompt, the Spectrum's copyright screen, a core's own boot logo (as
 SameBoy's "SAMEBOY", picked as µCity's title in the experiment). A
@@ -510,7 +510,7 @@ rules over every take with an `ok` or `bad` verdict in the work folder and
 prints how many bad ones the rules now catch and how many good ones they
 wrongly reject, so a rule change is judged on real takes, not four test
 ROMs (`scripts/check-verdicts`, which `make check` runs on the work
-folder's `verdicts.tsv`). A system's first release waits until a random sample of 200 of its
+folder's `verdicts.tsv`). A system's first frames wait until a random sample of 200 of its
 takes is 95% good by the owner's eye (estimate of a bar worth holding; his
 call).
 
@@ -523,7 +523,8 @@ on the test ROMs: [picking.md](picking.md).
 
 ### The list
 
-`verdicts/<system>.tsv` in the frames repo, one line per verdict,
+`verdicts/<system>.tsv` in masters (Liner Notes' system ids, written by
+`publish` from the work folder's list), one line per verdict,
 corrections-style (Liner Notes' `corrections/<system>.tsv` is the model):
 
 ```
@@ -539,15 +540,16 @@ gb	<40 hex>	snap	<16 hex>	ok			2027-01-06
 - Keyed by dump hash and take id, both the same on every machine.
 - `ref` is the issue it came from, which is the reporter's credit; empty for
   the owner's own review.
-- `make check` in the frames repo: every line parses, every system matches
-  its file, no two lines share a take, no `best` and `bad` on one take.
+- `verdicts check` and masters' own check (`press check-masters`): every
+  line parses, every system matches its file, no two lines share a take, no
+  `best` and `bad` on one take.
 
 ### How people report
 
 Recommendation: **an issue form, not pull requests,** as corrections.md
 settled for Liner Notes: nobody but the owner commits to his repos, and an
-issue needs no fork. `.github/ISSUE_TEMPLATE/wrong-frame.yml` on the frames
-repo asks for the system, the dump's sha1, the take id (or the frame's
+issue needs no fork. `.github/ISSUE_TEMPLATE/wrong-frame.yml` on
+Deep-Cuts/pressings asks for the system, the dump's sha1, the take id (or the frame's
 link), the reason from a dropdown, and words. Its fields have ids, so Liner
 Notes' Report button opens it already filled in. The owner checks it and
 commits the verdict line with the issue number.
@@ -612,112 +614,111 @@ it is.
 
 ## 10. The frames dataset
 
-**Revised 2026-12-16:** there is no frames repository. Reviewed frames,
-verdicts and takedowns live in the private `Deep-Cuts/masters`, and pressings
-publishes them (Liner Notes' `docs/design/masters.md`). What follows is the
-earlier plan, until the publishing task rewrites it.
+**Revised 2026-12-16** (Liner Notes' `docs/design/masters.md` sections 6 to
+8, Waybill 54c190ed): there is no frames repository and no frames release.
+Reviewed frames live in the private `Deep-Cuts/masters` beside the rest of
+what a pressing is made from, and reach the public only inside a pressing
+of Deep-Cuts/pressings.
 
-### A release
+### Into masters
 
-Recommendation: a release of `Deep-Cuts/picture-disc-frames` each month,
-tagged `frames-YYYY.MM`, a few days before pressings builds, plus one out of
-turn whenever a takedown needs it. Assets:
+`picture-disc publish --repo ~/Sites/masters` ([publishing.md](publishing.md))
+copies each take that passes every rule (listed, reviewed ok or best, a core
+at its pin, a recipe that reaches it, the credit in its PNG, not withdrawn)
+into masters, and removes the PNGs of takes that no longer pass:
 
-| Asset | What it holds |
+| Path | What it holds |
 |---|---|
-| `index.tsv.gz` | One line per published take |
-| `recipes.tsv.gz` | Recipe id and its JSON |
-| `<system>.tar` | The system's PNGs as `<system>/<sha1>/<take>.png` (phase 7 added the system, so the tars untar into Liner Notes' layout); not compressed again, PNGs already are |
-| `CREDITS.md` | The credit line, the cores and dump lists behind the frames, the licence (added in phase 7) |
-| `takedowns.tsv` | A copy of the takedown list the release honoured |
-| `SHA256SUMS` | Every asset |
+| `frames/<system>/<sha1>/<take>.png` | One frame, as capture wrote it |
+| `frames/<system>.tsv` | The manifest: the index below with the PNG's `sha256` added |
+| `verdicts/<system>.tsv` | The verdicts (section 8), masters' and the work folder's together |
 
-**Only the latest release keeps its assets.** Once a new one is up, older
-releases are deleted, so a frame taken down is gone from GitHub the day the
-next release is cut. Consumers fetch from the stable
-`releases/latest/download/<asset>` URLs.
-
-Phase 7 built this ([publishing.md](publishing.md)): `picture-disc publish`
-builds the folder and checks it, and `--upload` waits on the owner's legal
-question (f75caa64). The release folder also keeps `refused.tsv`, never
-uploaded: every take left out and why.
+The owner commits and pushes. Masters' `check.yml` (Liner Notes' `press
+check-masters`) checks every PNG against its line and that nothing withdrawn
+is there. Masters names systems by Liner Notes' ids (`zxspectrum` where
+Picture Disc says `zx`); the work folder, the reports and each PNG's credit
+line keep Picture Disc's. Frames don't change once made, so history barely
+grows: the C64's 17,000 takes or so come to about 50 MB (estimate).
 
 ### The index
 
 ```
 # Picture Disc index, format 1: system, sha1, list, kind, rank, take, width, height, bytes, frame, recipe, by, day
 nes	<40 hex>	no-intro	title	1	<16 hex>	256	240	1697	2410	<12 hex>	owner	2027-01-03
-nes	<40 hex>	no-intro	snap	1	<16 hex>	256	240	2886	7322	<12 hex>	owner	2027-01-03
 ```
 
 - `frame` counts frames from power-on under the recipe, so anyone with the
   dump, the core and the recipe can make the take again. A take's recipe
   holds the presses of the line it was found on (phase 12,
-  `run.take_recipe`): a capture's own recipe for a take on its main line,
-  and the same recipe with the untouched boot's presses (none) or the press
-  of Start from the title for a take on those lines. Before phase 12 every
-  take named the capture's recipe, so a title Start led to (Thwaite's) wasn't
-  reached by its presses.
+  `run.take_recipe`): the capture's own for a take on its main line, the
+  same with no presses for the untouched boot, or with Start from the title
+  for the screen Start led to. The manifest names each recipe by id; the
+  recipes stay in the work folder's reports.
 - `by` is `owner`, or the GitHub login of a contributor whose take was
   reproduced (section 13).
-- Sorted by system, sha1, kind and rank, so a release's diff against the
-  last one is readable.
+- Sorted by sha1, kind (title first), rank and take, so a month's diff is
+  readable.
 
 ### Credit
 
 Every PNG carries one `tEXt` chunk, keyword `Comment`: "Captured by Picture
 Disc from a verified dump, nes sha1:<40 hex>. The game belongs to its
 publisher." About 130 bytes (estimate), 4 to 13% of a 1 to 3.3 KB frame,
-worth it so the credit travels with a file saved on its own. The frames
-repo's README says the same and how to report a frame or ask for a
+worth it so the credit travels with a file saved on its own. Pressings'
+README, `CREDITS.md` and `TAKEDOWN.md` say the same and how to ask for a
 takedown.
 
-### Licence of the dataset
+### Fair use
 
-Recommendation: the text (index, recipes, verdicts, takedowns, signatures)
-under CC0, as Wikidata's. The frames get no licence from Picture Disc: the
-pictures are the publishers' art, and Picture Disc claims no rights in them.
-They are published for identification and history, with credit, and taken
-down on request. Whether to say more than that is the owner's call (left
-open).
+The owner's ruling (f75caa64): pictures ship only as fair use, for
+criticism, review, news reporting or teaching; never for commercial use; and
+ready for takedowns at all times. Frames reach the public only inside a
+pressing, beside a game's history, never as an image set of their own.
+Picture Disc claims no rights in them and gives them no licence. Before
+`publish` copies anything in, `publish.framing` checks that masters' README
+has a "Fair use" section saying so; it replaced the `CLEARED` switch that
+held the upload back.
 
-### How consumers fetch it
+### How consumers get it
 
-- **Pressings** (Liner Notes' data pack) fetches the latest index and the
-  tars of the systems it covers once a month, joins sha1 to its titles, and
-  packs what Liner Notes needs (section 15).
-- **Anyone else:** the README shows the three URLs to fetch (index, a
-  system's tar, sums) and the index format. No server, no API.
-- Picking one picture for a game with many dumps is the consumer's job; the
-  README suggests the order Liner Notes uses (the title's best-region dump,
-  then any dump with takes).
+Pressings packs each title's takes from masters' `frames/` every month
+(masters.md section 5), and Liner Notes reads them from the pressing; so
+does anyone else. Picking one picture for a game with many dumps is the
+pressing's job: the title's best-region dump with takes. `publish --own
+--out DIR` writes a folder for your own Liner Notes from your own captures
+(`index.tsv` and `<system>/<sha1>/<take>.png`), never for a pressing.
 
 ## 11. Takedowns
 
-- **How a request arrives:** an issue form (`takedown.yml`) on the frames
-  repo, or an email address in its README, which the owner picks (left
-  open). The README asks for the game, the system and who holds the rights.
-- **The list:** `takedowns.tsv` in the frames repo, one line per subject,
-  with the issue or a short note as reference and the day:
+- **How a request arrives:** an issue on Deep-Cuts/pressings, or the
+  address shown on the Deep-Cuts organization page
+  (https://github.com/Deep-Cuts); pressings' `TAKEDOWN.md` points there.
+- **The log:** masters' `withdrawn.tsv`, one log for text and frames, kept
+  by hand: `kind, system, key, day, ref, why`. A `frame` line's key is a
+  dump's sha1 (every take of it, by its sha1 or headerless sha1),
+  `<sha1>/<take>` (one take), or for DOS `program:<crc32>:<size>` (every dump
+  such a program starts). `why` says who asked and why, and stays in masters,
+  which is private.
 
   ```
-  # Picture Disc takedowns, format 1: system, subject, ref, day, note
-  nes	sha1:<40 hex>	#12	2027-02-01	every dump of the game named in the notice
-  gb	take:<40 hex>:<16 hex>	mail	2027-02-03
+  frame	nes	<40 hex>	2027-02-01	#12	the holder's notice of 2027-01-30
+  frame	gb	<40 hex>/<16 hex>	2027-02-03	mail	a reader's own photo, by mail
   ```
 
-  A notice names a game, not a hash, so the owner adds a line for every dump
-  of that game the lists hold (`picture-disc takedown --game` lists them from
-  the DATs by title, since libretro-database's DATs carry no clone groups;
-  phase 7). A DOS game is named by its programs, so its lines are
-  `program:<crc32>:<size>` from DOS.dat, and they take down every dump such a
-  program starts; a release's copy turns each into the `sha1:` lines of the
-  dumps it took down (docs/publishing.md).
-- **What happens:** `publish` refuses any take on the list, now and in every
-  later release. The owner cuts a release out of turn the same day and the
-  old one's assets go with it. Pressings honours the copy of the list in the
-  release it reads, and Liner Notes installs drop the frame with the next
-  pack.
+  A notice names a game, not a hash, so `picture-disc takedown --game G
+  --system S --ref R` prints a line for every dump of that game in the DATs
+  (by title, since libretro-database's DATs carry no clone groups), or for
+  DOS one for each of its programs DOS.dat names.
+- **A line is for good.** `publish` refuses to copy in a frame a line covers
+  and removes one already there, so the same dump captured again stays out;
+  masters' `check.yml` fails a push that still holds one (by sha1 and take:
+  a DOS program line is `publish`'s alone, since masters doesn't know which
+  programs start a dump); Liner Notes' update refuses the rows it covers.
+  The commit that adds the line deletes the PNGs. The next pressing leaves
+  them out and lists them so installs delete their copy, and an urgent one
+  gets a pressing the same day (masters.md section 7).
+- **Folded in:** Picture Disc's own `takedowns.tsv` (`sha1:`, `take:` and
+  `program:` subjects) became these `frame` lines; it never held one.
 - **The code is untouched,** because no frame lives in its repository.
 
 ## 12. Who runs captures
@@ -741,8 +742,8 @@ open).
   cores in all with four workers; estimate, tuned in phase 5).
 - **The monthly top-up** is a Switchyard task on the desktop (a script, not
   an agent): `picture-disc batch` over the library for dumps with no takes
-  under the current runner, then `publish --upload` for systems already
-  released. A system's first release waits for the owner's sample review.
+  under the current runner. Its takes go into masters once reviewed
+  (`publish`). A system's first frames wait for the owner's sample review.
 - **Retries** as Liner Notes' art: a crash, a timeout or a load failure is
   recorded in the dump's report and tried again after a week, then a month.
 
@@ -760,8 +761,8 @@ runner reproduces from the same hash.**
 - A contributor runs `picture-disc capture --share` on their own dump. It
   writes a submission: system, sha1, the recipe, and each take's frame
   number, take id and score. No picture, no file name, no path.
-- They paste it into an issue form (`frames-for-a-dump.yml`) on the frames
-  repo. Pull requests stay closed: nobody but the owner commits.
+- They paste it into an issue form (`frames-for-a-dump.yml`) on
+  Deep-Cuts/pressings. Pull requests stay closed: nobody but the owner commits.
 - `picture-disc verify` checks the sha1 is listed, builds or finds the
   recipe's core, runs the dump **from the owner's own copy** to each frame,
   and compares take ids. All equal: the takes go in, `by` names the
@@ -785,7 +786,8 @@ runner reproduces from the same hash.**
   (`verify.share`). It refuses to write one that holds the file's name or
   folder. A report from before phase 12 has no line presses, so a title
   Start led to is left out of its submission.
-- **The issue form** `frames-for-a-dump.yml` in `frames-repo/` takes the
+- **The issue form** `frames-for-a-dump.yml` (on Deep-Cuts/pressings since
+  2026-12-16) takes the
   system, the sha1 and the submission as JSON; the owner saves the issue's
   text and hands it to `verify`, which finds the JSON in it.
 - **`verify SUBMISSION --by LOGIN [--ref '#12']`** refuses a submission that
@@ -858,12 +860,12 @@ Recommendation:
   experiment and the rules, with a note at its top pointing here. Its
   `captures` table, capture lane, Settings switch and Docker cores are not
   built.
-- **Frames arrive through the data pack.** Pressings reads the latest frames
-  release, joins each sha1 to its title through the dump lists, and packs a
-  title's takes (from its best-region dump with takes). libretro-thumbnails'
-  small copies fill only titles with no take (recorded decision 8). The pack
-  carries `takedowns.tsv` and leaves out what it lists. How pressings stores
-  them is for `shared-data.md` to settle.
+- **Frames arrive through the data pack.** Each month's pressing reads
+  masters' `frames/` (section 10), joins each sha1 to its title through the
+  dump lists, and packs a title's takes (from its best-region dump with
+  takes). libretro-thumbnails' small copies fill only titles with no take
+  (recorded decision 8). What masters' `withdrawn.tsv` lists is left out and
+  named, so installs delete it (masters.md sections 5 and 7).
 - **Order on a game page:** the library's own screenshots, then Picture Disc
   frames, then libretro-thumbnails. The title and snap slots fill from rank
   1; the Gatefold wall uses all the gameplay takes.
@@ -871,12 +873,14 @@ Recommendation:
   explore mode and item pages show frames, which local-capture.md ruled out
   when every frame came from your own copy.
 - **Credit** under a frame: "Captured by Picture Disc from a verified dump.
-  The game belongs to its publisher." linking to the frames repo.
+  The game belongs to its publisher.", saying a person chose it (masters.md
+  section 8) and linking to Picture Disc.
 - **A wrong frame.** "Something wrong?" gains "A picture is wrong": it shows
   the game's takes side by side with **None of these**; picking saves a
   `picture` correction (yours, keyed by sha1 and take id, so it outlives a
-  rebuilt database through the mirror file) and **Report** opens the frames
-  repo's wrong-frame form filled in. The shared counterpart of a `picture`
+  rebuilt database through the mirror file) and **Report** opens the
+  wrong-frame form on Deep-Cuts/pressings filled in; the owner turns it into
+  a verdict line in masters. The shared counterpart of a `picture`
   correction is Picture Disc's verdict list, not Liner Notes' corrections
   list.
   As built in Liner Notes (b6092782, its `docs/design/corrections.md`):
@@ -934,12 +938,11 @@ the tasks filed with this note.
 6. (21d71bc3) **Review takes on a contact sheet.** `sheet` with `--sample`,
    keys, Save verdicts, `verdicts import`, the verdict list format and its
    check, adding a signature from a `boot` mark. Depends on 5.
-7. (2f3e00ab) **Publish frames as a release with an index.** Create
-   `Deep-Cuts/picture-disc-frames` (with the owner's OK), its README (credit,
-   licence, takedown process), the issue forms (wrong frame, takedown),
-   `publish` (index, recipes, tars, sums; refuses unlisted, bad and
-   taken-down takes), `--upload` with gh, deleting older releases'
-   assets, `takedown --game`. Depends on 6.
+7. (2f3e00ab) **Publish frames with an index.** `publish` (refuses
+   unlisted, bad and taken-down takes), `takedown --game`, the issue forms
+   (wrong frame, takedown). Built as a frames release of a repository of its
+   own; replaced 2026-12-16 by publishing into masters (54c190ed, section
+   10). Depends on 6.
 8. (955e48fc) **Capture GB, GBC and NES; cut the first release.** The owner's
    GB, GBC and NES library from the desktop, the 200-take sample sheet for
    the owner, the rules tuned on his verdicts, the first release, measured
@@ -973,7 +976,7 @@ In liner-notes, after phase 7 and pressings:
   the README. Depends on 2f3e00ab and pressings' pack.
 - (b6092782) **Report a wrong Picture Disc frame.** The `picture` correction
   keyed by sha1 and take id, "A picture is wrong" with the takes, Report to
-  the frames repo's form. Depends on 0a5f7752.
+  the wrong-frame form. Depends on 0a5f7752.
 - (ecd5198a) **Write Picture Disc frames into the library.** Depends on
   b6092782.
 
@@ -1001,13 +1004,12 @@ dependencies are in.
 
 ## Left open
 
-- **Settled 2026-12-15 by the owner:** the frames repo
-  `Deep-Cuts/picture-disc-frames` may be created in phase 7 under that
-  name. Takedowns go through issues or the address on the Deep-Cuts
-  organization page (https://github.com/Deep-Cuts); the frames README links
-  there rather than spelling the address out. The frames carry no licence:
-  "We claim no rights in these frames; each game and its screens belong to
-  their publisher."
+- **Settled 2026-12-15 by the owner:** takedowns go through issues or the
+  address on the Deep-Cuts organization page (https://github.com/Deep-Cuts),
+  which `TAKEDOWN.md` links rather than spelling out. The frames carry no
+  licence: "We claim no rights in these frames; each game and its screens
+  belong to their publisher." (The frames repository settled then was
+  replaced by masters on 2026-12-16.)
 - **Unlisted dumps and TOSEC's C64 DATs.** Settled order (owner,
   2026-12-15): capture the whole library first, listed or not, keeping every
   take and recipe. Once that run shows how many files the lists name,
