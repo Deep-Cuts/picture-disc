@@ -1,0 +1,638 @@
+# Picture Disc in Rust: design
+
+Designed 2026-12-17 (Waybill 9624b702). Question: the owner ruled that the
+whole tool moves to Rust, the libretro frontend and the scraper alike, so
+that whole libraries go through fast and the tool is one language. How
+does it get there without losing what the Python version makes, what does
+each part become, how fast should it be, and in what order is it built?
+This note settles scope and cutover, the parity test, the libretro host,
+the speed work, crates and build, measurement and the build plan. Nothing
+here is code; the build plan's tasks write it.
+
+It rests on [design.md](design.md) (the tool as it is),
+[c64.md](c64.md)'s "Speed" sections (where a C64 capture's time goes, what
+VICE's own skipping saves), [vice-patches.md](vice-patches.md) (what
+patching VICE saves), [batches.md](batches.md) (places), and the system
+notes ([gb.md](gb.md), [nes.md](nes.md), [zx.md](zx.md), [dos.md](dos.md)).
+Numbers marked "measured" come from those notes or from the spike below;
+"estimate" marks the rest.
+
+## In short
+
+- **One Rust binary replaces the package,** command for command, reading
+  and writing the same work folder, recipes, recipe ids, take ids and PNG
+  bytes. Python stays the reference until each system's parity task passes,
+  and is removed at cutover. `sheet.html` stays as it is.
+- **Parity is the acceptance test:** on every system's proof set (x64sc for
+  the C64), the Rust build makes the same recipe ids, take ids, PNG bytes,
+  reports (timing aside) and fixture picks as Python at the same commit.
+  The runner version stays 1, because the frames don't change.
+- **One core a process,** as now: a child per dump, the same binary, with
+  today's limits. Callbacks are plain `extern "C"` functions over one
+  process-wide host; the perf interface VICE calls 320 times a frame is a
+  function returning 0.
+- **Speed comes from three places,** in this order: native pickers (a C64
+  dump from a median 32.6 s of CPU to about 11 s, estimate), VICE's silent
+  SID (about 6.5 s, estimate), and keys fed straight into VICE's keyboard
+  matrix so a walk runs once (about 4.5 s, estimate). The VIC-II fetch log
+  comes after, for reading text right rather than for speed.
+- **A patched core says so in its recipe** (`core_patches`, only when there
+  are any), and only patches that change frames count against the pin, so a
+  pure patch leaves every capture made before it publishable and verifiable.
+- **Few crates, each for a reason,** and system zlib for the PNGs: the spike
+  showed flate2's zlib backend writes Python's PNG bytes and miniz_oxide
+  doesn't. glibc, dynamically linked, since cores are dlopen'd.
+- **Fourteen tasks,** listed in "Build plan", the host first, then the
+  formats and the pixels, the pad systems, the C64, the rest, the patches
+  that keep frames, cutover, then the patches that change them.
+
+## The owner's rulings (2026-12-17)
+
+1. **The whole tool moves to Rust:** the libretro frontend and the scraper
+   (capture, pickers, batch). "I don't mind redoing everything." One
+   language, not Python plus Rust; Python is retired once Rust matches it.
+   Raw speed is the goal.
+2. **The C64 stays on `vice_x64sc`** (decision 1c14d0c2, closed).
+   `vice_x64` stays opt-in only (`--core vice_x64`, a work folder of its
+   own).
+3. **The contact sheet's page** (`picturedisc/sheet.html`) is not part of
+   the speed work and may stay HTML.
+
+## 1. Scope and cutover
+
+### What each part becomes
+
+Every command keeps its name, flags, exit codes and files. The table says
+what changes in the port.
+
+| Python | Rust | What changes |
+|---|---|---|
+| `core.py` | `crates/retro` | Simpler: no `ctypes` declarations (the `size_t` trap that broke every fceumm restore can't happen), no callback objects to keep alive |
+| `run.py` (the child, `supervise`, `again`, recipes) | `disc::run` | The child is the same binary (`picture-disc child`, a job as JSON on stdin, the report on stdout), not `python3 -m picturedisc.run` |
+| `frames.py` | `disc::pixels` | Pixels as `u32` buffers, not lists of ints; the 65,536-entry lookup table becomes shifts |
+| `pick.py`, `probe.py`, `play.py`, `takes.py` | `disc::pick`, `probe`, `play`, `takes` | As is, behind a `Machine` trait (below) |
+| `walk.py`, `zx.py`, `dos.py`, `images.py` | `disc::walk`, `zx`, `dos`, `images` | As is |
+| `systems.py`, `cores.py` | `disc::systems`, `cores` | As is; `cores.toml` gains each core's patches |
+| `lists.py`, `library.py`, `batch.py` | `disc::lists`, `library`, `batch` | Workers wait on child processes from threads; no other change |
+| `sheet.py` + `sheet.html` | `disc::sheet` | The page is the same file, built into the binary (`include_str!`) |
+| `verdicts.py`, `publish.py`, `takedowns.py`, `verify.py` | the same names | As is |
+| `cli.py`, `picture-disc` | `clap`, the binary | Same commands |
+| `scripts/build-cores` | `picture-disc cores build`, `cores check` | Applies `cores/patches/<core>/*.patch` and records them |
+| `scripts/check-verdicts` | `picture-disc verdicts replay` | `make check` runs it on the work folder, as now |
+| `scripts/check-repo` | a Rust test in `crates/disc/tests/` | Same rules, plus `Cargo.lock` |
+| `scripts/record-fixtures` | `picture-disc dev record-fixtures` | A hidden `dev` command, with `dev purity` and `dev bench` |
+| `scripts/library-run` | stays a shell script | Runs the binary |
+| `tests/fakecore.py`, `c64prog.py`, `diskimages.py`, `zxsnap.py`, `pngread.py` | test helpers in Rust | The fake core implements `Machine`; the 6502 assembler and disk image builders port as is |
+
+**Dropped:** the `ctypes` layer and its quirks, `make check`'s
+`compileall`, the Python package and tests (at cutover), and, once VICE's
+key patch lands, the C64's second run (`twice`, `run.again`, `may_drift`
+for new captures). **One small change of behaviour:** `sheet --sample N
+--seed S` draws its sample with the binary's own generator, so a seed names
+another sample than Python's; the sheet's `# sheet:` line already lists the
+dumps shown, so nothing depends on drawing the same one again.
+
+**Unchanged:** the work folder and every format in it, recipes and recipe
+ids, take ids, the PNG writer's bytes, the credit chunk, the verdict and
+index formats, masters' files, Liner Notes' contract (below), `sheet.html`,
+`tests/roms/` and `tests/fixtures/` (their format, recorded by Rust after
+cutover), and `cores.toml`'s pins.
+
+### Liner Notes' contract
+
+Liner Notes reads Picture Disc's output only through masters and `publish
+--own` (`linernotes/frames.py`, `masters.py`, read 2026-12-17): index format
+1's header and columns, the manifest's `sha256` column, verdict format 1
+(system, sha1, kind, take, verdict, reason, ref, day), `frames/<system>/
+<sha1>/<take>.png`, the PNG signature and size, the credit line, Liner
+Notes' system ids (`zxspectrum` for `zx`), the `NOT-FOR-UPLOAD` marker, the
+reason words (`corrections.FRAME_REASONS` is `takes.REASONS`' list) and the
+issue forms' field ids. Masters holds no frames yet. The port keeps every
+one of these byte for byte; task d664c3f5's done line checks it with
+`press check-masters`.
+
+### How the two live side by side
+
+- **One repository, one work folder.** The Cargo workspace sits at the
+  repo's root beside `picturedisc/` (layout in section 5). Until cutover the
+  binary is `picture-disc-rs`, and `./picture-disc` still runs Python (this
+  note names commands as they are after cutover). Both
+  read and write the same work folder, so a batch can stop under one and
+  go on under the other.
+- **Same runner version.** `RUNNER` stays 1: it says a recipe gives the
+  same frames, which parity proves. A report gains one field, `host`
+  (`"python"` or `"rust 0.x"`), outside the recipe, so costs can be told
+  apart without changing a recipe id.
+- **Per system.** A system's library runs move to Rust once its parity task
+  is done (pick 2026-12-17 on 9624b702: Python finishes the runs already
+  queued, the C64 library run on hoarfrost among them; a run started after
+  parity uses Rust).
+- **No Rust feature Python lacks** before cutover, except the speed work
+  that keeps frames (the silent SID). Anything that changes picks waits
+  until Python is gone, so parity stays a clean yes or no.
+
+### The cutover test
+
+Cutover (task 02de7cfa) happens when all of these hold at one commit:
+
+1. Every system's proof set (section 2) captured by both gives the same
+   recipe ids, take ids, PNG bytes and reports, timing fields aside.
+2. Every fixture in `tests/fixtures/` replays to the picks and takes
+   `tests/test_pick.py` expects.
+3. A submission shared by Python verifies under Rust, and the other way.
+4. `publish` into a scratch masters writes the same files byte for byte.
+5. Every Python test case has a Rust test that checks the same thing (a
+   table kept with the cutover task lists them by name).
+6. 200 random dumps per system from a copy of the finished library runs'
+   work folders capture again under Rust to the same reports (never from
+   `/scratch/picture-disc/library/` or `library-pads/` while a run holds
+   them).
+
+Then `picture-disc` runs the Rust binary, the place image and
+`library-run` drop Python, and `picturedisc/`, the Python tests and
+`scripts/parity` are removed in the same change.
+
+## 2. Parity
+
+### The reference
+
+The Python version at the same commit is the reference, run on the same
+machine the same day. Parity compares two work folders filled from the same
+dumps, one by each.
+
+| Must be equal | May differ |
+|---|---|
+| Recipe and recipe id (canonical JSON bytes) | `cpu`, `wall`, `peak_mb`, `limits` in a report |
+| Take ids, frames, kinds, ranks, scores, facts, reasons | `host` |
+| PNG bytes | The order of keys in a report (compared parsed) |
+| Every other report field (walks, lines, timeline, `state`, `again`, errors) | `runs.tsv`'s time, CPU, wall, memory and byte counts |
+| The `--timeline` fixture a capture writes, value for value | |
+| `submissions/`, `contributed/`, `refused.tsv`, publish's output | |
+
+`scripts/parity` (Python, from task 2b48034a, removed at cutover) runs both
+on a list of dumps into two work folders and prints every difference, by
+dump and field. It runs on the desktop under `LOWPRIO_HERE=1 lowprio`, or on
+a place for the larger sets.
+
+### Proof sets
+
+| System | Core | Proof set |
+|---|---|---|
+| GB, GBC | gambatte | `tests/roms` (Libbet, µCity) and the owner's 21 dumps of ad48b0ad ([gb.md](gb.md)) |
+| NES | fceumm | `tests/roms` (Thwaite, Nova) and the owner's 12 of ad48b0ad ([nes.md](nes.md)) |
+| C64 | vice_x64sc | The made-up games (`c64-hop`, `c64-hopcut`) and the 59 walk games, California Games as its three sides ([c64.md](c64.md)) |
+| ZX | fuse | `tests/roms` (One-Way, 666, Snake, Snake's `.z80`) and [zx.md](zx.md)'s set |
+| DOS | dosbox_pure | `tests/roms`' seven games and [dos.md](dos.md)'s set |
+
+The owner's dumps never leave this machine or rime; a set is named by sha1
+in `tests/proof/<system>.txt` (sha1s only, no names or paths) and found
+through a scan's `hashes.jsonl`.
+
+### Tests and fixtures
+
+- **Fixtures replay as they are.** A fixture holds every sample's measures
+  and signature and every answer the core gave the pickers (probes, pokes,
+  looks); `pick.replay` decides the picks from it with no core. The Rust
+  pickers get the same replay through the `Machine` trait, so the 19
+  fixtures test the Rust pickers from the first day, before any live core
+  agrees.
+- **Unit tests port module by module,** each Python test case to a Rust test
+  of the same name in the same module's tests (382 today). Tests that need
+  cores (`test_cores.py`, `test_capture.py`, `test_run.py`, `test_c64.py`
+  and the live parts of the others) skip without cores, as now, and look in
+  `PICTURE_DISC_CORES` or `<work>/cores`.
+- **Fixtures are recorded by Python until cutover,** by Rust after. A
+  fixture Rust records before cutover must equal Python's, which is part of
+  each system's parity.
+
+### Numbers that must come out the same
+
+Picks hang on thresholds (`bg` 0.95, 20% apart), so the port keeps
+Python's arithmetic, not just its formulas:
+
+- **Counting in integers, dividing last,** in the order Python divides.
+  Counts are exact, so they may be vectorised; the float arithmetic after
+  them runs in Python's order, in `f64`.
+- **Python's `round()`.** `round(x, n)` is correctly rounded on the exact
+  binary value, half to even: in Rust, `format!("{:.n$}")` parsed back.
+  The spike checked 0.0625, 0.125, 0.375, 1.0005, 0.1235 and 0.0005 against
+  Python: the same. `round(x)` to an integer is `round_ties_even`, never
+  `f64::round`, which takes 2.5 to 3.
+- **Python's JSON text.** A small writer gives `json.dumps`' separators,
+  `ensure_ascii` escapes and float `repr` (shortest round trip, exponent
+  below 1e-4 and from 1e16), so files diff cleanly. Recipes hold no floats
+  today; the canonical writer refuses one, so an id can't drift on a float's
+  spelling.
+- **Order.** Python dicts keep insertion order and some loops walk sets; the
+  port walks the same order, sorting where Python sorts. Any set Python
+  walks unsorted where the order matters is a bug to find in the port and
+  fix in Python first, so parity holds on the fixed version.
+
+## 3. The libretro host
+
+### Loading cores: one core a process
+
+The host loads one core into one process, a child per dump, as now. Not
+dlopen'd copies in one process (each `.so` copied to its own path, or
+`dlmopen` namespaces):
+
+- libretro's callbacks carry no context pointer, so a core reaches its
+  frontend through globals and the frontend reaches the core through its
+  globals; two copies would need two sets of trampolines.
+- Cores keep global state that `retro_deinit` doesn't always reset (VICE,
+  DOSBox Pure's thread), so a fresh process is what makes a capture
+  repeat.
+- A crash, a hang or a runaway allocation costs one dump: Mesen's segfault
+  in the experiment, Liquid War's states against the memory cap.
+- A Rust process starts in about a millisecond (estimate), so the reason to
+  reuse one is gone.
+
+`dlopen` with `RTLD_NOW | RTLD_LOCAL`, then `retro_api_version`, the
+callbacks, `retro_init`, `retro_get_system_info`, the load and the ports, in
+`core.Core`'s order.
+
+### Callbacks
+
+- **One host a process,** reached from `extern "C"` functions through a
+  process-wide cell. DOSBox Pure calls the video and input callbacks from
+  its own thread, so the host is not thread-local; each callback takes a
+  short lock and never calls back into the core while holding it.
+- **Environment:** exactly the answers `core.py` gives today, and refuses
+  the rest (recorded in `refused`, as now): `GET_CAN_DUPE`, the system,
+  save and assets folders, the log and perf interfaces, the pixel format,
+  core options version 0 with `SET_VARIABLES` and `GET_VARIABLE`, the
+  keyboard callback, input device capabilities, disk control (the extended
+  table), serialization quirks, and the calls noted and ignored. Answering
+  a call Python refuses can change what a core does, so new answers wait
+  for the patch tasks (`GET_AUDIO_VIDEO_ENABLE`, task e2669192).
+- **The perf interface** is seven plain functions returning 0 or doing
+  nothing, with no lock: VICE calls them about 320 times a frame, and the
+  pinned answers are constants.
+- **The log interface** is variadic in C. Stable Rust can't define a
+  variadic function, so the log callback takes the level and the format and
+  ignores the rest, which is sound for the callee on x86-64 and arm64.
+- **Video:** a frame that isn't NULL is copied into a reused buffer (no
+  allocation; 0.3% of a C64 capture in Python, measured), and converted
+  only when the frame is read. NULL keeps the last frame, as now.
+- **Input:** the pressed set is built before `retro_run` as a bitset per
+  port and device, with the wiring and `pads` applied, so `input_state` is
+  a lookup. Keys go through the core's keyboard callback as now, ups then
+  downs, in sorted order.
+
+### Threads, the clock and quirks
+
+- **The pinned clock** moves to Rust as is: the core's GOT slots for `time`
+  and `localtime` are found in its ELF file (a hand-written reader, as
+  `core.got_slots` is) and pointed at the host's `time` and libc's `gmtime`.
+  It moves only between frames, once the core's thread is quiet, and goes
+  back with every restored state. VICE keeps the pin after its key patch
+  (the processor port still draws on its generator).
+- **`_quiet`,** waiting for DOSBox Pure's thread to finish a frame before a
+  save, a restore, a key or a clock tick, keeps its rule (no CPU for 2 ms,
+  at most 1 s) but reads only the core's own threads (`/proc/self/task/<tid>/
+  stat` kept open, read with `pread`), not the whole process. It costs wall
+  time, not CPU.
+- **States:** `retro_serialize_size` and `retro_serialize` into a reused
+  buffer; a state of a megabyte or more goes to an unnamed file in the run
+  folder (`O_TMPFILE`, as `core.Spill`), so DOS's 11 MB states stay outside
+  the address-space cap. The serialization quirks are recorded, not acted
+  on, as now.
+- **Disk control** and `.m3u` sets, `revive` (a reset and up to 30 s to a
+  state that restores) and `reload` (restore each state as it is saved) port
+  as they are. `VICERC` and the other system files are written into the run
+  folder before the core loads.
+
+### Process model for batches
+
+- **The parent** is `picture-disc batch`: it picks the dumps, starts up to
+  `--jobs` children, waits on each from a thread, writes each report whole,
+  appends to `runs.tsv`, and paces each worker by its children's CPU
+  (`--pace`). No async runtime.
+- **A child** is `picture-disc child`, given its job as JSON on stdin. Before
+  `exec` it gets its own session (`setsid`), `PR_SET_PDEATHSIG` so it dies
+  with the parent, `SCHED_IDLE` and nice 19, `RLIMIT_AS` 768 MB and
+  `RLIMIT_CPU` 120 s; the parent kills it at 180 s wall. A signal it dies of
+  is classified as today (`crashed`, `cpu limit`, `killed`, `timed out`).
+  Ctrl-C or SIGTERM kills every child's group and keeps no half report.
+- **The C64's second run** stays a second child until VICE's key patch
+  (task d646ccf3) makes every restore repeat; then the patched core's
+  system has `twice` off.
+- **Jobs per place:** one per hardware thread on a Switchyard place, pace 0,
+  as `library-run` does (12 on hoarfrost); 4 at pace 1 on the desktop
+  under `lowprio`. A Rust child is the core plus its states, under 300 MB
+  for every system but DOS (estimate), so `--mem 8G` holds twelve. The caps
+  stay as they are: with captures three to ten times cheaper, 120 s of CPU
+  is room, not a limit.
+
+## 4. Speed design
+
+### Where the time goes, before and after
+
+Per C64 dump on the desktop (measured today; the rest estimates from
+vice-patches.md's counts: about 10,700 frames in the first run and 4,900 in
+the second, 1.23 ms a frame):
+
+| | CPU a dump | What VICE costs |
+|---|---|---|
+| Python, x64sc (median of the 59 walk games) | 32.6 s | 1.23 to 1.34 ms a frame, 35 to 45% of the dump |
+| Rust, x64sc | about 11 s | the same frames, now most of the dump |
+| Rust, x64sc, silent SID | about 6.5 s | about 0.85 ms a frame (30% less) |
+| Rust, x64sc, silent SID, keys into the matrix (one run) | about 4.5 s | no second run, which added 20 to 68% to the frames |
+
+The whole C64 library (about 13,000 dumps) goes from about 120 hours of
+desktop CPU to about 16 (estimate), a few hours on a place.
+
+### Where pixels are touched
+
+1. **The video callback** copies a frame into a reused buffer (or keeps the
+   last one on NULL). Nothing else happens on an unread frame.
+2. **A sample frame** (every 6th, `run.SAMPLE`) is converted once into a
+   `u32` buffer at the measures' step (every pixel, every second for frames
+   640 wide or wider), and one pass over the step-2 grid gives `bg`,
+   `detail`, `colours`, `diff` against the last sample's grid, and the
+   signature (every 4th pixel from 2 lies on the step-2 grid). Colours are
+   counted in a small open-addressed table; `diff` and `detail` are
+   comparisons of neighbouring words, which the compiler vectorises. No
+   per-sample allocation.
+3. **Reads the pickers ask for** (glyph cells for `text`, border bars, the
+   16 by 12 known-screen grid, `takes.apart`, the walker's screen text) run
+   on that same buffer, on the frames that need them only.
+4. **A take** is converted whole, hashed (take id) and written as a PNG
+   only when kept or reported.
+
+Target: a C64 sample (384 by 272) under 50 µs on the desktop (estimate;
+task f2ecae53 measures it), so the picking is a few percent of the
+emulation, as vice-patches.md expects.
+
+### Reading memory where a core gives it
+
+The C64 walker already reads the 64 KB of RAM (`SYSTEM_RAM`); in Rust it
+reads the core's pointer in place, with no copy, between frames. The other
+cores expose little (vice-patches.md, "The other pinned cores"): Fuse
+nothing, gambatte RAM bank 0, fceumm the NES's 2 KB, DOSBox Pure nothing.
+Exposing more (the Spectrum's screen at $4000, DOS's B800 text, gambatte's
+VRAM) is a patch each, measured after cutover (task da448e8c).
+
+### VICE patches, in order
+
+1. **Silent SID and drawn frames only** (vice-patches.md patches 3 and 1,
+   prototype in `cores/patches/vice/`; task e2669192). The host answers
+   `GET_AUDIO_VIDEO_ENABLE`: video on the frames it will read (it knows
+   them before each `retro_run`: sample frames, renders, the state check),
+   never audio. Pure (49 of 49 games the same RAM every frame), about 30%
+   of the emulation. It goes in before cutover, after the C64's parity,
+   since parity still holds with it.
+2. **Keys into the matrix, one run a walk** (patch 4; task d646ccf3). The
+   libretro port's key events set VICE's keyboard matrix at a frame's start
+   with no queue, delay or alarm, so states hold everything a restore needs
+   and the second run goes. It changes frames: presses land up to a frame
+   apart. After cutover, and what it means for the C64 dumps already
+   captured is the owner's ask 84bbbe21.
+3. **The VIC-II fetch log** (patch 2; task 013bd97a). For reading the
+   screen's text exactly, split screens included, not for speed. It changes
+   what the walker reads, so it comes after cutover too.
+
+The lazy VIC-II pixel pipeline (patch 5) stays out: weeks of work and real
+risk to the exactness x64sc is run for.
+
+### How a patched core is named
+
+- **`cores.toml`** lists each core's patches in order, with each patch's
+  sha256 and `changes_frames`: false only once a purity check (RAM after
+  every frame, the picture every 6th, on the walk set with and without
+  fire) has shown it gives the same frames.
+- **`cores build`** clones the pin, applies `cores/patches/<core>/*.patch`
+  in name order with `git apply`, builds, and writes the patches' names and
+  sha256s into the build record beside the `.so`.
+- **The recipe** gains `core_patches` (each patch's name and the first 12
+  hex digits of its sha256) when the core has any, and only then, so every
+  recipe made without patches keeps its id.
+- **The pin check and `verify`** compare a core's commit and its
+  frame-changing patches. A pure patch is recorded but doesn't make another
+  pin: a take captured before the silent SID verifies on the patched core
+  and stays publishable, and the reverse. A frame-changing patch is a new
+  pin; `verify` refuses a recipe whose frame-changing patches the local
+  build lacks, and `cores build --patches <list>` can build the older set.
+- **GPL.** VICE is GPL-2.0-or-later, and so are the patches; they live in
+  `cores/patches/vice/` with a README saying so, published with the repo,
+  which is the source offer for anyone who builds a core from them. No core
+  ships, as before. Offering patches 1 and 3 upstream to
+  libretro/vice-libretro is the owner's to do (ask c13302f0).
+
+### Cheap hooks on the other cores
+
+After cutover, each measured with a purity check before it is kept (task
+da448e8c): fceumm's unused frame skip (`FCEUI_Emulate`'s `skip`, a one-line
+change behind the same call; sprite 0 hits and mapper scanline counters are
+what the check watches), Fuse's RAM, gambatte's VRAM and OAM, DOSBox Pure's
+text buffer. None is worth it before the frontend is native: GB and NES
+captures are mostly Python today.
+
+## 5. Crates and build
+
+### Layout
+
+```
+Cargo.toml            the workspace
+Cargo.lock
+crates/retro/         the libretro host: dlopen, callbacks, states, the clock, disks; the only `unsafe`
+crates/disc/          everything else: library and the picture-disc binary
+  src/bin/picture-disc.rs
+  tests/              repo checks, fixture replays, live core tests (skipped without cores)
+```
+
+Two crates so the `unsafe` code is in one small place with its own tests;
+modules inside `disc` follow the Python modules' names.
+
+### Dependencies
+
+The Python version used the standard library only. The Rust version allows
+a short list, each pinned by `Cargo.lock`, built from crates.io with
+`--locked`:
+
+| Crate | For | Why not by hand |
+|---|---|---|
+| `libc` | dlopen, rlimits, `SCHED_IDLE`, `setsid`, `prctl`, signals, `O_TMPFILE` | The system calls themselves |
+| `flate2` with the `zlib` feature (links the system's zlib) | PNG IDAT, zip members | PNG bytes must equal Python's, which come from zlib; the spike showed miniz_oxide's don't |
+| `sha1`, `sha2` | dump hashes, take ids, `.so` sums, recipe ids | Hashing 13,000 dumps wants the CPU's SHA instructions |
+| `serde`, `serde_json` (`preserve_order`, `float_roundtrip`) | reports, recipes, scripts, fixtures | Reading JSON right; writing goes through the Python-style writer (section 2) |
+| `toml` | `cores.toml` | Python had `tomllib` |
+| `clap` | the command line | A dozen commands and their flags |
+| `ureq` (rustls) | `lists update`, `takedown --game` | Two HTTPS clients' worth of requests; no async runtime |
+
+Not allowed without a note here: an async runtime, an image crate (the PNG
+writer is 40 lines and its bytes are the contract), `rand` (sampling uses
+a small generator in the code), test frameworks beyond `cargo test`, and
+anything that pulls a C library other than zlib. Zips (reading a member,
+writing the stored `.dosz`) are written by hand on `flate2`, as small as
+the parts `zipfile` is used for; `.dosz` bytes are compared with Python's.
+
+### glibc, not musl
+
+Cores are shared objects built against the system's glibc (Arch's here,
+Debian trixie's on the places) and loaded with `dlopen`; a static musl
+binary can't load them, and a musl binary loading a glibc `.so` mixes two
+libcs. So the binary is dynamically linked against glibc and built where it
+runs: here by `cargo build --release`, on a place inside its image.
+
+### The place image
+
+`docker/yard.Dockerfile` keeps its core stage and gains a Rust stage on
+Debian trixie: copy `Cargo.toml`, `Cargo.lock` and the crates, `cargo build
+--release --locked`, and copy the binary into the run stage beside the
+cores (pick 2026-12-17 on 9624b702, over building it per job or on the
+desktop). The image is built again when the Rust sources or the lock
+change, a minute or two on hoarfrost (estimate), and each library chunk
+then starts at once. The run stage drops Python at cutover.
+
+### make check and CI
+
+Until cutover `make check` runs both: the Python suite and its checks as
+now, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
+and `cargo test --release` (fixture replays, unit tests, the repo check;
+live core tests skip without cores). After cutover only the Rust half and
+`picture-disc verdicts replay` on the work folder. Heavy runs go through
+`LOWPRIO_HERE=1 lowprio make check` on the desktop. The repo has no CI
+workflow today; the host task adds one that runs `make check` with no
+cores on GitHub's Ubuntu runner, so a push gets the same checks as the
+pre-push run. `scripts/check-repo`'s 64 KB rule needs `Cargo.lock` named as
+an allowed text file.
+
+## 6. Measurement
+
+### Targets
+
+CPU per dump on the owner's desktop (Ryzen 7 9800X3D), under `LOWPRIO_HERE=1
+lowprio`, medians over the proof sets. Hoarfrost spends about 1.5 times as
+much (batches.md).
+
+| System | Today (Python) | Rust | Rust with the patches | Where today's number comes from |
+|---|---|---|---|---|
+| GB, GBC | about 3.6 s (5.4 to 5.8 s on hoarfrost) | 1 s | | gb.md, at 75 s boots |
+| NES | about 11 s (16.9 s on hoarfrost) | 3 s | | nes.md |
+| C64 | 32.6 s | 12 s | 7 s silent SID, 5 s one run | c64.md "Speed", walk59 |
+| ZX | 4 to 12 s | 3 s | | zx.md |
+| DOS | 25 s | 18 s | | dos.md, 90 s runs, mostly DOSBox Pure |
+
+All Rust numbers are targets set from the estimates above. The rule behind
+them: once Rust's pickers are in, the emulation should be at least 80% of a
+child's CPU on every system. A system that misses it gets a profile before
+it moves on.
+
+### How each phase is measured
+
+- **The report says where the CPU went.** `cpu.total` as now; `cpu.emulation`
+  (the main thread's CPU inside `retro_run`, plus the core's own threads'
+  CPU for DOSBox Pure, from their per-thread clocks), and `cpu.picking`, the
+  rest. Python writes `emulation` only for `--at` runs; Rust always does.
+- **Same machine, same day.** Each parity task's run of its proof set is
+  also its measurement: both implementations on the desktop, then `cost
+  --system S` over each work folder for medians and the 90th percentile.
+  `picture-disc dev bench` times the pixel pass on fixed frames.
+- **The patch tasks** report emulation per frame (as vice-patches.md's
+  tables) and CPU per dump on the walk set, against the run before them.
+- **The library.** The first Rust chunk on a place is compared with the
+  Python chunks of the same system in its `runs.tsv` (CPU per dump, errors
+  by kind).
+
+## 7. Build plan
+
+Each is a Waybill task under `picture-disc`, sized for a session or two,
+and leaves both implementations working. Ordered by `--after` where the
+order is real.
+
+1. (2b48034a) **Build the Rust libretro host and recipe replay.** The
+   workspace, `make check`, the host, the child and its limits, `capture
+   --at` and `--script` on every system, recipe ids, take ids, PNG bytes;
+   `scripts/parity`. Depends on nothing.
+2. (aa642eef) **Port work folder formats and verify to Rust.** Every work
+   folder file, the Python-style JSON writer, `take_recipe`, `capture
+   --share`, `verify`. After 1.
+3. (f2ecae53) **Port the pixel measures and PNG writer to Rust.** The
+   sample pass, signatures, glyphs, bars, known screens, take id, PNG,
+   with a bench. After 1.
+4. (84cf0d80) **Port the pad pickers to Rust (GB, GBC, NES).** Probe,
+   played line, pokes, takes, rules, variety, rejects, fixture replay, the
+   `Machine` trait and fake core; parity on the pad proof sets. After 2
+   and 3. GB, GBC and NES go first: they prove the host, the pickers and
+   the formats end to end with the fewest moving parts (no keyboard, no
+   core thread, no disks), they have five fixtures, and their library runs
+   are next in the queue.
+5. (044515d6) **Port the C64 walker to Rust.** The walk, text from RAM,
+   boots, disk sets, the true-drive retry, crack intro words, the second
+   run; parity on walk59. After 4.
+6. (c7928dff) **Port Spectrum capture to Rust.** After 5 (the walker).
+7. (bd3c3826) **Port DOS capture to Rust.** After 5.
+8. (0609ed14) **Port scan, lists and batch to Rust and places.** Batch,
+   retries, `runs.tsv`, `cost`, the image building the binary,
+   `library-run`. After 4.
+9. (d664c3f5) **Port review, publish and core builds to Rust.** Sheet,
+   verdicts, publish, takedowns, `cores build` with patches. After 2.
+10. (e2669192) **Patch VICE: silent SID and drawn frames only.** The
+    `GET_AUDIO_VIDEO_ENABLE` answer, `core_patches`, the purity check. After
+    5 and 9.
+11. (02de7cfa) **Cut Picture Disc over to Rust.** The cutover test, then
+    Python goes. After 6, 7, 8 and 10.
+12. (d646ccf3) **Patch VICE: keys into the matrix, one run a walk.** After
+    11, and the owner's ask 84bbbe21 for what it does to captured dumps.
+13. (013bd97a) **Read C64 text from a VIC-II fetch log.** After 11.
+14. (da448e8c) **Measure cheap speed hooks on the other cores.** After 11.
+
+2 and 3 can go in parallel, as can 6, 7, 8 and 9 once their dependencies
+are in. Each task's note says what done looks like.
+
+## 8. Left open
+
+- **The C64 dumps captured before the key patch** (ask 84bbbe21, pick:
+  capture the whole C64 library again under it, about 16 CPU hours; a take
+  whose picture comes out the same keeps its verdict by its id).
+- **Offering the silent SID patch upstream** (ask c13302f0, pick: offer
+  patches 1 and 3 once task e2669192 lands; the owner opens the pull
+  request).
+- **Picks taken on 9624b702 for the owner to look over:** the place image
+  builds the binary; Python finishes the library runs already queued and a
+  run started after a system's parity uses Rust.
+- **`vice_x64`** ports as an opt-in alternate, as ruled; whether the
+  silent SID patch is built into it too is moot, since x64 samples its SID
+  fast and gains nothing from it (vice-patches.md).
+- **Fist II's frame 1010 state,** which diverges even when restored at once,
+  is part of task d646ccf3; if it is a load through VICE's traps in
+  progress, the key patch may need a rule against saving mid-load.
+
+## What the spike showed (2026-12-17)
+
+A 200-line Rust host in `/tmp/pd-rust-spike` (deleted after) loaded
+gambatte built at its pin, answered the environment as `core.py` does with
+µCity's recipe options, ran to frames 600 and 1200, and wrote each frame's
+take id and PNG:
+
+- **Take ids equal Python's** (`ad74be654350d971`, `60bfd5334c0a47ce`,
+  from `capture --at 600 --at 1200`), so the frame counting, the RGB565
+  conversion and the id agree.
+- **PNG bytes equal Python's** with flate2's zlib backend, linked to this
+  machine's zlib 1.4 (Python's runtime zlib is the same library). With
+  miniz_oxide the PNGs were valid but other bytes, so the zlib backend is a
+  rule, and parity checks it on every place (Debian trixie's zlib 1.3.1 gave
+  the same PNGs as Arch's under Python, batches.md).
+- **1,200 frames in 0.065 s,** 54 µs a frame including the copies, the two
+  conversions and the PNGs (one run, not under `lowprio`). Python's report
+  for the same 1,200 frames counts 0.244 s as emulation, timed around
+  `retro_run`, which includes its `ctypes` callbacks: on gambatte most of
+  what Python calls emulation is its own callback path.
+- **Rust's fixed-precision formatting rounds as Python's `round(x, n)`** on
+  every value tried; `f64::round` doesn't (above).
+
+## Sources
+
+- [design.md](design.md), [c64.md](c64.md) ("Speed", "VICE's own frame
+  skipping"), [vice-patches.md](vice-patches.md), [batches.md](batches.md),
+  [gb.md](gb.md), [nes.md](nes.md), [zx.md](zx.md), [dos.md](dos.md),
+  [picking.md](picking.md), [publishing.md](publishing.md),
+  [review.md](review.md), [setup.md](setup.md), read 2026-12-17.
+- The Python package at 11b162f: `core.py` (environment answers, perf and
+  log interfaces, `_quiet`, the clock), `run.py` (`RUNNER`, `recipe_id`,
+  `take_recipe`, `again`, limits), `frames.py` (conversion, take id, PNG),
+  `pick.py` (`fixture`, `replay`), the fixtures' format.
+- Liner Notes' `docs/design/masters.md` sections 6 and 7, `linernotes/
+  frames.py`, `masters.py` and `corrections.py`, read 2026-12-17, for what
+  it reads from Picture Disc.
