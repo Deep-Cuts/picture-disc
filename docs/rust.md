@@ -193,7 +193,7 @@ through a scan's `hashes.jsonl`.
 - **Fixtures replay as they are.** A fixture holds every sample's measures
   and signature and every answer the core gave the pickers (probes, pokes,
   looks); `pick.replay` decides the picks from it with no core. The Rust
-  pickers get the same replay through the `Machine` trait, so the 19
+  pickers get the same replay through the `Oracle` trait, so the 18
   fixtures test the Rust pickers from the first day, before any live core
   agrees.
 - **Unit tests port module by module,** each Python test case to a Rust test
@@ -599,6 +599,44 @@ are in. Each task's note says what done looks like.
 - **Fist II's frame 1010 state,** which diverges even when restored at once,
   is part of task d646ccf3; if it is a load through VICE's traps in
   progress, the key patch may need a rule against saving mid-load.
+
+## What the pad port measured (2026-12-17)
+
+Task 84cf0d80 ported the pad pickers: probe.py, play.py, pick.py's
+session, pad flow, walk of the takes and fixture replay, and takes.py's
+rules (`disc::probe`, `disc::play`, `disc::pick`, `disc::takes`). The
+pickers ask a `pick::Oracle` for what only a core can tell (a probe, the
+played line, a poke, a look); `Live` answers from a `Session` over any
+`pick::Machine` (the libretro core, timed for `cpu.emulation`), `Replay`
+from a fixture. `capture` with no frames named picks takes on GB, GBC and
+NES; other systems still say to name frames or run `./picture-disc`.
+
+- **Fixtures:** all 18 in tests/fixtures replay in Rust to the picks and
+  takes Python recorded in them, the walked ones (ZX, DOS, C64) included,
+  and pack back to the same bytes (`crates/disc/tests/pick.rs`).
+- **Test ROMs:** `scripts/parity picks` runs Libbet, µCity, Thwaite, Nova
+  and Thwaite on its own presses as a script, picked by both builds with
+  their fixtures written: 0 of 5 differ (reports aside timing, 32 PNGs,
+  the fixtures byte for byte). Three fixtures both builds write today
+  differ from the checked-in ones, the same way in both: µCity's and
+  Nova's keep a `landing` look no longer asked for since spare titles
+  (2026-12-17), and thwaite-script's has no `width`.
+- **Proof sets:** `scripts/parity run --system S` on the 33 dumps of
+  `tests/proof/` (default lengths: 75 s for GB and GBC, 40 s for NES):
+  0 of 33 differ (118 takes, 275 PNGs with the rejects).
+- **Speed,** CPU a dump on the desktop under `LOWPRIO_HERE=1 lowprio`, the
+  same day, Python then Rust:
+
+| System | Dumps | Python median | Rust median | Rust 90th percentile | Emulation share (Rust) |
+|---|---|---|---|---|---|
+| GB | 10 | 2.56 s | 0.73 s | 0.94 s | 92% |
+| GBC | 11 | 2.56 s | 0.89 s | 1.23 s | 93% |
+| NES | 12 | 5.18 s | 1.09 s | 1.45 s | 93% |
+
+  Under the targets (1 s and 3 s), and above the 80% emulation rule: what
+  is left is the cores. Python's medians in this run are below section 6's
+  3.6 s and 11 s, taken from earlier runs; on hoarfrost the proof sets
+  took 5.4, 5.8 and 16.9 s.
 
 ## What the pixel port measured (2026-12-17)
 
