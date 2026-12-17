@@ -160,6 +160,9 @@ fn test_problems() {
         verify::problems(&s, &pins)
     };
     assert!(with(recipe(played(), &"1".repeat(40), json!({})))[0].contains("wasn't built at the pin"));
+    // a patch the pin doesn't list could give other frames
+    let patched = json!({"core_patches": [{"name": "0009-mine.patch", "sha256": "0".repeat(12)}]});
+    assert!(with(recipe(played(), &pin(), patched))[0].contains("wasn't built at the pin"));
     assert!(with(recipe(played(), &pin(), json!({"runner": 0})))[0].contains("made by runner 0"));
     let mut odd = sub.clone();
     odd["takes"] = json!([{"kind": "title", "frame": 210, "take": "xyz", "recipe": sub["takes"][0]["recipe"]}]);

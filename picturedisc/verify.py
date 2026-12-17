@@ -147,9 +147,9 @@ def problems(sub: dict, pins: dict[str, dict]) -> list[str]:
         if recipe.get("core") != system.core:
             out.append(f"recipe {rid}: core {recipe.get('core')!r}, {system.name} runs {system.core}")
             continue
-        pin = (pins.get(system.core) or {}).get("commit")
-        if recipe.get("core_commit") != pin:
-            out.append(f"recipe {rid}: its core wasn't built at the pin ({(pin or 'none')[:12]}); "
+        pin = pins.get(system.core)
+        if not cores.at_pin(pin, recipe.get("core_commit"), recipe.get("core_patches")):
+            out.append(f"recipe {rid}: its core wasn't built at the pin ({(pin or {}).get('commit', 'none')[:12]}); "
                        "scripts/build-cores builds it there")
         try:
             script(recipe)
@@ -302,9 +302,10 @@ def verify(work: Path, cores_dir: Path, sub: dict, by: str, ref: str = "", day: 
         return Result("waits", [f"there's no copy of {sid} {sha1} here yet: the submission waits until there is"])
     rom = found[0]
     core = cores_dir / f"{system.core}_libretro.so"
-    pin = pins[system.core]["commit"]
-    if not core.is_file() or cores.commit(core) != pin:
-        return Result("error", [f"{core} isn't {system.core} built at its pin {pin[:12]}: "
+    pin = pins[system.core]
+    rec = (cores.record(core) or {}) if core.is_file() else {}
+    if not cores.at_pin(pin, rec.get("commit"), rec.get("patches")):
+        return Result("error", [f"{core} isn't {system.core} built at its pin {pin['commit'][:12]}: "
                                 "scripts/build-cores builds it"])
     capture = capture or run.capture
     lines, ran = [], {}

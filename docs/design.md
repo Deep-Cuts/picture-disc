@@ -319,7 +319,9 @@ The changes:
   every option the core declared with the value in effect, not only the
   pinned ones. Phase 2 added `core_commit`, read from the build record
   `scripts/build-cores` leaves beside the `.so` (null for a core from
-  anywhere else).
+  anywhere else), and 2026-12-17 `core_patches`, the patches a core was
+  built with, only when it has any ([rust.md](rust.md), "How a patched core
+  is named").
 - **Every run checks its save states.** The child saves a state halfway
   through, and after the run restores it and runs 60 frames again,
   holding what the run held on each of them (a script's or the walker's

@@ -86,6 +86,23 @@ pin, at another commit, or came from elsewhere, and whether CWSDPMI is
 there, and fails when a core a system runs isn't at its pin or CWSDPMI is
 missing.
 
+### The patched VICE
+
+`cores.toml` lists a patch for `vice_x64sc` that leaves out the sound and the
+frames a capture never reads, and changes no frame it does
+([vice-patches.md](vice-patches.md)). The Rust build applies it:
+
+```
+picture-disc-rs cores build vice_x64sc --out DIR
+picture-disc-rs cores check --out DIR
+```
+
+Give it a cores folder of its own: the file has the same name as the one
+`scripts/build-cores` makes, which applies no patch. Captures say which they
+ran (`core_patches` in the recipe), and takes from either verify and publish
+against the other. `./picture-disc` runs a patched core too, only no faster.
+`cores build --unpatched` builds what `scripts/build-cores` does.
+
 ## Using cores from elsewhere
 
 `picture-disc capture --cores DIR` (or `PICTURE_DISC_CORES`) takes any

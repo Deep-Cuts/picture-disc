@@ -2,9 +2,9 @@
 //! and building them at their pins (scripts/build-cores, now `cores build` and `cores
 //! check`).
 //!
-//! Each core is fetched at its commit alone (no history), patched with
-//! `cores/patches/<core>/*.patch` in name order (`git apply`), built with the repo's own
-//! makefile, and left in the cores folder as `<core>_libretro.so` with its licence
+//! Each core is fetched at its commit alone (no history), patched with the patches
+//! cores.toml lists for it, in that order (`git apply`, each file's sha256 checked),
+//! built with the repo's own makefile, and left in the cores folder as `<core>_libretro.so` with its licence
 //! (`.LICENSE`) and its build record (`.json`: repo, commit, licence, the .so's sha256,
 //! compiler, and each patch's name and sha256 when it has any). With dosbox_pure it also
 //! fetches CWSDPMI, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
@@ -50,13 +50,104 @@ pub fn commit(so: &Path, digest: &str) -> Option<String> {
 
 /// cores/cores.toml, as this binary was built with it.
 pub const PINS: &str = include_str!("../../../cores/cores.toml");
-const FIELDS: [&str; 9] = ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note"];
+const FIELDS: [&str; 10] = ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note", "patches"];
+const OPTIONAL: [&str; 2] = ["note", "patches"];
+
+/// A patch a core is built with, as cores.toml lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Patch {
+    /// Its path under cores/patches/: the source's folder and the file.
+    pub file: String,
+    pub sha256: String,
+    /// Whether a recipe can give other frames with it. Such a patch makes another pin.
+    pub changes_frames: bool,
+}
+
+impl Patch {
+    /// The file's own name, as a build record and a recipe give it.
+    pub fn name(&self) -> &str {
+        self.file.rsplit('/').next().unwrap_or(&self.file)
+    }
+}
 
 /// A core's pin: what cores.toml says of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin {
     pub commit: String,
+    pub patches: Vec<Patch>,
     pub table: toml::Table,
+}
+
+impl Pin {
+    /// Whether a core built from `commit` with `patches` (a build record's, or a recipe's
+    /// `core_patches`) gives the pin's frames: the pinned commit, every patch one the pin
+    /// lists, and none missing that changes frames. A patch that keeps frames may be there
+    /// or not, so takes made before it stay publishable and verifiable, and the reverse.
+    pub fn at(&self, commit: Option<&str>, patches: Option<&Value>) -> bool {
+        if commit != Some(&self.commit) {
+            return false;
+        }
+        let Some(built) = applied(patches) else { return false };
+        let mut found = vec![false; self.patches.len()];
+        for (name, sha) in built {
+            match self.patches.iter().position(|p| p.name() == name && sha.len() >= SHORT && p.sha256.starts_with(sha)) {
+                Some(k) => found[k] = true,
+                None => return false,
+            }
+        }
+        self.patches.iter().zip(found).all(|(p, f)| f || !p.changes_frames)
+    }
+
+    /// `at` for a recipe's core_commit and core_patches.
+    pub fn made(&self, recipe: &Value) -> bool {
+        self.at(recipe.get("core_commit").and_then(Value::as_str), recipe.get("core_patches"))
+    }
+
+    /// `at` for a build record.
+    pub fn built(&self, record: &Value) -> bool {
+        self.at(record.get("commit").and_then(Value::as_str), record.get("patches"))
+    }
+}
+
+/// How many hex digits of a patch's sha256 a recipe gives.
+const SHORT: usize = 12;
+
+/// The (name, sha256) of each patch a record or recipe lists, none when it lists none;
+/// None when what it lists isn't patches.
+fn applied(patches: Option<&Value>) -> Option<Vec<(&str, &str)>> {
+    match patches {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(a)) => a.iter().map(|p| Some((p.get("name")?.as_str()?, p.get("sha256")?.as_str()?))).collect(),
+        Some(_) => None,
+    }
+}
+
+/// What a recipe says of the patches in a core: `core_patches`, each one's name and the first
+/// 12 hex digits of its sha256, from its build record. None for a core built without any, so
+/// such a recipe is what it always was.
+pub fn recipe_patches(so: &Path, digest: &str) -> Option<Value> {
+    let rec = record(so, digest)?;
+    let built = applied(rec.get("patches")).filter(|p| !p.is_empty())?;
+    Some(built.into_iter().map(|(name, sha)| serde_json::json!({"name": name, "sha256": sha.get(..SHORT).unwrap_or(sha)})).collect())
+}
+
+/// cores.toml's `patches`: None when they aren't well formed, each under a name of its own.
+fn patches_of(pin: &toml::Table) -> Option<Vec<Patch>> {
+    let Some(list) = pin.get("patches") else { return Some(Vec::new()) };
+    let mut out: Vec<Patch> = Vec::new();
+    for p in list.as_array()? {
+        let p = p.as_table().filter(|t| t.len() == 3)?;
+        let patch = Patch {
+            file: p.get("file")?.as_str().filter(|f| f.ends_with(".patch"))?.to_string(),
+            sha256: p.get("sha256")?.as_str().filter(|s| crate::verify::is_hex(s, 64))?.to_string(),
+            changes_frames: p.get("changes_frames")?.as_bool()?,
+        };
+        if out.iter().any(|q| q.name() == patch.name()) {
+            return None;
+        }
+        out.push(patch);
+    }
+    Some(out)
 }
 
 /// Core name -> its pin, from cores.toml's text. Err on a malformed table, so a typo can't
@@ -67,7 +158,7 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
     for (name, pin) in data {
         let toml::Value::Table(pin) = pin else { return Err(format!("{name}: not a table")) };
         let mut unknown: Vec<&str> = pin.keys().map(String::as_str).filter(|k| !FIELDS.contains(k)).collect();
-        let mut missing: Vec<&str> = FIELDS.iter().copied().filter(|k| *k != "note" && !pin.contains_key(*k)).collect();
+        let mut missing: Vec<&str> = FIELDS.iter().copied().filter(|k| !OPTIONAL.contains(k) && !pin.contains_key(*k)).collect();
         if !unknown.is_empty() || !missing.is_empty() {
             unknown.sort();
             missing.sort();
@@ -85,7 +176,10 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
         if !make_ok {
             return Err(format!("{name}: make is a list of strings"));
         }
-        out.insert(name, Pin { commit: commit.to_string(), table: pin });
+        let Some(patches) = patches_of(&pin) else {
+            return Err(format!("{name}: a patch is its file (<folder>/<name>.patch), sha256 and changes_frames"));
+        };
+        out.insert(name, Pin { commit: commit.to_string(), patches, table: pin });
     }
     Ok(out)
 }
@@ -111,15 +205,6 @@ pub fn used() -> Vec<String> {
 /// Where the patches are: `cores/patches/` of the repository this binary was built from.
 pub const PATCHES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cores/patches");
 
-/// A core's patches, in name order: `<patches>/<core>/*.patch`.
-pub fn patches(root: &Path, core: &str) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(root.join(core))
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "patch") && p.is_file()).collect())
-        .unwrap_or_default();
-    out.sort();
-    out
-}
-
 /// Why a build stopped, said as `error: ...`.
 pub type Failed = String;
 
@@ -144,7 +229,8 @@ fn libc_version() -> Option<String> {
     (!v.is_empty()).then_some(v)
 }
 
-/// Build one core at its pin into `out`, in `build_root/<name>`; returns its build record.
+/// Build one core at its pin into `out`, in `build_root/<name>`, with the pin's patches from
+/// `patch_root`; returns its build record.
 pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, patch_root: &Path) -> Result<Value, Failed> {
     let t = &pin.table;
     let text = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
@@ -161,12 +247,16 @@ pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, 
         return Err(format!("error: {name}: fetched {head}, not the pinned {}", pin.commit));
     }
     let mut applied = Vec::new();
-    for p in patches(patch_root, name) {
-        let file = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let abs = std::path::absolute(&p).unwrap_or(p.clone());
-        println!("{name}: applying {file}");
-        git(&["apply", &abs.to_string_lossy()], &src).map_err(|e| format!("{e} (patch {file})"))?;
-        applied.push(serde_json::json!({"name": file, "sha256": sha256(&p).map_err(|e| format!("error: {file}: {e}"))?}));
+    for p in &pin.patches {
+        let path = patch_root.join(&p.file);
+        let abs = std::path::absolute(&path).unwrap_or(path);
+        let digest = sha256(&abs).map_err(|e| format!("error: {name}: {}: {e}", abs.display()))?;
+        if digest != p.sha256 {
+            return Err(format!("error: {name}: {} isn't the patch cores.toml pins (sha256 {})", abs.display(), &digest[..16]));
+        }
+        println!("{name}: applying {}", p.file);
+        git(&["apply", &abs.to_string_lossy()], &src).map_err(|e| format!("{e} (patch {})", p.file))?;
+        applied.push(serde_json::json!({"name": p.name(), "sha256": digest}));
     }
     // The commit's own time stands in for "now" wherever a build stamps one.
     let epoch = git(&["log", "-1", "--format=%ct"], &src)?;
@@ -266,24 +356,41 @@ pub fn fetch_cwsdpmi(out: &Path) -> Result<(), Failed> {
     Ok(())
 }
 
+/// How a core built from its pinned commit is patched, against its pin's patches.
+fn patched(pin: &Pin, rec: &Value, good: bool) -> String {
+    let built: Vec<&str> = applied(rec.get("patches")).unwrap_or_default().into_iter().map(|(n, _)| n).collect();
+    let with = if built.is_empty() { String::new() } else { format!(", with {}", built.join(", ")) };
+    if !good {
+        return format!("from its pinned commit{with}, but not with the patches cores.toml pins, so other frames");
+    }
+    let without: Vec<&str> = pin.patches.iter().map(Patch::name).filter(|n| !built.contains(n)).collect();
+    let without = if without.is_empty() { String::new() } else { format!(", without {} (the same frames, slower)", without.join(", ")) };
+    format!("at its pin{with}{without}")
+}
+
 /// Say which cores in `out` are built at their pins; 1 when one a system runs isn't.
 pub fn check(out: &Path) -> i32 {
     let needed = used();
     let mut bad = 0;
     for (name, pin) in pin_order() {
         let so = out.join(pin.table["output"].as_str().unwrap_or(""));
+        let mut good = false;
         let state = if !so.is_file() {
             "missing".to_string()
         } else {
             let digest = sha256(&so).unwrap_or_default();
-            match commit(&so, &digest) {
-                Some(c) if c == pin.commit => "at its pin".to_string(),
-                Some(c) => format!("built from {}, not the pinned {}", c.get(..12).unwrap_or(&c), &pin.commit[..12]),
+            let rec = record(&so, &digest).unwrap_or_default();
+            match rec.get("commit").and_then(Value::as_str) {
+                Some(c) if c == pin.commit => {
+                    good = pin.built(&rec);
+                    patched(&pin, &rec, good)
+                }
+                Some(c) => format!("built from {}, not the pinned {}", c.get(..12).unwrap_or(c), &pin.commit[..12]),
                 None => format!("no build record (sha256 {}): commit unknown", digest.get(..16).unwrap_or(&digest)),
             }
         };
         let need = needed.contains(&name);
-        bad += i32::from(need && state != "at its pin");
+        bad += i32::from(need && !good);
         println!("{name:12} {state}{}", if need { "" } else { " (no system runs it yet)" });
     }
     let dpmi = crate::dos::dpmi_host(out).is_some();

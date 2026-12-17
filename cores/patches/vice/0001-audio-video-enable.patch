@@ -1,8 +1,8 @@
 Honour RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE in vice-libretro.
 
 For libretro/vice-libretro at cd72607de795d70fee50b77b8ada053c7847ef55.
-GPL-2.0-or-later, as VICE. A prototype: no build applies it
-(docs/vice-patches.md).
+GPL-2.0-or-later, as VICE. How it was checked, and what it saves:
+docs/vice-patches.md.
 
 The core asks the call at the start of every retro_run; a frontend that
 refuses it gets every frame drawn and sounded, as before.
@@ -16,9 +16,7 @@ refuses it gets every frame drawn and sounded, as before.
   filters, the output and the resampling (resid/sid.cc, clock_silent).
   Not for "fast" sampling, whose steps change what OSC3 reads.
 
-Checked on 49 C64 games (x64sc, 6,000 frames from power-on, and 4,500 with
-fire pressed every 6 s): the same RAM after every frame and the same
-picture on every 6th frame as the unpatched core.
+What a program can read is the same either way, and so is every frame drawn.
 
 diff --git a/libretro/libretro-core.c b/libretro/libretro-core.c
 index 48b5338..b61061b 100644
