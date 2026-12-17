@@ -26,6 +26,7 @@ use crate::json::{canonical, dumps, float, object, round};
 use crate::library::{self, Dump};
 use crate::pixels::{self, hex};
 use crate::systems::System;
+use crate::trace::Trace;
 use retro::{Core, CoreError, Setup};
 
 /// Raise when a change can give other frames for the same recipe.
@@ -315,6 +316,9 @@ pub struct Job {
     pub programs: Option<PathBuf>,
     /// The parent's pid: the child dies with it.
     pub parent: Option<i32>,
+    /// With `at`, where to write what the pixel measures and rules made of the run (trace.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<PathBuf>,
 }
 
 /// Why a child's capture failed, as `_classify` sorts it.
@@ -524,7 +528,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
 
     let mut samples: Vec<Value> = Vec::new();
     let mut written: Vec<Value> = Vec::new();
-    let mut previous: Option<pixels::Grid> = None;
+    let mut sampler = pixels::Sampler::default();
+    let (mut previous, mut spare): (Option<pixels::Grid>, pixels::Grid) = (None, pixels::Grid::default());
+    let mut trace = job.timeline.as_ref().map(|_| Trace::new(system, SAMPLE, av.fps));
     let mut state: Option<Vec<u8>> = None;
     let mut state_frame: Option<String> = None;
     let mut emu = 0.0;
@@ -538,28 +544,44 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         let sample = f % SAMPLE == 0;
         let want = wanted.contains(&f);
         let check = f == check_at + STATE_CHECK;
-        if !(sample || want || check) {
+        let look = trace.as_ref().is_some_and(|t| want || t.looks_at(f));
+        if !(sample || want || check || look) {
             continue;
         }
+        // A sample converts what the measures read, once; the whole frame only when a take,
+        // the state check or the trace reads it.
         let got = core.with_frame(|fr| -> Result<_, String> {
-            let every = pixels::step(fr.width, system.halve);
-            let px = if every == 1 || want || check { Some(pixels::to_rgb(fr, 1)?) } else { None };
-            let small = if sample && every > 1 { Some(pixels::to_rgb(fr, every)?) } else { None };
-            Ok((fr.width, fr.height, every, px, small))
+            let view = pixels::View::of(fr.width, fr.height, system.halve, system.inner);
+            if sample {
+                sampler.read(fr, view)?;
+            }
+            let px = if !(want || check || look) {
+                None
+            } else if sample && view.is_whole(fr.width, fr.height) {
+                Some(sampler.px.clone())
+            } else {
+                Some(pixels::to_rgb(fr, 1)?)
+            };
+            Ok((fr.width, fr.height, px))
         });
         let Some(got) = got else { continue };
-        let (w, h, every, px, small) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
+        let (w, h, px) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
         if sample {
-            let (inner, iw, ih) = match small {
-                Some(s) => (s, (w as usize).div_ceil(every), (h as usize).div_ceil(every)),
-                None => pixels::inner(px.as_deref().expect("whole at step 1"), w as usize, h as usize, system.inner),
-            };
-            let (m, g) = pixels::measures(&inner, iw, ih, previous.as_ref(), system.cells);
-            previous = Some(g);
+            let m = sampler.measure(previous.as_ref(), system.cells, &mut spare);
+            match &mut previous {
+                Some(p) => std::mem::swap(p, &mut spare),
+                None => previous = Some(std::mem::take(&mut spare)),
+            }
             samples.push(json!([f, float(m.bg), float(m.detail), m.colours, float(m.diff)]));
+            if let (Some(t), Some(g)) = (trace.as_mut(), previous.as_ref()) {
+                t.sample(f, &m, g, sampler.width);
+            }
         }
         if check {
             state_frame = Some(pixels::take_id(w, h, px.as_deref().expect("whole")));
+        }
+        if let (true, Some(t), Some(px)) = (look, trace.as_mut(), px.as_ref()) {
+            t.look(f, px.clone(), w as usize, h as usize);
         }
         if want {
             let mut px = px.expect("whole");
@@ -569,11 +591,12 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             let take = pixels::take_id(w, h, &px);
             let data = pixels::png(w, h, &px, Some(&credit)).map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
             std::fs::write(job.out.join(format!("{take}.png")), &data).map_err(Failure::io)?;
-            let mut colours = px.clone();
-            colours.sort_unstable();
-            colours.dedup();
-            written.push(json!({"frame": f, "take": take, "width": w, "height": h, "colours": colours.len(), "bytes": data.len(), "file": format!("{take}.png")}));
+            let colours = sampler.colours(&px);
+            written.push(json!({"frame": f, "take": take, "width": w, "height": h, "colours": colours, "bytes": data.len(), "file": format!("{take}.png")}));
         }
+    }
+    if let (Some(t), Some(path)) = (trace.as_ref(), job.timeline.as_ref()) {
+        t.write(path).map_err(Failure::io)?;
     }
 
     // A restored state must run to the same frame, or nothing found later can be made again.
@@ -828,6 +851,7 @@ pub fn capture(
         cpu_seconds: CPU_SECONDS,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
+        timeline: None,
     };
     supervise(&job, WALL_SECONDS, false)
 }

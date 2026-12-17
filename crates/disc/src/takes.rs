@@ -1,7 +1,8 @@
 //! Gameplay candidates and their scores, by rule (picturedisc/takes.py). So far the reasons
-//! a take is turned down (REASONS) and the parts that read signatures: a run's samples, `differ`, `apart`, the title's fixed part
-//! (`logo`, `frame_lines`) and how much of it a screen shows. The rules, `judge` and the
-//! candidates come with the pad pickers (task 84cf0d80).
+//! a take is turned down (REASONS) and the parts that read signatures: a run's samples,
+//! `differ`, `apart`, the title's fixed part (`logo`, `frame_lines`) and how much of it a
+//! screen shows. The rules, `judge` and the candidates come with the pad pickers (task
+//! 84cf0d80).
 //!
 //! A signature is the screen's colour at every SIG-th pixel each way, from half a step
 //! in, each colour as its number in the order the run first saw it (pixels::Palette).

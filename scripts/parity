@@ -12,6 +12,14 @@
       The test set: every game in tests/roms and the made-up C64 games tests/c64prog.py
       builds, each at five frames and as a script replay of its fixture's presses (with
       five frames named), into DIR/<at|script>/<python|rust>, compared.
+  scripts/parity traces --out DIR [NAME ...]
+      The same test set, each at the same five frames and as its script replay, with the
+      pixel trace (`--timeline` with `--at`: every sample's measures and signature, the
+      pixel rules on every 120th frame and the frames named, the title's fixed part) from
+      each build, compared value for value.
+  scripts/parity bench [--system S] [--format F] PNG ...
+      Time the pixel pass on Picture Disc's own PNGs, as frames of system S in the core's
+      pixel format F, in both builds: microseconds a call, side by side.
 
   scripts/parity formats WORK --out DIR
       Read every work folder file and write it back with both (the Rust build's hidden
@@ -371,6 +379,136 @@ def verify_both(out: Path, names: list[str], cores: str | None) -> int:
     return status
 
 
+# -- pixel traces and bench (task f2ecae53) -----------------------------------------------
+
+def traces(out: Path, names: list[str], cores: str | None) -> int:
+    import c64prog
+    from picturedisc import library, run, systems
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    folder = Path(cores or os.environ.get("PICTURE_DISC_CORES") or "")
+    chosen = names or [*GAMES, *MADE]
+    found, status = 0, 0
+    with tempfile.TemporaryDirectory(prefix="pd-parity-") as tmp:
+        for name in chosen:
+            if name in MADE:
+                game = Path(tmp) / f"{name}.prg"
+                game.write_bytes(c64prog.prg(title=name == "c64-hop"))
+            elif name in GAMES:
+                game = ROMS / GAMES[name]
+            else:
+                sys.exit(f"parity: no test game {name}")
+            system = library.read(game).system
+            core = folder / f"{system.core}_libretro.so"
+            secs = SECONDS[system.id]
+            frames = five(secs)
+            fixture = json.loads((FIXTURES / f"{name}.json").read_text())
+            script = Path(tmp) / f"{name}-script.json"
+            script.write_text(json.dumps({"note": f"{name}'s fixture presses", "inputs": fixture["inputs"]}))
+            for kind, pinned in (("at", None), ("script", script)):
+                here = out / kind / name
+                (here / "python").mkdir(parents=True, exist_ok=True)
+                (here / "rust").mkdir(parents=True, exist_ok=True)
+                rp = run.capture(core, game, here / "python", seconds=secs, at=frames, script=pinned,
+                                 timeline=here / "python.json")
+                argv = RUST + ["dev", "timeline", "--core", str(core), "--rom", str(game), "--out", str(here / "rust"),
+                               "--seconds", repr(secs), "--timeline", str(here / "rust.json")]
+                for f in frames:
+                    argv += ["--at", str(f)]
+                if pinned:
+                    argv += ["--script", str(pinned)]
+                r = subprocess.run(argv, capture_output=True, text=True)
+                rr = json.loads(r.stdout) if r.stdout.strip() else {"ok": False, "detail": r.stderr}
+                if not (rp.get("ok") and rr.get("ok")):
+                    print(f"{name} {kind}: a capture failed: python {rp.get('detail', 'ok')}, rust {rr.get('detail', 'ok')}")
+                    status = 2
+                    continue
+                a, b = (json.loads((here / f"{h}.json").read_text()) for h in ("python", "rust"))
+                diffs: list[str] = []
+                differ(a, b, "", diffs)
+                found += bool(diffs)
+                for d in diffs[:20]:
+                    print(f"{name} {kind}: {d}")
+                cp, cr = rp["cpu"]["total"], rr["cpu"]["total"]
+                print(f"{name} {kind}: {len(a['samples'])} samples, {len(a['looks'])} looks, {len(a['logos'])} logos, "
+                      f"{'the same' if not diffs else f'{len(diffs)} differences'}; cpu {cp:.2f} s python, {cr:.2f} s rust",
+                      flush=True)
+    print(f"parity: {found} traces differ")
+    return 1 if found else status
+
+
+def bench(files_: list[Path], system_id: str, fmt: str, seconds: float) -> int:
+    """The Rust build's `dev bench` and the same calls timed in Python, side by side."""
+    import time
+    from array import array
+
+    from pngread import read
+    from picturedisc import frames, takes
+    from picturedisc.core import PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888, Frame
+    from picturedisc.systems import SYSTEMS
+    system = SYSTEMS[system_id]
+    code = {"xrgb8888": PIXEL_XRGB8888, "rgb565": PIXEL_RGB565, "0rgb1555": PIXEL_0RGB1555}[fmt]
+    r = subprocess.run(RUST + ["dev", "bench", "--system", system_id, "--format", fmt, "--seconds", str(seconds),
+                               *map(str, files_)], capture_output=True, text=True, check=True)
+    rust = {}
+    for line in r.stdout.splitlines():
+        row = json.loads(line)
+        rust[(row["file"], row["call"])] = row["us"]
+
+    def timed(f) -> float:
+        for _ in range(2):
+            f()
+        n, start = 0, time.perf_counter()
+        while time.perf_counter() - start < seconds:
+            f()
+            n += 1
+        return (time.perf_counter() - start) * 1e6 / n
+
+    print(f"{'file':<24} {'call':<10} {'python us':>12} {'rust us':>10} {'times':>8}")
+    for path in files_:
+        img = read(path.read_bytes())
+        w, h, px = img["width"], img["height"], img["pixels"]
+        if code == PIXEL_XRGB8888:
+            data, size = array("I", px).tobytes(), 4
+        elif code == PIXEL_RGB565:
+            data, size = array("H", [((p >> 19) << 11) | (((p >> 10) & 0x3F) << 5) | ((p & 0xFF) >> 3) for p in px]).tobytes(), 2
+        else:
+            data, size = array("H", [((p >> 19) << 10) | (((p >> 11) & 0x1F) << 5) | ((p & 0xFF) >> 3) for p in px]).tobytes(), 2
+        fr = Frame(w, h, w * size, code, data)
+        whole = frames.to_rgb(fr)
+        every = frames.step(w, system.halve)
+
+        def convert():
+            if every > 1:
+                return frames.to_rgb(fr, every), len(range(0, w, every)), len(range(0, h, every))
+            return frames.inner(frames.to_rgb(fr), w, h, system.inner)
+        small, sw, sh = convert()
+        _, prev = frames.measures(small, sw, sh, None, system.cells)
+        palette: dict[int, int] = {}
+
+        def sample():
+            p, pw, ph = convert()
+            frames.measures(p, pw, ph, prev, system.cells)
+            takes.signature(p, pw, ph, palette)
+        sig = takes.signature(small, sw, sh, palette)
+        other = array("I", (c + 1 if c % 3 == 0 else c for c in sig))
+        calls = {
+            "sample": sample, "convert": convert,
+            "measures": lambda: frames.measures(small, sw, sh, prev, system.cells),
+            "colours": lambda: len(set(small)),
+            "signature": lambda: takes.signature(small, sw, sh, palette),
+            "to_rgb": lambda: frames.to_rgb(fr), "text_page": lambda: frames.text_page(whole, w, h),
+            "screen": lambda: frames.screen(whole, w, h), "bars": lambda: frames.bars(whole, w, h, system.border),
+            "take_id": lambda: frames.take_id(w, h, whole), "png": lambda: frames.png(w, h, whole, "a comment"),
+            "apart": lambda: takes.apart(sig, other),
+        }
+        for call, f in calls.items():
+            py, rs = timed(f), rust.get((path.name, call))
+            times = f"{py / rs:.0f}" if rs else "?"
+            print(f"{path.name[:24]:<24} {call:<10} {py:>12.1f} {rs if rs is not None else '?':>10} {times:>8}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -396,11 +534,24 @@ def main() -> int:
     v.add_argument("names", nargs="*")
     v.add_argument("--out", type=Path, required=True)
     v.add_argument("--cores")
+    tr = sub.add_parser("traces", help="the test set's pixel traces from both builds, compared")
+    tr.add_argument("names", nargs="*")
+    tr.add_argument("--out", type=Path, required=True)
+    tr.add_argument("--cores")
+    b = sub.add_parser("bench", help="time the pixel pass in both builds")
+    b.add_argument("files", nargs="+", type=Path)
+    b.add_argument("--system", default="c64")
+    b.add_argument("--format", default="xrgb8888", choices=("xrgb8888", "rgb565", "0rgb1555"))
+    b.add_argument("--seconds", type=float, default=0.5)
     args = ap.parse_args()
     if args.command == "formats":
         return formats(args.work, args.out)
     if args.command == "verify":
         return verify_both(args.out, args.names, args.cores)
+    if args.command == "traces":
+        return traces(args.out, args.names, args.cores)
+    if args.command == "bench":
+        return bench(args.files, args.system, args.format, args.seconds)
     if args.command == "compare":
         return report(args.a, args.b)
     if args.command == "run":

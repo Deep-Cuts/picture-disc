@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, library, roundtrip, run, systems, verify};
+use crate::{batch, dev, library, roundtrip, run, systems, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -24,7 +24,7 @@ enum Cmd {
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
-    /// checks for the port: formats round-tripped, submissions made from reports
+    /// checks for the port: formats round-tripped, submissions made from reports, pixel traces and benches
     #[command(hide = true, subcommand)]
     Dev(Dev),
 }
@@ -66,6 +66,40 @@ enum Dev {
         file: PathBuf,
         #[arg(long)]
         work: Option<PathBuf>,
+    },
+    /// capture frames named and write what the pixel measures and rules made of the run
+    Timeline {
+        #[arg(long)]
+        core: PathBuf,
+        #[arg(long)]
+        rom: PathBuf,
+        /// folder for the PNGs
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        system: Option<String>,
+        #[arg(long)]
+        seconds: f64,
+        #[arg(long, value_name = "FRAME", required = true)]
+        at: Vec<i64>,
+        #[arg(long, value_name = "FILE")]
+        script: Option<PathBuf>,
+        /// where the trace goes
+        #[arg(long, value_name = "FILE")]
+        timeline: PathBuf,
+    },
+    /// time the pixel pass on Picture Disc's own PNGs, as frames of a system
+    Bench {
+        #[arg(required = true, value_name = "PNG")]
+        files: Vec<PathBuf>,
+        #[arg(long, default_value = "c64")]
+        system: String,
+        /// the core's pixel format: xrgb8888, rgb565 or 0rgb1555
+        #[arg(long, default_value = "xrgb8888")]
+        format: String,
+        /// seconds to time each call for
+        #[arg(long, default_value_t = 0.3)]
+        seconds: f64,
     },
 }
 
@@ -329,6 +363,24 @@ fn cmd_dev(d: Dev) -> i32 {
                 }
                 Err(e) => {
                     eprintln!("dev share: nothing to share: {e}");
+                    1
+                }
+            }
+        }
+        Dev::Timeline { core, rom, out, system, seconds, at, script, timeline } => {
+            let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), &timeline);
+            println!("{}", crate::json::dumps(&r, None));
+            i32::from(r["ok"] != true)
+        }
+        Dev::Bench { files, system, format, seconds } => {
+            let Some(fmt) = dev::format_named(&format) else {
+                eprintln!("dev bench: no pixel format {format}");
+                return 2;
+            };
+            match dev::system(&system).and_then(|s| dev::bench(&files, s, fmt, seconds)) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("dev bench: {e}");
                     1
                 }
             }
