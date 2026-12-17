@@ -22,6 +22,8 @@ toml = { version = "0.8", default-features = false, features = ["parse", "preser
 # which would be a C library beside zlib.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# The system's liblzma, as Python's lzma module links it: fixtures' bytes come out the same.
+xz2 = "0.1"
 
 [profile.release]
 debug = "line-tables-only"

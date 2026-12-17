@@ -1,18 +1,24 @@
-//! Gameplay candidates and their scores, by rule (picturedisc/takes.py). So far the reasons
-//! a take is turned down (REASONS), the parts that read signatures (a run's samples,
-//! `differ`, `apart`, the title's fixed part, `logo` and `frame_lines`, and how much of it
-//! a screen shows) and `judge`, the rules over the facts a report saved, so verdicts can be
-//! replayed. The sample rules and the candidates come with the pad pickers (task 84cf0d80).
+//! Gameplay candidates and their scores, by rule (picturedisc/takes.py). No core here.
+//! `judge` also replays verdicts over the facts a report saved (verdicts.rs).
 //!
-//! A signature is the screen's colour at every SIG-th pixel each way, from half a step
-//! in, each colour as its number in the order the run first saw it (pixels::Palette).
+//! Everything works on a run's samples: every 6th frame's measures (bg, detail, colours,
+//! diff) and its signature, the screen's colour at every SIG-th pixel each way from half a
+//! step in, each colour as its number in the order the run first saw it
+//! (pixels::Palette). Every sample gets the facts the rules read; a rendered take adds its
+//! own. `judge` turns facts into reasons from the fixed list REASONS, and it is the only
+//! place a rule lives. pick.rs walks the candidates best first and keeps up to two titles
+//! and four gameplay takes by the variety rule.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::pixels::screens_apart;
+use crate::json::{float, float_repr, round};
 pub use crate::pixels::SIG;
+
+/// What the rules read of a sample or a take, by name, in the order they were found
+/// (Python's dict of facts).
+pub type Facts = Map<String, Value>;
 
 /// The reasons a take is turned down, by a rule or a person's verdict.
 pub const REASONS: [&str; 11] = ["blank", "fade", "title", "still", "duplicate", "unstable", "boot", "text", "story", "wrong", "other"];
@@ -27,31 +33,51 @@ pub const LOGO_MIN: f64 = 0.02;
 pub const LOGO: f64 = 0.70;
 /// A straight run of fixed cells this share of the screen across or down is a frame, no logo.
 pub const FRAME_LINE: f64 = 0.5;
-/// A moving sample's diff tops out here; past it is a cut.
+/// A moving sample's diff, from MOVE_LOW to MOVE_HIGH; past it is a cut.
+pub const MOVE_LOW: f64 = 0.002;
 pub const MOVE_HIGH: f64 = 0.5;
-/// bg at or over this is a blank title.
-pub const BLANK_TITLE: f64 = 0.97;
-/// ... unless the screen shows this many colours or more (sparse).
-pub const SPARSE: usize = 5;
-
 /// A candidate differs from the title in this share of the signature or more.
 pub const APART: f64 = 0.30;
+/// A still sample's diff (the still fallbacks).
+pub const STILL: f64 = 0.03;
 /// Moving play goes on moving: this share of the samples in the second after it move.
 pub const GOES_ON: f64 = 0.25;
-/// A page of text: this share or more of its filled cells are glyphs.
+/// A screen holding still may change up to this much now and then (a blink),
+pub const BLINK: f64 = 0.10;
+/// ... in up to this share of the samples around it (steady).
+pub const BLINKS: f64 = 0.25;
+/// Pokes at most, best candidate first; one that fails rules out its second.
+pub const POKES: usize = 24;
+/// Takes kept per dump: titles, gameplay.
+pub const TITLES: usize = 2;
+pub const SNAPS: usize = 4;
+/// A kept take differs from every other of its kind in this share of what shows (apart),
+pub const VARIETY: f64 = 0.20;
+/// ... and is this many seconds of game time from it, on the same line.
+pub const GAP: f64 = 3.0;
+/// Gameplay takes from one source (attract, played) while the other has more.
+pub const PER_SOURCE: usize = 2;
+/// Rejected takes reported per kind and reason.
+pub const REJECTS: usize = 2;
+/// A page of text: this share or more of its filled cells are glyphs,
 pub const TEXT_SHARE: f64 = 0.5;
 /// ... and at least this many glyph cells (a few words).
 pub const TEXT_MIN: f64 = 12.0;
-/// A title Start left is a page of text only with this share or more (takes.py says why).
+/// A title Start left (the `start` fact) is a page of text only with this share or more:
+/// a console's title draws its logo in tiles, whose edges in one colour read as glyphs.
 pub const TITLE_TEXT_SHARE: f64 = 0.8;
 /// A known bad screen matches with up to this many of 192 cells different.
 pub const SCREEN_CELLS: usize = 4;
 /// Words only a cracker's screen says.
 pub const CRACKED: [&str; 7] = ["CRACKED", "CRACKER", "CRACKERS", "CRACKING", "TRAINED", "TRAINER", "TRAINERS"];
-/// Words a crack intro shares with a game's own screens.
+/// Words a crack intro shares with a game's own screens, a crack intro's only over raster bars.
 pub const PRESENTED: [&str; 5] = ["PRESENTS", "PRESENT", "GREETINGS", "GREETS", "GREETZ"];
 /// Colours striping the border that make raster bars.
 pub const BARS: f64 = 5.0;
+/// bg at or over this is a blank title.
+pub const BLANK_TITLE: f64 = 0.97;
+/// ... unless the screen shows this many colours or more (sparse).
+pub const SPARSE: usize = 5;
 
 /// One sample of a run: its measures and its signature.
 #[derive(Clone, Debug, PartialEq)]
@@ -216,58 +242,89 @@ pub fn logo_share(sig: &[u32], title: &[u32], cells: &[usize]) -> Option<f64> {
     Some(cells.iter().filter(|&&k| sig[k] == title[k]).count() as f64 / cells.len() as f64)
 }
 
-/// Python's truth of a value read from JSON (absent is false).
+// -- the rules ---------------------------------------------------------------------------
+
+/// Python's truth of a fact: missing, null, false, 0, "" and empty lists are false.
 pub fn truthy(v: Option<&Value>) -> bool {
     match v {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::String(s)) => !s.is_empty(),
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
         Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+        Some(Value::String(s)) => !s.is_empty(),
         Some(Value::Array(a)) => !a.is_empty(),
         Some(Value::Object(o)) => !o.is_empty(),
-        Some(_) => true,
     }
 }
 
-fn num(facts: &Value, k: &str) -> Option<f64> {
-    match facts.get(k)? {
+/// What the rules read facts from: a run's (Facts) or a report's saved ones (a JSON
+/// object, for verdicts).
+pub trait Fields {
+    fn field(&self, key: &str) -> Option<&Value>;
+}
+
+impl Fields for Value {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+impl Fields for Facts {
+    fn field(&self, key: &str) -> Option<&Value> {
+        self.get(key)
+    }
+}
+
+/// A number fact (true and false as 1 and 0, as Python compares them), None when it is
+/// missing or null.
+pub fn num<F: Fields + ?Sized>(facts: &F, key: &str) -> Option<f64> {
+    match facts.field(key)? {
         Value::Bool(b) => Some(f64::from(u8::from(*b))),
         v => v.as_f64(),
     }
 }
 
-/// The name of the known bad screen these facts match, if any. `screens` is
-/// [(signature, name)], as read from screens/<system>.tsv.
-pub fn known_screen<'a>(facts: &Value, screens: &'a [(String, String)]) -> Option<&'a str> {
-    let sig = facts.get("screen").filter(|s| truthy(Some(s)))?;
-    let sig = sig.as_str()?;
-    screens.iter().find(|(known, _)| screens_apart(sig, known) <= SCREEN_CELLS).map(|(_, name)| name.as_str())
+/// A page of text: most of what is on the screen is font glyphs (pixels::text_page), or for
+/// a title the Start probe found nearly all of it (TITLE_TEXT_SHARE).
+pub fn is_text<F: Fields + ?Sized>(facts: &F, kind: &str) -> bool {
+    let share = if kind == "title" && truthy(facts.field("start")) { TITLE_TEXT_SHARE } else { TEXT_SHARE };
+    match num(facts, "glyphs") {
+        Some(glyphs) => glyphs >= TEXT_MIN && glyphs >= share * num(facts, "filled").unwrap_or(0.0),
+        None => false,
+    }
 }
 
-/// A page of text: most of what is on the screen is font glyphs, or for a title the Start
-/// probe found nearly all of it.
-pub fn is_text(facts: &Value, kind: &str) -> bool {
-    let share = if kind == "title" && truthy(facts.get("start")) { TITLE_TEXT_SHARE } else { TEXT_SHARE };
-    match facts.get("glyphs").filter(|g| !g.is_null()) {
-        None => false,
-        Some(_) => {
-            let glyphs = num(facts, "glyphs").unwrap_or(0.0);
-            glyphs >= TEXT_MIN && glyphs >= share * num(facts, "filled").unwrap_or(0.0)
+/// The words of a crack intro (CRACKED and PRESENTED) a screen's text says, in order, each
+/// once: what a take's `words` fact holds.
+pub fn intro_words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let upper = text.to_uppercase();
+    for word in upper.split(|c: char| !c.is_ascii_uppercase()).filter(|w| !w.is_empty()) {
+        if (CRACKED.contains(&word) || PRESENTED.contains(&word)) && !out.iter().any(|w| w == word) {
+            out.push(word.to_string());
         }
     }
+    out
 }
 
 /// Whether a take is a crack intro: its text says a word of CRACKED, or one of PRESENTED
 /// over raster bars of BARS colours or more in the border.
-pub fn crack_intro(facts: &Value) -> bool {
+pub fn crack_intro<F: Fields + ?Sized>(facts: &F) -> bool {
     let words: Vec<&str> =
-        facts.get("words").and_then(Value::as_array).map(|w| w.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        facts.field("words").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
     words.iter().any(|w| CRACKED.contains(w)) || (num(facts, "bars").unwrap_or(0.0) >= BARS && words.iter().any(|w| PRESENTED.contains(w)))
 }
 
+/// The name of the known bad screen this take matches, if any: `screens` is
+/// [(signature, name)], as read from screens/<system>.tsv.
+pub fn known_screen<'a, F: Fields + ?Sized>(facts: &F, screens: &'a [(String, String)]) -> Option<&'a str> {
+    let sig = facts.field("screen").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    screens.iter().find(|(known, _)| crate::pixels::screens_apart(sig, known) <= SCREEN_CELLS).map(|(_, name)| name.as_str())
+}
+
 /// The reasons a take with these facts is bad, in REASONS order; empty when it passes.
-/// Facts a take doesn't have yet pass. `duplicate` depends on the other takes, so the walk
-/// gives it, not this (takes.judge).
-pub fn judge(facts: &Value, kind: &str, screens: &[(String, String)]) -> Vec<&'static str> {
+/// Facts a take doesn't have yet (a sample not rendered, a frame never poked) pass.
+/// `duplicate` depends on the other takes, so the walk in pick.rs gives it, not this.
+pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, String)]) -> Vec<&'static str> {
     let mut out = Vec::new();
     let bg = num(facts, "bg").unwrap_or(0.0);
     if kind == "title" {
@@ -278,17 +335,17 @@ pub fn judge(facts: &Value, kind: &str, screens: &[(String, String)]) -> Vec<&'s
         if bg >= BLANK_SNAP && num(facts, "colours").unwrap_or(0.0) < SPARSE as f64 {
             out.push("blank");
         }
-        if truthy(facts.get("fade")) {
+        if truthy(facts.field("fade")) {
             out.push("fade");
         }
-        let logo = facts.get("logo").filter(|v| !v.is_null()).and_then(|_| num(facts, "logo"));
-        if let Some(apart) = facts.get("apart").filter(|v| !v.is_null()).and_then(|_| num(facts, "apart")) {
+        let logo = num(facts, "logo");
+        if let Some(apart) = num(facts, "apart") {
             if apart < APART || logo.is_some_and(|l| l >= LOGO) {
                 out.push("title");
             }
         }
-        let still = if truthy(facts.get("fallback")) {
-            !truthy(facts.get("steady"))
+        let still = if truthy(facts.field("fallback")) {
+            !truthy(facts.field("steady"))
         } else {
             num(facts, "moves").unwrap_or(1.0) < 0.5 || num(facts, "goes_on").unwrap_or(1.0) < GOES_ON
         };
@@ -296,17 +353,17 @@ pub fn judge(facts: &Value, kind: &str, screens: &[(String, String)]) -> Vec<&'s
             out.push("still");
         }
     }
-    if facts.get("repeats") == Some(&Value::Bool(false)) {
+    if facts.field("repeats") == Some(&Value::Bool(false)) {
         out.push("unstable");
     }
-    if known_screen(facts, screens).is_some() || truthy(facts.get("machine")) {
+    if known_screen(facts, screens).is_some() || truthy(facts.field("machine")) {
         out.push("boot");
     }
-    let plays_or_alone = if kind == "snap" { truthy(facts.get("plays")) } else { truthy(facts.get("alone")) };
-    if is_text(facts, kind) && !plays_or_alone {
+    let words_ok = if kind == "snap" { !truthy(facts.field("plays")) } else { !truthy(facts.field("alone")) };
+    if is_text(facts, kind) && words_ok {
         out.push("text");
     }
-    if kind == "snap" && facts.get("answers") == Some(&Value::Bool(false)) {
+    if kind == "snap" && facts.field("answers") == Some(&Value::Bool(false)) {
         out.push("story");
     }
     if kind == "title" && crack_intro(facts) {
@@ -315,10 +372,287 @@ pub fn judge(facts: &Value, kind: &str, screens: &[(String, String)]) -> Vec<&'s
     out
 }
 
+/// A gameplay candidate: a sample on a line, its score and the facts the rules read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    /// "boot", "played", "walk" or "script"
+    pub line: String,
+    /// into that line's samples
+    pub index: usize,
+    pub frame: u64,
+    pub score: f64,
+    pub moving: bool,
+    /// the score's parts, for the report
+    pub parts: Facts,
+    pub facts: Facts,
+    /// the rules it fails, from REASONS
+    pub reasons: Vec<&'static str>,
+}
+
+fn moves(n: &Sample) -> bool {
+    (MOVE_LOW..=MOVE_HIGH).contains(&n.diff)
+}
+
+/// Every sample on the lines (after each line's `after` frame) with its facts, score and
+/// the reasons the sample rules give, best score first. Moving play is scored by colours,
+/// detail against the title's, motion and coverage; when no sample anywhere passes as
+/// moving play, the still fallback's score (colours and coverage) ranks a puzzle or a
+/// board game instead, and only screens that hold still pass.
+pub fn judged(
+    title: Option<&Sample>,
+    cells: &[usize],
+    lines: &[(&str, &[Sample])],
+    fps: u32,
+    after: &BTreeMap<String, u64>,
+) -> Vec<Candidate> {
+    let mut rows: Vec<(&str, usize, &Sample, Facts)> = Vec::new();
+    for &(name, samples) in lines {
+        let first = after.get(name).copied().unwrap_or(0);
+        for (i, s) in samples.iter().enumerate() {
+            if s.frame <= first {
+                continue;
+            }
+            let around = near(samples, i, fps as u64);
+            let later: Vec<&Sample> = around.iter().filter(|n| n.frame > s.frame).collect();
+            let mut facts = Facts::new();
+            facts.insert("bg".into(), float(s.bg));
+            facts.insert("detail".into(), float(s.detail));
+            facts.insert("colours".into(), s.colours.into());
+            facts.insert("diff".into(), float(s.diff));
+            facts.insert("fade".into(), around.iter().any(Sample::blank).into());
+            facts.insert("moves".into(), float(round(around.iter().filter(|n| moves(n)).count() as f64 / around.len() as f64, 4)));
+            facts.insert("steady".into(), steady(&around[1..]).into());
+            if !later.is_empty() {
+                facts.insert("goes_on".into(), float(round(later.iter().filter(|n| moves(n)).count() as f64 / later.len() as f64, 4)));
+            }
+            if let Some(t) = title {
+                facts.insert("apart".into(), float(apart(&s.sig, &t.sig)));
+                facts.insert("logo".into(), logo_share(&s.sig, &t.sig, cells).map_or(Value::Null, float));
+            }
+            rows.push((name, i, s, facts));
+        }
+    }
+    let fallback = !rows.iter().any(|(.., f)| {
+        let mut f = f.clone();
+        f.insert("fallback".into(), false.into());
+        judge(&f, "snap", &[]).is_empty()
+    });
+    let mut out = Vec::with_capacity(rows.len());
+    for (name, i, s, mut facts) in rows {
+        facts.insert("fallback".into(), fallback.into());
+        let colours = s.colours.min(12) as f64 / 12.0;
+        let cover = 1.0 - s.bg;
+        let mut parts = Facts::new();
+        let score = if fallback {
+            parts.insert("colours".into(), float(round(colours, 3)));
+            parts.insert("coverage".into(), float(round(cover, 3)));
+            0.5 * colours + 0.5 * cover
+        } else {
+            let detail = match title {
+                Some(t) if t.detail != 0.0 => (s.detail / t.detail).min(1.0),
+                _ => 1.0,
+            };
+            let motion = num(&facts, "moves").unwrap_or(0.0);
+            parts.insert("colours".into(), float(round(colours, 3)));
+            parts.insert("detail".into(), float(round(detail, 3)));
+            parts.insert("motion".into(), float(round(motion, 3)));
+            parts.insert("coverage".into(), float(round(cover, 3)));
+            0.35 * colours + 0.35 * detail + 0.2 * motion + 0.1 * cover
+        };
+        let reasons = judge(&facts, "snap", &[]);
+        out.push(Candidate {
+            line: name.to_string(),
+            index: i,
+            frame: s.frame,
+            score: round(score, 4),
+            moving: !fallback,
+            parts,
+            facts,
+            reasons,
+        });
+    }
+    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then(a.frame.cmp(&b.frame)));
+    out
+}
+
+/// The gameplay candidates that pass the sample rules (blank, fade, title, still), best first.
+pub fn candidates(
+    title: Option<&Sample>,
+    cells: &[usize],
+    lines: &[(&str, &[Sample])],
+    fps: u32,
+    after: &BTreeMap<String, u64>,
+) -> Vec<Candidate> {
+    judged(title, cells, lines, fps, after).into_iter().filter(|c| c.reasons.is_empty()).collect()
+}
+
+/// Whether a screen holds still through these samples (the ones within a second of it):
+/// no change over STILL, or one over it now and then (BLINKS of them at most), each no more
+/// than BLINK.
+pub fn steady(around: &[Sample]) -> bool {
+    let changes: Vec<f64> = around.iter().map(|n| n.diff).filter(|&d| d > STILL).collect();
+    changes.iter().all(|&d| d <= BLINK) && changes.len() as f64 <= BLINKS * around.len() as f64
+}
+
+/// The sample with the most detail among `indices`, the first on a tie.
+pub fn most_detailed(samples: &[Sample], indices: impl IntoIterator<Item = usize>) -> Option<usize> {
+    let mut best: Option<usize> = None;
+    for i in indices {
+        if best.is_none_or(|b| samples[i].detail > samples[b].detail) {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+/// The still-run fallback (design section 6): the still, non-blank stretch (diff at most
+/// STILL) of a second or more with the most on screen, weighted by how long it holds
+/// (capped at 8 s). Returns the index of its most detailed sample, or None.
+pub fn still_title(samples: &[Sample], fps: u32, after: u64) -> Option<usize> {
+    let (mut best, mut best_score) = (None, 0.0);
+    let mut i = 0;
+    while i < samples.len() {
+        if samples[i].frame <= after || samples[i].blank_title() {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < samples.len() && samples[j + 1].diff <= STILL && !samples[j + 1].blank_title() {
+            j += 1;
+        }
+        let length = samples[j].frame - samples[i].frame;
+        if length >= fps as u64 {
+            let k = most_detailed(samples, i..=j).expect("a stretch has samples");
+            let score = samples[k].detail * (1.0 - samples[k].bg) * (length as f64 / fps as f64).min(8.0);
+            if score > best_score {
+                best = Some(k);
+                best_score = score;
+            }
+        }
+        i = j + 1;
+    }
+    best
+}
+
+// -- fixtures: a run's samples as text -------------------------------------------------
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Base64 with padding, as base64.b64encode.
+pub fn b64encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(B64[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// Base64 back to bytes, as base64.b64decode (which skips nothing: a bad character is an error).
+pub fn b64decode(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut n, mut bits) = (0u32, 0);
+    for &b in text.trim_end_matches('=').as_bytes() {
+        let v = B64.iter().position(|&c| c == b).ok_or_else(|| format!("not base64: {:?}", b as char))? as u32;
+        n = n << 6 | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn squeeze(data: &[u8]) -> String {
+    use std::io::Write;
+    let mut e = xz2::write::XzEncoder::new(Vec::new(), 6);
+    e.write_all(data).expect("xz into memory");
+    b64encode(&e.finish().expect("xz into memory"))
+}
+
+fn unsqueeze(text: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    xz2::read::XzDecoder::new(&b64decode(text)?[..]).read_to_end(&mut out).map_err(|e| format!("not xz: {e}"))?;
+    Ok(out)
+}
+
+/// A measure as json.dumps writes it: an int stays an int, a float is Python's repr.
+fn measure(x: f64, ints: bool) -> String {
+    if ints {
+        format!("{}", x as i64)
+    } else {
+        float_repr(x)
+    }
+}
+
+/// Samples as JSON-friendly text, xz-compressed and base64'd: the measures as rows, the
+/// signatures as one block (takes.pack). With `ints`, the measures are written as ints
+/// (a fixture's probes, whose measures are all 0).
+pub fn pack(samples: &[Sample], ints: bool) -> Value {
+    let top = samples.iter().filter_map(|s| s.sig.iter().max()).max().copied().unwrap_or(0);
+    let width = if top < 1 << 8 {
+        1
+    } else if top < 1 << 16 {
+        2
+    } else {
+        4
+    };
+    let mut raw = Vec::new();
+    for s in samples {
+        for c in &s.sig {
+            raw.extend_from_slice(&c.to_be_bytes()[4 - width..]);
+        }
+    }
+    let rows: Vec<String> = samples
+        .iter()
+        .map(|s| format!("[{},{},{},{},{}]", s.frame, measure(s.bg, ints), measure(s.detail, ints), s.colours, measure(s.diff, ints)))
+        .collect();
+    let lens: Vec<usize> = samples.iter().map(|s| s.sig.len()).collect();
+    let mut out = Facts::new();
+    out.insert("cells".into(), lens.first().copied().unwrap_or(0).into());
+    out.insert("width".into(), width.into());
+    if lens.iter().collect::<BTreeSet<_>>().len() > 1 {
+        out.insert("lens".into(), lens.iter().map(|&n| Value::from(n)).collect());
+    }
+    out.insert("measures".into(), squeeze(format!("[{}]", rows.join(",")).as_bytes()).into());
+    out.insert("sigs".into(), squeeze(&raw).into());
+    Value::Object(out)
+}
+
+/// Samples back from `pack`.
+pub fn unpack(data: &Value) -> Result<Vec<Sample>, String> {
+    let width = data["width"].as_u64().ok_or("packed samples without a width")? as usize;
+    let n = data["cells"].as_u64().unwrap_or(0) as usize;
+    let rows: Value = serde_json::from_slice(&unsqueeze(data["measures"].as_str().ok_or("no measures")?)?).map_err(|e| e.to_string())?;
+    let rows = rows.as_array().ok_or("measures aren't rows")?;
+    let raw = unsqueeze(data["sigs"].as_str().ok_or("no signatures")?)?;
+    let lens: Vec<usize> = match data.get("lens").and_then(Value::as_array).filter(|l| !l.is_empty()) {
+        Some(l) => l.iter().map(|v| v.as_u64().unwrap_or(0) as usize).collect(),
+        None => vec![n; rows.len()],
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    let mut at = 0;
+    for (row, m) in rows.iter().zip(lens) {
+        let f = |k: usize| row.get(k).and_then(Value::as_f64).ok_or_else(|| format!("a bad row: {row}"));
+        let chunk = raw.get(at..at + m * width).ok_or("signatures shorter than their rows")?;
+        at += m * width;
+        let sig = chunk.chunks(width).map(|c| c.iter().fold(0u32, |n, &b| n << 8 | b as u32)).collect();
+        out.push(Sample { frame: f(0)? as u64, bg: f(1)?, detail: f(2)?, colours: f(3)? as usize, diff: f(4)?, sig });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     const FPS: u32 = 60;
 
@@ -406,9 +740,116 @@ mod tests {
         assert_eq!(logo_share(&[1], &title, &[0]), None);
     }
 
+    // -- judge (test_takes.py's JudgeTest) ------------------------------------------------
+
+    fn facts(base: Value, more: Value) -> Facts {
+        let mut f = base.as_object().expect("an object").clone();
+        f.extend(more.as_object().expect("an object").clone());
+        f
+    }
+
+    fn snap(more: Value) -> Vec<&'static str> {
+        let base = serde_json::json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
+                                     "steady": false, "fallback": false, "apart": 0.6, "logo": 0.1});
+        judge(&facts(base, more), "snap", &[])
+    }
+
+    fn title(more: Value) -> Vec<&'static str> {
+        judge(&facts(serde_json::json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.0}), more), "title", &[])
+    }
+
+    #[test]
+    fn each_rule() {
+        use serde_json::json;
+        assert!(snap(json!({})).is_empty());
+        assert!(snap(json!({"answers": true, "repeats": true, "glyphs": 20, "filled": 200})).is_empty());
+        assert_eq!(snap(json!({"bg": 0.96, "colours": 2})), ["blank"]);
+        assert_eq!(snap(json!({"fade": true})), ["fade"]);
+        assert_eq!(snap(json!({"apart": 0.2})), ["title"]);
+        assert_eq!(snap(json!({"logo": 0.8})), ["title"]);
+        assert_eq!(snap(json!({"moves": 0.3})), ["still"]);
+        assert_eq!(snap(json!({"repeats": false})), ["unstable"]);
+        assert_eq!(snap(json!({"glyphs": 60, "filled": 80})), ["text"]);
+        assert_eq!(snap(json!({"answers": false})), ["story"]);
+        let sig = "123".repeat(192);
+        let f = facts(json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "moves": 0.8, "apart": 0.6}), json!({"screen": sig}));
+        assert_eq!(judge(&f, "snap", &[(sig, "READY".into())]), ["boot"]);
+        // A sparse screen of many colours is play; a title is blank by its one colour alone.
+        assert!(snap(json!({"bg": 0.9975, "colours": SPARSE})).is_empty());
+        assert_eq!(snap(json!({"bg": 0.9975, "colours": SPARSE - 1})), ["blank"]);
+        assert_eq!(title(json!({"bg": 0.98, "colours": 13})), ["blank"]);
+        // Play that stops moving after it; the still fallback; a board of words a poke moved.
+        assert_eq!(snap(json!({"goes_on": 0.1})), ["still"]);
+        assert!(snap(json!({"goes_on": 0.3})).is_empty());
+        assert!(snap(json!({"goes_on": 0.0, "steady": true, "fallback": true})).is_empty());
+        assert!(snap(json!({"moves": 0.1, "steady": true, "fallback": true})).is_empty());
+        assert_eq!(snap(json!({"moves": 0.1, "steady": false, "fallback": true})), ["still"]);
+        assert!(snap(json!({"glyphs": 191, "filled": 208, "plays": true})).is_empty());
+        assert_eq!(title(json!({"glyphs": 191, "filled": 208, "plays": true, "alone": false})), ["text"]);
+        assert!(snap(json!({"glyphs": 11, "filled": 11})).is_empty());
+    }
+
+    #[test]
+    fn titles() {
+        use serde_json::json;
+        assert!(title(json!({})).is_empty());
+        assert_eq!(title(json!({"bg": 0.98})), ["blank"]);
+        // A page of text is a title when it is the only one (Libbet's), or when Start left it
+        // and it is drawn in tiles (Ninja Gaiden's), else not (Hatris's copyright page).
+        assert!(title(json!({"glyphs": 146, "filled": 146, "alone": true})).is_empty());
+        assert_eq!(title(json!({"glyphs": 146, "filled": 146, "alone": false})), ["text"]);
+        assert_eq!(snap(json!({"glyphs": 153, "filled": 241})), ["text"]);
+        assert_eq!(title(json!({"glyphs": 153, "filled": 241, "alone": false})), ["text"]);
+        assert!(title(json!({"glyphs": 153, "filled": 241, "alone": false, "start": true})).is_empty());
+        assert_eq!(title(json!({"glyphs": 131, "filled": 134, "alone": false, "start": true})), ["text"]);
+    }
+
+    #[test]
+    fn a_crack_intro_is_a_wrong_title() {
+        use serde_json::json;
+        assert_eq!(intro_words("BERT PROUDLY PRESENTS\nZONE 7\nGREETINGS TO ALL PIRATES! greetings"), ["PRESENTS", "GREETINGS"]);
+        assert!(intro_words("CRACK DOWN\nPRESENTLY").is_empty());
+        for (words, bars, wrong) in [
+            (json!(["CRACKED"]), 0, true),
+            (json!(["TRAINER"]), 0, true),
+            (json!(["PRESENTS"]), 8, true),
+            (json!(["GREETINGS"]), 5, true),
+            (json!(["PRESENTS"]), 2, false),
+            (json!(["PRESENTS"]), 0, false),
+            (json!(["GREETS"]), 1, false),
+            (json!([]), 8, false),
+        ] {
+            let got = title(json!({"words": words, "bars": bars, "alone": true}));
+            assert_eq!(got, if wrong { vec!["wrong"] } else { vec![] }, "{words} {bars}");
+        }
+        assert!(snap(json!({"words": ["GREETINGS"], "bars": 8})).is_empty());
+    }
+
+    #[test]
+    fn play_that_stops_moving_after_it() {
+        let samples: Vec<Sample> = (6..600)
+            .step_by(6)
+            .map(|f| Sample {
+                frame: f,
+                bg: 0.5,
+                detail: 0.3,
+                colours: 8,
+                diff: if f <= 300 { 0.05 } else { 0.0 },
+                sig: vec![(f % 7) as u32; 4],
+            })
+            .collect();
+        let got = judged(None, &[], &[("walk", &samples)], 60, &BTreeMap::new());
+        let at = |f: u64| got.iter().find(|c| c.frame == f).expect("a candidate").facts.clone();
+        assert_eq!(at(240)["goes_on"], 1.0);
+        assert_eq!(at(300)["goes_on"], 0.0);
+        assert!(!at(594).contains_key("goes_on"));
+    }
+
+    // -- judge over a report's saved facts (verdicts) ---------------------------------------
+
     /// test_takes.py's SNAP: a gameplay take every rule passes.
-    fn snap() -> Value {
-        json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
+    fn snap_value() -> Value {
+        serde_json::json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
                "steady": false, "fallback": false, "apart": 0.6, "logo": 0.1})
     }
 
@@ -422,6 +863,8 @@ mod tests {
 
     #[test]
     fn judges_from_the_facts() {
+        use serde_json::json;
+        let snap = snap_value;
         assert!(judge(&snap(), "snap", &[]).is_empty());
         assert_eq!(judge(&with(snap(), json!({"bg": 0.96, "colours": 2})), "snap", &[]), ["blank"]);
         assert!(judge(&with(snap(), json!({"bg": 0.997, "colours": 9})), "snap", &[]).is_empty());
@@ -443,19 +886,13 @@ mod tests {
         assert_eq!(judge(&with(title.clone(), json!({"glyphs": 50, "filled": 60})), "title", &[]), ["text"]);
         assert!(judge(&with(title.clone(), json!({"glyphs": 50, "filled": 60, "alone": true})), "title", &[]).is_empty());
         assert!(judge(&with(title.clone(), json!({"glyphs": 70, "filled": 100, "start": true})), "title", &[]).is_empty());
-    }
-
-    #[test]
-    fn a_crack_intro_is_a_wrong_title() {
-        let title = json!({"bg": 0.5, "colours": 8});
-        assert_eq!(judge(&with(title.clone(), json!({"words": ["CRACKED"]})), "title", &[]), ["wrong"]);
-        assert!(judge(&with(title.clone(), json!({"words": ["PRESENTS"]})), "title", &[]).is_empty());
         assert_eq!(judge(&with(title.clone(), json!({"words": ["PRESENTS"], "bars": 6})), "title", &[]), ["wrong"]);
-        assert!(judge(&with(snap(), json!({"words": ["CRACKED"]})), "snap", &[]).is_empty());
     }
 
     #[test]
     fn known_screens() {
+        use crate::pixels::screens_apart;
+        use serde_json::json;
         let a = "1".repeat(3 * 192);
         let mut b = a.clone();
         b.replace_range(0..15, &"2".repeat(15)); // five cells
@@ -465,6 +902,6 @@ mod tests {
         assert_eq!(known_screen(&json!({"screen": a}), &screens), Some("READY prompt"));
         assert_eq!(known_screen(&json!({"screen": b}), &screens), None);
         assert_eq!(known_screen(&json!({"screen": ""}), &screens), None);
-        assert_eq!(judge(&with(snap(), json!({"screen": a})), "snap", &screens), ["boot"]);
+        assert_eq!(judge(&with(snap_value(), json!({"screen": a})), "snap", &screens), ["boot"]);
     }
 }
