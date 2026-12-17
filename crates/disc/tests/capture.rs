@@ -116,3 +116,95 @@ fn libbet_picks_its_fixtures_takes() {
         assert!(frames.join(format!("{take}.png")).is_file(), "{take}");
     }
 }
+
+mod c64prog;
+
+/// The made-up C64 game written to a fresh folder, and that folder.
+fn made_up(name: &str, title: bool) -> (Work, PathBuf) {
+    let work = Work(std::env::temp_dir().join(format!("pd-c64prog-{}-{name}", std::process::id())));
+    std::fs::create_dir_all(&work.0).unwrap();
+    let game = work.0.join("hop.prg");
+    std::fs::write(&game, c64prog::prg(title)).unwrap();
+    (work, game)
+}
+
+/// A pinned core in the cores folder, built at its pin; None (the test skipped) otherwise.
+fn pinned(core: &str) -> Option<PathBuf> {
+    let so = cores().join(format!("{core}_libretro.so"));
+    let digest = disc::cores::sha256(&so).ok();
+    let built = digest.and_then(|d| disc::cores::commit(&so, &d));
+    if built.as_deref() != disc::cores::pins().get(core).map(|p| p.commit.as_str()) {
+        eprintln!("skipped: no {core}_libretro.so built at its pin in {}", cores().display());
+        return None;
+    }
+    Some(so)
+}
+
+/// (kind, rank, line, frame, take) of each take, as a fixture keeps them.
+fn takes_of(r: &Value) -> Vec<Value> {
+    r["takes"].as_array().unwrap().iter().map(|t| serde_json::json!([t["kind"], t["rank"], t["line"], t["frame"], t["take"]])).collect()
+}
+
+fn first(r: &Value, kind: &str) -> Option<(u64, String)> {
+    r["takes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["kind"] == kind)
+        .map(|t| (t["frame"].as_u64().unwrap(), t["take"].as_str().unwrap().to_string()))
+}
+
+#[test]
+fn the_made_up_c64_game_is_pythons() {
+    // tests/c64prog.py's bytes, the files tests/fixtures/c64-hop*.json were recorded on
+    use sha1::{Digest, Sha1};
+    let sha = |b: &[u8]| Sha1::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
+    assert_eq!(sha(&c64prog::prg(true)), "0cf5e27c8fa723cb9dbb3cc6343998d6f47267dc");
+    assert_eq!(sha(&c64prog::prg(false)), "2c9943b660112cd8a735995c69b438646f5c3ea4");
+}
+
+#[test]
+fn pinned_cores_walk_the_made_up_c64_game() {
+    // test_cores.py's test of the same name: the walk reaches the fixture's takes, and run
+    // again from power-on in another process the recipe gives every one.
+    if pinned("vice_x64sc").is_none() {
+        return;
+    }
+    type Take<'a> = (u64, &'a str); // frame, take id
+    let made: [(&str, Option<Take>, Take); 2] =
+        [("c64-hop", Some((576, "0da839f3eb2d2dd0")), (888, "0101ba9e0e698fd8")), ("c64-hopcut", None, (726, "0101ba9e0e698fd8"))];
+    for (name, title, snap) in made {
+        let (_dir, game) = made_up(name, name == "c64-hop");
+        let Some((_work, r)) = capture(game.to_str().unwrap(), "vice_x64sc", &["--walk", "--seconds", "120"]) else { return };
+        assert_eq!(r["ok"], true, "{name}: {r}");
+        let fixture: Value = serde_json::from_slice(
+            &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/{name}.json"))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{name}: the takes the fixture was recorded with");
+        assert_eq!(first(&r, "title"), title.map(|(f, t)| (f, t.to_string())), "{name}");
+        assert_eq!(first(&r, "snap"), Some((snap.0, snap.1.to_string())), "{name}");
+        assert_eq!(r["again"]["agree"], r["takes"].as_array().unwrap().len(), "{name}: {}", r["again"]);
+        assert!(r["recipe"].get("may_drift").is_none(), "{name}");
+        assert_eq!(r["walk"]["stuck"], false, "{name}");
+    }
+}
+
+#[test]
+fn the_fast_c64_walks_the_made_up_game_and_repeats() {
+    // vice_x64, the C64's alternate: its walk reaches the title and play, and run again from
+    // power-on in another process it gives every take (test_cores.py).
+    if pinned("vice_x64").is_none() {
+        return;
+    }
+    let (_dir, game) = made_up("c64-hop-x64", true);
+    let Some((_work, r)) = capture(game.to_str().unwrap(), "vice_x64", &["--walk", "--seconds", "120", "--core", "vice_x64"]) else {
+        return;
+    };
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["recipe"]["core"], "vice_x64");
+    assert_eq!(r["core"]["pixel_format"], "XRGB8888");
+    let kinds: std::collections::BTreeSet<&str> = r["takes"].as_array().unwrap().iter().map(|t| t["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["snap", "title"].into());
+    assert_eq!(r["again"]["agree"], r["takes"].as_array().unwrap().len(), "{}", r["again"]);
+}
