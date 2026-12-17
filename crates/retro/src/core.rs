@@ -666,3 +666,181 @@ fn pin(path: &Path, handle: *mut c_void, moment: i64) -> Result<Option<i64>, Cor
     NOW.store(moment, Ordering::SeqCst);
     Ok(Some(moment))
 }
+
+#[cfg(test)]
+mod tests {
+    //! What saving, restoring and the pinned clock do with the core's calls (test_dos.py's
+    //! RunTest), on a made-up core: no library is loaded.
+
+    use super::*;
+    use std::cell::RefCell;
+    use std::ffi::c_uint;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Calls {
+        ran: u32,
+        resets: u32,
+        /// The sizes retro_unserialize was given.
+        restores: Vec<usize>,
+        /// How many of them fail first.
+        fails: usize,
+    }
+
+    thread_local!(static CALLS: RefCell<Calls> = RefCell::default());
+
+    /// The clock and the host are the process's own.
+    static ONE: Mutex<()> = Mutex::new(());
+
+    unsafe extern "C" fn zero() -> c_uint {
+        0
+    }
+    unsafe extern "C" fn nothing() {}
+    unsafe extern "C" fn run() {
+        CALLS.with_borrow_mut(|c| c.ran += 1);
+    }
+    unsafe extern "C" fn reset() {
+        CALLS.with_borrow_mut(|c| c.resets += 1);
+    }
+    unsafe extern "C" fn size() -> usize {
+        4
+    }
+    unsafe extern "C" fn serialize(_: *mut c_void, _: usize) -> bool {
+        true
+    }
+    unsafe extern "C" fn unserialize(_: *const c_void, n: usize) -> bool {
+        CALLS.with_borrow_mut(|c| {
+            c.restores.push(n);
+            c.restores.len() > c.fails
+        })
+    }
+    unsafe extern "C" fn environment(_: crate::ffi::EnvironmentFn) {}
+    unsafe extern "C" fn video(_: crate::ffi::VideoRefreshFn) {}
+    unsafe extern "C" fn sample(_: crate::ffi::AudioSampleFn) {}
+    unsafe extern "C" fn batch(_: crate::ffi::AudioSampleBatchFn) {}
+    unsafe extern "C" fn poll(_: crate::ffi::InputPollFn) {}
+    unsafe extern "C" fn state(_: crate::ffi::InputStateFn) {}
+    unsafe extern "C" fn info(_: *mut SystemInfo) {}
+    unsafe extern "C" fn av(_: *mut crate::ffi::SystemAvInfo) {}
+    unsafe extern "C" fn port(_: c_uint, _: c_uint) {}
+    unsafe extern "C" fn load(_: *const GameInfo) -> bool {
+        true
+    }
+    unsafe extern "C" fn data(_: c_uint) -> *mut c_void {
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn none(_: c_uint) -> usize {
+        0
+    }
+
+    fn core(fails: usize) -> Core {
+        CALLS.set(Calls { fails, ..Calls::default() });
+        Core {
+            path: PathBuf::new(),
+            handle: std::ptr::null_mut(),
+            api: Api {
+                api_version: zero,
+                set_environment: environment,
+                set_video_refresh: video,
+                set_audio_sample: sample,
+                set_audio_sample_batch: batch,
+                set_input_poll: poll,
+                set_input_state: state,
+                init: nothing,
+                deinit: nothing,
+                get_system_info: info,
+                get_system_av_info: av,
+                set_controller_port_device: port,
+                load_game: load,
+                unload_game: nothing,
+                run,
+                reset,
+                serialize_size: size,
+                serialize,
+                unserialize,
+                get_memory_data: data,
+                get_memory_size: none,
+            },
+            name: String::new(),
+            version: String::new(),
+            need_fullpath: false,
+            valid_extensions: String::new(),
+            pads: vec![0],
+            wiring: BTreeMap::new(),
+            devices: BTreeMap::new(),
+            second: false,
+            held: false,
+            down: BTreeSet::new(),
+            last_buttons: BTreeSet::new(),
+            moved: (0, 0),
+            line: 0,
+            clock: None,
+            clock_rate: 60.0,
+            revive: 0,
+            reload: false,
+            game: None,
+        }
+    }
+
+    #[test]
+    fn with_reload_a_state_is_restored_as_soon_as_it_is_saved() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(0);
+        assert_eq!(c.save().unwrap().len(), 4);
+        CALLS.with_borrow(|x| assert!(x.restores.is_empty()));
+        c.reload = true;
+        assert_eq!(c.save().unwrap().len(), 4);
+        CALLS.with_borrow(|x| assert_eq!(x.restores, [4]));
+        let mut c = core(1);
+        c.reload = true;
+        assert!(c.save().is_err(), "a state that won't restore isn't kept");
+    }
+
+    #[test]
+    fn the_pinned_clock_runs_with_the_frames() {
+        // The pinned time() moves a second every clock_rate frames, between frames, and a
+        // state takes its frame count with it.
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(0);
+        const THEN: i64 = 631_152_000;
+        c.clock = Some(THEN);
+        c.clock_rate = 70.0;
+        c.reload = true;
+        NOW.store(THEN, Ordering::SeqCst);
+        let seen: Vec<i64> = (1..142)
+            .map(|line| {
+                c.tick(line);
+                // SAFETY: no out pointer.
+                unsafe { host::pinned_time(std::ptr::null_mut()) }
+            })
+            .collect();
+        assert_eq!((seen[0], seen[69], seen[70], seen[140]), (THEN, THEN, THEN + 1, THEN + 2));
+        let mut out = 0;
+        // SAFETY: out is an i64 of our own.
+        assert_eq!(unsafe { host::pinned_time(&mut out) }, THEN + 2);
+        assert_eq!(out, THEN + 2);
+        let state = c.save().unwrap();
+        assert_eq!(state.len(), 4 + 8);
+        c.tick(1000);
+        c.restore(&state).unwrap();
+        assert_eq!((c.line, NOW.load(Ordering::SeqCst)), (141, THEN + 2));
+        CALLS.with_borrow(|x| assert_eq!(x.restores, [4, 4], "the core gets its own bytes alone"));
+    }
+
+    #[test]
+    fn a_state_that_wont_restore_is_tried_again_after_a_reset() {
+        // At the DOS prompt a state won't restore; it does once the game runs.
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(2);
+        c.revive = 50;
+        c.restore(b"four").unwrap();
+        CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran, x.restores.len()), (1, 2 * REVIVE_EVERY, 3)));
+        let mut c = core(99);
+        c.revive = 50;
+        assert!(c.restore(b"four").is_err());
+        CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran), (1, 50)));
+        let mut c = core(99);
+        assert!(c.restore(b"four").is_err());
+        CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran), (0, 0)));
+    }
+}

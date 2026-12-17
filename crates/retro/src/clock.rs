@@ -132,6 +132,8 @@ mod tests {
     fn not_elf() {
         assert!(slots_in(b"not an elf file at all, just some words to fill sixty-four bytes", &["time"]).is_none());
         assert!(got_slots(Path::new("/nonexistent"), &["time"]).is_empty());
+        let png = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/dos-prompt.png");
+        assert!(got_slots(Path::new(png), &["time"]).is_empty());
     }
 
     #[test]
