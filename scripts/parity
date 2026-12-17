@@ -29,6 +29,17 @@
       Time the pixel pass on Picture Disc's own PNGs, as frames of system S in the core's
       pixel format F, in both builds: microseconds a call, side by side.
 
+  scripts/parity batch --out DIR [--jobs N] [--pace P] [--system S] [--lists WORK]
+                       [--stop-after SECONDS] FOLDER
+      Batch a library folder with both (`batch FOLDER --jobs N --pace P`) into
+      DIR/python and DIR/rust, each with WORK's kept lists when given, then compare
+      the work folders as `compare` does and runs.tsv's rows by dump (system, sha1,
+      result, tries, read, takes, rejects, recipe; the time, CPU, wall, memory and
+      bytes written aside). With --stop-after, the Rust batch gets a SIGINT that many
+      seconds in and is run again: the first must exit 130 leaving no half report,
+      and the second must capture only the dumps the first left. Prints each build's
+      wall time and dumps per CPU hour.
+
   scripts/parity formats WORK --out DIR
       Read every work folder file and write it back with both (the Rust build's hidden
       `dev formats`, and the Python package's own writers) into DIR/rust and DIR/python,
@@ -806,6 +817,95 @@ def review(out: Path, names: list[str], cores: str | None, day: str) -> int:
     return status
 
 
+# -- batches ------------------------------------------------------------------------------
+
+RUNS_SAME = ("system", "sha1", "result", "tries", "read", "takes", "rejects", "recipe")
+
+
+def runs(work: Path) -> list[dict]:
+    from picturedisc import batch
+    return batch.read_runs(work)
+
+
+def batch_run(cmd: list[str], work: Path, folder: Path, jobs: int, pace: float, system: str | None,
+              cores: str | None, stop_after: float | None = None) -> tuple[int, float]:
+    """Run one build's batch; (exit code, wall seconds). With stop_after, a SIGINT then."""
+    import signal
+    import time
+    argv = cmd + ["batch", str(folder), "--work", str(work), "--jobs", str(jobs), "--pace", repr(pace)]
+    if system:
+        argv += ["--system", system]
+    if cores:
+        argv += ["--cores", cores]
+    start = time.monotonic()
+    log = open(work.parent / f"{work.name}.log", "a")
+    p = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        code = p.wait(timeout=stop_after)
+    except subprocess.TimeoutExpired:
+        p.send_signal(signal.SIGINT)
+        code = p.wait()
+    log.close()
+    return code, time.monotonic() - start
+
+
+def batch_both(out: Path, folder: Path, jobs: int, pace: float, system: str | None, lists_from: Path | None,
+               stop_after: float | None, cores: str | None) -> int:
+    import shutil
+    if not Path(RUST[0]).is_file():
+        sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
+    walls, problems = {}, []
+    for name, cmd in (("python", PYTHON), ("rust", RUST)):
+        work = out / name
+        shutil.rmtree(work, ignore_errors=True)
+        (out / f"{name}.log").unlink(missing_ok=True)
+        work.mkdir(parents=True)
+        if lists_from is not None:
+            shutil.copytree(lists_from / "lists", work / "lists")
+        if name == "rust" and stop_after is not None:
+            code, first = batch_run(cmd, work, folder, jobs, pace, system, cores, stop_after)
+            done = {(r["system"], r["sha1"]) for r in runs(work)}
+            half = [p for p in work.rglob("*.tmp")] + [p for p in (work / "frames").glob("*/*.again")]
+            print(f"rust: stopped after {first:.1f} s with exit {code}, {len(done)} dumps done, {len(half)} half files")
+            if code != 130:
+                problems.append(f"the stopped batch exited {code}, not 130")
+            if half:
+                problems.append(f"the stopped batch left {', '.join(map(str, half))}")
+            unreported = [d for d in (work / "frames").glob("*/*") if (d.parent.name, d.name) not in done]
+            if unreported:
+                problems.append(f"the stopped batch left frames with no report: {', '.join(map(str, unreported))}")
+            before = len(runs(work))
+            code, second = batch_run(cmd, work, folder, jobs, pace, system, cores)
+            again = runs(work)[before:]
+            redone = {(r["system"], r["sha1"]) for r in again} & done
+            print(f"rust: resumed in {second:.1f} s with exit {code}, {len(again)} dumps captured, {len(redone)} of them again")
+            if redone:
+                problems.append(f"the resumed batch captured again: {sorted(redone)}")
+            walls[name] = first + second
+        else:
+            code, walls[name] = batch_run(cmd, work, folder, jobs, pace, system, cores)
+        if code != 0:
+            problems.append(f"{name}'s batch exited {code} (see {out / name}.log)")
+    rows = {name: {(r["system"], r["sha1"]): r for r in runs(out / name)} for name in walls}
+    for key in sorted(set(rows["python"]) | set(rows["rust"])):
+        a, b = rows["python"].get(key), rows["rust"].get(key)
+        if a is None or b is None:
+            problems.append(f"runs.tsv: {key[0]} {key[1][:12]} only in {'rust' if a is None else 'python'}")
+            continue
+        for k in RUNS_SAME:
+            if a[k] != b[k]:
+                problems.append(f"runs.tsv: {key[0]} {key[1][:12]} {k}: {a[k]} != {b[k]}")
+    for p in problems:
+        print(f"parity: {p}")
+    for name in walls:
+        rs = list(rows[name].values())
+        cpu_s = sum(float(r["cpu"] or 0) for r in rs)
+        print(f"{name}: {len(rs)} dumps, wall {walls[name]:.1f} s at {jobs} jobs, CPU {cpu_s:.1f} s, "
+              f"{len(rs) / cpu_s * 3600 if cpu_s else 0:,.0f} dumps a CPU hour, "
+              f"{len(rs) / walls[name] * 3600 if walls[name] else 0:,.0f} dumps an hour")
+    return max(report(out / "python", out / "rust"), 1 if problems else 0)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -849,7 +949,19 @@ def main() -> int:
     w.add_argument("--out", type=Path, required=True)
     w.add_argument("--cores")
     w.add_argument("--day", default="2026-12-17")
+    bt = sub.add_parser("batch", help="batch a folder with both builds, then compare work folders and runs.tsv")
+    bt.add_argument("folder", type=Path)
+    bt.add_argument("--out", type=Path, required=True)
+    bt.add_argument("--jobs", type=int, default=4)
+    bt.add_argument("--pace", type=float, default=0.0)
+    bt.add_argument("--system")
+    bt.add_argument("--lists", type=Path, help="a work folder whose lists/ both start with")
+    bt.add_argument("--stop-after", type=float, help="interrupt the Rust batch this many seconds in, then resume it")
+    bt.add_argument("--cores")
     args = ap.parse_args()
+    if args.command == "batch":
+        return batch_both(args.out, args.folder, args.jobs, args.pace, args.system, args.lists, args.stop_after,
+                          args.cores)
     if args.command == "review":
         return review(args.out, args.names, args.cores, args.day)
     if args.command == "formats":
