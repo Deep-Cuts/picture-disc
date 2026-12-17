@@ -30,6 +30,12 @@ from .takes import APART, MOVE_HIGH, MOVE_LOW, POKES, Sample, differ, near, stil
 PRESS = 6     # frames Start is held for
 AFTER = 84    # frames run after letting go before comparing
 LEFT = 0.08   # Start (or a press) left the title when the screens differ this much
+# A screen Start lands on is one the boot reaches by itself when it is this close to one
+# the boot shows later. Looser than LEFT: Link's Awakening's title sparkles and its waves
+# roll, so the title Start skips the storm to was 0.098 from the one the boot shows a
+# minute in (0.128 in its DX), and the storm was kept as the title (2026-12-17). Every
+# screen Start really left a title for was 0.37 or more from all the boot showed later.
+REACHED = 0.15
 
 
 def best_before(samples: list[Sample], frame: int, fps: int) -> int | None:
@@ -43,8 +49,8 @@ def start_probe(boot: list[Sample], states: list[int], fps: int,
     """The first state frame t (a second in or later) where holding Start from t + 1
     leaves the title. `probe(t)` is the signature PRESS + AFTER frames after t with Start
     held for the first PRESS. Start left when that screen differs from the untouched boot's
-    at the same frame by LEFT or more, and by LEFT or more from everything the boot shows
-    later: a skipped logo lands on a screen the boot reaches by itself anyway."""
+    at the same frame by LEFT or more, and by REACHED or more from everything the boot
+    shows later: a skipped logo or intro lands on a screen the boot reaches by itself."""
     at = {s.frame: i for i, s in enumerate(boot)}
     for t in states:
         if t < fps:
@@ -59,7 +65,7 @@ def start_probe(boot: list[Sample], states: list[int], fps: int,
         j = at[end]
         if differ(sig, boot[j].sig) < LEFT:
             continue
-        if any(differ(sig, s.sig) < LEFT for s in boot[j + 1:]):
+        if any(differ(sig, s.sig) < REACHED for s in boot[j + 1:]):
             continue
         return {"index": title, "frame": boot[title].frame, "state": t, "how": "probe"}
     return None

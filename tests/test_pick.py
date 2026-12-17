@@ -315,6 +315,19 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(title["state"], 180)  # 60 and 120 only cut the logo short
         self.assertGreater(title["frame"], 120)
 
+    def test_an_intro_skipped_to_a_title_that_sparkles_isnt_the_title(self):
+        """Link's Awakening: Start skips the storm to the title, whose sparkles and waves
+        leave it 10% off the title the boot itself reaches later (2026-12-17)."""
+        boot = self.boot()
+        sparkling = [2] * 40 + [5] * 10 + [0] * 50
+        menu = [3] * 50 + [0] * 50
+
+        def probe_at(t):
+            return array("I", sparkling) if t <= 120 else array("I", menu)
+        title = probe.start_probe(boot, list(range(0, 2401, 60)), self.FPS, probe_at)
+        self.assertEqual(title["state"], 180)
+        self.assertGreater(title["frame"], 120)
+
     def test_a_screen_is_poked_again_only_after_the_press_that_showed_it(self):
         # A made-up menu: a screen moving in place (A) until 1 at frame 300 shows another (B),
         # which answers the pad only 3 s after the press (a menu that takes its time). 0 at

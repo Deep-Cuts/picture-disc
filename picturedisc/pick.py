@@ -1,12 +1,13 @@
 """Running a game to pick its takes, by rule (design sections 6 and 7).
 
 The child (run.py) hands over a loaded core. A pad game is booted untouched
-for 40 seconds with a state every second; the Start probe (probe.py) finds
-the title; a second line of play branches from the title's state, presses
-Start and plays 45 seconds by the reactive policy (play.py). A walk or a
-script is one line with its own presses. Gameplay candidates come from the
-attract demo (the untouched boot after the title) and from the lines with
-input, where a candidate must also answer a poke (takes.py).
+for its system's seconds (40, a Game Boy's 75) with a state every second;
+the Start probe (probe.py) finds the title; a second line of play branches
+from the title's state, presses Start and plays 45 seconds by the reactive
+policy (play.py). A walk or a script is one line with its own presses.
+Gameplay candidates come from the attract demo (the untouched boot after the
+title) and from the lines with input, where a candidate must also answer a
+poke (takes.py).
 
 Nothing keeps frames: each line keeps its samples' measures and signatures
 and a state a second, and the chosen frames are rendered again by

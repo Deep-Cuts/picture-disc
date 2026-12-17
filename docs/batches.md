@@ -44,7 +44,8 @@ from the plan in design.md section 12:
   `scripts/<system>/<sha1>.json` when there is one (the hand batches kept
   scripts by game name; keyed by sha1 they survive renames), else the
   system's walk (C64), else the pad policy. A C64 dump runs 120 s, as the
-  hand-run walks of 59 games did; others the 40 s of phase 1.
+  hand-run walks of 59 games did; a Game Boy 75 s ([gb.md](gb.md));
+  others the 40 s of phase 1.
 - **State is the work folder.** A dump with a report is done unless its
   runner is older than `run.RUNNER` or a script newer than the report was
   added. A failure (crashed, timed out, refused) is tried again a week
