@@ -642,6 +642,57 @@ NES; other systems still say to name frames or run `./picture-disc`.
   3.6 s and 11 s, taken from earlier runs; on hoarfrost the proof sets
   took 5.4, 5.8 and 16.9 s.
 
+## What the C64 port measured (2026-12-17)
+
+Task 044515d6 ported walk.py and batch.py's walks again (`disc::walk`):
+the walker, the screen's text read from RAM and checked against the
+picture, prompts, the machine's own text, boots for disks and tapes VICE
+would start wrong, the sides of a game on several disks, the true 1541
+walk again, a DOS game's joystick walk again, a crack intro's words for
+the takes, and the second run from power-on (`run::twice`, System.twice).
+`capture --walk`, `batch` and `dev timeline --walk` walk; the C64 picks
+takes by rule. `vice_x64` runs as the opt-in alternate it was
+(`--core vice_x64`, with a live test that skips without its core). The
+text reader keeps each 8 by 8 cell of the picture as a 64-bit mask, so a
+place in memory is checked in a few comparisons a cell; walk.py's
+`re` patterns run on `fancy-regex` (section 5). DOS walks wait for DOS's
+text reader (task bd3c3826) and are refused until then.
+
+- **Fixtures:** `scripts/parity picks c64-hop c64-hopcut` walks the
+  made-up games with both builds (tests/c64prog.py, ported as a test
+  helper in `crates/disc/tests/c64prog`): reports, the second run, PNGs
+  and fixtures the same, and the fixtures the same as tests/fixtures'.
+  The live test `pinned_cores_walk_the_made_up_c64_game` checks them
+  against the fixtures too.
+- **Proof set:** `scripts/parity run --walk --scripts S` on the 59 walk
+  games of `tests/proof/c64.txt` (Street Rod and California Games as
+  their `.m3u`, the five hand scripts of the speed trial in S): 0 of 59
+  differ, reports aside timing, 78 takes, every PNG and every other work
+  folder file byte for byte; the same 7 disks walked again on a true 1541,
+  and the same second runs (57, all agreeing but one of Wildride's two
+  takes, whose recipe says `may_drift` in both). The first run found two
+  dumps apart, both one bug: Python slices `t[start:end]` to "" when a
+  Y/N question sits on the first line, and the Rust slice panicked
+  (Streets of London, and Mask III's walk again).
+- **Speed,** CPU a dump on the desktop under `LOWPRIO_HERE=1 lowprio`, the
+  same run, Python then Rust, second runs and walks again included:
+
+| Build | Median | Mean | 90th percentile | All 59 | Emulation share |
+|---|---|---|---|---|---|
+| Python | 29.7 s | 32.5 s | 47.0 s | 31 min 55 s | 35 to 45% (c64.md) |
+| Rust | 15.0 s | 16.1 s | 20.6 s | 15 min 47 s | 96.6% (93% at the least) |
+
+  Twice as fast, and the walker's text reader, Python's biggest cost, is
+  gone from the profile: what is left is VICE. The 12 s target (section
+  6) assumed the emulation was about 11 s of the dump; on this run it is
+  about 14.5 s, so the rest of the gain is the VICE patches' (tasks
+  e2669192 and d646ccf3). Python's median in this run is below the 32.6 s
+  of c64.md's trial on the same set.
+- **Batch:** `scripts/parity batch --jobs 8 --system c64` on the same
+  folder: 0 of 61 dumps differ, `runs.tsv`'s rows included; 170 s of wall
+  against 399 s, 1,292 dumps an hour against 551. `scripts/library-run`
+  now batches the C64 with `picture-disc-rs`.
+
 ## What the pixel port measured (2026-12-17)
 
 Task f2ecae53 ported frames.py's measures, signatures and pixel rules,
