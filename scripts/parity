@@ -6,13 +6,14 @@
       report parsed, its timing fields aside (cpu, wall, peak_mb, limits, host, stderr),
       every PNG and every other file byte for byte, runs.tsv left out.
   scripts/parity run [--at F ...] [--script S] [--seconds X] [--system S] [--walk [--scripts D]]
-                     --out DIR FILE ...
+                     [--jobs N] --out DIR FILE ...
       Capture the files with both (./picture-disc and target/release/picture-disc-rs)
       into DIR/python and DIR/rust, then compare them. With no frames named both pick
-      takes by rule (the Rust build on the systems it picks for: GB, GBC, NES, C64, ZX).
+      takes by rule.
       With --walk each file is walked, one capture each; with --scripts too, a dump with
       a script D/<sha1>.json runs it instead when it presses anything, else is walked
-      with its options pinned (as batch treats a hand script).
+      with its options pinned (as batch treats a hand script). --jobs walks N files at
+      once; leave it at 1 when the CPU is what's compared.
   scripts/parity tests --out DIR [NAME ...]
       The test set: every game in tests/roms and the made-up C64 games tests/c64prog.py
       builds, each at five frames and as a script replay of its fixture's presses (with
@@ -22,11 +23,12 @@
       pixel trace (`--timeline` with `--at`: every sample's measures and signature, the
       pixel rules on every 120th frame and the frames named, the title's fixed part) from
       each build, compared value for value.
-  scripts/parity picks --out DIR [NAME ...]
+  scripts/parity picks --out DIR [--jobs N] [NAME ...]
       Takes picked by rule on the pad test ROMs (libbet, ucity, thwaite, nova, and
       thwaite-script: Thwaite run on the pad policy's own presses), on the made-up
-      C64 games walked (c64-hop, c64-hopcut, with the second run) and on the Spectrum's
-      (oneway, 666 and snakez80 walked, snake by its script), by both builds with
+      C64 games (c64-hop, c64-hopcut, with the second run), on the Spectrum's (oneway,
+      666 and snakez80; snake by its script) and on the DOS games (zzt, sayswho, smiley,
+      mistral, senet, zmiy, blkdrop), all but the pad games walked, by both builds with
       the fixture each run makes (`--timeline` with no frames named), for as long as
       scripts/record-fixtures runs them: reports parsed,
       timing aside, every PNG and both fixtures byte for byte, and each fixture against
@@ -211,15 +213,18 @@ def capture(cmd: list[str], work: Path, files_: list[Path], at: list[int], scrip
 
 
 def both(out: Path, files_: list[Path], at: list[int], script: Path | None, seconds: float | None,
-         system: str | None, cores: str | None, walk: bool = False, scripts: Path | None = None) -> bool:
+         system: str | None, cores: str | None, walk: bool = False, scripts: Path | None = None,
+         jobs: int = 1) -> bool:
     if not Path(RUST[0]).is_file():
         sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
     if not walk:
         ok = capture(PYTHON, out / "python", files_, at, script, seconds, system, cores)
         return capture(RUST, out / "rust", files_, at, script, seconds, system, cores) and ok
+    from concurrent.futures import ThreadPoolExecutor
+
     from picturedisc import library
-    ok = True
-    for f in files_:
+
+    def one(f: Path) -> bool:
         pinned = script
         if scripts:
             d = library.read(f, system)
@@ -227,9 +232,10 @@ def both(out: Path, files_: list[Path], at: list[int], script: Path | None, seco
             pinned = own if own.is_file() else script
         walked = not (pinned and json.loads(pinned.read_text()).get("inputs"))
         flag = ["--walk"] if walked else []
-        for cmd, side in ((PYTHON, "python"), (RUST, "rust")):
-            ok = capture(cmd + flag, out / side, [f], at, pinned, seconds, system, cores) and ok
-    return ok
+        return all([capture(cmd + flag, out / side, [f], at, pinned, seconds, system, cores)
+                    for cmd, side in ((PYTHON, "python"), (RUST, "rust"))])
+    with ThreadPoolExecutor(jobs) as pool:
+        return all(list(pool.map(one, files_)))
 
 
 def five(seconds: float) -> list[int]:
@@ -488,24 +494,27 @@ def traces(out: Path, names: list[str], cores: str | None) -> int:
 
 
 PADS = ("libbet", "ucity", "thwaite", "nova", "thwaite-script")
-WALKED = ("oneway", "666", "snakez80")   # test ROMs walked, as scripts/record-fixtures does
+WALKED = ("oneway", "666", "snakez80",   # test ROMs walked, as scripts/record-fixtures does
+          "zzt", "sayswho", "smiley", "mistral", "senet", "zmiy", "blkdrop")
 SCRIPTED = ("snake",)                    # and run by their per-dump script (tests/scripts)
 
 
-def picks(out: Path, names: list[str], cores: str | None) -> int:
+def picks(out: Path, names: list[str], cores: str | None, jobs: int = 1) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+
     from picturedisc import library, run
     if not Path(RUST[0]).is_file():
         sys.exit(f"parity: no {RUST[0]}; run `LOWPRIO_HERE=1 lowprio cargo build --release` first")
     folder = Path(cores or os.environ.get("PICTURE_DISC_CORES") or "")
     every = PADS + MADE + WALKED + SCRIPTED
     chosen = names or list(every)
-    found, status, reports = 0, 0, {}
+    reports = {}
     with tempfile.TemporaryDirectory(prefix="pd-parity-") as tmp:
-        for name in chosen:
+        def one(name: str) -> tuple[bool, int]:
             if name not in every:
                 sys.exit(f"parity: no test game {name} that both builds pick")
-            walk = name in MADE + WALKED
-            if name in MADE:  # the made-up C64 games, walked for the system's length (scripts/record-fixtures)
+            walk = name in MADE + WALKED   # for the system's length (scripts/record-fixtures)
+            if name in MADE:
                 import c64prog
                 game = Path(tmp) / f"{name[4:]}.prg"
                 game.write_bytes(c64prog.prg(title=name == "c64-hop"))
@@ -543,8 +552,7 @@ def picks(out: Path, names: list[str], cores: str | None) -> int:
             rr = json.loads(r.stdout) if r.stdout.strip() else {"ok": False, "detail": r.stderr}
             if not (rp.get("ok") and rr.get("ok")):
                 print(f"{name}: a capture failed: python {rp.get('detail', 'ok')}, rust {rr.get('detail', 'ok')}")
-                status = 2
-                continue
+                return False, 2
             diffs: list[str] = []
             a, b = dict(rp), dict(rr)
             for x in (a, b):
@@ -563,12 +571,18 @@ def picks(out: Path, names: list[str], cores: str | None) -> int:
                 diffs.append("fixture: the bytes differ")
             kept = FIXTURES / f"{name}.json"
             same = "the same as" if kept.read_bytes() == fa else "unlike"
-            found += bool(diffs)
             for d in diffs[:20]:
                 print(f"{name}: {d}")
             print(f"{name}: {len(rp['takes'])} takes, {len(rp['rejects'])} rejects, {len(pa)} PNGs, "
                   f"{'the same' if not diffs else f'{len(diffs)} differences'}; fixture {same} tests/fixtures; "
                   f"cpu {rp['cpu']['total']:.2f} s python, {rr['cpu']['total']:.2f} s rust", flush=True)
+            return bool(diffs), 0
+
+        first = [n for n in chosen if n != "thwaite-script"]   # it replays Thwaite's presses
+        with ThreadPoolExecutor(jobs) as pool:
+            done = list(pool.map(one, first))
+        done += [one(n) for n in chosen if n not in first]
+    found, status = sum(d for d, _ in done), max((c for _, c in done), default=0)
     print(f"parity: {found} of {len(chosen)} picks differ")
     return 1 if found else status
 
@@ -960,6 +974,7 @@ def main() -> int:
     r.add_argument("--cores")
     r.add_argument("--walk", action="store_true")
     r.add_argument("--scripts", type=Path)
+    r.add_argument("--jobs", type=int, default=1, help="walks at once (leave at 1 to compare CPU)")
     t = sub.add_parser("tests", help="the test set, at five frames and as script replays")
     t.add_argument("names", nargs="*")
     t.add_argument("--out", type=Path, required=True)
@@ -979,6 +994,7 @@ def main() -> int:
     p.add_argument("names", nargs="*")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--cores")
+    p.add_argument("--jobs", type=int, default=1, help="games at once (leave at 1 to compare CPU)")
     b = sub.add_parser("bench", help="time the pixel pass in both builds")
     b.add_argument("files", nargs="+", type=Path)
     b.add_argument("--system", default="c64")
@@ -1011,14 +1027,14 @@ def main() -> int:
     if args.command == "traces":
         return traces(args.out, args.names, args.cores)
     if args.command == "picks":
-        return picks(args.out, args.names, args.cores)
+        return picks(args.out, args.names, args.cores, args.jobs)
     if args.command == "bench":
         return bench(args.files, args.system, args.format, args.seconds)
     if args.command == "compare":
         return report(args.a, args.b)
     if args.command == "run":
         ok = both(args.out, args.files, args.at, args.script, args.seconds, args.system, args.cores,
-                  args.walk, args.scripts)
+                  args.walk, args.scripts, args.jobs)
         return max(report(args.out / "python", args.out / "rust"), 0 if ok else 2)
     return tests(args.out, args.names, args.cores)
 
