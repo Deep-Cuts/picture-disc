@@ -216,6 +216,8 @@ docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
 docs/zx.md         the ZX Spectrum: tapes, loading screens, keys, and what it reached (phase 9)
 docs/dos.md        DOS: files, hash, start, setup questions, text, and what it reached (phase 11)
+docs/gb.md         the Game Boy and Color: boot, probe, titles, and what the owner's set showed
+docs/nes.md        the NES: headers and lists, text titles, and what the owner's set showed
 docs/publishing.md how frames go into masters, what keeps a take out, takedowns (phase 7, 54c190ed)
 ```
 
