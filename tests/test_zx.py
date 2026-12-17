@@ -87,6 +87,7 @@ class TapeTest(unittest.TestCase):
         self.assertEqual(zx.loading_screens("game.tap", tape(bytes(6912), b"x" * 6911)), [])
         self.assertEqual(zx.loading_screens("game.z80", tape(scr)), [])
         self.assertEqual(zx.loading_screens("game.tap", b"\xff\xff\x00"), [])
+        self.assertEqual(zx.loading_screens("game.tzx", tzx(b"basic", scr) + b"\x30"), [])   # cut off at a text block
 
     def test_a_screen_in_colour_with_nothing_drawn_is_a_picture(self):
         scr = bytearray(screen_bytes(pattern=0))

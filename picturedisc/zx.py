@@ -121,7 +121,7 @@ def loading_screens(name: str, data: bytes) -> list[bytes]:
     any too blank to be a picture. A tape this can't read has none."""
     try:
         found = blocks(name, data)
-    except TapeError:
+    except (TapeError, IndexError):   # IndexError: cut off inside a block's own header
         return []
     out = []
     for b in found:
