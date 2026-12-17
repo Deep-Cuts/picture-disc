@@ -115,8 +115,8 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
 - **A whole library folder** is `scripts/library-run <system>...`, the
   command above in chunks until one finds nothing left to capture
   (2026-12-17): it pulls, updates the lists, and logs each chunk beside
-  the checkout. GB, GBC, NES and the C64 batch with `picture-disc-rs`, the
-  others with `./picture-disc` (`HOST=python` or `HOST=rust` for one of them on
+  the checkout. GB, GBC, NES, the C64 and the Spectrum batch with
+  `picture-disc-rs`, the others with `./picture-disc` (`HOST=python` or `HOST=rust` for one of them on
   every system). Run it from a clone of its own in a folder named
   `picture-disc`, under `systemd-run --user` so it outlives the shell;
   its header has the lines. It refuses while another picture-disc batch
