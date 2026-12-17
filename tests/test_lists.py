@@ -104,6 +104,17 @@ class ListsTest(unittest.TestCase):
         self.assertEqual(kept.lookup("gb", unknown, headerless=OTHER), "tosec")
         self.assertFalse(kept.read("nes"))
 
+    def test_a_game_boy_dump_is_found_in_either_game_boys_list(self):
+        # Pokemon Yellow, a Game Boy cart with colours, sits in rime's gbc folder as a .gbc;
+        # No-Intro lists it under Game Boy (2026-12-17).
+        gh = GitHub({"no-intro/Nintendo - Game Boy.dat": dat(GAME),
+                     "no-intro/Nintendo - Game Boy Color.dat": dat(OTHER)})
+        lists.update(self.work, ["gbc"], get=gh, log=lambda m: None)
+        kept = lists.Lists(self.work)
+        self.assertEqual(kept.lookup("gbc", GAME), "no-intro")
+        self.assertEqual(kept.lookup("gb", OTHER), "no-intro")
+        self.assertIsNone(kept.lookup("nes", GAME))
+
 
 DOS_DAT = b"""clrmamepro (
 \tname "DOS"

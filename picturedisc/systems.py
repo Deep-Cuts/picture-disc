@@ -72,8 +72,13 @@ Drive8WobbleAmplitude=0
 """
 
 SYSTEMS: dict[str, System] = {s.id: s for s in (
-    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True, lists=("Nintendo - Game Boy",)),
-    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE, lists=("Nintendo - Game Boy Color",)),
+    # Each Game Boy looks in the other's list too: a cart made for both is listed once, and
+    # a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
+    # cart with colours that No-Intro lists under Game Boy, as a .gbc, 2026-12-17).
+    System("gb", "Game Boy", "gambatte", (".gb",), GAMBATTE, greys=True,
+           lists=("Nintendo - Game Boy", "Nintendo - Game Boy Color")),
+    System("gbc", "Game Boy Color", "gambatte", (".gbc",), GAMBATTE,
+           lists=("Nintendo - Game Boy Color", "Nintendo - Game Boy")),
     System("nes", "NES", "fceumm", (".nes",), {
         # 256x240 with overscan kept, as libretro-thumbnails' NES pictures.
         "fceumm_overscan_v_top": "0",
