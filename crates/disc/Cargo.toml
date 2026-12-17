@@ -22,6 +22,7 @@ toml.workspace = true
 ureq.workspace = true
 rustls.workspace = true
 xz2.workspace = true
+fancy-regex.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

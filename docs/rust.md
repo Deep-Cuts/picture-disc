@@ -460,6 +460,7 @@ a short list, each pinned by `Cargo.lock`, built from crates.io with
 | `clap` | the command line | A dozen commands and their flags |
 | `ureq` (rustls on `ring`) | `lists update`, `takedown --game`, `cores build`'s CWSDPMI | Two HTTPS clients' worth of requests; no async runtime. ureq's own `rustls` feature brings aws-lc-rs, a C library built with cmake, so the build names `ring` as rustls' provider instead (task d664c3f5) |
 | `xz2` (links the system's liblzma) | test fixtures' packed samples (`takes.pack`) | A fixture's bytes must equal Python's, which come from `lzma` at preset 6 on the same liblzma; checked on every fixture in tests/fixtures |
+| `fancy-regex` (pure Rust, on the `regex` crate) | the walker's prompts, disk requests and the machine's own text (`disc::walk`) | walk.py reads a screen with some forty `re` patterns, six of them with lookahead the `regex` crate lacks; written by hand they would drift from Python's. Patterns without lookaround run on `regex` itself (task 044515d6) |
 
 Not allowed without a note here: an async runtime, an image crate (the PNG
 writer is 40 lines and its bytes are the contract), `rand` (sampling uses

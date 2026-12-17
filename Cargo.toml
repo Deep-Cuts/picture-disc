@@ -24,6 +24,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # The system's liblzma, as Python's lzma module links it: fixtures' bytes come out the same.
 xz2 = "0.1"
+# Python's regular expressions as walk.py writes them: lookaheads and backtracking order.
+fancy-regex = "0.14"
 
 [profile.release]
 debug = "line-tables-only"

@@ -17,7 +17,8 @@ use crate::systems::{self, System};
 use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 
 /// A capture of frames named, its pixel trace written to `timeline`, or picked, its
-/// fixture written there: the report.
+/// fixture written there: the report. A walk (`walk`) or script that picks takes on the C64
+/// runs again from power-on, as capture's do (run::twice).
 #[allow(clippy::too_many_arguments)]
 pub fn timeline(
     core: &Path,
@@ -27,6 +28,7 @@ pub fn timeline(
     seconds: f64,
     at: &[i64],
     script: Option<&Path>,
+    walk: bool,
     timeline: &Path,
 ) -> serde_json::Value {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
@@ -48,8 +50,10 @@ pub fn timeline(
         parent: Some(retro::sys::pid()),
         timeline: Some(abs(timeline)),
         screens: None,
+        walk,
     };
-    run::supervise(&job, run::WALL_SECONDS, None)
+    let report = run::supervise(&job, run::WALL_SECONDS, None);
+    run::twice(report, &job, None)
 }
 
 /// A PNG as Picture Disc writes it (8-bit RGB, or indexed at 1, 2, 4 or 8 bits, every

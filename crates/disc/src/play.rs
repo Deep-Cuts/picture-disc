@@ -101,7 +101,7 @@ impl Policy {
 }
 
 impl Observer for Policy {
-    fn observe(&mut self, f: u64, grid: &Rc<Grid>, _whole: Option<&Grid>) -> Vec<Press> {
+    fn observe(&mut self, f: u64, grid: &Rc<Grid>, _whole: Option<&Grid>, _text: &mut dyn FnMut() -> String) -> Vec<Press> {
         let f = f as i64;
         let (one, two) = (self.ago(f, 1.0), self.ago(f, 2.0));
         let frozen = self.seen.back().is_some_and(|(_, g)| same(g, grid));
@@ -181,7 +181,7 @@ mod tests {
         let mut presses: Vec<Press> = Vec::new();
         for f in (6..=frames).step_by(6) {
             let g = screen_at(f, &presses);
-            presses.extend(policy.observe(f, &g, None));
+            presses.extend(policy.observe(f, &g, None, &mut String::new));
         }
         presses
     }
