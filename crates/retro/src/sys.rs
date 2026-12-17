@@ -142,6 +142,31 @@ pub fn runnable(thread: u32) -> bool {
     s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()) == Some("R")
 }
 
+static STOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn on_stop(signal: libc::c_int) {
+    STOP.store(signal, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Catch SIGINT and SIGTERM from now on: `stopped()` then says which came, and nothing
+/// else happens, so a batch can kill its children and keep what finished.
+pub fn catch_stops() {
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        let mut act: libc::sigaction = std::mem::zeroed();
+        act.sa_sigaction = on_stop as *const () as libc::sighandler_t;
+        libc::sigemptyset(&mut act.sa_mask);
+        act.sa_flags = libc::SA_RESTART;
+        libc::sigaction(libc::SIGINT, &act, std::ptr::null_mut());
+        libc::sigaction(libc::SIGTERM, &act, std::ptr::null_mut());
+    }
+}
+
+/// The signal that asked to stop since catch_stops, or 0.
+pub fn stopped() -> i32 {
+    STOP.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

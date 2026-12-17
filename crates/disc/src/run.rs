@@ -1023,10 +1023,11 @@ fn temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn however
-/// it ended into a report. The folder is removed whatever happens. With `own_session`,
-/// the child gets a session of its own, so a Ctrl-C at the terminal reaches only the
-/// caller (a batch kills its children itself).
-pub fn supervise(job: &Job, wall_seconds: f64, own_session: bool) -> Value {
+/// it ended into a report. The folder is removed whatever happens. With `started`, the
+/// child gets a session of its own, so a Ctrl-C at the terminal reaches only the caller (a
+/// batch kills its children itself), and `started(pid)` is called once it runs. The child
+/// dies with the thread that started it (PR_SET_PDEATHSIG), which waits for it here.
+pub fn supervise(job: &Job, wall_seconds: f64, started: Started) -> Value {
     let start = Instant::now();
     let tmp = match temp_dir("picture-disc-") {
         Ok(t) => t,
@@ -1036,11 +1037,14 @@ pub fn supervise(job: &Job, wall_seconds: f64, own_session: bool) -> Value {
         let exe = std::env::current_exe().map_err(|e| failed("core", e.to_string(), b"", start))?;
         let mut cmd = Command::new(exe);
         cmd.arg("child").current_dir(&tmp).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if own_session {
+        if started.is_some() {
             retro::sys::own_session(&mut cmd);
         }
         let mut child = cmd.spawn().map_err(|e| failed("core", format!("can't start the child: {e}"), b"", start))?;
         let pid = child.id() as i32;
+        if let Some(f) = started {
+            f(pid);
+        }
         let job_text = serde_json::to_string(job).expect("a job is JSON");
         let mut stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
@@ -1097,7 +1101,7 @@ pub fn supervise(job: &Job, wall_seconds: f64, own_session: bool) -> Value {
 }
 
 /// Python's `{x:g}`.
-fn py_g(x: f64) -> String {
+pub(crate) fn py_g(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 1e16 {
         format!("{}", x as i64)
     } else {
@@ -1105,7 +1109,11 @@ fn py_g(x: f64) -> String {
     }
 }
 
-/// Run one dump in a child process and return its report (run.capture).
+/// Handed a child's pid once it runs (supervise).
+pub type Started<'a> = Option<&'a (dyn Fn(i32) + Sync)>;
+
+/// Run one dump in a child process and return its report (run.capture). `started`, when
+/// given, is handed the child's pid (supervise).
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     core: &Path,
@@ -1117,6 +1125,7 @@ pub fn capture(
     script: Option<&Script>,
     programs: Option<&Path>,
     screens: Option<&Path>,
+    started: Started,
 ) -> Value {
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let job = Job {
@@ -1134,7 +1143,7 @@ pub fn capture(
         timeline: None,
         screens: screens.map(abs),
     };
-    supervise(&job, WALL_SECONDS, false)
+    supervise(&job, WALL_SECONDS, started)
 }
 
 #[cfg(test)]

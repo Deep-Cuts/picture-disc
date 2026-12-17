@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, library, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, library, lists, publish, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
@@ -21,6 +21,13 @@ enum Cmd {
     Capture(CaptureArgs),
     /// make a contributed submission's takes again from your own copy
     Verify(VerifyArgs),
+    /// the dump lists (libretro-database's DATs)
+    #[command(subcommand)]
+    Lists(ListsCmd),
+    /// hash a library folder, match the lists, say what's missing
+    Scan(ScanArgs),
+    /// capture everything scan says is missing, paced, resumable
+    Batch(BatchArgs),
     /// write a contact sheet of takes to review (static HTML)
     Sheet(SheetArgs),
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
@@ -30,6 +37,8 @@ enum Cmd {
     Publish(PublishArgs),
     /// withdrawn.tsv frame lines for every dump of a game; check a takedown log
     Takedown(TakedownArgs),
+    /// what the batches cost so far (runs.tsv)
+    Cost(CostArgs),
     /// build the pinned cores (cores/cores.toml), or say which are built at their pins
     #[command(subcommand)]
     Cores(CoresCmd),
@@ -39,6 +48,73 @@ enum Cmd {
     /// checks for the port: formats round-tripped, submissions made from reports, pixel traces and benches
     #[command(hide = true, subcommand)]
     Dev(Dev),
+}
+
+#[derive(Subcommand)]
+enum ListsCmd {
+    /// fetch the DATs whose blob sha moved; keep their sha1s only
+    Update {
+        /// only these (repeatable)
+        #[arg(long, value_parser = system_names())]
+        system: Vec<String>,
+        /// work folder (or PICTURE_DISC_WORK)
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
+}
+
+#[derive(clap::Args)]
+struct ScanArgs {
+    #[arg(value_name = "DIR")]
+    folder: PathBuf,
+    /// only this system's files
+    #[arg(long, value_parser = system_names())]
+    system: Option<String>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+    /// a line a dump: state, system, sha1, list, path (tab-separated)
+    #[arg(long)]
+    each: bool,
+}
+
+#[derive(clap::Args)]
+struct BatchArgs {
+    #[arg(value_name = "DIR")]
+    folder: PathBuf,
+    /// only this system's files
+    #[arg(long, value_parser = system_names())]
+    system: Option<String>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+    /// folder of <core>_libretro.so files (or PICTURE_DISC_CORES)
+    #[arg(long)]
+    cores: Option<PathBuf>,
+    /// run a system's alternate core instead of its own (vice_x64 for the C64); use a work folder of its own, since reports are kept by dump, not by core
+    #[arg(long, value_name = "CORE")]
+    core: Option<String>,
+    /// captures at a time (default 4)
+    #[arg(long, default_value_t = 4)]
+    jobs: usize,
+    /// after a capture of c CPU seconds a worker waits pace * c (default 1; 0 never waits)
+    #[arg(long, default_value_t = 1.0)]
+    pace: f64,
+    /// capture at most this many this time
+    #[arg(long)]
+    limit: Option<usize>,
+    /// how long to run each (default: the system's)
+    #[arg(long)]
+    seconds: Option<f64>,
+}
+
+#[derive(clap::Args)]
+struct CostArgs {
+    #[arg(long, value_parser = system_names())]
+    system: Option<String>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -184,6 +260,8 @@ enum CoresCmd {
 
 #[derive(Subcommand)]
 enum Dev {
+    /// read file names a line each on stdin and print each one's game and side (library.side_of), tab-separated
+    Sides,
     /// read every work folder file and write it back into OUT, saying what came out otherwise
     Formats {
         #[arg(value_name = "WORK")]
@@ -375,6 +453,7 @@ pub fn capture_one(
                 pinned.as_ref(),
                 named.as_deref(),
                 screens.as_deref(),
+                None,
             )
         }
     };
@@ -471,6 +550,160 @@ fn cmd_capture(a: CaptureArgs) -> i32 {
         }
     }
     i32::from(failed > 0)
+}
+
+fn cmd_lists(system: &[String], work: Option<&Path>) -> i32 {
+    let work = work_folder(work);
+    match lists::update(&work, system, &|u| lists::fetch(u), &mut |l| println!("{l}")) {
+        Ok(done) => {
+            let gone = if done.gone.is_empty() { String::new() } else { format!(", {} gone: {}", done.gone.len(), done.gone.join(", ")) };
+            println!("lists: {} fetched, {} unchanged{gone}", done.fetched.len(), done.same.len());
+            0
+        }
+        Err(e) => {
+            eprintln!("lists: can't read libretro-database: {e}");
+            1
+        }
+    }
+}
+
+/// Scan the folder and plan its dumps (cli._scan).
+fn scan_plan(folder: &Path, system: Option<&str>, work: &Path) -> std::io::Result<(Vec<library::File>, Vec<batch::Dump>, lists::Lists)> {
+    let found = library::scan(folder, work, system, |n| eprintln!("read {} files", commas(n as u64)))?;
+    let mut kept = lists::Lists::new(work);
+    let dumps = batch::plan(&found, work, &mut kept, batch::now())?;
+    Ok((found, dumps, kept))
+}
+
+fn cmd_scan(a: ScanArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    if !a.folder.is_dir() {
+        eprintln!("scan: {} isn't a folder", a.folder.display());
+        return 1;
+    }
+    let (found, dumps, mut kept) = match scan_plan(&a.folder, a.system.as_deref(), &work) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("scan: {e}");
+            return 1;
+        }
+    };
+    if a.each {
+        for l in batch::each(&found, &dumps) {
+            println!("{l}");
+        }
+    } else {
+        println!("{}", batch::summary(&found, &dumps, &mut kept).join("\n"));
+    }
+    0
+}
+
+fn cmd_batch(a: BatchArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    let cores = cores_folder(a.cores.as_deref(), &work);
+    if !a.folder.is_dir() {
+        eprintln!("batch: {} isn't a folder", a.folder.display());
+        return 1;
+    }
+    let core = match alternate(a.core.as_deref(), a.system.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("batch: {e}");
+            return 1;
+        }
+    };
+    let (found, dumps, mut kept) = match scan_plan(&a.folder, a.system.as_deref(), &work) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("batch: {e}");
+            return 1;
+        }
+    };
+    println!("{}", batch::summary(&found, &dumps, &mut kept).join("\n"));
+    let mut todo = batch::todo(&dumps);
+    if let Some(limit) = a.limit {
+        todo.truncate(limit);
+    }
+    // Taking dumps by rule on the systems past the pads waits on their ports: say so before any runs.
+    let mut later: Vec<(&str, usize)> = Vec::new();
+    for d in todo.iter().filter(|d| !run::PICKS.contains(&d.system.as_str())) {
+        match later.iter_mut().find(|(s, _)| *s == d.system) {
+            Some(e) => e.1 += 1,
+            None => later.push((&d.system, 1)),
+        }
+    }
+    if !later.is_empty() {
+        let what: Vec<String> = later.iter().map(|(s, k)| format!("{} {s}", commas(*k as u64))).collect();
+        eprintln!(
+            "batch: the Rust build captures {} so far; {} to capture wait for ./picture-disc batch (or name --system)",
+            run::PICKS.join(", "),
+            what.join(", ")
+        );
+        return 2;
+    }
+    let mut gone: Vec<String> = todo
+        .iter()
+        .filter_map(|d| {
+            let sys = systems::get(&d.system)?;
+            (!core_path(&cores, sys, core.as_deref()).is_file()).then(|| systems::core_for(sys, core.as_deref()).to_string())
+        })
+        .collect();
+    gone.sort();
+    gone.dedup();
+    if !gone.is_empty() {
+        let names: Vec<String> = gone.iter().map(|c| format!("{c}_libretro.so")).collect();
+        eprintln!(
+            "batch: no {} in {}; build them (picture-disc-rs cores build) or name a folder with --cores",
+            names.join(", "),
+            cores.display()
+        );
+        return 1;
+    }
+    if todo.is_empty() {
+        println!("nothing to capture");
+        return 0;
+    }
+    let runs = batch::read_runs(&work);
+    let mut sids: Vec<&str> = todo.iter().map(|d| d.system.as_str()).collect();
+    sids.sort();
+    sids.dedup();
+    let left: Vec<String> = sids
+        .iter()
+        .map(|sid| {
+            let k = todo.iter().filter(|d| d.system == *sid).count();
+            let hours = batch::cpu_a_dump(&runs, sid).filter(|e| *e != 0.0).map_or(String::new(), |each| {
+                format!(", about {:.1} h at {each:.1} s CPU a dump", k as f64 * each * (1.0 + a.pace) / a.jobs as f64 / 3600.0)
+            });
+            format!("{} {sid}{hours}", commas(k as u64))
+        })
+        .collect();
+    println!("capturing {}; {} at a time, pace {}", left.join("; "), a.jobs, run::py_g(a.pace));
+    let total = todo.len();
+    let log = |m: String| println!("{m}");
+    let b = batch::Batch::new(&work, &cores, a.jobs, a.pace, a.seconds, core, &log);
+    let rows = b.run(todo);
+    let cost = batch::cost(&rows);
+    if !cost.is_empty() {
+        println!("{}", cost.join("\n"));
+    } else {
+        println!();
+    }
+    if b.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+        eprintln!("stopped after {} of {}; run it again to go on", commas(rows.len() as u64), commas(total as u64));
+        return 130;
+    }
+    0
+}
+
+fn cmd_cost(a: CostArgs) -> i32 {
+    let rows: Vec<_> =
+        batch::read_runs(&work_folder(a.work.as_deref())).into_iter().filter(|r| a.system.as_deref().is_none_or(|s| r[1].1 == s)).collect();
+    if rows.is_empty() {
+        println!("no runs yet");
+    } else {
+        println!("{}", batch::cost(&rows).join("\n"));
+    }
+    0
 }
 
 fn cmd_verify(a: VerifyArgs) -> i32 {
@@ -893,6 +1126,15 @@ fn cmd_cores(c: CoresCmd) -> i32 {
 
 fn cmd_dev(d: Dev) -> i32 {
     match d {
+        Dev::Sides => {
+            for name in std::io::stdin().lines().map_while(Result::ok) {
+                match library::side_of(&name) {
+                    Some((title, side)) => println!("{title}\t{side}"),
+                    None => println!("-"),
+                }
+            }
+            0
+        }
         Dev::Formats { work, out } => {
             if std::path::absolute(&out).ok() == std::path::absolute(&work).ok() || out.starts_with(&work) {
                 eprintln!("dev formats: --out must be outside the work folder");
@@ -950,6 +1192,10 @@ pub fn main() -> i32 {
     match cli.command {
         Cmd::Capture(a) => cmd_capture(a),
         Cmd::Verify(a) => cmd_verify(a),
+        Cmd::Lists(ListsCmd::Update { system, work }) => cmd_lists(&system, work.as_deref()),
+        Cmd::Scan(a) => cmd_scan(a),
+        Cmd::Batch(a) => cmd_batch(a),
+        Cmd::Cost(a) => cmd_cost(a),
         Cmd::Sheet(a) => cmd_sheet(a),
         Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
         Cmd::Verdicts(VerdictsCmd::Check { files }) => cmd_verdicts_check(&files),
