@@ -83,11 +83,11 @@ TAKES = {
     # looks the same all through, so one gameplay take; the floor fading in is turned down.
     "libbet": ([["title", 1, "boot", 408, "fa741a1d6fa17351"], ["snap", 1, "played", 588, "d1137061b7b6a731"]],
                [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"]]),
-    # The logo over the city. Start leads to a menu of words (text). The city behind the logo
-    # shows the title; the save-slot pages after it are blank black screens of words.
+    # The logo over the city. The menu of words Start leads to isn't looked at: the logo passed
+    # (pick.Walk.titles' spare titles, 2026-12-17). The city behind the logo shows the title;
+    # the save-slot pages after it are blank black screens of words.
     "ucity": ([["title", 1, "boot", 60, "f2d186eafe5b0a40"]],
-              [["title", "landing", 210, ["text"], "ca14bf3e857c6241"],
-               ["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
+              [["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
                ["snap", "boot", 2070, ["title", "still"], "3492ba49b4fa2f7a"],
                ["snap", "boot", 72, ["fade", "title", "still"], "3cb0868508a563f2"],
                ["snap", "played", 204, ["blank", "fade", "text"], "fce7729501bbb092"],
@@ -102,14 +102,13 @@ TAKES = {
                  ["snap", "played", 150, ["story"], "868b012dda27283c"],
                  ["snap", "played", 444, ["duplicate"], "5f3ae2aef6494060"],
                  ["snap", "played", 2634, ["duplicate"], "027819593ff109a6"]]),
-    # The squirrel title (the main menu after it is a page of words); three stretches of the
-    # first level. The story pages before play are turned down as blank (white pages, a few
+    # The squirrel title (the main menu after it, a page of words, isn't looked at); three
+    # stretches of the first level. The story pages before play are turned down as blank (white pages, a few
     # words), still and text; set against the title only where either shows something
     # (takes.apart, 2026-12-16), they no longer look like it.
     "nova": ([["title", 1, "boot", 18, "d6ee6bf875df716c"], ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
               ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
-             [["title", "landing", 210, ["text"], "18bf7bb17837c3fd"],
-              ["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
+             [["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
               ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
               ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
               ["snap", "played", 102, ["fade", "still", "text"], "4c2b5c66fa6116af"],
