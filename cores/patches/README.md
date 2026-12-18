@@ -36,3 +36,5 @@ and what it saves.
 - `vice/0003-vicii-unseen-pixels.patch`: x64sc's VIC-II works out what its
   pixels leave behind (collisions, the pipeline's registers) without drawing
   them, on the lines of a frame nobody reads.
+- `vice/0004-autostart-double-free.patch`: a dump autostart refuses no longer
+  ends the process.

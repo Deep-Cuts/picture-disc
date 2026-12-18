@@ -60,6 +60,7 @@ patches = [
   { file = "vice/0001-audio-video-enable.patch", sha256 = "0511b65001a4960f8d4189e91468d893d55a70bf0785ecc3375df6a708789a62", changes_frames = false },
   { file = "vice/0002-silent-sid-keeps-vices-count.patch", sha256 = "2dd144d5cefa1449971ca0cc7050b6e9ecfb1b44676eeab59475f857d7be520d", changes_frames = false },
   { file = "vice/0003-vicii-unseen-pixels.patch", sha256 = "9c8a638b9d66fd801bd6842a707504cc499bbea9b2baccc969a3b73f4760d276", changes_frames = false },
+  { file = "vice/0004-autostart-double-free.patch", sha256 = "4703c7ed1dda31702918111d959c15b2335c32a5980f53f1f565e5fca87eb3ee", changes_frames = false },
 ]
 note = "Carries the C64's own KERNAL, BASIC and character ROMs inside the core."
 
@@ -75,6 +76,7 @@ output = "vice_x64_libretro.so"
 patches = [
   { file = "vice/0001-audio-video-enable.patch", sha256 = "0511b65001a4960f8d4189e91468d893d55a70bf0785ecc3375df6a708789a62", changes_frames = false },
   { file = "vice/0002-silent-sid-keeps-vices-count.patch", sha256 = "2dd144d5cefa1449971ca0cc7050b6e9ecfb1b44676eeab59475f857d7be520d", changes_frames = false },
+  { file = "vice/0004-autostart-double-free.patch", sha256 = "4703c7ed1dda31702918111d959c15b2335c32a5980f53f1f565e5fca87eb3ee", changes_frames = false },
 ]
 note = "VICE's fast C64, not cycle exact: an option (capture --core vice_x64), not the c64 system's default. Same source as vice_x64sc, so the same ROMs inside, and the same patches but for the one to x64sc's VIC-II. docs/c64.md, Speed."
 
