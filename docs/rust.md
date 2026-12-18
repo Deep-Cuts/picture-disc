@@ -846,9 +846,11 @@ pinned cores only the patched VICE makes the call, so nothing else changes.
   second run, which the key patch (task d646ccf3) takes away.
 - **Python** walks the patched core as it did the pin, at the same speed and
   with the same frames: it refuses the call. The live C64 tests pass on both.
-- **Places** build their cores with `scripts/build-cores` in
-  `docker/yard.Dockerfile`, so a library run gets none of this until the
-  image builds the patched core.
+- **Places** got it with the cutover, when `docker/yard.Dockerfile` began to
+  build its cores with `cores build` (task cf403097). On rime the 59 walk
+  games cost 28 min of CPU, a median of 26 s a dump, and gave the takes and
+  PNG bytes of the desktop's patched core ([batches.md](batches.md), "On a
+  place").
 
 ## What the pixel port measured (2026-12-17)
 
