@@ -173,7 +173,8 @@ unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
         ENV_GET_AUDIO_VIDEO_ENABLE => {
             let mut h = host();
             h.told_unread = h.unread;
-            *(data as *mut i32) = i32::from(!h.unread); // the sound (bit 1) never: nobody hears it
+            // The sound never, in no frame to come: the hard disable bit, without the audio bit.
+            *(data as *mut i32) = i32::from(!h.unread) | AV_HARD_DISABLE_AUDIO;
         }
         ENV_GET_VARIABLE_UPDATE => *(data as *mut bool) = false,
         ENV_GET_INPUT_DEVICE_CAPABILITIES => *(data as *mut u64) = 1 << DEVICE_JOYPAD | 1 << DEVICE_MOUSE,
@@ -313,11 +314,11 @@ mod tests {
         assert_eq!(frame(false, false, true), (-1, false));
         assert_eq!(frame(true, false, false), (-1, false));
         // One that asks is told (never its sound), and what it didn't draw can't be read.
-        assert_eq!(frame(false, true, true), (1, false));
-        assert_eq!(frame(true, true, false), (0, true));
-        assert_eq!(frame(false, true, true), (1, false));
+        assert_eq!(frame(false, true, true), (9, false));
+        assert_eq!(frame(true, true, false), (8, true));
+        assert_eq!(frame(false, true, true), (9, false));
         // NULL on a frame it was to draw, after one it drew, repeats that one.
-        assert_eq!(frame(false, true, false), (1, false));
+        assert_eq!(frame(false, true, false), (9, false));
         assert!(!host().refused.contains(&ENV_GET_AUDIO_VIDEO_ENABLE));
         host().unread = false;
     }

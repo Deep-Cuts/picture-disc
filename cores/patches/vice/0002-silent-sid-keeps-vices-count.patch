@@ -1,0 +1,470 @@
+Skip only what nobody can read when the frontend never uses the sound.
+
+For libretro/vice-libretro at cd72607de795d70fee50b77b8ada053c7847ef55, on
+top of 0001-audio-video-enable.patch. GPL-2.0-or-later, as VICE. How it was
+checked, and what it saves: docs/vice-patches.md.
+
+0001 clocked the SID for every cycle VICE asked for. VICE itself stops when
+its sound buffer is full and drops the cycles left over, so a state run ahead
+in a second instance could read other values from OSC3 and ENV3 than the
+unpatched core gives. This keeps VICE's count of samples and cycles in every
+sampling mode, dropped ones included, and leaves out only the filters, the
+output and the resampling.
+
+- It acts on the hard disable audio bit (8) of
+  RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, for a frontend that never plays
+  sound, as libretro/vice-libretro#579 does, and no longer on a frame without
+  the audio bit. Not while autoloadwarp listens to the sound.
+- "fast" sampling keeps its steps and leaves out the filters, so x64 saves
+  too.
+- The voices are clocked from event to event and not cycle by cycle: the
+  envelopes to their next rate counter match, the oscillators to the next
+  step of the noise register, with sync and ring modulation as they were
+  (EnvelopeGenerator::clock_many, WaveformGenerator::clock_steady).
+- The 6581 and 8580 filters' tables, which take longer to build than several
+  hundred frames to run, are built only when a sound is first made, and the
+  drive's motor isn't mixed in.
+
+diff --git a/libretro/libretro-core.c b/libretro/libretro-core.c
+index b61061bfb..8459a0e19 100644
+--- a/libretro/libretro-core.c
++++ b/libretro/libretro-core.c
+@@ -8504,7 +8504,10 @@ void retro_run(void)
+       if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av))
+          av = 3;
+       retro_video_skip = !(av & 1);
+-      resid_silent = !(av & 2);
++      /* The sound is left out only for a frontend that never uses it: the hard
++       * disable bit, not a frame without the audio bit. Autoloadwarp listens to it. */
++      resid_silent = (av & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO)
++            && (!opt_autoloadwarp || (opt_autoloadwarp & AUTOLOADWARP_MUTE));
+    }
+ 
+    /* Input poll */
+@@ -8652,6 +8655,11 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+    if (runstate == RUNSTATE_FIRST_START)
+    {
++      /* A SID that will make no sound is built without its filters' tables */
++      int av = 3;
++      if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av))
++         resid_silent = !!(av & RETRO_AV_ENABLE_HARD_DISABLE_AUDIO);
++
+       pre_main();
+ 
+ #if defined(__XVIC__)
+diff --git a/vice/src/drive/drive-sound.c b/vice/src/drive/drive-sound.c
+index 1cd8e82db..7742ff220 100644
+--- a/vice/src/drive/drive-sound.c
++++ b/vice/src/drive/drive-sound.c
+@@ -34,6 +34,7 @@
+ 
+ #ifdef __LIBRETRO__
+ extern bool sound_drive_mute;
++extern int resid_silent;  /* no sound is made (resid/sid.cc) */
+ #endif
+ 
+ static const signed char hum[] = {
+@@ -1506,7 +1507,7 @@ static int drive_sound_machine_calculate_samples(sound_t **psid, int16_t *pbuf,
+     int m, s;
+ 
+ #ifdef __LIBRETRO__
+-    if (sound_drive_mute)
++    if (sound_drive_mute || resid_silent)
+         return nr;
+ #endif
+ 
+diff --git a/vice/src/resid/envelope.h b/vice/src/resid/envelope.h
+index ab4d7e8c3..5474bb8f7 100644
+--- a/vice/src/resid/envelope.h
++++ b/vice/src/resid/envelope.h
+@@ -45,6 +45,8 @@ public:
+ 
+   void clock();
+   void clock(cycle_count delta_t);
++  // Exactly delta_t calls of clock(), in as few steps as its events allow.
++  void clock_many(cycle_count delta_t);
+   void reset();
+ 
+   void writeCONTROL_REG(reg8);
+diff --git a/vice/src/resid/filter8580new.cc b/vice/src/resid/filter8580new.cc
+index 890faa6b1..cb57c9028 100644
+--- a/vice/src/resid/filter8580new.cc
++++ b/vice/src/resid/filter8580new.cc
+@@ -29,6 +29,9 @@
+ #include "spline.h"
+ #include <math.h>
+ 
++// Set while the frontend never uses the core's sound (sid.cc).
++extern "C" int resid_silent;
++
+ namespace reSID
+ {
+ 
+@@ -248,7 +251,7 @@ static const double Vref = 4.7975; // 4.75V +1%
+ // ----------------------------------------------------------------------------
+ // Constructor.
+ // ----------------------------------------------------------------------------
+-Filter::Filter()
++void Filter::build_tables()
+ {
+   static bool class_init;
+ 
+@@ -627,6 +630,21 @@ Filter::Filter()
+ 
+     class_init = true;
+   }
++}
++
++Filter::Filter()
++{
++  // A SID that makes no sound reads none of the tables, which take longer to
++  // build than several hundred frames to run: they wait until it does.
++  ready = !resid_silent;
++  if (ready) {
++    build_tables();
++  }
++  else {
++    Vw_bias = nVgt = 0;
++  }
++  has_bias = false;
++  ext_in = 0;
+ 
+   enable_filter(true);
+   set_chip_model(MOS6581);
+@@ -636,6 +654,23 @@ Filter::Filter()
+ }
+ 
+ 
++// ----------------------------------------------------------------------------
++// The first sound of a SID made silent: build the tables, and set again what
++// was worked out from them.
++// ----------------------------------------------------------------------------
++void Filter::make_ready()
++{
++  build_tables();
++  ready = true;
++  if (has_bias) {
++    adjust_filter_bias(bias);
++  } else {
++    set_w0();
++  }
++  input(ext_in);
++}
++
++
+ // ----------------------------------------------------------------------------
+ // Enable filter.
+ // ----------------------------------------------------------------------------
+@@ -653,6 +688,8 @@ void Filter::enable_filter(bool enable)
+ // ----------------------------------------------------------------------------
+ void Filter::adjust_filter_bias(double dac_bias)
+ {
++  has_bias = true;
++  bias = dac_bias;
+   Vw_bias = int(dac_bias*model_filter[0].vo_N16);
+   set_w0();
+ 
+diff --git a/vice/src/resid/filter8580new.h b/vice/src/resid/filter8580new.h
+index ea1b24c71..8346a32f5 100644
+--- a/vice/src/resid/filter8580new.h
++++ b/vice/src/resid/filter8580new.h
+@@ -551,7 +551,18 @@ public:
+   // SID audio output (16 bits).
+   short output();
+ 
++  // Whether the tables are built; make_ready() builds them.
++  bool ready;
++  void make_ready();
++
+ protected:
++  void build_tables();
++
++  // What the tables' values were worked out from, for make_ready().
++  bool has_bias;
++  double bias;
++  short ext_in;
++
+   void set_sum_mix();
+   void set_w0();
+ 
+@@ -931,6 +942,7 @@ void Filter::input(short sample)
+   // The upside is that the MOS8580 "digi boost" works without a separate (DC)
+   // input interface.
+   // Note that the input is 16 bits, compared to the 20 bit voice output.
++  ext_in = sample;
+   model_filter_t& f = model_filter[sid_model];
+   ve = (sample*f.voice_scale_s14*3 >> 14) + f.mixer[0];
+ }
+diff --git a/vice/src/resid/sid.cc b/vice/src/resid/sid.cc
+index b171e5f75..f23a7c7a2 100644
+--- a/vice/src/resid/sid.cc
++++ b/vice/src/resid/sid.cc
+@@ -36,6 +36,10 @@ using namespace std;
+ #define round(x) (x>=0.0?floor(x+0.5):ceil(x-0.5))
+ #endif
+ 
++// Set while the frontend never uses the core's sound (libretro-core.c).
++extern "C" int resid_silent;
++int resid_silent = 0;
++
+ namespace reSID
+ {
+ 
+@@ -824,6 +828,11 @@ void SID::clock(cycle_count delta_t)
+     voice[i].wave.set_waveform_output(delta_t);
+   }
+ 
++  // No register a program reads depends on the filters.
++  if (unlikely(resid_silent)) {
++    return;
++  }
++
+   // Clock filter.
+   filter.clock(delta_t, voice[0].output(), voice[1].output(), voice[2].output());
+ 
+@@ -877,20 +886,206 @@ void SID::clock_silent()
+   }
+ }
+ 
+-extern "C" int resid_silent;
+-int resid_silent = 0;
++// ----------------------------------------------------------------------------
++// The same in as few steps as the state allows: what clock_silent() leaves
++// after delta_t cycles, worked out instead of counted. Between its events (a
++// step of the envelope, a shift of the noise register, a fading bit) a voice
++// only counts, so the cycles between two events can be added at once.
++// ----------------------------------------------------------------------------
++void EnvelopeGenerator::clock_many(cycle_count delta_t)
++{
++  while (delta_t > 0) {
++    // Nothing in a pipeline, and the rate counter neither at its period nor
++    // about to wrap: the next cycles only count it up.
++    if (likely(!state_pipeline && !envelope_pipeline && !exponential_pipeline
++               && !reset_rate_counter && rate_counter != rate_period)) {
++      cycle_count n = (rate_counter < rate_period ? rate_period : 0x7fff) - rate_counter;
++      if (n > delta_t) {
++        n = delta_t;
++      }
++      if (likely(n > 0)) {
++        env3 = envelope_counter;
++        rate_counter += n;
++        delta_t -= n;
++        continue;
++      }
++    }
++    clock();
++    delta_t--;
++  }
++}
++
++// How many cycles clock_steady() can take at once from here: none where the
++// output feeds back into the oscillator or the noise register (combined
++// waveforms), else up to the next fading bit or hard sync.
++cycle_count WaveformGenerator::steady_cycles() const
++{
++  cycle_count n = 0x100000;
++
++  if (unlikely(waveform > 0x8)
++      || ((waveform & 0x2) && unlikely(waveform & 0xd) && (sid_model == MOS6581))) {
++    return 0;
++  }
++  if (unlikely(test) && shift_register_reset && shift_register_reset - 1 < n) {
++    n = shift_register_reset - 1;
++  }
++  if (!waveform && floating_output_ttl && floating_output_ttl - 1 < n) {
++    n = floating_output_ttl - 1;
++  }
++  // Hard sync: the cycle the source's MSB rises in is a single one.
++  if (unlikely(sync)) {
++    if (sync_source->test) {
++      if (sync_source->msb_rising) {
++        return 0;
++      }
++    }
++    else if (sync_source->freq) {
++      reg24 left = (0x1800000 - sync_source->accumulator) & 0xffffff;
++      cycle_count rise = ((left ? left : 0x1000000) + sync_source->freq - 1) / sync_source->freq;
++      if (rise - 1 < n) {
++        n = rise - 1;
++      }
++    }
++  }
++  return n;
++}
++
++// delta_t cycles, at most steady_cycles(). It leaves out what the cycles after
++// it set again whatever it was: msb_rising, pulse_output, tri_saw_pipeline,
++// waveform_output and osc3, so at least two single cycles must follow.
++void WaveformGenerator::clock_steady(cycle_count delta_t)
++{
++  if (!waveform && floating_output_ttl) {
++    floating_output_ttl -= delta_t;
++  }
++  if (unlikely(test)) {
++    if (shift_register_reset) {
++      shift_register_reset -= delta_t;
++    }
++    return;
++  }
++  if (unlikely(delta_t <= 2)) {
++    while (delta_t-- > 0) {
++      clock();
++    }
++    return;
++  }
++
++  // Count the times bit 19 rises: the accumulator passing 0x080000 plus a
++  // multiple of 0x100000. The noise register shifts two cycles after each; a
++  // rise is at least 15 cycles from the next, so one at most is in the pipeline.
++  unsigned long long from = (unsigned long long)accumulator + 0x080000;
++  unsigned long long to = from + (unsigned long long)delta_t * freq;
++  cycle_count shifts = (cycle_count)((to >> 20) - (from >> 20));
++  cycle_count pending = 0;
++  if (shifts) {
++    cycle_count since = (cycle_count)((to & 0xfffff) / freq);
++    if (since < 2) {
++      pending = 2 - since;
++      shifts--;
++    }
++  }
++  if (shift_pipeline) {
++    shifts++;                     // delta_t > 2: it has come through
++  }
++  shift_pipeline = pending;
++  accumulator = (reg24)((to - 0x080000) & 0xffffff);
++
++  if (shifts) {
++    // bit0 = bit22 ^ bit17: up to 17 shifts read no bit made by one of them.
++    while (shifts > 0) {
++      cycle_count n = shifts < 17 ? shifts : 17;
++      reg24 in = ((shift_register >> (23 - n)) ^ (shift_register >> (18 - n))) & ((1 << n) - 1);
++      shift_register = ((shift_register << n) | in) & 0x7fffff;
++      shifts -= n;
++    }
++    set_noise_output();
++  }
++}
++
++void SID::clock_silent_many(cycle_count delta_t)
++{
++  int i;
++
++  while (delta_t > 4) {
++    cycle_count n = delta_t - 2;
++
++    if (unlikely(write_pipeline)) {
++      break;
++    }
++    for (i = 0; i < 3; i++) {
++      cycle_count steady = voice[i].wave.steady_cycles();
++      if (steady < n) {
++        n = steady;
++      }
++    }
++    if (unlikely(n <= 0)) {
++      clock_silent();
++      delta_t--;
++      continue;
++    }
++    for (i = 0; i < 3; i++) {
++      voice[i].envelope.clock_many(n);
++      voice[i].wave.clock_steady(n);
++    }
++    if (bus_value_ttl > 0 && bus_value_ttl <= n) {
++      bus_value = 0;
++    }
++    bus_value_ttl -= n;
++    delta_t -= n;
++    // The outputs and the latches of one cycle.
++    clock_silent();
++    clock_silent();
++    delta_t -= 2;
++  }
++  while (delta_t-- > 0) {
++    clock_silent();
++  }
++}
++
++// The cycles clock() would run for these samples, and no others: a full buffer
++// (a state of another instance of the core loaded, its clock far ahead) ends
++// them early, and VICE drops the rest.
++int SID::clock_silent_samples(cycle_count& delta_t, short* buf, int n, int interleave)
++{
++  cycle_count cycles = 0;
++  int s;
++
++  for (s = 0; s < n; s++) {
++    cycle_count next_sample_offset = sample_offset + cycles_per_sample;
++    cycle_count delta_t_sample = next_sample_offset >> FIXP_SHIFT;
++
++    if (delta_t_sample > delta_t) {
++      delta_t_sample = delta_t;
++    }
++    cycles += delta_t_sample;
++
++    if ((delta_t -= delta_t_sample) == 0) {
++      sample_offset -= delta_t_sample << FIXP_SHIFT;
++      break;
++    }
++
++    sample_offset = next_sample_offset & FIXP_MASK;
++    buf[s*interleave] = 0;
++  }
++
++  clock_silent_many(cycles);
++  return s;
++}
+ 
+ int SID::clock(cycle_count& delta_t, short* buf, int n, int interleave)
+ {
+   // SAMPLE_FAST clocks in steps set by its samples, and which steps are taken
+-  // changes what OSC3 reads (noise), so it always makes its sound.
++  // changes what OSC3 reads (noise), so it keeps them: clock(delta_t) leaves
++  // out the filters alone.
+   if (unlikely(resid_silent) && sampling != SAMPLE_FAST) {
+-    for (cycle_count i = delta_t; i > 0; i--) {
+-      clock_silent();
+-    }
+-    delta_t = 0;
+-    return 0;
++    return clock_silent_samples(delta_t, buf, n, interleave);
+   }
++#if NEW_8580_FILTER
++  if (unlikely(!filter.ready) && !resid_silent) {
++    filter.make_ready();
++  }
++#endif
+   switch (sampling) {
+   default:
+   case SAMPLE_FAST:
+diff --git a/vice/src/resid/sid.h b/vice/src/resid/sid.h
+index 154c30dfa..0b8070916 100644
+--- a/vice/src/resid/sid.h
++++ b/vice/src/resid/sid.h
+@@ -57,6 +57,11 @@ public:
+   int clock(cycle_count& delta_t, short* buf, int n, int interleave = 1);
+   // Clocking with no sound made: what a program can read stays as clock() leaves it.
+   void clock_silent();
++  // Exactly delta_t calls of clock_silent().
++  void clock_silent_many(cycle_count delta_t);
++  // clock(delta_t, buf, n, interleave) with no sound made: the same cycles, the same
++  // count of samples, all of them 0.
++  int clock_silent_samples(cycle_count& delta_t, short* buf, int n, int interleave);
+   void reset();
+ 
+   // Read/write registers.
+diff --git a/vice/src/resid/wave.h b/vice/src/resid/wave.h
+index e830bf050..ec1f5e518 100644
+--- a/vice/src/resid/wave.h
++++ b/vice/src/resid/wave.h
+@@ -43,6 +43,9 @@ public:
+ 
+   void clock();
+   void clock(cycle_count delta_t);
++  // clock(), set_waveform_output() of many cycles at once (sid.cc, clock_silent_many).
++  cycle_count steady_cycles() const;
++  void clock_steady(cycle_count delta_t);
+   void synchronize();
+   void reset();
+ 

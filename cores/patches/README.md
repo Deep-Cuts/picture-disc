@@ -3,8 +3,8 @@
 Patches to the pinned cores (`cores/cores.toml`), in a folder per source
 repository: `vice/` is libretro/vice-libretro, which both `vice_x64sc` and
 `vice_x64` are built from. A core is built with the patches its table in
-`cores.toml` lists, in that order, and no others: `vice_x64sc` with
-`vice/0001`, `vice_x64` with none.
+`cores.toml` lists, in that order, and no others: `vice_x64sc` with all of
+`vice/`, `vice_x64` with all but `0003`, which is x64sc's VIC-II.
 
 **Licence.** Each patch changes a core's source, so it carries that core's
 licence, not this repository's MIT licence: everything under `vice/` is
@@ -29,3 +29,7 @@ and what it saves.
   `RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE`. Frames the frontend won't read
   aren't rendered, and sound it won't hear isn't made; what a game can read,
   and every frame that is drawn, stays the same.
+- `vice/0002-silent-sid-keeps-vices-count.patch`: a fix to 0001's silent
+  sound, on the hard disable audio bit of the same call: the SID is clocked
+  for exactly the cycles VICE would give it, in as few steps as its state
+  allows, and nothing is built or mixed for a sound nobody hears.
