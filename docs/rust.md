@@ -675,8 +675,7 @@ takes by rule. `vice_x64` runs as the opt-in alternate it was
 (`--core vice_x64`, with a live test that skips without its core). The
 text reader keeps each 8 by 8 cell of the picture as a 64-bit mask, so a
 place in memory is checked in a few comparisons a cell; walk.py's
-`re` patterns run on `fancy-regex` (section 5). DOS walks wait for DOS's
-text reader (task bd3c3826) and are refused until then.
+`re` patterns run on `fancy-regex` (section 5).
 
 - **Fixtures:** `scripts/parity picks c64-hop c64-hopcut` walks the
   made-up games with both builds (tests/c64prog.py, ported as a test
@@ -719,7 +718,7 @@ Task c7928dff ported zx.py (`disc::zx`): `.tap` and `.tzx` blocks, the
 loading screens on a tape and the watch that waits for one, the ROM font
 check and what a poke changed, with the walker's Spectrum keys and the
 `loading` line in the session. The Spectrum picks takes by rule in
-`capture`, `batch` and `dev timeline`; DOS is the last that doesn't.
+`capture`, `batch` and `dev timeline`.
 
 - **Fixtures:** `scripts/parity picks oneway 666 snakez80 snake` (the first
   three walked, Snake by its per-dump script): reports aside timing, PNGs
@@ -752,6 +751,59 @@ check and what a poke changed, with the walker's Spectrum keys and the
 - **Batch:** 14.9 s of wall at 6 jobs against 74.4 s, 12,848 dumps an hour
   against 2,565. `scripts/library-run` now batches the Spectrum with
   `picture-disc-rs`.
+
+## What the DOS port measured (2026-12-17)
+
+Task bd3c3826 ported the rest of dos.py and images.py (`disc::dos`,
+`disc::images`): games on ISO 9660 CDs, raw tracks, cue sheets and FAT12
+floppies, a big file left on disk, the drives mounted and booted, a CD
+keyed by its first data track, and the screen's text read in the VGA
+card's fonts (`disc::dos::text`). With the Spectrum in, every system picks
+takes by rule in the Rust build, and `batch` refuses none. DOSBox Pure's
+thread needed nothing new in `retro`: waiting for it to sleep, `reload`,
+`revive` and the clock were there since task 2b48034a, and now have tests
+on a made-up core.
+
+- **Fixtures:** `scripts/parity picks` on the seven DOS games: reports
+  aside timing, PNGs and fixtures the same in both builds, and the
+  fixtures the same as tests/fixtures'.
+- **Tests:** test_dos.py's cases are in `crates/disc/tests/dos.rs` and
+  `retro`'s own tests, with test_library.py's DOS CDs. Live at the pin
+  (`crates/disc/tests/capture.rs`): six of the walks, and `RTC.COM` from
+  its folder (90-01-01 00:00:34 at frame 2400, take `a5265ed7db47d154`),
+  a CD, a raw track, a floppy, a game's conf, and an 800 MB CD under the
+  768 MB cap. Zmiy's walk is left to `parity picks`, for its CPU (7bb28d24).
+- **Proof set:** `scripts/parity batch --system dos` on the 17 games of
+  `tests/proof/dos.txt` (dos.md's): 0 of 17 differ, `runs.tsv`'s rows
+  included, 34 takes. Liquid War, the `launch` error there, is the same
+  started by a script naming `LWDOS.EXE` (five takes, 152 MB at the peak
+  against Python's 217), though dos.md saw its walk vary between runs.
+  Emeritus Pong passes the 120 s CPU limit in both builds; with the limit
+  raised to 900 s they give the same take and five rejects, at 150 s of
+  CPU in Rust and 170 s in Python.
+- **Disk images and errors:** ten ways of starting `RTC.COM` (CD, cue in a
+  folder and alone, floppy, booted floppy, conf, settings, `DOSBOX.BAT`,
+  an install beside its CD, the 800 MB CD) at two frames: 0 differ. A
+  program that quits at once, two programs with no way to choose, a
+  folder with no program and an unreadable CD give the same errors.
+  A `scan` of all of these, the proof set and the test ROMs, with
+  `--system dos` and without, writes the same `hashes.jsonl` byte for
+  byte.
+- **Speed,** CPU a dump on the desktop under `LOWPRIO_HERE=1 lowprio`, 90 s
+  of game at 5 jobs, the 15 games captured of the 17:
+
+| Build | Median | Mean | 90th percentile | All 15 | Emulation share |
+|---|---|---|---|---|---|
+| Python | 33.0 s | 35.9 s | 62.5 s | 538 s | not recorded |
+| Rust | 17.8 s | 20.3 s | 35.1 s | 305 s | 98% (90% at the least) |
+
+  1.8 times less, and at the 18 s target; what is left is DOSBox Pure.
+  Most of Python's extra was its pickers and the text reader: Block Drop
+  goes from 12.8 s to 2.4 s, Zmiy, nearly all emulation, from 71 s to
+  59 s.
+- **Batch:** 125.6 s of wall at 5 jobs against 183.1 s, 487 dumps an hour
+  against 334. `scripts/library-run` now batches DOS, and so every
+  system, with `picture-disc-rs`.
 
 ## What the silent SID measured (2026-12-17)
 
@@ -868,8 +920,8 @@ programs), `batch` and `cost` (`disc::library`, `disc::images`,
 `disc::lists`, `disc::batch`). A batch's workers are threads that each
 wait on one child, so a child dies with the thread that started it and
 never outlives the batch; SIGINT and SIGTERM kill every child's group and
-keep no half report. `batch` captures GB, GBC and NES and refuses other
-systems' dumps until their pickers are in. The place image builds the
+keep no half report. `batch` captured GB, GBC and NES then, and refused other
+systems' dumps until their pickers were in. The place image builds the
 binary, and `scripts/library-run` runs `picture-disc-rs` for GB, GBC and
 NES.
 
@@ -877,9 +929,7 @@ NES.
   a game, copies, a cue with its tracks, zips with none, two or a DOS game,
   unreadable files) and rime's GB, GBC and NES folders (2,111 dumps) write
   the same `hashes.jsonl` byte for byte and say the same, by system and
-  with `--each`. One difference on purpose: a DOS game the Rust build
-  can't read yet (a cue sheet, disk images) gets no line, so the Python
-  version still reads it. Scanning is the network's: 14 s for the three
+  with `--each`. Scanning is the network's: 14 s for the three
   folders over SMB in either build. `side_of` agrees with Python's regex on
   30,870 made-up names.
 - **Lists:** `lists update` from GitHub into empty work folders wrote the
