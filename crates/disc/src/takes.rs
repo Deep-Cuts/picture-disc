@@ -87,6 +87,12 @@ pub const TEXT_MIN: f64 = 12.0;
 /// prologue 99% (2026-12-17). A title a walk found keeps TEXT_SHARE: 666's tutorial page, words
 /// in its own font, is 68%.
 pub const TITLE_TEXT_SHARE: f64 = 0.8;
+/// A frame of play that answered the pad is a page of text only when this share of its filled
+/// cells stand in words (pixels::Page), in this many rows or more: a board of tiles reads as
+/// glyphs, and a score line is words too. Of 66 such frames of play marked by eye 64 fell
+/// under the share, and 30 of 34 menus stayed over it (2026-12-18).
+pub const LETTERS: f64 = 0.2;
+pub const LINES: f64 = 4.0;
 /// A known bad screen matches with up to this many of 192 cells different.
 pub const SCREEN_CELLS: usize = 4;
 /// A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
@@ -317,6 +323,13 @@ pub fn num<F: Fields + ?Sized>(facts: &F, key: &str) -> Option<f64> {
 /// A page of text: most of what is on the screen is font glyphs (pixels::text_page), or for
 /// a title the Start probe found nearly all of it (TITLE_TEXT_SHARE).
 pub fn is_text<F: Fields + ?Sized>(facts: &F, kind: &str) -> bool {
+    // Play on a tiled board reads as glyphs: a frame of play is text only when it has words to
+    // read, LETTERS of its cells in LINES rows or more.
+    if let ("snap", true, Some(letters)) = (kind, truthy(facts.field("answers")), num(facts, "letters")) {
+        if letters < LETTERS * num(facts, "filled").unwrap_or(0.0) || num(facts, "lines").unwrap_or(0.0) < LINES {
+            return false;
+        }
+    }
     let share = if kind == "title" && truthy(facts.field("start")) { TITLE_TEXT_SHARE } else { TEXT_SHARE };
     match num(facts, "glyphs") {
         Some(glyphs) => glyphs >= TEXT_MIN && glyphs >= share * num(facts, "filled").unwrap_or(0.0),
@@ -863,6 +876,11 @@ mod tests {
         assert_eq!(snap(json!({"moves": 0.3})), ["still"]);
         assert_eq!(snap(json!({"repeats": false})), ["unstable"]);
         assert_eq!(snap(json!({"glyphs": 60, "filled": 80})), ["text"]);
+        // A board of tiles reads as glyphs; words are what makes a page, once the pad is answered.
+        assert!(snap(json!({"answers": true, "glyphs": 60, "filled": 80, "letters": 10, "lines": 5})).is_empty());
+        assert!(snap(json!({"answers": true, "glyphs": 60, "filled": 80, "letters": 40, "lines": 3})).is_empty());
+        assert_eq!(snap(json!({"answers": true, "glyphs": 60, "filled": 80, "letters": 40, "lines": 4})), ["text"]);
+        assert_eq!(snap(json!({"glyphs": 60, "filled": 80, "letters": 10, "lines": 5})), ["text"]);
         assert_eq!(snap(json!({"answers": false})), ["story"]);
         let sig = "123".repeat(192);
         let f = facts(json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "moves": 0.8, "apart": 0.6}), json!({"screen": sig}));

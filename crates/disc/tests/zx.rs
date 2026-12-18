@@ -342,7 +342,7 @@ fn test_basics_own_words_tell_its_screen() {
 fn test_the_fingerprints() {
     assert_eq!(Font::rom().len(), 95);
     assert!(!Font::rom().has(0)); // space is no character
-    assert_eq!(zx::text(&[0; 100], 10, 10, Font::rom()), zx::Text { rom: 0, any: 0, filled: 0 });
+    assert_eq!(zx::text(&[0; 100], 10, 10, Font::rom()), zx::Text::default());
 }
 
 /// A made-up font: each letter's own two bars, in columns 1 to 6, rows 1 to 6.
