@@ -969,3 +969,16 @@ fn test_only_the_c64_walk_ends_early() {
         assert!(!walk::walk_of(s).expect("a walk").ends, "measured on the C64's library only");
     }
 }
+
+#[test]
+fn test_the_machines_own_screen_is_its_words_in_its_colours() {
+    let walk = walk::walk_of("c64").unwrap();
+    let (blue, light) = (walk.machine[0], walk.machine[1]);
+    let basic = [light, light, blue, blue, light, blue];
+    // Streets of London's BASIC screen was kept as its title (2026-12-17)
+    assert!(walk.machine_screen("SEARCHING\nFOUND STREETS O'LONDON\nLOADING\nREADY.", &basic));
+    assert!(!walk.machine_screen("WHAT IS YOUR NAME?", &basic)); // a game played in BASIC's colours
+    assert!(!walk.machine_screen("READY.", &[light, blue, 0xFFFFFF])); // a game's own picture
+    let dos = walk::walk_of("dos").unwrap(); // no machine colours: never one
+    assert!(!dos.machine_screen("C:\\>", &[0, 0xAAAAAA]));
+}
