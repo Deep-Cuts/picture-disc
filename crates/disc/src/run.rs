@@ -613,7 +613,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let mut walker = rules.map(|r| {
         let r = if core.has_devices() { r.plugged() } else { r };
         let sides = dump.disks.as_deref().map_or(Vec::new(), walk::disk_sides);
-        walk::Walker::new(&r, av.fps, true, &started, &sides)
+        let mut w = walk::Walker::new(&r, av.fps, true, &started, &sides);
+        w.slow = !r.retry.is_empty() && r.retry.iter().all(|(k, v)| options.iter().any(|(o, x)| o == k && x == v));
+        w
     });
     let reader = walker.as_ref().and_then(|_| walk::walk_of(system.id)).and_then(|w| w.text);
     let total = ((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64;

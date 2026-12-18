@@ -109,6 +109,17 @@ pub const FROZEN: f64 = 60.0;
 pub const IGNORED: usize = 3;
 /// Seconds a flat screen is waited out before pressing anyway.
 pub const LOADING: f64 = 60.0;
+/// On a walk that may end early (Walk.ends): how long the machine's prompt must wait unchanged
+/// under nothing running for the walk to be over (READY_SECONDS), and any other screen of the
+/// machine's (HUNG); how long a program must have left no word of the machine's on a screen in
+/// the machine's colours to count as running (OWN_WORDS); how long a frozen screen, or a still
+/// one after the last of MOST presses (still for QUIET first), is given before it is over.
+/// None of 8,670 C64 walks kept a take from later than the last two allow (docs/c64-cost.md).
+pub const READY_SECONDS: f64 = 10.0;
+pub const HUNG: f64 = 30.0;
+pub const OWN_WORDS: f64 = 3.0;
+pub const SPENT: f64 = 20.0;
+pub const QUIET: f64 = 5.0;
 /// Frames between the keys of a typed answer.
 pub const GAP: u64 = 6;
 /// Share of a text screen's characters that change when it moves on.
@@ -168,6 +179,8 @@ pub struct Walk {
     pub joystick: Vec<Move>,
     /// A screen asking for a click gets one (prompts).
     pub mouse: bool,
+    /// The walk may end before its length once nothing later could add a take (Walker.over).
+    pub ends: bool,
     /// How to start a dump the core's own autostart would start wrong: given its name and bytes,
     /// the core options to pin and the inputs that start it, or None to leave it be.
     pub boot: Option<Boot>,
@@ -196,6 +209,7 @@ impl Walk {
             keyboard: false,
             joystick: Vec::new(),
             mouse: false,
+            ends: false,
             boot: None,
         }
     }
@@ -221,6 +235,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
             // slower (a disk load takes a minute or more), but some fast loaders need it.
             retry: vec![("vice_drive_true_emulation".into(), "enabled".into())],
             retry_for: vec![".d64", ".g64", ".d71", ".d81", ".m3u"],
+            ends: true,
             boot: Some(c64_boot),
             ..Walk::new(&[
                 ("k:space", 6),
@@ -625,6 +640,14 @@ static JOYSTICK_NEEDED: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// A BASIC error, which a program that failed leaves where the machine's words have scrolled off.
+static C64_ERROR: LazyLock<Regex> = LazyLock::new(|| re(r"\?[A-Z' ]+ ERROR\b"));
+
+/// Whether a screen's text ends at BASIC's prompt: nothing runs, and nothing will by itself.
+fn at_ready(text: &str) -> bool {
+    py_splitlines(text).into_iter().map(py_strip).rfind(|l| !l.is_empty()) == Some("READY.")
+}
+
 /// Whether a screen's text says the game needs a joystick.
 pub fn joystick_said(text: &str) -> bool {
     found(&JOYSTICK_NEEDED, &upper(text))
@@ -953,6 +976,17 @@ pub struct Walker {
     mouse: bool,
     paper: Option<(usize, usize, usize, usize)>,
     shown: bool,
+    ends: bool,
+    /// Whether this is the walk on slower hardware (Walk.retry), which a load may keep still for
+    /// longer than a walk that isn't: only an idle prompt ends it early.
+    pub slow: bool,
+    /// Nothing later can add a take: the walk ends here, not at its length.
+    pub over: bool,
+    // The machine's screen before the start, as text, and the frame it was first so; the frame
+    // since which no word of the machine's has been on it; the frame the picture froze.
+    words: (u64, String),
+    own_words: Option<u64>,
+    froze: Option<u64>,
     fps: f64,
     pub inputs: Vec<Press>,
     pub log: Vec<Map<String, Value>>,
@@ -999,6 +1033,12 @@ impl Walker {
             mouse: walk.mouse,
             paper: walk.paper,
             shown: walk.shown,
+            ends: walk.ends && look,
+            slow: false,
+            over: false,
+            words: (0, String::new()),
+            own_words: None,
+            froze: None,
             fps,
             inputs: first.to_vec(),
             log: Vec::new(),
@@ -1040,6 +1080,34 @@ impl Walker {
 
     fn waiting(&self, grid: &Grid) -> bool {
         (!self.machine.is_empty() && self.own(grid)) || (self.paper.is_some() && self.striped(grid))
+    }
+
+    /// Before the start, on the machine's own screen: whether a program is running there all the
+    /// same (a text adventure in BASIC's colours has left none of the machine's words). Sets
+    /// `over` when none will: the prompt idle, or on a walk that isn't `slow` any text hung.
+    fn running(&mut self, f: u64, text: &mut dyn FnMut() -> String) -> bool {
+        if !self.ends || f % self.frames(1.0).max(1) as u64 >= crate::run::SAMPLE {
+            return false;
+        }
+        let now = text();
+        if now.trim().is_empty() || machine_text(&now, self.said) || found(&C64_ERROR, &now) {
+            self.own_words = None;
+        } else {
+            let since = *self.own_words.get_or_insert(f);
+            if (f - since) as i64 >= self.frames(OWN_WORDS) {
+                return true;
+            }
+        }
+        if now != self.words.1 {
+            self.words = (f, now);
+            return false;
+        }
+        // What it was started with may still be typing (a tape stopped, then loaded by name).
+        let same = f as i64 - (self.words.0 as i64).max(self.last.unwrap_or(0));
+        let words = &self.words.1;
+        self.over =
+            !words.trim().is_empty() && (at_ready(words) && same >= self.frames(READY_SECONDS) || !self.slow && same >= self.frames(HUNG));
+        false
     }
 
     fn frames(&self, seconds: f64) -> i64 {
@@ -1094,15 +1162,26 @@ impl Walker {
             if fi < self.frames(EARLIEST) {
                 return Vec::new();
             }
-            if fi < self.frames(LATEST) && self.waiting(whole.unwrap_or(grid)) {
+            if fi < self.frames(LATEST) && self.waiting(whole.unwrap_or(grid)) && !self.running(f, text) {
                 return Vec::new();
             }
             self.start = Some(f);
             self.ran = fi < self.frames(LATEST);
         }
         self.blank = self.flat.is_some_and(|fl| fi - fl as i64 >= self.frames(STILL));
-        self.frozen = fi - self.moved as i64 >= self.frames(FROZEN)
-            && self.log.iter().filter(|p| p["frame"].as_u64().unwrap_or(0) > self.moved).count() >= IGNORED;
+        let ignored = self.log.iter().filter(|p| p["frame"].as_u64().unwrap_or(0) > self.moved).count() >= IGNORED;
+        self.frozen = fi - self.moved as i64 >= self.frames(FROZEN) && ignored;
+        self.froze = if self.frozen { self.froze.or(Some(f)) } else { None };
+        if self.ends && !self.slow {
+            let spent = self.frames(SPENT);
+            // A screen that ignored IGNORED presses is given until it counts as frozen: a frozen
+            // walk is walked again.
+            let still = self.log.len() >= MOST
+                && !ignored
+                && fi - self.last.unwrap_or(0) >= spent
+                && fi - self.moved as i64 >= spent + self.frames(QUIET);
+            self.over = still || self.froze.is_some_and(|z| fi - z as i64 >= spent);
+        }
         if self.log.len() >= MOST {
             return Vec::new();
         }
@@ -1224,6 +1303,10 @@ impl Observer for Walker {
 
     fn wants_whole(&self) -> bool {
         self.paper.is_some()
+    }
+
+    fn over(&self) -> bool {
+        self.over
     }
 }
 
