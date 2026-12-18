@@ -8,14 +8,17 @@
 //!
 //! `check` is the list's own check (`verdicts check`, and masters' check reads the same): every
 //! line parses, a file named for a system holds only that system, one line per take, no `best`
-//! and `bad` on one take. `merge` is `picture-disc verdicts import`: a contact sheet's file
+//! and `bad` on one take. A take may be marked under the other kind than the rules gave it: a
+//! title screen kept as gameplay, moved to the title. Where a person put the kept takes in order,
+//! `best` is the first and `@2`, `@3` in an `ok` line's ref say the places after it. `merge` is `picture-disc verdicts import`: a contact sheet's file
 //! joins the work folder's list, a take's new line replacing its old one. `ranked` applies
 //! verdicts to a dump's takes for publishing.
 //!
 //! `replay` judges every take with an ok, best or bad verdict again from the facts its dump's
 //! report saved (takes::judge, with the work folder's known screens), so a rule change is
 //! measured on real takes: how many bad takes the rules catch, and how many good ones they turn
-//! down. `duplicate` depends on the takes around it and isn't replayed; a take judged only a
+//! down. A take marked bad with no reason was only left out, and one marked under the other kind
+//! was moved: neither says the rules were wrong about it, so neither is judged. `duplicate` depends on the takes around it and isn't replayed; a take judged only a
 //! duplicate counts as passing.
 //!
 //! Takes marked `boot` add their screens to the known bad ones (screens/<system>.tsv).
@@ -51,6 +54,14 @@ impl Verdict {
     /// What one line is about: a take, or every take of a kind (`none`, take `*`).
     pub fn key(&self) -> (String, String, String, String) {
         (self.system.clone(), self.sha1.clone(), self.kind.clone(), self.take.clone())
+    }
+
+    /// The place a person gave a take among its kind's: 1 for `best`, n for `@n` in the ref.
+    pub fn place(&self) -> Option<usize> {
+        if self.verdict == "best" {
+            return Some(1);
+        }
+        self.r#ref.split_whitespace().find_map(|w| w.strip_prefix('@')?.parse().ok())
     }
 
     pub fn line(&self) -> String {
@@ -232,16 +243,18 @@ fn field<'a>(t: &'a Value, k: &str) -> &'a str {
 
 /// A dump's takes after the verdicts on them (design section 7, How they are ranked):
 /// `none` drops every take of its kind, `bad` drops a take, `ok` or `best` brings back a
-/// take the rules turned down (after the kept ones), and `best` goes first. Each take comes
-/// back with its new rank, 1 first in each kind. A contributed take comes back as a
+/// take the rules turned down (after the kept ones) or one of the other kind (after those, as
+/// this kind), and `best` goes first, then the takes given a place (`@2`), in order. Each take
+/// comes back with its new rank, 1 first in each kind. A contributed take comes back as a
 /// turned-down one does, after them.
 pub fn ranked(report: &Value, lines: &[Verdict]) -> Vec<Value> {
     let (system, sha1) = (report.get("system").and_then(Value::as_str), report.get("sha1").and_then(Value::as_str));
-    let mut mine: HashMap<(&str, &str), &str> = HashMap::new();
+    let mut mine: HashMap<(&str, &str), &Verdict> = HashMap::new();
     for v in lines.iter().filter(|v| Some(v.system.as_str()) == system && Some(v.sha1.as_str()) == sha1) {
-        mine.insert((&v.kind, &v.take), &v.verdict);
+        mine.insert((&v.kind, &v.take), v);
     }
-    let said = |kind: &str, take: &str| mine.get(&(kind, take)).copied();
+    let said = |kind: &str, take: &str| mine.get(&(kind, take)).map(|v| v.verdict.as_str());
+    let good = |kind: &str, t: &Value| matches!(said(kind, field(t, "take")), Some("ok" | "best"));
     let mut out = Vec::new();
     for kind in KINDS {
         if said(kind, "*") == Some("none") {
@@ -249,15 +262,19 @@ pub fn ranked(report: &Value, lines: &[Verdict]) -> Vec<Value> {
         }
         let mut kept: Vec<&Value> = takes_of(report, "takes").filter(|t| field(t, "kind") == kind).collect();
         kept.sort_by(|a, b| a["rank"].as_f64().unwrap_or(0.0).total_cmp(&b["rank"].as_f64().unwrap_or(0.0)));
-        let back = takes_of(report, "rejects")
-            .chain(takes_of(report, "contributed"))
-            .filter(|t| field(t, "kind") == kind && matches!(said(kind, field(t, "take")), Some("ok" | "best")));
+        let back = takes_of(report, "rejects").chain(takes_of(report, "contributed")).filter(|t| field(t, "kind") == kind && good(kind, t));
         let mut these: Vec<&Value> = kept.into_iter().chain(back).filter(|t| said(kind, field(t, "take")) != Some("bad")).collect();
-        these.sort_by_key(|t| said(kind, field(t, "take")) != Some("best"));
+        for t in takes_of(report, "takes").chain(takes_of(report, "rejects")).chain(takes_of(report, "contributed")) {
+            if field(t, "kind") != kind && good(kind, t) && !these.iter().any(|o| field(o, "take") == field(t, "take")) {
+                these.push(t);
+            }
+        }
+        these.sort_by_key(|t| mine.get(&(kind, field(t, "take"))).and_then(|v| v.place()).unwrap_or(usize::MAX));
         for (n, t) in these.into_iter().enumerate() {
             let mut t = t.clone();
             if let Some(o) = t.as_object_mut() {
                 o.insert("rank".into(), (n + 1).into());
+                o.insert("kind".into(), kind.into());
             }
             out.push(t);
         }
@@ -289,7 +306,7 @@ pub fn replay(work: &Path, lines: &[Verdict]) -> Replay {
     let mut out = Replay::default();
     let mut known: HashMap<String, Vec<(String, String)>> = HashMap::new();
     for v in lines {
-        if v.verdict == "none" {
+        if v.verdict == "none" || (v.verdict == "bad" && v.reason.is_empty()) {
             continue;
         }
         let r = report(work, &v.system, &v.sha1);
@@ -297,6 +314,10 @@ pub fn replay(work: &Path, lines: &[Verdict]) -> Replay {
             takes_of(r, "takes").chain(takes_of(r, "rejects")).find(|t| field(t, "take") == v.take && field(t, "kind") == v.kind).cloned()
         });
         let Some(entry) = entry else {
+            let moved = r.as_ref().is_some_and(|r| takes_of(r, "takes").chain(takes_of(r, "rejects")).any(|t| field(t, "take") == v.take));
+            if moved {
+                continue;
+            }
             let sent = crate::verify::contributed(work, &v.system, &v.sha1);
             if !sent.takes.iter().any(|t| field(t, "take") == v.take) {
                 out.gone.push((v.clone(), Vec::new())); // a contributed take has no facts to judge: left out

@@ -385,7 +385,7 @@ fn test_computers_walk_for_their_length() {
 /// A report of these kinds of take, as a capture gives it.
 fn takes(sha1: &str, system: &str, kinds: &[&str]) -> Value {
     let mut r = report(sha1, system, 0.01);
-    r["takes"] = kinds.iter().map(|k| json!({"kind": k, "take": "a".repeat(16), "frame": 1})).collect();
+    r["takes"] = kinds.iter().map(|k| json!({"kind": k, "take": if *k == "title" { "a" } else { "b" }.repeat(16), "frame": 1})).collect();
     r
 }
 
@@ -447,6 +447,10 @@ fn a_games_next_copy_is_played_only_while_a_picture_is_missing() {
     assert_eq!(played, [vec!["hop-2.prg", "moth.prg", "wasp.prg"], vec!["hop.prg", "wasp-2.prg"], vec!["unknown.prg"]]);
     // A title marked bad is no title: the next batch plays that game's next copy, and only that.
     let mark = format!("{}\nc64\t{}\ttitle\t{}\tbad\twrong\t\t2026-12-18\n", disc::verdicts::HEADER, sha(b"moth"), "a".repeat(16));
+    // Unless a person made another of its pictures the title.
+    let moved = format!("{mark}c64\t{}\ttitle\t{}\tbest\t\t\t2026-12-18\n", sha(b"moth"), "b".repeat(16));
+    std::fs::write(s.work.join("verdicts.tsv"), moved).unwrap();
+    assert_eq!(rounds(&s, &mut s.plan(), &make).unwrap(), Vec::<Vec<&str>>::new());
     std::fs::write(s.work.join("verdicts.tsv"), mark).unwrap();
     assert_eq!(rounds(&s, &mut s.plan(), &make).unwrap(), [vec!["moth-2.prg"]]);
     std::fs::remove_file(s.work.join("verdicts.tsv")).unwrap();
