@@ -968,14 +968,20 @@ impl<M: Machine> Session<M> {
         let r = &self.pixels[&key];
         let (px, w, h) = (&r.pixels, r.width as usize, r.height as usize);
         let mut machine = r.machine;
-        let (glyphs, filled) = match font {
+        let (glyphs, filled, words) = match font {
             "rom" => {
                 let text = zx::text(px, w, h, zx::Font::rom());
-                machine = zx::basic_screen(px, text.rom, text.filled);
-                (text.any, text.filled)
+                machine = zx::basic_screen(px, text.rom, text.filled) && zx::basic_says(&zx::read(px, w, h));
+                (text.any, text.filled, Some((text.letters, text.lines)))
             }
-            "dos" => crate::dos::letters(px, w, h),
-            _ => pixels::text_page_with(px, w, h, self.sampler.tally()),
+            "dos" => {
+                let (glyphs, filled) = crate::dos::letters(px, w, h);
+                (glyphs, filled, None)
+            }
+            _ => {
+                let page = pixels::page(px, w, h, self.sampler.tally());
+                (page.glyphs, page.filled, Some((page.letters, page.lines)))
+            }
         };
         let mut facts = Facts::new();
         facts.insert("take".into(), pixels::take_id(r.width, r.height, px).into());
@@ -984,6 +990,10 @@ impl<M: Machine> Session<M> {
         facts.insert("repeats".into(), r.repeats.into());
         facts.insert("glyphs".into(), glyphs.into());
         facts.insert("filled".into(), filled.into());
+        if let Some((letters, lines)) = words {
+            facts.insert("letters".into(), letters.into());
+            facts.insert("lines".into(), lines.into());
+        }
         facts.insert("screen".into(), pixels::screen(px, w, h).into());
         if machine {
             facts.insert("machine".into(), true.into());

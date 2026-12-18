@@ -462,6 +462,8 @@ struct Cell {
     two: bool,
     rom: bool,
     shape: Option<u64>,
+    /// The ink of a character, the ROM's or a letter shape: what words are read from.
+    ink: Option<u64>,
 }
 
 /// The 768 attribute cells inside the border, row by row, each as its 64 pixels; none when
@@ -493,10 +495,11 @@ fn cell(px: &[u32; 64], font: &Font) -> Cell {
     // The lower colour's ink, then the higher's.
     let (a, b) = if first < second { (of_first, !of_first) } else { (!of_first, of_first) };
     if font.has(a) || font.has(b) {
-        return Cell { two: true, rom: true, shape: None };
+        return Cell { two: true, rom: true, shape: None, ink: Some(if font.has(a) { a } else { b }) };
     }
     let ink = if a.count_ones() <= b.count_ones() { a } else { b }; // the colour drawn less: the letter's
-    Cell { two: true, rom: false, shape: letter(ink).then_some(ink) }
+    let shape = letter(ink).then_some(ink);
+    Cell { two: true, rom: false, shape, ink: shape }
 }
 
 /// Whether a cell's ink could be a letter of a font: 4 to 40 of its 64 pixels (as
@@ -519,7 +522,7 @@ fn shapes(cells: &[Cell]) -> HashMap<u64, usize> {
 }
 
 /// What a Spectrum screen's cells show, over the 768 inside the border.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Text {
     /// Cells showing a character of the ROM's font, in either colour of their two.
     pub rom: usize,
@@ -528,6 +531,9 @@ pub struct Text {
     pub any: usize,
     /// Cells with two colours in them.
     pub filled: usize,
+    /// Cells that stand in words, and the rows with one (pixels::Page).
+    pub letters: usize,
+    pub lines: usize,
 }
 
 /// Read a screen's text once for both counts: `rom_text`'s (`rom`, `filled`) and `font_text`'s
@@ -550,7 +556,15 @@ pub fn text(pixels: &[u32], width: usize, height: usize, font: &Font) -> Text {
     let rom = cells.iter().filter(|c| c.rom).count();
     let repeated: Vec<usize> = shapes(&cells).into_values().filter(|&n| n >= 2).collect();
     let own = if repeated.len() >= FONT_SHAPES { repeated.iter().sum() } else { 0 };
-    Text { rom, any: rom + own, filled: cells.iter().filter(|c| c.two).count() }
+    let words: Vec<usize> =
+        cells.chunks(PAPER_W / 8).map(|row| crate::pixels::words_in(&row.iter().map(|c| c.ink).collect::<Vec<_>>())).collect();
+    Text {
+        rom,
+        any: rom + own,
+        filled: cells.iter().filter(|c| c.two).count(),
+        letters: words.iter().sum(),
+        lines: words.iter().filter(|&&n| n > 0).count(),
+    }
 }
 
 /// What changed between two screens of one size, by attribute cell: (cells that changed
