@@ -6,14 +6,22 @@
 # built in a stage of its own from the workspace and the pins (cores.toml is built into
 # it), on the Rust project's image on Debian trixie: glibc, since cores are dlopen'd, and
 # the desktop's toolchain, since the code uses std newer than Debian's rustc 1.85
-# (slice::as_chunks, 1.88). Then it builds the cores, again only when the binary or a
-# patch comes out different.
+# (slice::as_chunks, 1.88). Then it builds the cores, again only when the binary, a
+# patch or a test game comes out different: all but DOSBox Pure are trained on those
+# games as they build (docs/core-flags.md), by the GCC that builds them, whose counts no
+# other version reads.
 
 FROM rust:1.100.1-slim-trixie AS rust
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config zlib1g-dev liblzma-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
+# Here alone, for the hosts that run whole libraries: the instructions every place has
+# (Zen 2 and up), and the binary optimised whole. 1.3 to 1.9% less CPU a dump, for a
+# build that takes 40 s more (docs/core-flags.md).
+ENV RUSTFLAGS="-C target-cpu=x86-64-v3" \
+    CARGO_PROFILE_RELEASE_LTO=fat \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY cores/cores.toml cores/
 COPY crates crates
@@ -21,18 +29,21 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release --locked --bin picture-disc \
  && cp target/release/picture-disc /picture-disc
 
-FROM debian:trixie-slim AS cores
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential git ca-certificates zlib1g liblzma5 \
- && rm -rf /var/lib/apt/lists/*
+# GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
+# (docs/core-flags.md). It has git, make and the libraries the binary needs.
+FROM gcc:16.2.0-trixie AS cores
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches
+COPY tests/roms /tests/roms
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests
 
 FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends zlib1g liblzma5 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+# The cores' C++ library is that GCC's, newer than Debian's.
+COPY --from=cores /usr/local/lib64/libstdc++.so.6 /usr/local/lib64/libgcc_s.so.1 /usr/local/lib/
+RUN ldconfig
 COPY --from=cores /cores /opt/picture-disc/cores
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 # The cores, and a work folder relative to the job's directory: run from the
