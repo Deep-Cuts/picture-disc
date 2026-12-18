@@ -275,6 +275,11 @@ pub trait Observer {
     fn wants_whole(&self) -> bool {
         false
     }
+
+    /// Whether the line may end here: nothing after this sample could add a take.
+    fn over(&self) -> bool {
+        false
+    }
 }
 
 /// What the core said to the pickers, by kind and line: what `--timeline` writes.
@@ -459,6 +464,7 @@ impl<M: Machine> Session<M> {
         let wants_whole = observer.as_ref().is_some_and(|o| o.wants_whole());
         let reader = if observer.is_some() { crate::walk::walk_of(self.system.id).and_then(|w| w.text) } else { None };
         for f in line.at + 1..=upto {
+            line.at = f;
             let watched = watch.as_ref().is_some_and(|w| !w.done(f)) && line.pressed.keys().next().is_none_or(|&first| f < first);
             // Without a state from power-on (System.boot_state), samples wait for the first
             // state: a frame before it can't be made again.
@@ -507,8 +513,10 @@ impl<M: Machine> Session<M> {
                     line.grids.insert(f, line.prev.clone());
                 }
             }
+            if sample && observer.as_ref().is_some_and(|o| o.over()) {
+                break;
+            }
         }
-        line.at = upto;
         Ok(())
     }
 

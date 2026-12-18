@@ -882,3 +882,90 @@ fn test_a_walks_script_only_pins_options() {
     assert!(r["detail"].as_str().unwrap().contains("only pins options"));
     let _ = std::fs::remove_dir_all(&work);
 }
+
+// -- ending early (Walk.ends) ----------------------------------------------------------------
+
+/// The frame a walk showing `grid` and saying `said` is over by, within its usual two minutes.
+fn over_at(w: &mut Walker, grid: &dyn Fn(u64) -> Grid, said: &dyn Fn(u64) -> String) -> Option<u64> {
+    for f in (6..=secs(120.0)).step_by(6) {
+        w.step(f, &Rc::new(grid(f)), None, &mut || said(f));
+        if w.over {
+            return Some(f);
+        }
+    }
+    None
+}
+
+const IDLE: &str = "SEARCHING FOR *\n?FILE NOT FOUND  ERROR\nREADY.\nRUN\n\nREADY.\n";
+
+#[test]
+fn test_a_walk_left_at_the_prompt_is_over() {
+    for slow in [false, true] {
+        let mut w = reading(&[]);
+        w.slow = slow;
+        let at = over_at(&mut w, &|_| ready(), &|_| IDLE.into()).expect("over");
+        assert!((secs(walk::READY_SECONDS)..secs(walk::READY_SECONDS + 5.0)).contains(&at), "{at}");
+        assert!(!w.ran && w.inputs.is_empty());
+    }
+}
+
+#[test]
+fn test_the_prompt_waits_for_what_the_dump_was_started_with() {
+    // Super Off Road Racer's tape is stopped, then loaded by name from frame 900.
+    let mut w = Walker::new(&c64(), FPS, true, &[Press::new(900, "k:l", 6)], &[]);
+    let at = over_at(&mut w, &|_| ready(), &|_| IDLE.into()).expect("over");
+    assert!(at >= 906 + secs(walk::READY_SECONDS), "{at}");
+}
+
+#[test]
+fn test_a_prompt_with_run_typed_under_it_isnt_over_until_it_hangs() {
+    let said = "LOADING\nREADY.\nRUN\n";
+    let at = over_at(&mut reading(&[]), &|_| ready(), &|_| said.into()).expect("over");
+    assert!(at >= secs(walk::HUNG), "{at}");
+    // A true 1541 takes as long as it takes.
+    let mut slow = reading(&[]);
+    slow.slow = true;
+    assert_eq!(over_at(&mut slow, &|_| ready(), &|_| said.into()), None);
+}
+
+#[test]
+fn test_a_load_still_printing_isnt_over() {
+    let said = |f: u64| format!("SEARCHING FOR {}\n", f / secs(20.0));
+    assert_eq!(over_at(&mut reading(&[]), &|_| ready(), &said), None);
+}
+
+#[test]
+fn test_a_program_in_the_machines_colours_is_walked() {
+    // Lords of Time prints its story on BASIC's own screen.
+    let mut w = reading(&[]);
+    let said = |f: u64| if f < secs(8.0) { "LOADING\nREADY.\nRUN\n".to_string() } else { "WHAT NOW?\n".to_string() };
+    over_at(&mut w, &|_| ready(), &said);
+    assert!(w.ran);
+    assert!(w.inputs[0].frame > secs(8.0 + walk::OWN_WORDS) && w.inputs[0].frame < secs(20.0), "{:?}", w.inputs[0]);
+}
+
+#[test]
+fn test_a_basic_error_isnt_a_program_running() {
+    let mut w = reading(&[]);
+    over_at(&mut w, &|_| ready(), &|f| "?FORMULA TOO COMPLEX  ERROR IN 0\n".repeat(1 + (f / 50 % 2) as usize));
+    assert!(!w.ran);
+}
+
+#[test]
+fn test_a_frozen_walk_is_over_and_still_stuck() {
+    let mut w = reading(&[]);
+    let at = over_at(&mut w, &|_| shown(TITLE), &|_| String::new()).expect("over");
+    assert!(w.stuck(), "it is walked again");
+    assert!((secs(walk::FROZEN + walk::SPENT)..secs(walk::FROZEN + walk::SPENT + 10.0)).contains(&at), "{at}");
+    // Not on a true 1541, whose loads can be that still.
+    let mut slow = reading(&[]);
+    slow.slow = true;
+    assert_eq!(over_at(&mut slow, &|_| shown(TITLE), &|_| String::new()), None);
+}
+
+#[test]
+fn test_only_the_c64_walk_ends_early() {
+    for s in ["zx", "dos"] {
+        assert!(!walk::walk_of(s).expect("a walk").ends, "measured on the C64's library only");
+    }
+}
