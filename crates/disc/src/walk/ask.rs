@@ -1,0 +1,212 @@
+//! What a screen's text asks for, and the presses that answer it (walk.rs).
+
+use std::sync::LazyLock;
+
+use fancy_regex::Regex;
+
+use super::*;
+
+/// A screen asking for another disk or side: INSERT SIDE 2, PLEASE INSERT DISK B, USE SIDE ONE;
+/// and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK, CHANGE DISK
+/// SIDE (Street Rod).
+const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|TURN TO|FLIP TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
+const DISK_TURNED: &str = r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b|\bCHANGE\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE)\s+SIDE\b|\bCHANGE\s+SIDES?\b";
+static DISK_ASKED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_ASKED}")));
+static DISK_TURNED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_TURNED}")));
+
+/// A side's or disk's name as a number: 2, B, TWO and II are 2. None for anything else.
+pub fn side_number(word: &str) -> Option<usize> {
+    let w = upper(py_strip(word));
+    if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) {
+        return w.parse::<usize>().ok().filter(|&n| n != 0);
+    }
+    side_word(&w.to_lowercase())
+}
+
+/// Which of a game's disk images (from 1) a screen's text asks to have put in, when it asks
+/// for one that isn't: the image whose side is the one named, else the one in that place
+/// when none of them says; for TURN THE DISK OVER, the next one. None when it asks for none,
+/// for the one in, or for one the game hasn't got.
+pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize> {
+    if disks.len() < 2 {
+        return None;
+    }
+    let t = spaced(&upper(text));
+    let want = if let Some(w) = group1(&DISK_ASKED_RE, &t) {
+        side_number(&w).and_then(|n| {
+            let named: Vec<usize> = disks.iter().enumerate().filter(|(_, s)| **s == n.to_string()).map(|(i, _)| i + 1).collect();
+            if let Some(&first) = named.first() {
+                Some(first)
+            } else if n <= disks.len() && disks[n - 1].is_empty() {
+                Some(n)
+            } else {
+                None
+            }
+        })
+    } else if found(&DISK_TURNED_RE, &t) {
+        Some(inserted % disks.len() + 1)
+    } else {
+        None
+    };
+    want.filter(|&w| w != inserted)
+}
+
+static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)"));
+static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| re(r"DISK|DRIVE|1541|SOUND|MUSIC"));
+static PRESS_KEY: LazyLock<Regex> = LazyLock::new(|| {
+    re(r#"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
+});
+static BRACKETED: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\(([A-Z0-9])\)|\b([A-Z0-9])\))([A-Z]*)"));
+static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^[ \t]*([A-Z0-9])[ \t]{2,}([A-Z]+)\b"));
+static CARDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    ["VGA", "SOUND ?BLASTER", "AD ?LIB"].iter().map(|card| re(&format!(r"(?m)^\s*\(?([1-9A-Z])\s*[).:=-]+\s*.*\b{card}\b"))).collect()
+});
+static TO_START: LazyLock<Regex> = LazyLock::new(|| re(r"\b(F[1-8]|\d)\s*(?:TO|FOR|[-=:.)])?\s*(?:START|BEGIN|PLAY\b|COMMENCE)"));
+static FIRE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:FIRE|TRIGGER)\b"));
+static PORT_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"PORT\s*(?:1(?!\d)|ONE\b)"));
+static SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\bSPACE"));
+static RETURN: LazyLock<Regex> = LazyLock::new(|| re(r"\bRETURN\b"));
+static CLICK: LazyLock<Regex> = LazyLock::new(|| re(r"\bCLICK"));
+static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS)\b"));
+static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT"));
+static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b"));
+static ONE_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*\(?1\)"));
+static NUMBERED: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*\(?1\s*[.)]"));
+static GO: LazyLock<Regex> = LazyLock::new(|| re(r"\A(?:(?:START|BEGIN|PLAY|COMMENCE)\b.*(?:GAME|PLAY)|START(?=\n?\z))"));
+static ALNUM: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Z0-9]"));
+static CURSOR: LazyLock<Regex> = LazyLock::new(|| re(r"CRSR|CURSOR|RETURN"));
+
+/// Python's str.rfind("\n", 0, end), with its reading of a negative end.
+fn rfind_newline(t: &[u8], end: i64) -> i64 {
+    let len = t.len() as i64;
+    let end = if end < 0 { (end + len).max(0) } else { end.min(len) };
+    t[..end as usize].iter().rposition(|&c| c == b'\n').map_or(-1, |i| i as i64)
+}
+
+/// The presses a screen's text asks for, in order, each (buttons, hold) as in Walk.moves, where
+/// buttons may be a sequence ("k:1,k:return", pressed one after the other): a typed answer is
+/// its key then Return, since a BASIC program's INPUT waits for Return and a GET takes the key
+/// and ignores it. In order:
+///
+/// - for a game on several disks (`disks`, their sides; `inserted`, the one in), a screen asking
+///   for another (disk_asked): that disk swapped in ("d:2"), then what else the screen asks for
+///   (PRESS FIRE, RETURN), which the next presses give;
+/// - a Y/N question: N, then Y; Y first for a question about the drive or the sound (a trainer's
+///   "unlimited lives?" or a skill code is better left at N);
+/// - a key it names: PRESS S TO START, HIT 'P', (J)OYSTICK then (G)AME (`keyed_words`, best
+///   first; also K)EYBOARD, and a line "P PLAY"), F7 TO PLAY, 9: START PLAY;
+/// - the choice that names VGA in a menu of graphics cards (DOS): the best picture; the Sound
+///   Blaster's, then the AdLib's, in a menu of sound cards (the core has both);
+/// - fire (or trigger), on either joystick port (port 1 first when the text names it); space;
+///   Return; a click, on a machine with a `mouse`, for CLICK;
+/// - a name to enter: AAA and Return;
+/// - a number asked for (HOW MANY, HOW MUCH): 10 and Return;
+/// - a numbered menu: 1 and Return; for a menu of "1)" lines (DOS), 1 alone first;
+/// - a menu to move through to its START GAME (or COMMENCE PLAY) line: Return (cursor keys, or
+///   any menu on a `keyboard` machine) or fire (joystick) where the cursor is, then down and the
+///   same, as many times as there are lines above it, a toggle answering with too small a change
+///   to count.
+///
+/// A move is listed more than once when it is to be tried more than once.
+pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, disks: &[String], inserted: usize) -> Vec<Move> {
+    let t = spaced(&upper(text));
+    let mut out: Vec<Move> = Vec::new();
+    fn add(out: &mut Vec<Move>, moves: &[(&str, u64)]) {
+        for (b, h) in moves {
+            let m = (b.to_string(), *h);
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
+    }
+    if let Some(swap) = disk_asked(text, disks, inserted) {
+        add(&mut out, &[(&format!("d:{swap}"), 6)]);
+    }
+    for m in YN.find_iter(&t).filter_map(Result::ok) {
+        let b = t.as_bytes();
+        let start = (rfind_newline(b, rfind_newline(b, rfind_newline(b, m.start() as i64))) + 1) as usize;
+        // The question's line and the two above it; "" when the rfinds overshoot, as Python's
+        // slice gives (a question on the first line: rfind's end of -1 reads to the last char).
+        let line = t.get(start..m.end()).unwrap_or("");
+        let (no, yes) = (("k:n,k:return", 6), ("k:y,k:return", 6));
+        if found(&ABOUT_DRIVE, line) {
+            add(&mut out, &[yes, no]);
+        } else {
+            add(&mut out, &[no, yes]);
+        }
+    }
+    for c in PRESS_KEY.captures_iter(&t).filter_map(Result::ok) {
+        let quoted = c.get(1).map_or("", |g| g.as_str());
+        let key = c.get(2).map_or("", |g| g.as_str());
+        let after = py_strip(c.get(3).map_or("", |g| g.as_str()));
+        if key == "A" && quoted.is_empty() && after != "TO" && after != "FOR" {
+            continue; // "press a key"
+        }
+        add(&mut out, &[(&format!("k:{}", key.to_lowercase()), 6)]);
+    }
+    // (J)OYSTICK, or as DOS games often wrote it, K)EYBOARD
+    let mut keyed: HashMap<String, String> = HashMap::new();
+    for c in BRACKETED.captures_iter(&t).filter_map(Result::ok) {
+        let k = c.get(1).or_else(|| c.get(2)).map_or("", |g| g.as_str()).to_string();
+        keyed.insert(format!("{k}{}", c.get(3).map_or("", |g| g.as_str())), k);
+    }
+    // or as a line of its own, the key set apart before the word (ZZT's "P  Play")
+    for c in KEY_LINE.captures_iter(&upper(text)).filter_map(Result::ok) {
+        keyed.entry(c[2].to_string()).or_insert_with(|| c[1].to_string());
+    }
+    for word in keyed_words {
+        if let Some(k) = keyed.get(*word) {
+            add(&mut out, &[(&format!("k:{}", k.to_lowercase()), 6)]);
+        }
+    }
+    for card in CARDS.iter() {
+        for c in card.captures_iter(&t).filter_map(Result::ok) {
+            add(&mut out, &[(&format!("k:{}", c[1].to_lowercase()), 6)]);
+        }
+    }
+    for c in TO_START.captures_iter(&t).filter_map(Result::ok) {
+        add(&mut out, &[(&format!("k:{}", c[1].to_lowercase()), 6)]);
+    }
+    if found(&FIRE, &t) {
+        // the C64's port 1 is pad 2
+        if found(&PORT_ONE, &t) {
+            add(&mut out, &[("2:b", 25), ("b", 25)]);
+        } else {
+            add(&mut out, &[("b", 25), ("2:b", 25)]);
+        }
+    }
+    if found(&SPACE, &t) {
+        add(&mut out, &[("k:space", 6)]);
+    }
+    if found(&RETURN, &t) {
+        add(&mut out, &[("k:return", 6)]);
+    }
+    if mouse && found(&CLICK, &t) {
+        add(&mut out, &[("m:click", 6)]);
+    }
+    if found(&NAME, &t) && found(&ENTER, &t) {
+        add(&mut out, &[("k:a,k:a,k:a,k:return", 6)]);
+    }
+    if found(&HOW_MANY, &t) {
+        add(&mut out, &[("k:1,k:0,k:return", 6)]);
+    }
+    if found(&ONE_PAREN, &t) {
+        add(&mut out, &[("k:1", 6)]);
+    }
+    if found(&NUMBERED, &t) {
+        add(&mut out, &[("k:1,k:return", 6)]);
+    }
+    let rows: Vec<&str> = t.split('\n').map(py_strip).collect();
+    if let Some(go) = rows.iter().position(|r| found(&GO, r)) {
+        // the menu's lines are the ones right above it, up to a gap or a rule
+        let mut above = 0;
+        while go > above && found(&ALNUM, rows[go - above - 1]) {
+            above += 1;
+        }
+        let keys = keyboard || found(&CURSOR, &t);
+        add(&mut out, &[if keys { ("k:return", 6) } else { ("b", 25) }]); // the cursor may be on it already
+        let next: Move = if keys { ("k:down,k:return".into(), 6) } else { ("down,b".into(), 6) };
+        out.extend(std::iter::repeat_n(next, above.min(8)));
+    }
+    out
+}

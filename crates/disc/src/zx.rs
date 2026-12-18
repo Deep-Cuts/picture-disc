@@ -1,19 +1,21 @@
-//! The Spectrum's own things: tapes and their loading screens, and its ROM font
-//! (picturedisc/zx.py).
+//! The Spectrum's own things: tapes and their loading screens, and its ROM font.
 //!
-//! A Spectrum game on tape usually loads a picture first, the loading screen: a data block
-//! of exactly 6912 bytes (the 6144 bytes of the screen's bitmap and its 768 attributes).
-//! With Fuse's tape traps it shows only for a moment; `Watch` looks at every frame for one
-//! of the tape's screens, and the frame that shows it is kept as a title, as the core drew
-//! it, border and all.
+//! A Spectrum game on tape usually loads a picture first, the loading screen: a data block of
+//! exactly 6912 bytes (the 6144 bytes of the screen's bitmap and its 768 attributes), loaded
+//! straight into screen memory or somewhere else and copied there. It is the cover the player
+//! looked at for the minutes the rest of the tape took, and the title a catalogue wants (design
+//! section 6). With Fuse's tape traps a tape loads in a few frames, so the loading screen shows
+//! only for a moment; `Watch` looks at every frame for one of the tape's screens, and the frame
+//! that shows it is kept as a title, as the core drew it, border and all.
 //!
 //! The text check (`font_text`) reads a screen's 8 by 8 cells against the characters of the
-//! Spectrum's ROM font, and counts a game's own font by its letters repeating. Only a
-//! fingerprint of each character is kept here, never the font: the ROM is Amstrad's, and no
-//! ROM goes in this repository. The rules' numbers and their reasons are zx.py's.
+//! Spectrum's ROM font (`rom_text`: a BASIC listing, an error report, a loader's "Program:" line
+//! or the 128K's menu), and counts a game's own font by its letters repeating. Only a
+//! fingerprint of each character is kept here, never the font: the ROM is Amstrad's, and no ROM
+//! goes in this repository.
 //!
-//! Each cell is read once into a 64-bit mask (its top left pixel the highest bit, so the
-//! mask's bytes are the character's rows).
+//! Each cell is read once into a 64-bit mask (its top left pixel the highest bit, so the mask's
+//! bytes are the character's rows).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -204,7 +206,7 @@ struct Held {
 /// when it changed.
 ///
 /// Each frame goes `look` (the frame as the core handed it over), then `keep` (the core's
-/// state after it): zx.Watch.seen in two, since a core can't be saved while its frame is
+/// state after it): in two steps, since a core can't be saved while its frame is
 /// borrowed.
 pub struct Watch {
     until: u64,
@@ -303,9 +305,10 @@ impl Watch {
     }
 }
 
-/// Whether a frame shows a screen at `points`: `value(x, y)` the frame's pixel; each colour
-/// number has to show as one pixel value, the one most of its points show, at MATCH of the
-/// points or more, and two colour numbers that look different on a Spectrum as two values.
+/// Whether a frame shows a screen at `points` [(x, y, colour number)]: `value(x, y)` the frame's
+/// pixel; each colour number has to show as one pixel value, the one most of its points show, at
+/// MATCH of the points or more, and two colour numbers that look different on a Spectrum as two
+/// values.
 pub fn matches(points: &[Point], value: impl Fn(usize, usize) -> u32) -> bool {
     // Each colour number's pixel values, in the order met, and how many points show each.
     let mut seen: [Vec<(u32, usize)>; 16] = Default::default();
@@ -397,8 +400,10 @@ pub fn basic_colour(c: u32) -> bool {
     c == 0 || ((0xA0..=0xE0).contains(&r) && r.abs_diff(g) <= 8 && r.abs_diff(b) <= 8)
 }
 
-/// Whether a frame is the machine's own: nothing but the ROM's font (`glyphs` of the
-/// `filled` cells, as rom_text counts them) in BASIC's black on white, border and all.
+/// Whether a frame is the machine's own: nothing but the ROM's font (`glyphs` of the `filled`
+/// cells, as rom_text counts them) in BASIC's black on white, border and all. A snapshot of a
+/// BASIC program opens on its listing (3D Dungeon's, 87 cells of 87), and a loader prints its
+/// "Program:" lines so; a game's own title brings its own colours or font.
 pub fn basic_screen(pixels: &[u32], glyphs: usize, filled: usize) -> bool {
     glyphs > 0 && glyphs == filled && pixels.chunk_by(|a, b| a == b).all(|run| basic_colour(run[0]))
 }
@@ -481,8 +486,21 @@ pub struct Text {
     pub filled: usize,
 }
 
-/// Read a screen's text once for both counts: zx.rom_text's (`rom`, `filled`) and
-/// zx.font_text's (`any`, `filled`).
+/// Read a screen's text once for both counts: `rom_text`'s (`rom`, `filled`) and `font_text`'s
+/// (`any`, `filled`), over the 768 attribute cells inside the border.
+///
+/// How much of a Spectrum screen is the ROM's own font: (cells showing one of its characters, in
+/// either colour of their two, and cells with two colours in them), over the 768 attribute cells
+/// inside the border. The same two numbers pixels::text_page gives, so the same rule
+/// (takes::is_text) reads them.
+///
+/// How much of a Spectrum screen is words, in the ROM's font or the game's own: as rom_text,
+/// with the cells of a game's own font counted as glyphs too. A font isn't known, but its
+/// letters repeat: a cell whose letter shape (`letter`) shows on another cell as well counts,
+/// when FONT_SHAPES shapes or more do (an alphabet, not a few tiles or pills over and over).
+/// 666's tutorial page, in its own Cyrillic font, read 275 of 407 cells so and its bike ride 8
+/// of 397; GLAZX's title, attribute graphics the generic glyph check read as text (228 of 355
+/// cells), 3 (2026-12-16).
 pub fn text(pixels: &[u32], width: usize, height: usize, font: &Font) -> Text {
     let cells: Vec<Cell> = grid(pixels, width, height).map(|c| cell(&c, font)).collect();
     let rom = cells.iter().filter(|c| c.rom).count();

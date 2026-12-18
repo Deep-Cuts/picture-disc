@@ -1,9 +1,9 @@
 //! Frames as 0xRRGGBB pixels: conversion, the per-sample measures and signature, the
 //! pixel rules (pages of text, border bars, known screens), the take id, PNG.
 //!
-//! As picturedisc/frames.py, number for number: counts are exact integers, and the float
-//! arithmetic after them runs in Python's order, rounded as Python's `round()`. A frame
-//! is `width * height` u32s, row by row.
+//! Counts are exact integers, and the float arithmetic after them runs in a fixed order,
+//! rounded as Python's `round()`: the numbers in reports and fixtures go back to the first
+//! build, in Python, and stay comparable. A frame is `width * height` u32s, row by row.
 //!
 //! Speed (docs/rust.md, "Where pixels are touched"): a sample frame is converted once, at
 //! the measures' step, into a buffer the `Sampler` keeps; one pass over the step-2 grid
@@ -23,7 +23,7 @@ use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 pub const GRID: usize = 2;
 /// A bg share at or over this is a blank screen.
 pub const BLANK: f64 = 0.97;
-/// The signature: every 4th pixel each way, from the 2nd (takes.SIG).
+/// The signature: every 4th pixel each way, from the 2nd (takes::SIG).
 pub const SIG: usize = 4;
 /// The consoles' and computers' character cell.
 pub const TILE: usize = 8;
@@ -75,7 +75,7 @@ fn convert_row(row: &[u8], format: u32, every: usize, out: &mut Vec<u32>) {
 /// rectangle at (x0, y0), `width` by `height` of those pixels. A frame `halve` wide or
 /// wider is read at every second pixel, whole; any other the system's `inner` size in
 /// its middle (a Spectrum's screen inside its border), or whole when it has none or the
-/// frame can't hold it (Session._screen, run.boot).
+/// frame can't hold it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
     pub x0: usize,
@@ -131,7 +131,8 @@ pub fn convert(frame: &Frame, view: View, out: &mut Vec<u32>) -> Result<(), Stri
     Ok(())
 }
 
-/// A core's frame as 0xRRGGBB; with `every`, only every `every`-th pixel each way.
+/// A core's frame (any of libretro's three formats, any pitch) as 0xRRGGBB ints; with `every`,
+/// only every `every`-th pixel each way (a frame `every` times smaller).
 pub fn to_rgb(frame: &Frame, every: usize) -> Result<Vec<u32>, String> {
     let view = View { x0: 0, y0: 0, width: (frame.width as usize).div_ceil(every), height: (frame.height as usize).div_ceil(every), every };
     let mut out = Vec::new();
@@ -656,7 +657,7 @@ pub fn empty_cells(g: &Grid, top: u32, k: usize) -> f64 {
 }
 
 /// The signature off a sample's grid: its every second cell each way from the second,
-/// which is every SIG-th pixel from SIG / 2 (takes.signature), into `out`.
+/// which is every SIG-th pixel from SIG / 2 (takes::signature), into `out`.
 pub fn grid_signature(g: &Grid, palette: &mut Palette, out: &mut Vec<u32>) {
     out.clear();
     for y in (1..g.height).step_by(2) {
@@ -665,7 +666,7 @@ pub fn grid_signature(g: &Grid, palette: &mut Palette, out: &mut Vec<u32>) {
 }
 
 /// The colour at every `step`-th pixel each way, from half a step in, row by row, each as
-/// its number in `palette` (takes.signature).
+/// its number in `palette` (takes::signature).
 pub fn signature(pixels: &[u32], width: usize, height: usize, palette: &mut Palette, step: usize) -> Vec<u32> {
     let half = step / 2;
     let mut out = Vec::with_capacity(height.div_ceil(step) * width.div_ceil(step));
@@ -686,8 +687,9 @@ pub fn rgb_bytes(pixels: &[u32]) -> Vec<u8> {
     out
 }
 
-/// A take's id: the first 16 hex digits of the sha256 of its width and height (two
-/// big-endian 32-bit ints) and its RGB pixels.
+/// A take's id: the first 16 hex digits of the sha256 of its width and height (two big-endian
+/// 32-bit ints) and its RGB pixels. It doesn't depend on the PNG encoder, the recipe or the
+/// rank, so the same picture has the same id anywhere.
 pub fn take_id(width: u32, height: u32, pixels: &[u32]) -> String {
     let mut h = Sha256::new();
     h.update(width.to_be_bytes());
@@ -748,7 +750,7 @@ fn palette_of(pixels: &[u32], limit: usize) -> Option<Vec<u32>> {
     Some(out)
 }
 
-/// A PNG written with zlib alone, byte for byte as frames.png: indexed at 1, 2, 4 or 8
+/// A PNG written with zlib alone, indexed at 1, 2, 4 or 8
 /// bits when the frame has 256 colours or fewer, else 8-bit RGB; `comment` in a tEXt
 /// chunk with the keyword Comment. zlib level 9 through the system's zlib (flate2's zlib
 /// backend): miniz_oxide writes other bytes.
@@ -897,8 +899,11 @@ pub fn text_page_with(pixels: &[u32], width: usize, height: usize, tally: &mut T
     (glyphs, filled)
 }
 
-/// How many colours stripe the border: the colours that fill STRIPE rows or more of the
-/// `side` pixels at each edge, each such row one colour across both. 0 with no border.
+/// How many colours stripe the border: the colours that fill STRIPE rows or more of the `side`
+/// pixels at each edge, each such row one colour across both. A game keeps its border one
+/// colour, or two with a split for its panel; a crack intro rolls raster bars through it, a line
+/// of colour every few rows. Rows a sprite or a mid-line change cuts across aren't counted. 0
+/// with no border to look at.
 pub fn bars(pixels: &[u32], width: usize, height: usize, side: usize) -> usize {
     if side == 0 || 2 * side >= width {
         return 0;
@@ -918,9 +923,11 @@ pub fn bars(pixels: &[u32], width: usize, height: usize, side: usize) -> usize {
     rows.iter().filter(|(_, n)| *n >= STRIPE).count()
 }
 
-/// A screen's coarse signature, for known bad screens: the frame shrunk to a 16 by 12
-/// grid of mean colours, three bits a channel, as 576 octal digits (red, green, blue of
-/// each cell, row by row).
+/// A screen's coarse signature, for known bad screens (a machine's READY prompt, a core's boot
+/// logo): the frame shrunk to a 16 by 12 grid of mean colours, three bits a channel, as 576
+/// octal digits (red, green, blue of each cell, row by row). Kept whole rather than hashed, so a
+/// match can allow a few cells to differ: a blinking cursor moves its cell's mean across a step
+/// more often than not.
 pub fn screen(pixels: &[u32], width: usize, height: usize) -> String {
     let mut out = String::with_capacity(3 * SCREEN_COLS * SCREEN_ROWS);
     let shift = 8 - SCREEN_BITS;
@@ -1097,14 +1104,14 @@ mod tests {
         let px: Vec<u32> = (0..32).map(|i| if i % 8 < 4 { 0 } else { 0xFFFFFF }).collect();
         let (m, g) = measures(&px, 8, 4, None, 0);
         assert_eq!((m.bg, m.colours, m.diff), (0.5, 2, 1.0));
-        assert_eq!(m.detail, 0.2); // frames.measures gives 0.2
+        assert_eq!(m.detail, 0.2);
         let (m2, _) = measures(&px, 8, 4, Some(&g), 0);
         assert_eq!(m2.diff, 0.0);
     }
 
     #[test]
     fn a_diff_across_grids_of_other_widths_reads_their_common_columns() {
-        // frames.measures zips rows: a grid as tall but narrower compares its own columns.
+        // A grid as tall but narrower compares its own columns.
         let (_, wide) = measures(&[7u32; 12 * 4], 12, 4, None, 0);
         let mut px = vec![7u32; 8 * 4];
         px[0] = 1;
@@ -1247,7 +1254,7 @@ mod tests {
         assert_eq!(comment(&png(4, 4, &[0; 16], Some(&line)).unwrap()), Some(line));
     }
 
-    // A 5 by 7 font of four letters, enough to fill a screen with words (test_frames.py).
+    // A 5 by 7 font of four letters, enough to fill a screen with words.
     fn glyph(ch: char) -> [&'static str; 7] {
         match ch {
             'A' => ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],

@@ -1,6 +1,6 @@
 //! Zips by hand on flate2: reading a member, and writing the stored `.dosz` byte for byte
-//! as Python 3.14's `zipfile` writes it (dos.write_dosz), so its bytes, and a DOS game's
-//! frames, don't change with the port.
+//! as Python 3.14's `zipfile` writes it (dos::write_dosz), so its bytes, and a DOS game's
+//! frames, are the ones the first build, in Python, gave.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn stored_as_python_writes_it() {
-        // dos.dosz({"A.EXE": b"MZhello", "SUB/B.TXT": b"world\n"}) under Python 3.14.
+        // dosz of {"A.EXE": b"MZhello", "SUB/B.TXT": b"world\n"}, as Python 3.14 writes it.
         let want = unhex("504b030414000000000000002100cdb197e5070000000700000005000000412e4558454d5a68656c6c6f504b030414000000000000002100a86138dd0600000006000000090000005355422f422e545854776f726c640a504b0102140014000000000000002100cdb197e50700000007000000050000000000000000002000000000000000412e455845504b0102140014000000000000002100a86138dd060000000600000009000000000000000000200000002a0000005355422f422e545854504b050600000000020002006a000000570000000000");
         let files: [(&str, &[u8]); 2] = [("A.EXE", b"MZhello"), ("SUB/B.TXT", b"world\n")];
         let entries =

@@ -197,7 +197,7 @@ fn write(out: &mut String, v: &Value, how: Dumps, depth: usize) {
     }
 }
 
-/// Python's repr() of a str, for naming a bad line as the Python version does.
+/// Python's repr() of a str, for naming a bad line.
 pub fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::from(quote);

@@ -45,8 +45,12 @@ impl State {
     }
 }
 
-/// States kept in an unnamed file (O_TMPFILE) in `folder`, the run's own; the file goes
-/// with the process.
+/// Big states kept in an unnamed temporary file instead of memory. A line keeps a state a
+/// second, and a DOS game that fills its 16 MB saves states of up to 11 MB: Liquid War's 90 s
+/// walk kept 87 of them, 675 MB, and its child ran out of memory under the 768 MB cap
+/// (2026-12-16). A state under SPILL stays as it is. `keep` gives the state or a stand-in for
+/// it, which Core::restore takes as it takes the bytes; the file goes with the process. They sit
+/// in an unnamed file (O_TMPFILE) in `folder`, the run's own.
 pub struct Spill {
     folder: PathBuf,
     file: Option<(Rc<File>, u64)>,

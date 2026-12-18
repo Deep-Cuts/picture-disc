@@ -80,6 +80,16 @@ pub struct Setup {
 static LOADED: AtomicBool = AtomicBool::new(false);
 
 /// One libretro core with one game loaded.
+///
+/// `options` pins core options by key; anything not pinned gets the core's default (the first
+/// value it lists). `directory` is the core's system and save directory: give it an empty
+/// temporary folder.
+///
+/// `pads` are the ports pad 1's buttons answer on (Fuse reads a cursor joystick on port 0 and a
+/// Kempston on port 1), and `wiring` names what is held whenever a pad button is (keys a
+/// Spectrum game may read for Right, such as k:p and k:d). `devices` plugs a port in as another
+/// kind of controller when the game is loaded (port -> libretro device id: DOSBox Pure's DOS
+/// joystick on port 1, for a game that needs one).
 pub struct Core {
     path: PathBuf,
     handle: *mut c_void,
@@ -544,6 +554,10 @@ impl Core {
             if !(self.api.serialize)(buf.as_mut_ptr() as *mut c_void, size) {
                 return err("core couldn't save a state");
             }
+            // Restore each state as soon as it is saved: DOSBox Pure runs on from a restored
+            // state differently than from where it saved one (SaysWho's logo, 36 frames on), the
+            // same every time, so the line runs on as every later restore of it will. And save,
+            // restore or send a key only once its thread has finished its frame (quiet).
             if self.reload && !(self.api.unserialize)(buf.as_ptr() as *const c_void, size) {
                 return err("core couldn't restore the state it saved");
             }
@@ -569,11 +583,17 @@ impl Core {
         }
     }
 
-    /// Go back to a saved state. When the last frame run held anything, one frame with
-    /// nothing held is run first: a core may keep what is held outside its state (Fuse's
-    /// keyboard matrix and joystick), so a key down then would stay down after the
-    /// restore (GLAZX, 2026-12-15). With `revive`, a state that won't restore is tried
-    /// again after a reset, every REVIVE_EVERY frames of the `revive` run from it.
+    /// Go back to a saved state (its bytes, or a Spill's stand-in for them). When the last frame
+    /// run held anything, one frame with nothing held is run first: a core may keep what is held
+    /// outside its state (Fuse's keyboard matrix and joystick, which it changes only when the
+    /// frontend's answer does), so a key down then would stay down after the restore, and the
+    /// frames run from the state would not be the ones run from it before (GLAZX, 2026-12-15).
+    ///
+    /// With `revive`, a state that won't restore is tried again after a reset, every
+    /// REVIVE_EVERY frames of the `revive` run from it: DOSBox Pure restores only while a
+    /// program runs, so once a game quits to the DOS prompt nothing restores until the machine
+    /// is started again and the game with it. The state restored is the whole machine, so where
+    /// the reset got to doesn't matter.
     pub fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
         if self.held {
             self.pass(1, &BTreeSet::new())?;
@@ -669,8 +689,7 @@ fn pin(path: &Path, handle: *mut c_void, moment: i64) -> Result<Option<i64>, Cor
 
 #[cfg(test)]
 mod tests {
-    //! What saving, restoring and the pinned clock do with the core's calls (test_dos.py's
-    //! RunTest), on a made-up core: no library is loaded.
+    //! What saving, restoring and the pinned clock do with the core's calls, on a made-up core: no library is loaded.
 
     use super::*;
     use std::cell::RefCell;
@@ -874,7 +893,7 @@ mod tests {
 
     #[test]
     fn test_keys_and_ports() {
-        // The Spectrum's wiring (test_zx.py): pad 1 answers on port 1, where Fuse reads a
+        // The Spectrum's wiring: pad 1 answers on port 1, where Fuse reads a
         // Kempston, and holds the keys a game may read for the same way.
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut c = core(0);

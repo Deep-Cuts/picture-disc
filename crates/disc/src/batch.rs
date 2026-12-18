@@ -1,13 +1,29 @@
-//! Capture a library folder by dump hash: what's missing, a few at a time, paced,
-//! resumable (batch.py).
+//! Capture a library folder by dump hash: what's missing, a few at a time, paced, resumable.
 //!
-//! The parent scans the folder, plans one dump per sha1, and captures every dump the work
-//! folder has no report for: listed dumps first, then the rest, each by its path. `--jobs`
-//! workers each wait on one child at a time from their own thread (a child dies with the
-//! thread that started it), and each worker waits `pace` times a capture's CPU before its
-//! next. A failed dump is tried again a week after its first failure and a month after
-//! each one since. Ctrl-C or SIGTERM kills every child's group and keeps no half report.
-//! runs.tsv gets a line for every attempt, and `cost` sums it up.
+//! `picture-disc batch DIR` scans the folder (library::scan, which hashes a file only once),
+//! keys each dump by its sha1, and captures every dump the work folder has no report for, in
+//! order: listed dumps first, then the rest, each by its path. The whole library is captured,
+//! listed or not (design, Left open: the owner's order of 2026-12-15); the report says which
+//! list names the dump, and publishing decides what may go out.
+//!
+//! - **What a dump is captured with.** A script at `<work>/scripts/<system>/<sha1>.json` when
+//!   there is one (run::read_script); else the system's walk (the C64's) when it has one; else
+//!   the pad policy. A script that makes no presses (options, or a DOS game's start) is walked
+//!   with. A script newer than the dump's report captures it again.
+//! - **Workers.** `--jobs` threads, each running one child at a time (run::capture: idle
+//!   priority, capped memory and CPU, killed at its wall limit).
+//! - **Paced by its own CPU time.** After a capture that took `c` seconds of CPU (its wall time
+//!   when the child left no report), the worker waits `c * pace` before its next, so four
+//!   workers at pace 1 keep about two cores busy (design section 12).
+//! - **Failures wait.** A dump whose capture failed (crashed, timed out, the core refused it) is
+//!   tried again a week after its first failure and a month after each one since; its report
+//!   counts the tries.
+//! - **Resumable.** The work folder is the state: a dump with a report is done, and a report is
+//!   written whole or not at all. A stop (Ctrl-C, SIGTERM) kills the running children and throws
+//!   away what they were doing, so they are captured from the start next time. A capture under
+//!   an older runner (run::RUNNER) counts as missing.
+//! - **runs.tsv** gets a line for every attempt, and `cost` sums it up: dumps, CPU a dump,
+//!   megabytes read and written, failures by reason.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -77,7 +93,7 @@ pub fn py_str(v: &Value) -> String {
     }
 }
 
-/// A runs.tsv row for an attempt (batch.runs_row): its cells in the header's order. `at`
+/// A runs.tsv row for an attempt: its cells in the header's order. `at`
 /// is the time it is written, as `%Y-%m-%dT%H:%M:%S` in UTC.
 pub fn runs_row(report: &Value, tries: u64, dump_bytes: u64, wrote: u64, at: &str) -> Vec<(&'static str, String)> {
     let ok = report.get("ok").is_some_and(|v| v.as_bool().unwrap_or(false));
@@ -139,7 +155,7 @@ pub struct Dump {
     pub bytes: u64,
     /// The list that names it, None: unlisted.
     pub list: Option<&'static str>,
-    /// captured, missing, retry (failed, due), waiting (failed, not due), side (library.sets)
+    /// captured, missing, retry (failed, due), waiting (failed, not due), side (library::sets)
     pub state: &'static str,
     /// Failed attempts so far.
     pub tries: u64,

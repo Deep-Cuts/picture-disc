@@ -1,19 +1,32 @@
-//! Dump lists: which public list names a dump, by its sha1 (lists.py's kept lists).
+//! Dump lists: which public list names a dump, by its sha1.
 //!
-//! Only the sha1s are kept: `<work>/lists/<list>/<DAT name>.tsv`, one sha1 a line under a
-//! header that holds the blob sha. DOS games are named by their programs: the list
-//! `libretro-dos`, kept as `<crc32>:<size>` keys under the same header. `update` lists
-//! each list's folder through GitHub's contents API and fetches a DAT only when its blob
-//! sha moved, checking the bytes against that sha (lists.update).
+//! libretro-database (github.com/libretro/libretro-database) carries No-Intro's, Redump's,
+//! TOSEC's and its own homebrew DATs under `metadat/<list>/`, one file per system, named as
+//! `System.lists` gives them. `update` lists each of those four folders through GitHub's
+//! contents API (one request a folder) and fetches a DAT from raw.githubusercontent.com only
+//! when its blob sha moved since it was last read, checking the bytes against that sha.
+//!
+//! Only the sha1s are kept: `<work>/lists/<list>/<DAT name>.tsv`, one sha1 a line under a header
+//! that holds the blob sha. No game name from a DAT is copied anywhere (design section 9: IDs
+//! only). A NES DAT lists each dump twice, with its 16-byte header and without (`.unh`), so a
+//! file whose header differs from No-Intro's is still found by the sha1 of what follows it
+//! (library::headerless).
+//!
+//! DOS games have no dump list: libretro-database's only DOS list, `dat/DOS.dat`, names each
+//! game's main program by its CRC32 and size, and a DOS dump is keyed by its files
+//! (dos::manifest). So a DOS dump is named when one of the programs that could start it
+//! (dos::programs) is a program DOS.dat names, by `<crc32>:<size>` (dos::program_keys): the list
+//! `libretro-dos`, kept as those keys, one a line, under the same header (`programs`). Only
+//! .exe, .com and .bat entries are kept; DOS.dat's disk images aren't programs.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::systems;
 
-/// Where a list's DAT is fetched from (lists.RAW).
+/// Where a list's DAT is fetched from.
 pub const RAW: &str = "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/{list}/{name}";
-/// Where a system's program DAT is fetched from (lists.PROGRAM_RAW).
+/// Where a system's program DAT is fetched from.
 pub const PROGRAM_RAW: &str = "https://raw.githubusercontent.com/libretro/libretro-database/master/dat/{name}";
 
 /// Why a fetch failed: the server's status, or anything else.
@@ -32,7 +45,7 @@ impl std::fmt::Display for FetchError {
     }
 }
 
-/// A file over HTTPS (lists.fetch): 120 s at most, any size a DAT has. rustls runs on
+/// A file over HTTPS: 120 s at most, any size a DAT has. rustls runs on
 /// ring, whose provider rustls deprecates for lacking post-quantum key exchange; what comes
 /// this way is public and checked by its hash (CWSDPMI) or blob sha (lists), and the other
 /// provider, aws-lc, is a C library (docs/rust.md, "Dependencies").
@@ -66,7 +79,7 @@ pub fn quote(s: &str) -> String {
 /// A dump two lists name counts as the first's.
 pub const LISTS: [&str; 4] = ["no-intro", "redump", "tosec", "homebrew"];
 pub const HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every dump in libretro-database's metadat/{path}\n";
-/// The list of a system that names its programs (systems.System.programs_dat).
+/// The list of a system that names its programs (System.programs_dat).
 pub const PROGRAMS: &str = "libretro-dos";
 pub const PROGRAM_HEADER: &str = "# Picture Disc dump list, format 1: the crc32:size of every program in libretro-database's dat/{path}\n";
 
@@ -114,9 +127,9 @@ pub fn write(path: &Path, source: &str, blob: &str, keys: &[String], header: &st
     std::fs::rename(&tmp, path)
 }
 
-/// Where GitHub lists a list's folder (lists.LISTING).
+/// Where GitHub lists a list's folder.
 pub const LISTING: &str = "https://api.github.com/repos/libretro/libretro-database/contents/metadat/{list}";
-/// Where GitHub lists a program DAT (lists.PROGRAM_FILE).
+/// Where GitHub lists a program DAT.
 pub const PROGRAM_FILE: &str = "https://api.github.com/repos/libretro/libretro-database/contents/dat/{name}";
 
 /// The sha GitHub lists for a file with these bytes (git's blob id).
@@ -129,7 +142,7 @@ pub fn blob_sha(data: &[u8]) -> String {
 }
 
 /// Why a list couldn't be brought up to date: GitHub couldn't be read, or gave something
-/// other than it should (OSError and ValueError in the Python version).
+/// other than it should.
 #[derive(Debug)]
 pub struct UpdateError(pub String);
 
@@ -205,8 +218,9 @@ pub fn programs(work: &Path, name: &str, get: Get, log: &mut dyn FnMut(String)) 
     Ok("fetched")
 }
 
-/// Bring the kept lists of these systems (default all) up to libretro-database's. On an
-/// error what was kept stays.
+/// Bring the kept lists of these systems (default all) up to libretro-database's. Returns
+/// {"fetched": [...], "same": [...], "gone": [...]}, paths as <list>/<name>, or
+/// an error when GitHub can't be read; what was kept stays.
 pub fn update(work: &Path, system_ids: &[String], get: Get, log: &mut dyn FnMut(String)) -> Result<Done, UpdateError> {
     let chosen: Vec<&systems::System> = if system_ids.is_empty() {
         systems::systems().iter().collect()
@@ -354,7 +368,7 @@ mod tests {
 
     #[test]
     fn updates() {
-        // lists.update against a made-up GitHub: fetched, then the same, then gone
+        // update against a made-up GitHub: fetched, then the same, then gone
         let dir = std::env::temp_dir().join(format!("pd-update-{}", std::process::id()));
         let gb = systems::get("gb").unwrap();
         let dat = format!("game (\n\trom ( name \"x.gb\" sha1 {} )\n)\n", "AB".repeat(20)).into_bytes();

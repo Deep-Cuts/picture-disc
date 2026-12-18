@@ -1,10 +1,38 @@
-//! The takedown log, masters' `withdrawn.tsv`, and every dump of a game a notice names
-//! (takedowns.py, design section 11).
+//! The takedown log, masters' `withdrawn.tsv`, and every dump of a game a notice names (design
+//! section 11).
 //!
-//! One withdrawal a line, six tab-separated fields, `kind, system, key, day, ref, why`
-//! (`#` lines are comments). `system` is a Liner Notes id, or empty for every system.
-//! Picture Disc reads its `frame` lines, whose key is `<sha1>`, `<sha1>/<take>` or (DOS)
-//! `program:<crc32>:<size>`, and checks the other kinds only for their shape.
+//! Masters (the private Deep-Cuts/masters, Liner Notes' docs/design/masters.md section 7) keeps
+//! one takedown log for text and frames alike, by hand: one withdrawal a line, six tab-separated
+//! fields, `kind, system, key, day, ref, why` (`#` lines are comments). `system` is a Liner
+//! Notes id (systems::liner_notes_id: `zxspectrum`, not `zx`), or empty for every system.
+//! Picture Disc reads its `frame` lines, whose key is
+//!
+//! ```text
+//! <sha1>                    every take of a dump (by its sha1 or, NES, its headerless sha1)
+//! <sha1>/<take>             one take
+//! program:<crc32>:<size>    (DOS) every dump that one of the programs that could start it is:
+//!                           the crc32 and size DOS.dat gives, as lists::program_keys keeps them
+//! ```
+//!
+//! and checks the other kinds (article, item, dump, picture) only for their shape, since Liner
+//! Notes reads them. `publish` refuses to copy in a frame a line covers, and masters' check
+//! fails a push that holds one, so a frame stays out for good even when the same dump is
+//! captured again.
+//!
+//! A notice names a game, not a hash. `game_lines` finds every dump of the game in the system's
+//! DATs (libretro-database's No-Intro, Redump, TOSEC and homebrew), so the owner can add a line
+//! for each. libretro-database's DATs carry no clone groups, so a game is every entry whose
+//! title, the name before its first `(` or `[`, is the one asked for: "Thwaite (World)" and
+//! "Thwaite (World) (Rev 1)" are one game. A NES DAT lists each dump with its header and without
+//! (`.unh`); both sha1s go on the log, and publish checks a dump's headerless sha1 too, so a
+//! copy whose header differs is still caught. The game's name is only printed for the owner to
+//! read, never written: the log carries IDs, as the manifest does.
+//!
+//! A DOS game is named by its main program, not by a dump's sha1 (lists.rs), and DOS.dat's
+//! entries each name one file. So for DOS `game_lines` reads DOS.dat and gives a `program:` line
+//! for each program of an entry titled as asked; an entry that names a disk image gives none,
+//! since a dump is named only by its programs (one on the image included) and one that DOS.dat
+//! doesn't name by a program is never published.
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;

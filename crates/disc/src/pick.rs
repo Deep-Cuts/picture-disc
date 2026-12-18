@@ -1,22 +1,25 @@
-//! Running a game to pick its takes, by rule (picturedisc/pick.py; design sections 6 and 7).
+//! Running a game to pick its takes, by rule (design sections 6 and 7).
 //!
-//! The child (run.rs) hands over a loaded core. A pad game is booted untouched for its
-//! system's seconds (40, a Game Boy's 75) with a state every second; the Start probe
-//! (probe.rs) finds the title; a second line of play branches from the title's state,
-//! presses Start and plays 45 seconds by the reactive policy (play.rs). A script is one
-//! line with its own presses. Gameplay candidates come from the attract demo (the
-//! untouched boot after the title) and from the lines with input, where a candidate must
-//! also answer a poke (takes.rs).
+//! The child (run.rs) hands over a loaded core. A pad game is booted untouched for its system's
+//! seconds (40, a Game Boy's 75) with a state every second; the Start probe (probe.rs) finds the
+//! title; a second line of play branches from the title's state, presses Start and plays 45
+//! seconds by the reactive policy (play.rs). A walk or a script is one line with its own
+//! presses. Gameplay candidates come from the attract demo (the untouched boot after the title)
+//! and from the lines with input, where a candidate must also answer a poke (takes.rs).
 //!
 //! Nothing keeps frames: each line keeps its samples' measures and signatures and a state a
-//! second, and the chosen frames are rendered again by restoring the nearest state and
-//! running to them with the line's buttons. `Walk` goes down the candidates best first and
-//! keeps up to two titles and four gameplay takes, by the rules (takes::judge) and the
-//! variety rule.
+//! second, and the chosen frames are rendered again by restoring the nearest state and running
+//! to them with the line's buttons. `Walk` goes down the candidates best first and keeps up to
+//! two titles and four gameplay takes, by the rules (takes::judge) and the variety rule; a
+//! rendered frame whose signature isn't its sample's is turned down as `unstable`. Titles come
+//! from the probe, the screen Start leads to (`land`) and the still fallback, and on a Spectrum
+//! tape from its loading screen (zx::Watch, caught on its own line, `catch`).
 //!
-//! The pickers ask a `Machine` (the libretro host, or a made-up game in the tests) through
-//! a `Session`, and decide through an `Oracle`: the live one runs the session, `replay`'s
-//! reads every answer back from a fixture, so the same decisions are made with no core.
+//! The pickers ask a `Machine` (the libretro host, or a made-up game in the tests) through a
+//! `Session`, and decide through an `Oracle`: the live one runs the session and records every
+//! answer the core gave (probes, pokes, effects, looks), which `dev record-fixtures` writes out;
+//! `replay`'s reads them back from such a fixture, so tests make the same decisions with no
+//! core.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -46,7 +49,7 @@ pub const OTHER_SCREEN: f64 = 0.5;
 pub const TITLE_LINES: [&str; 2] = ["landing", "loading"];
 const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 
-/// Why picking stopped: an answer a fixture lacks (Python's KeyError), the core, or
+/// Why picking stopped: an answer a fixture lacks, the core, or
 /// anything else.
 #[derive(Debug)]
 pub enum Error {
@@ -550,11 +553,42 @@ impl<M: Machine> Session<M> {
         Ok(sig)
     }
 
-    /// Whether the game answers the pad at sample i: from the state a second or more before
-    /// it, hold Right up to its frame, then Left from the same state; the two frames differ,
-    /// in any pixel. Titles, story pages, cutscenes and a paused game run the same either
-    /// way. A system may name more pairs to try, keep the line's own presses on the way, and
-    /// poke a still screen again from further back (pick.Session.poke has the cases).
+    /// Whether the game answers the pad at sample i: from the state a second or more before it,
+    /// hold Right up to its frame, then Left from the same state; the two frames differ, in any
+    /// pixel (a crosshair is a few pixels). Titles, story pages, cutscenes and a paused game run
+    /// the same either way. A system may name more pairs to try when one doesn't differ
+    /// (System.pokes: a snake ignores the way it is going and the way back; a Spectrum game may
+    /// read only its cursor or Sinclair joystick), and may keep the line's own presses other
+    /// than the directions on the way (System.poke_presses: the key that left a menu a moment
+    /// before). A pair of number keys answers only when holding the key goes further than
+    /// tapping it, and neither key, held or tapped, takes the screen probe::LEFT or more from
+    /// where pressing nothing leaves it: a menu reads number keys as its choices (Snake's skill
+    /// levels, One-Way's 1 Start and 2 Continue), and a choice goes the same way tapped or held,
+    /// or to another screen, while play goes on for as long as a key is held, on the same
+    /// screen. The machine's own screen answering (a DOS question printing the arrow keys,
+    /// BASIC's prompt typing P or O) isn't play either (`words`). A number pair is held and
+    /// tapped only after the line's own number keys in the poke's second are let go: Snake's
+    /// script pressed 1 there, the menu read it with the poke's 2, and tapping 2 and holding it
+    /// differed (2026-12-16). Nor does a pair whose two screens are both screens the line shows
+    /// by itself a moment before or after, with nothing held (`only_timing`): the keys slowed
+    /// the screen's own drawing or animation, they didn't move anything in it. On a system with
+    /// System.poke_longer a screen holding still that no pair answered is poked again from the
+    /// state a second further back: a game that reads its keys only now and then may not have
+    /// read them in the first (3D Dungeon, 2026-12-16).
+    ///
+    /// On DOS a screen holding still (poked as play may wait for a key: System.waits) doesn't
+    /// answer when the pair takes it to two screens (over OTHER_SCREEN of their pixels differ):
+    /// ZZT's setup question left for its menu sooner or later by the key held (2026-12-16). A
+    /// snake turned back into itself (Zmiy's) changes far less.
+    ///
+    /// A system with a mouse (System.clicks) then tries the mouse when no pair answered, on a
+    /// screen moving by itself (a still dialog's buttons and sliders answer clicks too): a click
+    /// at one spot near the pointer, then at another, the pointer brought back each time
+    /// (`click`). A screen that does the same whatever the click (a "click to start" page, which
+    /// any click leaves) doesn't answer, nor one the mouse leaves as it was (no pointer, no
+    /// click read: one run, the line's own sample standing for the screen with nothing done),
+    /// nor a click that takes the screen probe::LEFT or more from it (a menu's choice); Block
+    /// Drop's stack does (2026-12-16).
     pub fn poke(&mut self, line: &Line, i: usize) -> Result<bool, Error> {
         let s = line.samples[i].frame;
         let t = match self.restore_line(line, s as i64 - self.fps as i64) {
@@ -669,10 +703,14 @@ impl<M: Machine> Session<M> {
         Ok(None)
     }
 
-    /// Whether what a pair changed goes on changing once the keys are let go: each key is
-    /// held from state t to frame s again, then nothing for a second; the pair goes on when
-    /// MOVED of the pixels where the two lines differ then (less those the line changes by
-    /// itself) are new.
+    /// Whether what a pair changed goes on changing once the keys are let go. Each key is held
+    /// from state t to frame s again, then nothing for a second. The pixels where the two lines
+    /// differ then are the pair's doing, less those the line changes by itself with nothing held
+    /// from t on (its own animation, which a key held can put out of step). The pair goes on
+    /// when MOVED of those are new: the lines didn't differ there at s. A snake turned up and
+    /// one turned down go on their ways (NGE Nibbles'); a menu's cursor moved up and one moved
+    /// down stay where the keys left them, blinking or cycling its colours there or not (Mirror
+    /// Magic's, Mistral Report's, 2026-12-16).
     fn goes_on(
         &mut self,
         line: &Line,
@@ -740,8 +778,12 @@ impl<M: Machine> Session<M> {
     }
 
     /// Whether a poke's two screens are both screens the line shows by itself, with the keys
-    /// held for none of it, from state t on to a second after s: the keys moved the screen's
-    /// own animation on or back, not anything in it.
+    /// held for none of it: each is a frame run from state t with only the line's `own` presses,
+    /// from t on to a second after s. The keys then moved the screen's own animation on or back,
+    /// not anything in it: a BASIC loop reading the keyboard runs slower while a key is down, so
+    /// ParaZXland's "Press any key" bar cycled its colours out of step (2026-12-16), and a menu
+    /// drawing itself draws more slowly. Play puts the player where nothing but the key takes
+    /// it.
     fn only_timing(&mut self, line: &Line, t: u64, s: u64, own: &BTreeMap<u64, BTreeSet<String>>, screens: &[Shot]) -> Result<bool, Error> {
         let mut wanted: Vec<&[u8]> = vec![&screens[0].data];
         if screens[1].data != screens[0].data {
@@ -813,11 +855,17 @@ impl<M: Machine> Session<M> {
         self.sig()
     }
 
-    /// Whether what answered a poke is words in the machine's own font, on a system that
-    /// reads one: on the Spectrum BASIC's own screen, whose prompt types the keys a poke
-    /// holds, or cells changed between the poke's two screens (the core's frame and `other`)
-    /// that show letters on either more than anything else (a menu's choice toggled); on DOS
-    /// such cells in the VGA card's font.
+    /// Whether what answered a poke is words in the machine's own font, on a system that reads
+    /// one: on the Spectrum BASIC's own screen (zx::basic_screen), whose prompt types the keys a
+    /// poke holds (3D Dungeon's listing, 2026-12-16), or the attribute cells that differ between
+    /// the poke's two screens showing letters, in the ROM's font or the game's own, on either
+    /// more than anything else (zx::changed_words): a menu's choice toggled, a line of words
+    /// scrolling out of step (ParaZXland's, 2026-12-16); on DOS the cells that differ between
+    /// the poke's two screens (the core's frame and `other`) showing words on either more than
+    /// they show anything else (dos::changed_words): a setup question printing the arrow keys, a
+    /// menu's bar moving over its words. Neither is play. A player walking a board of words is
+    /// (ZZT's, whose whole screen reads as a page of words: a poke on it never answered while
+    /// the screen was asked, 2026-12-16).
     fn words(&mut self, other: &Shot) -> Result<bool, Error> {
         match self.system.font {
             "rom" => {
@@ -869,7 +917,9 @@ impl<M: Machine> Session<M> {
     }
 
     /// The screen Start leads to from the title: a line from state t with Start held for
-    /// PRESS frames, then nothing, run AFTER frames and a second more.
+    /// probe::PRESS frames, then nothing, run probe::AFTER frames and a second more (so a poke
+    /// there starts after Start is let go). Thwaite's "Press Start Button" page leads to its
+    /// logo menu, the better title.
     pub fn land(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
         let mut line = self.fork(boot, t, "landing")?;
         line.press(t + 1, "start", PRESS);
@@ -935,7 +985,7 @@ impl<M: Machine> Session<M> {
             full = pixels::snap_greys(full, 8);
         }
         // The crack intro's words in the text on the screen just rendered, on a system whose
-        // walk reads it (pick._said: the C64's from its memory).
+        // walk reads it (the C64's from its memory).
         let words = match crate::walk::walk_of(self.system.id).and_then(|w| w.text) {
             Some(reader) => {
                 takes::intro_words(&crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full))
@@ -1078,6 +1128,8 @@ pub fn walked<M: Machine>(
     };
     let caught = loading.as_ref().map(|l| l.samples.clone());
     // The signature's width as the line ended: the fixture must replay with this one.
+    // The signature's width as the line ended: renders while deciding change it when a game's
+    // frames change size (DOS), and the fixture must replay with this one.
     let width = session.sig_width();
     let (name, samples) = (line.name.clone(), line.samples.clone());
     let (fps, system) = (session.fps, session.system);

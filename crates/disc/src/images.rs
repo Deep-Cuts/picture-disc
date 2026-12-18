@@ -1,10 +1,13 @@
-//! The files on a DOS game's disk images (images.py): a CD's ISO 9660 and a floppy's FAT,
-//! and a cue sheet's tracks. DOSBox Pure mounts the images; the start rules need to know
-//! what is on them. Read with no tool: the ISO 9660 directories of a CD's data track (2048
-//! bytes a sector, or 2352 with 16 or 24 bytes before each sector's data on a raw track),
-//! and the FAT12 or FAT16 directories of a floppy (or of the first partition of a hard disk
-//! image). Anything else is an Error::Value: the image is mounted all the same, and only
-//! its files go unread.
+//! The files on a DOS game's disk images: a CD's ISO 9660 and a floppy's FAT.
+//!
+//! A DOS game may come on its disks rather than as files: a CD image (`.iso`, or a `.cue` with
+//! its `.bin` tracks) or a floppy image (`.img`, `.ima`), alone or beside the files an install
+//! left. DOSBox Pure mounts them (dos.rs writes the IMGMOUNT lines), but the start rules need to
+//! know what is on them: which program to start, and which programs DOS.dat may name. This reads
+//! them, in memory, with no tool: the ISO 9660 directories of a CD's data track (2048 bytes a
+//! sector, or 2352 with 16 or 24 bytes before each sector's data on a raw track), and the FAT12
+//! or FAT16 directories of a floppy (or of the first partition of a hard disk image). Anything
+//! else is an error: the image is mounted all the same, and only its files go unread.
 
 use std::collections::{BTreeSet, HashSet};
 use std::io;
@@ -302,7 +305,7 @@ pub fn disk_files(path: &str, files: &Files) -> Result<Files, Error> {
 // -- cue sheets -------------------------------------------------------------------------
 
 /// A cue sheet's tracks as (file, mode), in order: ("GAME.BIN", "MODE1/2352"), as
-/// images.cue_tracks' two regexes read them.
+/// two regexes read them.
 pub fn cue_tracks(cue: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut current: Option<String> = None;
@@ -378,8 +381,10 @@ pub fn py_lines(s: &str) -> Vec<&str> {
     out
 }
 
-/// The file of a cue sheet's first data track (its first track, when every one is audio),
-/// as the cue names it; None for a cue with no tracks.
+/// The file of a cue sheet's first data track (its first track, when every one is audio), as the
+/// cue names it; None for a cue with no tracks. A disc is keyed by this track's sha1, as
+/// libretro-database's Redump DATs name a disc and Liner Notes keys one: their one entry a disc
+/// is its first data track (a PC Engine CD's Track 02, after the audio warning).
 pub fn first_data(cue: &str) -> Option<String> {
     let tracks = cue_tracks(cue);
     tracks.iter().find(|(_, mode)| mode != "AUDIO").or(tracks.first()).map(|(f, _)| f.clone())

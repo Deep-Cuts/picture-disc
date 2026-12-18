@@ -1,6 +1,5 @@
-//! Deciding the takes from what the pickers were told (pick.py's decide_pad, decide_line,
-//! gameplay and the Walk): no core here, only an Oracle to ask, which is a live session or
-//! a fixture (pick.rs).
+//! Deciding the takes from what the pickers were told: no core here, only an Oracle to ask,
+//! which is a live session or a fixture (pick.rs).
 
 use super::*;
 
@@ -73,8 +72,11 @@ pub struct Found {
     pub spare: bool,
 }
 
-/// Down the candidates best first, keeping takes by the rules and the variety rule
-/// (design section 7) and reporting the best of what the rules turned down.
+/// Down the candidates best first, keeping takes by the rules and the variety rule (design
+/// section 7) and reporting the best of what the rules turned down.
+///
+/// `lines` gives each line's samples, `poke(line, index)` whether a frame answers the pad,
+/// `look(line, frame)` a rendered take's facts (Session::look), `screens` the known bad screens.
 pub struct Walk<'a> {
     lines: &'a Lines,
     fps: u32,
@@ -250,9 +252,12 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Up to TITLES titles from `found` (best first). A page of text is a title only when no
-    /// other title passes, and then only one. A spare one is looked at only while no picture
-    /// has passed before it.
+    /// Up to TITLES titles from `found` ({line, index, how}, best first: the probe's or the
+    /// presses' pick, the screen Start leads to, the still fallback's). A page of text is a
+    /// title only when no other title passes, and then only one. A `spare` one (the screen Start
+    /// leads to, the still fallback beside a pick) is looked at only while no picture has passed
+    /// before it: beside a title the probe found it was a menu, a stage's card, the first screen
+    /// of play or a story picture in 13 of 18 GB, GBC and NES games (2026-12-17).
     pub fn titles(&mut self, oracle: &mut dyn Oracle, found: &[Found]) -> Result<(), Error> {
         let mut passed: Vec<Take> = Vec::new();
         for f in found {
@@ -396,9 +401,13 @@ pub fn gameplay(
     })
 }
 
-/// Where titles may be, best first: a tape's loading screen, the screens presses left before
-/// play (`left`), the pick (probe or presses), the screen Start led to (`landing`, when it
-/// didn't answer the pad), and on an untouched boot the still fallback's pick.
+/// Where titles may be, best first: a tape's loading screen (the `loading` line), the pick
+/// (probe or presses), the screen Start led to (`landing`, when it didn't answer the pad), and
+/// on an untouched boot the still fallback's pick. A line with presses gets no still fallback
+/// beside its pick: before play it holds menus and tutorials (Thwaite's as a script picked its
+/// tutorial panel). `left` are the other screens presses left before play (probe::screens_left),
+/// looked at before the pick: a DOS game's title is most often the first picture a key left,
+/// after its setup questions.
 pub fn found_titles(
     lines: &Lines,
     fps: u32,
@@ -464,11 +473,14 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
     Ok(result)
 }
 
-/// The takes on a line with its own presses (a walk or a script). `loading` is a tape's
-/// loading screen's one sample; `still` looks for play on still screens too
-/// (System.waits); `width` is the signature's; `left` looks at every screen a press left
-/// before play as a title too (System.titles_left); `pictures` says a poke that answered
-/// found what changed wasn't words.
+/// The takes on a line with its own presses (a walk or a script). `loading` is the loading
+/// screen's line's one sample, when the tape showed one; `still` looks for play on still screens
+/// too (System.waits); `width` is the signature's, so a frame drawn round the screen isn't taken
+/// for the title's logo (takes::frame_lines); `left` looks at every screen a press left before
+/// play as a title too (System.titles_left), and there a title that is the first play standing
+/// still is dropped (`play_itself`); `pictures` says a poke that answered found what changed
+/// wasn't words (Session::words on DOS), so a frame of play that answered isn't turned down as a
+/// page of words (takes::judge's `plays`).
 #[allow(clippy::too_many_arguments)]
 pub fn decide_line(
     name: &str,
@@ -510,8 +522,10 @@ pub fn decide_line(
     }
     let mut found = found_titles(&lines, fps, title.as_ref(), name, None, play, &others);
     if let (true, Some(play)) = (left, play) {
-        // A game with no title page opens on its play: a title that looks like the first
-        // play (under APART apart) with no press between that left its screen is play.
+        // A game with no title page (Smiley, Senet, Zmiy) opens on its play: the screen the
+        // title rules pick is play standing still, and every later frame of play was turned down
+        // as looking like it. A title that looks like the first play (under takes::APART apart)
+        // with no press between that left its screen (probe::LEFT) is play, not a title.
         let mut play_itself = |index: usize| -> Result<bool, Error> {
             if index >= play || differ(&samples[index].sig, &samples[play].sig) >= takes::APART {
                 return Ok(false);

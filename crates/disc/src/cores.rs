@@ -1,13 +1,15 @@
-//! The pinned cores (cores/cores.toml), what a built core says about itself (cores.py),
-//! and building them at their pins (scripts/build-cores, now `cores build` and `cores
-//! check`).
+//! The pinned cores (cores/cores.toml), what a built core says about itself, and building them
+//! at their pins (`cores build`, `cores check`).
 //!
-//! Each core is fetched at its commit alone (no history), patched with the patches
-//! cores.toml lists for it, in that order (`git apply`, each file's sha256 checked),
-//! built with the repo's own makefile, and left in the cores folder as `<core>_libretro.so` with its licence
+//! Each core is fetched at its commit alone (no history), patched with the patches cores.toml
+//! lists for it, in that order (`git apply`, each file's sha256 checked), built with the repo's
+//! own makefile, and left in the cores folder as `<core>_libretro.so` with its licence
 //! (`.LICENSE`) and its build record (`.json`: repo, commit, licence, the .so's sha256,
-//! compiler, and each patch's name and sha256 when it has any). With dosbox_pure it also
-//! fetches CWSDPMI, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
+//! compiler, and each patch's name and sha256 when it has any). With dosbox_pure it also fetches
+//! CWSDPMI, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
+//!
+//! A core from anywhere else (a RetroArch install, the buildbot) has no record, so its commit is
+//! unknown and the recipe says so; the .so's sha256 is in the recipe either way.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -151,7 +153,7 @@ fn patches_of(pin: &toml::Table) -> Option<Vec<Patch>> {
 }
 
 /// Core name -> its pin, from cores.toml's text. Err on a malformed table, so a typo can't
-/// quietly build or record the wrong thing (cores.pins).
+/// quietly build or record the wrong thing.
 pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, String> {
     let data: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let mut out = std::collections::BTreeMap::new();
@@ -310,7 +312,7 @@ pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, 
     Ok(rec)
 }
 
-/// CWSDPMI, the DPMI host DJGPP games need (dos.CWSDPMI): release 7's zip, its hashes.
+/// CWSDPMI, the DPMI host DJGPP games need (dos::CWSDPMI): release 7's zip, its hashes.
 pub const CWSDPMI_URL: &str = "https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip";
 pub const CWSDPMI_ZIP_SHA256: &str = "deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c";
 pub const CWSDPMI_EXE: &str = "bin/CWSDPMI.EXE";

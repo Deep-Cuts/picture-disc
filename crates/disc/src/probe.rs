@@ -1,18 +1,22 @@
-//! Finding the title screen (design section 6), and where play starts on a line with
-//! input (picturedisc/probe.py).
+//! Finding the title screen (design section 6), and where play starts on a line with input.
 //!
-//! A pad game: boot it untouched with a state every second, then try Start from each
-//! second's state. The first second where Start leads somewhere the untouched boot never
-//! goes is the title; the frame is the most detailed non-blank sample in the second before
-//! the press. When Start never acts, the still-run fallback (takes::still_title) picks the
-//! steadiest full screen instead.
+//! A pad game: boot it untouched with a state every second, then try Start from each second's
+//! state. The first second where Start leads somewhere the untouched boot never goes is the
+//! title; the frame is the most detailed non-blank sample in the second before the press, so a
+//! blinking PRESS START is caught while it shows. When Start never acts, the still-run fallback
+//! (takes::still_title) picks the steadiest full screen instead.
 //!
-//! A walk or a script has no untouched boot to compare with: play is found first (a moving
-//! sample that answers a poke), then the title is the screen in the second before a press
-//! that left it (`effect`).
+//! A walk or a script has no untouched boot to compare with: its presses are fixed before the
+//! picking starts. There play is found first (a moving sample that answers a poke, takes.rs),
+//! then the title is the screen in the second before a press that left it (`effect`): the first
+//! such press on a console, the last before play on a computer, whose dumps often open on a
+//! crack intro (title_from_presses). A walk that never reaches play stopped on a screen it
+//! couldn't get past, most likely the title. That is how an animated title is told from play: it
+//! moves, but it ignores the pad.
 //!
-//! Everything here is decided from samples and from answers the caller gets by running the
-//! core (`probe`, `poke`, `effect`), so the same decisions replay from a fixture.
+//! Everything here is decided from samples and from answers the caller gets by running the core
+//! (`probe`, `poke`, `effect`), so the same decisions can be replayed from a fixture with no
+//! core.
 
 use std::collections::BTreeSet;
 
@@ -25,8 +29,11 @@ pub const PRESS: u64 = 6;
 pub const AFTER: u64 = 84;
 /// Start (or a press) left the title when the screens differ this much.
 pub const LEFT: f64 = 0.08;
-/// A screen Start lands on is one the boot reaches by itself when it is this close to one
-/// the boot shows later (Link's Awakening's sparkling title, 2026-12-17).
+/// A screen Start lands on is one the boot reaches by itself when it is this close to one the
+/// boot shows later. Looser than LEFT: Link's Awakening's title sparkles and its waves roll, so
+/// the title Start skips the storm to was 0.098 from the one the boot shows a minute in (0.128
+/// in its DX), and the storm was kept as the title (2026-12-17). Every screen Start really left
+/// a title for was 0.37 or more from all the boot showed later.
 pub const REACHED: f64 = 0.15;
 /// Screens left by presses looked at as titles (screens_left).
 pub const LEFT_MOST: usize = 6;
@@ -96,12 +103,16 @@ pub fn moving(samples: &[Sample], i: usize, fps: u32) -> bool {
     2 * around.iter().filter(|n| (MOVE_LOW..=MOVE_HIGH).contains(&n.diff)).count() >= around.len()
 }
 
-/// The first sample of play on a line with input: the earliest moving sample that answers a
-/// poke (`poke(i)`). Tried one and three seconds after each press is let go (and after the
-/// start, before any press), at most POKES times. With `still`, the sample one and three
-/// seconds after is tried whether it moves or not, as long as it isn't blank. After a
-/// press, a sample showing the very screen a poke after an earlier press found not
-/// answering isn't poked: the press didn't take.
+/// The first sample of play on a line with input: the earliest moving sample that answers a poke
+/// (`poke(i)`). Tried one and three seconds after each press is let go (and after the start,
+/// before any press), at most POKES times, so a long animated title costs a few pokes, not one a
+/// second. With `still`, the sample one and three seconds after is tried whether it moves or
+/// not, as long as it isn't blank: a game that waits for a key holds still in play (a 3D
+/// dungeon, a puzzle, an adventure). After a press, a sample showing the very screen a poke
+/// after an earlier press found not answering isn't poked: the press didn't take, and a walk's
+/// presses into a page that ignores them spent all of 666's pokes before its play (2026-12-16).
+/// The same screen after the same press is poked again: GLAZX's map menu answers 3 s after the
+/// key that showed it, not 1 s.
 pub fn first_play(
     samples: &[Sample],
     presses: &[Press],
@@ -154,8 +165,10 @@ pub fn pad_title(
 }
 
 /// Every screen a press left before play (or before the walk's end), in order, at most
-/// LEFT_MOST: titles to look at beside the pick (System.titles_left). `skip` is the pick's
-/// own sample.
+/// LEFT_MOST: titles to look at beside the pick (System.titles_left). A DOS game's title follows
+/// its setup questions and comes before its menus, and which screen it is can't be told from the
+/// presses; the rules turn down the pages of text and the blank ones, and the first pictures
+/// left are kept. `skip` is the pick's own sample.
 pub fn screens_left(
     samples: &[Sample],
     presses: &[Press],
@@ -222,6 +235,9 @@ pub fn title_from_presses(
             }
         }
     }
+    // No press left a screen: play came on by itself (an event loading from disk after the
+    // menu's fire). Presses made in play already aren't the title's: the last press on a screen
+    // APART from play's is (HesGames' event list, not its archer at rest).
     if let (None, Some(play)) = (&press, play) {
         for p in before.iter().rev() {
             if let Some(i) = best_before(samples, p.frame as i64 - 1, fps) {

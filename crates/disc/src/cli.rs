@@ -1,5 +1,4 @@
-//! `picture-disc-rs <command>`: the commands ported so far, with the Python version's
-//! names, flags and exit codes (cli.py).
+//! `picture-disc <command>`: the suite's command line.
 
 use std::path::{Path, PathBuf};
 
@@ -263,7 +262,7 @@ enum CoresCmd {
 
 #[derive(Subcommand)]
 enum Dev {
-    /// read file names a line each on stdin and print each one's game and side (library.side_of), tab-separated
+    /// read file names a line each on stdin and print each one's game and side (library::side_of), tab-separated
     Sides,
     /// read every work folder file and write it back into OUT, saying what came out otherwise
     Formats {
@@ -453,8 +452,12 @@ pub fn alternate(name: Option<&str>, system: Option<&str>) -> Result<Option<Stri
     ))
 }
 
-/// Capture one file into the work folder: its frames under frames/<system>/<sha1>/, its
-/// report under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report.
+/// Capture one file into the work folder: its frames under frames/<system>/<sha1>/, its report
+/// under takes/<system>/<sha1[:2]>/<sha1>.json. Returns the report. With no `seconds`, the
+/// system's own length (System.seconds). A walk that never got going may be walked again
+/// (batch::walk_again), and a DOS game that asked for a joystick walked again with one
+/// (batch::joystick_again). `core` names an alternate core (cli::alternate), run when the dump's
+/// system runs it.
 #[allow(clippy::too_many_arguments)]
 pub fn capture_one(
     path: &Path,
@@ -618,7 +621,7 @@ fn cmd_lists(system: &[String], work: Option<&Path>) -> i32 {
     }
 }
 
-/// Scan the folder and plan its dumps (cli._scan).
+/// Scan the folder and plan its dumps.
 fn scan_plan(folder: &Path, system: Option<&str>, work: &Path) -> std::io::Result<(Vec<library::File>, Vec<batch::Dump>, lists::Lists)> {
     let found = library::scan(folder, work, system, |n| eprintln!("read {} files", commas(n as u64)))?;
     let mut kept = lists::Lists::new(work);

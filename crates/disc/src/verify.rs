@@ -1,17 +1,25 @@
-//! Contributed takes: a submission, and checking one by making its takes again (verify.py,
-//! design section 13).
+//! Contributed takes: a submission, and checking one by making its takes again (design section
+//! 13).
 //!
-//! A contributor runs `capture --share` on their own copy of a dump. `share` turns the
-//! capture's report into a submission: the system, the dump's sha1, and for each kept take
+//! A contributor runs `picture-disc capture --share` on their own copy of a dump. `share` turns
+//! the capture's report into a submission: the system, the dump's sha1, and for each kept take
 //! its kind, frame, take id and score and the recipe that makes it (run::take_recipe), with
-//! those recipes. No picture, no file name, no path.
+//! those recipes. No picture, no file name, no path. They paste it into the
+//! `frames-for-a-dump.yml` issue form on Deep-Cuts/pressings.
 //!
-//! `verify` checks one on the owner's machine: the dump is listed, the owner has a copy of
-//! it, every recipe was made by this runner on a core built at its pin, and running the
-//! owner's copy with each recipe's options and presses from power-on gives every take's id
-//! at its frame. Then the takes go into `<work>/contributed/<system>/<sha1>.json` with the
-//! contributor's login as `by`, their frames (rendered here) beside the owner's in
-//! `frames/`. Otherwise it says what differed.
+//! `verify` checks one on the owner's machine, never anywhere else: the dump is listed, the
+//! owner has a copy of it (the scan's `hashes.jsonl`, the file read again to check its sha1),
+//! every recipe was made by this runner on a core built at its pin, and running the owner's copy
+//! with each recipe's options and presses from power-on gives every take's id at its frame. When
+//! all of that holds, the takes go into `<work>/contributed/<system>/<sha1>.json` with the
+//! contributor's GitHub login as `by`, their frames (rendered here, from the owner's copy)
+//! beside the owner's in `frames/`. Otherwise it says what differed. It reads no issue and
+//! writes to none: the owner hands it the submission and the login, and answers the issue
+//! himself.
+//!
+//! A contributed take is reviewed like any other: the contact sheet shows it apart, and it goes
+//! into a release only when marked ok or best. A submission that names a better frame for a dump
+//! already captured is the same check; the owner marks the take best on the sheet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -146,7 +154,7 @@ pub fn write_share(work: &Path, report: &Value, path: &Path) -> Result<PathBuf, 
 }
 
 /// The JSON of a ```json block: the first fence followed by `json`, space and `{`, up to the
-/// last `}` that space and a fence follow (verify.parse's pattern, `re.S`).
+/// last `}` that space and a fence follow.
 fn fenced(text: &str) -> Option<&str> {
     let mut from = 0;
     while let Some(at) = text[from..].find("```") {
@@ -261,8 +269,10 @@ pub fn problems(sub: &Value, pins: &BTreeMap<String, Pin>) -> Vec<String> {
     out
 }
 
-/// A recipe as the script that runs it again: its options, its presses, and for a DOS game
-/// the program it started, when a program or a script started it, and its joystick.
+/// A recipe as the script that runs it again (run::read_script's shape): its options, its
+/// presses, and for a DOS game the program it started, when a program or a script started it (a
+/// game's own dosbox.conf, DOSBOX.BAT or a floppy booted are chosen again by the same rules from
+/// the same files), and its joystick. An error on one that can't be.
 pub fn script(recipe: &Value) -> Result<Value, String> {
     let options = recipe.get("options");
     let options_ok = options.and_then(Value::as_object).is_some_and(|o| o.values().all(Value::is_string));
@@ -444,8 +454,9 @@ fn add(work: &Path, sub: &Value, fresh: &[&Value], by: &str, r#ref: &str, day: &
 // -- verifying ----------------------------------------------------------------------------
 
 /// What a check came to. `state` is `in` (the takes went in), `differs` (a take or the run
-/// differed), `refused` (the submission can't be checked), `waits` (no copy of the dump
-/// here) or `error` (no core here, a run that failed).
+/// differed), `refused` (the submission can't be checked: its shape, its runner or core, an
+/// unlisted dump), `waits` (no copy of the dump here) or `error` (no core here, a run that
+/// failed).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Outcome {
     pub state: &'static str,
