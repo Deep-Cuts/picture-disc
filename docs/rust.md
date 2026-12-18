@@ -6,8 +6,13 @@ that whole libraries go through fast and the tool is one language. How
 does it get there without losing what the Python version makes, what does
 each part become, how fast should it be, and in what order is it built?
 This note settles scope and cutover, the parity test, the libretro host,
-the speed work, crates and build, measurement and the build plan. Nothing
-here is code; the build plan's tasks write it.
+the speed work, crates and build, measurement and the build plan.
+
+**Cut over on 2026-12-17** (task 02de7cfa): the cutover test passed ("What
+the cutover test showed"), `picture-disc` is the Rust binary and the Python
+version is gone. "Python", `core.py`, `scripts/parity` and the other Python
+names below mean that version, last at commit 7011453; the design is kept as
+it was written. `picture-disc-rs` was the binary's name until then.
 
 It rests on [design.md](design.md) (the tool as it is),
 [c64.md](c64.md)'s "Speed" sections (where a C64 capture's time goes, what
@@ -21,8 +26,8 @@ Numbers marked "measured" come from those notes or from the spike below;
 
 - **One Rust binary replaces the package,** command for command, reading
   and writing the same work folder, recipes, recipe ids, take ids and PNG
-  bytes. Python stays the reference until each system's parity task passes,
-  and is removed at cutover. `sheet.html` stays as it is.
+  bytes. Python stayed the reference until each system's parity task passed,
+  and was removed at cutover. `sheet.html` stays as it is.
 - **Parity is the acceptance test:** on every system's proof set (x64sc for
   the C64), the Rust build makes the same recipe ids, take ids, PNG bytes,
   reports (timing aside) and fixture picks as Python at the same commit.
@@ -55,7 +60,7 @@ Numbers marked "measured" come from those notes or from the spike below;
 2. **The C64 stays on `vice_x64sc`** (decision 1c14d0c2, closed).
    `vice_x64` stays opt-in only (`--core vice_x64`, a work folder of its
    own).
-3. **The contact sheet's page** (`picturedisc/sheet.html`) is not part of
+3. **The contact sheet's page** (`crates/disc/src/sheet.html`) is not part of
    the speed work and may stay HTML.
 
 ## 1. Scope and cutover
@@ -111,7 +116,9 @@ issue forms' field ids. Masters holds no frames yet. The port keeps every
 one of these byte for byte; task d664c3f5's done line checks it with
 `press check-masters`.
 
-### How the two live side by side
+### How the two lived side by side
+
+Until the cutover:
 
 - **One repository, one work folder.** The Cargo workspace sits at the
   repo's root beside `picturedisc/` (layout in section 5). Until cutover the
@@ -133,6 +140,8 @@ one of these byte for byte; task d664c3f5's done line checks it with
 
 ### The cutover test
 
+Passed on 2026-12-17: "What the cutover test showed" has each part's numbers.
+
 Cutover (task 02de7cfa) happens when all of these hold at one commit:
 
 1. Every system's proof set (section 2) captured by both gives the same
@@ -142,7 +151,7 @@ Cutover (task 02de7cfa) happens when all of these hold at one commit:
 3. A submission shared by Python verifies under Rust, and the other way.
 4. `publish` into a scratch masters writes the same files byte for byte.
 5. Every Python test case has a Rust test that checks the same thing (a
-   table kept with the cutover task lists them by name).
+   table, [rust-tests.md](rust-tests.md), lists them by name).
 6. 200 random dumps per system from a copy of the finished library runs'
    work folders capture again under Rust to the same reports (never from
    `/scratch/picture-disc/library/` or `library-pads/` while a run holds
@@ -458,6 +467,7 @@ Cargo.lock
 crates/retro/         the libretro host: dlopen, callbacks, states, the clock, disks; the only `unsafe`
 crates/disc/          everything else: library and the picture-disc binary
   src/bin/picture-disc.rs
+  src/sheet.html      the contact sheet's page, built into the binary
   tests/              repo checks, fixture replays, live core tests (skipped without cores)
 ```
 
@@ -499,29 +509,28 @@ runs: here by `cargo build --release`, on a place inside its image.
 
 ### The place image
 
-`docker/yard.Dockerfile` keeps its core stage and gains a Rust stage on
-Debian trixie: copy `Cargo.toml`, `Cargo.lock` and the crates, `cargo build
+`docker/yard.Dockerfile` has a Rust stage on Debian trixie and a core stage
+after it, which builds the cores with that binary (`cores build`): copy
+`Cargo.toml`, `Cargo.lock` and the crates, `cargo build
 --release --locked`, and copy the binary into the run stage beside the
 cores (pick 2026-12-17 on 9624b702, over building it per job or on the
 desktop). The image is built again when the Rust sources or the lock
 change, a minute or two on hoarfrost (estimate), and each library chunk
-then starts at once. The run stage drops Python at cutover. Built since
+then starts at once. The image has no Python since the cutover. Built since
 2026-12-17 (task 0609ed14) on `rust:1.100.1-slim-trixie`, the desktop's
 toolchain on Debian trixie: Debian's own rustc is 1.85, older than the
 `slice::as_chunks` the pixel loops use (pick on 0609ed14).
 
 ### make check and CI
 
-Until cutover `make check` runs both: the Python suite and its checks as
-now, then `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
-and `cargo test --release` (fixture replays, unit tests, the repo check;
-live core tests skip without cores). After cutover only the Rust half and
-`picture-disc verdicts replay` on the work folder. Heavy runs go through
-`LOWPRIO_HERE=1 lowprio make check` on the desktop. The repo has no CI
-workflow today; the host task adds one that runs `make check` with no
-cores on GitHub's Ubuntu runner, so a push gets the same checks as the
-pre-push run. `scripts/check-repo`'s 64 KB rule needs `Cargo.lock` named as
-an allowed text file.
+`make check` runs `cargo fmt --check`, `cargo clippy --all-targets -- -D
+warnings`, `cargo test --release` (fixture replays, unit tests, the repo
+check; live core tests skip without cores) and `picture-disc verdicts replay`
+on the work folder. Heavy runs go through `LOWPRIO_HERE=1 lowprio make
+check` on the desktop. `.github/workflows/check.yml` runs `make check` with
+no cores on GitHub's Ubuntu runner, so a push gets the same checks as the
+pre-push run. The repo check (`crates/disc/tests/repo.rs`) keeps its 64 KB
+rule, with `Cargo.lock` named as an allowed text file.
 
 ## 6. Measurement
 
@@ -959,6 +968,66 @@ NES.
   runs do. Two chunks of library-run's own command on rime's GB folder (10
   dumps each, 36 s of CPU) ran on `picture-disc-rs`, the second resuming
   from the first's `work/`.
+
+## What the cutover test showed (2026-12-17)
+
+Task 02de7cfa ran "The cutover test" (section 1) on the desktop with the
+pinned, unpatched cores, both builds at 0690f9c. The proof sets, the
+submissions and the publish steps were then run again by the cutover's own
+binary against the last Python (7011453), and nothing differed there either.
+
+1. **Proof sets:** 0 of 163 dumps differ, in recipe ids, take ids, PNG bytes
+   or reports. The C64's were run again in full, since c7928dff had made
+   `walk::shown_apart` faster.
+
+| Set | Dumps | CPU, Python | CPU, Rust | |
+|---|---|---|---|---|
+| GB, GBC, NES | 33 | 138 s | 35 s | 4.0 times less |
+| C64, the 59 walk games | 59 | 2,330 s | 1,085 s | 2.1 |
+| Spectrum | 53 | 464 s | 86 s | 5.4 |
+| DOS, with Liquid War | 18 | 532 s | 326 s | 1.6 |
+
+2. **Fixtures:** all 18 replay to the picks and takes `tests/test_pick.py`
+   expected, and both builds recorded the same 18 again. Rust's own are in
+   tests/fixtures now. Three differ from the ones before, as both builds'
+   did: µCity's and Nova's lose a `landing` look no longer asked for, and
+   thwaite-script's gains its `width`.
+3. **Submissions:** 14 shared by each build from the test ROMs and verified
+   by the other, with the same files and answers (`scripts/parity verify`).
+4. **Publish:** 151 files written by each build (sheets, verdicts, four
+   publishes into scratch masters, `--own`, takedowns), none differs
+   (`scripts/parity review`). Beside it, every file of the live library's
+   work folder that day was read and written back by both: 17,145 files,
+   9,584 recipe ids among them, none differs.
+5. **Tests:** each of the 384 Python tests has a Rust one
+   ([rust-tests.md](rust-tests.md)).
+6. **Random library dumps,** captured by both builds: 0 of 1,120 differ. 200
+   a system (the Spectrum's are 225 files), but 100 folders for DOS, where a
+   dump that runs costs a minute of CPU for the two builds together. They
+   hold 95 DOS games: 53 ran, 32 need a script to say what starts them and
+   10 stopped at once, and both builds reported those the same.
+
+| Sample | Dumps | CPU, Python | CPU, Rust | |
+|---|---|---|---|---|
+| GB | 200 | 620 s | 183 s | 3.4 times less |
+| GBC | 200 | 707 s | 278 s | 2.5 |
+| NES | 200 | 1,252 s | 256 s | 4.9 |
+| C64 | 200 | 8,199 s | 3,198 s | 2.6 |
+| Spectrum | 225 | 2,064 s | 432 s | 4.8 |
+| DOS | 95 | 2,245 s | 1,206 s | 1.9 |
+
+**Against the live C64 library run,** whose reports Python wrote on hoarfrost
+(d24f7c4, its own build of the same pinned core): 172 of the 200 are the same
+but for costs, `core_sha256` and the recipe ids that hold it. The other 28
+are all disks whose first walk got stuck and whose second, on a true 1541,
+died there: it runs 240 s of game time, and Python on that processor needs
+more than the child's 120 s of CPU for it (the first walk alone cost a median
+of 69 s on the dumps where the second failed, 48 s where it ran). With the
+second walk stopped the same way here, all 28 reports come out as the
+library's. So the two agree, and the library is the poorer for it: 1,536 of
+its 9,592 C64 reports then had lost their second walk, which in this sample
+reached other takes for 7 disks of 28. Rust ran both walks inside the cap
+here (task 2a6124e6 captures those disks again once the run is over).
 
 ## What the spike showed (2026-12-17)
 

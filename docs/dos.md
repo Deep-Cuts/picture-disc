@@ -192,7 +192,7 @@ walked (`batch.walked`). The report and the recipe say what started and why
   doesn't change; the recipe's start lists what was added and its sha1
   (`added`). Mistral's package has the very same `CWSDPMI.EXE`: taken out and
   added back, the core gets the same zip byte for byte. Decided 2026-12-16 on
-  the task: fetched at setup rather than kept here, as `check-repo` keeps
+  the task: fetched at setup rather than kept here, as the repo check keeps
   every program out of the repository and no core ships either.
 - **The same frames every run.** DOSBox Pure runs DOS on a thread of its
   own, and three things made two runs of one game differ:
