@@ -194,7 +194,7 @@ pub fn capture(
         at: at.to_vec(),
         script: script.cloned(),
         memory_mb: MEMORY_MB,
-        cpu_seconds: CPU_SECONDS,
+        cpu_seconds: limits(seconds).0,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
         timeline: None,
@@ -202,7 +202,7 @@ pub fn capture(
         walk,
         purity: None,
     };
-    let report = supervise(&job, WALL_SECONDS, started);
+    let report = supervise(&job, limits(seconds).1, started);
     twice(report, &job, started)
 }
 
