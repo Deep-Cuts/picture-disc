@@ -1,0 +1,573 @@
+Clock the VIC-II's pixel pipeline eight pixels at a time where it can't show.
+
+For libretro/vice-libretro at cd72607de795d70fee50b77b8ada053c7847ef55, on
+top of 0001-audio-video-enable.patch. GPL-2.0-or-later, as VICE. How it was
+checked, and what it saves: docs/vice-patches.md.
+
+x64sc's VIC-II draws pixel by pixel, and the sprite collisions a program
+reads come out of that drawing, so 0001 runs it on every frame. But on a line
+nobody will see, or under a closed border, with no sprite active, only the
+state the pipeline leaves matters. There the graphics step writes that state
+for the whole cycle at once when the mode registers hold still, the colour
+step moves its pipe on without drawing, and the sprite step skips the pixels.
+
+- Where a sprite is being drawn on an unseen line, its 8 pixels are worked out
+  one sprite after another as a mask, and the collisions from the masks.
+- Where the graphics do show, a steady video mode draws a byte from a table.
+- Sprite positions are looked up by column once and piped only after one was
+  written, on every line.
+- A line counts as unseen on a frame without the video bit, except the first
+  and last raster lines, where the frame changes over.
+
+The pipeline's state after every cycle, the collisions and their interrupts
+are the same, so are every drawn frame and the snapshot's format.
+
+diff --git a/vice/src/viciisc/vicii-draw-cycle.c b/vice/src/viciisc/vicii-draw-cycle.c
+index b8302135b..370385c67 100644
+--- a/vice/src/viciisc/vicii-draw-cycle.c
++++ b/vice/src/viciisc/vicii-draw-cycle.c
+@@ -87,6 +87,8 @@ static uint8_t dmli = 0;
+ 
+ /* sprites */
+ static int sprite_x_pipe[8];
++/* the sprites whose piped x lies in each 8 pixel column, kept with the pipe */
++static uint8_t sprite_x_column[64];
+ static uint8_t sprite_pri_bits = 0;
+ static uint8_t sprite_mc_bits = 0;
+ static uint8_t sprite_expx_bits = 0;
+@@ -224,12 +226,162 @@ static DRAW_INLINE void draw_graphics(int i)
+     pri_buffer[i] = pixel_pri;
+ }
+ 
+-static DRAW_INLINE void draw_graphics8(unsigned int cycle_flags)
++/* shift and put the next data into the pipe. */
++static DRAW_INLINE void pipe_graphics(unsigned int cycle_flags)
+ {
+     int vis_en;
+ 
+     vis_en = cycle_is_visible(cycle_flags);
+ 
++    vbuf_pipe1_reg = vbuf_pipe0_reg;
++    cbuf_pipe1_reg = cbuf_pipe0_reg;
++    gbuf_pipe1_reg = gbuf_pipe0_reg;
++
++    if (vis_en && vicii.vborder == 0) {
++        gbuf_pipe0_reg = vicii.gbuf;
++        xscroll_pipe = vicii.regs[0x16] & 0x07;
++        /* Only update vbuf and cbuf registers in the display state. */
++        if (!vicii.idle_state) {
++            vbuf_pipe0_reg = vicii.vbuf[dmli];
++            cbuf_pipe0_reg = vicii.cbuf[dmli];
++            dmli++;
++        } else {
++            vbuf_pipe0_reg = 0;
++            cbuf_pipe0_reg = 0;
++        }
++    } else {
++        /* this makes sure gbuf is 0 outside the visible area
++           It should probably be done somewhere around the fetch instead */
++        gbuf_pipe0_reg = 0;
++        dmli = 0;
++    }
++}
++
++/* Is the video mode the pipes hold the one in the registers? */
++static DRAW_INLINE int graphics_mode_is_steady(void)
++{
++    uint8_t vmode16 = (vicii.regs[0x16] & 0x10) >> 2;
++
++    return vmode16_pipe == vmode16 && vmode16_pipe2 == vmode16
++           && vmode11_pipe == ((vicii.regs[0x11] & 0x60) >> 2);
++}
++
++/*
++ * draw_graphics8() for 8 pixels nobody sees, in a steady video mode: only the
++ * registers it would leave. The shift register is reloaded once in every 8
++ * pixels, so they depend on nothing from before that.
++ */
++static DRAW_INLINE void step_graphics8(unsigned int cycle_flags)
++{
++    int last = 7 - xscroll_pipe;        /* shifts between the load and the last pixel */
++    uint8_t gbuf = gbuf_pipe1_reg;
++    int mc;
++
++    vbuf_reg = vbuf_pipe1_reg;
++    cbuf_reg = cbuf_pipe1_reg;
++    gbuf_reg = (uint8_t)(gbuf << (last + 1));
++    gbuf_mc_flop = last & 1;
++
++    mc = (vmode11_pipe & 0x08) || (cbuf_reg & 0x08);
++    if (vmode16_pipe2 && mc) {
++        gbuf_pixel_reg = (uint8_t)(gbuf << (last & ~1)) >> 6;
++    } else if ((gbuf << last) & 0x80) {
++        gbuf_pixel_reg = (!vmode16_pipe2 && mc) ? 2 : 3;
++    } else {
++        gbuf_pixel_reg = 0;
++    }
++
++    pipe_graphics(cycle_flags);
++}
++
++/* 8 pixels of a byte, as a mask a pixel. */
++#define PIXELS_1(b) ((b) & 0x80 ? 0xff : 0), ((b) & 0x40 ? 0xff : 0), \
++                    ((b) & 0x20 ? 0xff : 0), ((b) & 0x10 ? 0xff : 0), \
++                    ((b) & 0x08 ? 0xff : 0), ((b) & 0x04 ? 0xff : 0), \
++                    ((b) & 0x02 ? 0xff : 0), ((b) & 0x01 ? 0xff : 0)
++#define PIXELS_4(b) { PIXELS_1(b) }, { PIXELS_1(b + 1) }, { PIXELS_1(b + 2) }, { PIXELS_1(b + 3) }
++#define PIXELS_16(b) PIXELS_4(b), PIXELS_4(b + 4), PIXELS_4(b + 8), PIXELS_4(b + 12)
++#define PIXELS_64(b) PIXELS_16(b), PIXELS_16(b + 16), PIXELS_16(b + 32), PIXELS_16(b + 48)
++static const uint8_t pixel_masks[256][8] = { PIXELS_64(0), PIXELS_64(64), PIXELS_64(128), PIXELS_64(192) };
++
++/* The colour draw_graphics() gives a pixel of value px. */
++static DRAW_INLINE uint8_t graphics_color(uint8_t vmode, uint8_t px)
++{
++    uint8_t cc = colors[vmode | px];
++
++    switch (cc) {
++        case COL_NONE:
++            return 0;
++        case COL_VBUF_L:
++            return vbuf_reg & 0x0f;
++        case COL_VBUF_H:
++            return vbuf_reg >> 4;
++        case COL_CBUF:
++            return cbuf_reg;
++        case COL_CBUF_MC:
++            return cbuf_reg & 0x07;
++        case COL_D02X_EXT:
++            return COL_D021 + (vbuf_reg >> 6);
++        default:
++            return cc;
++    }
++}
++
++/* draw_graphics() for the pixels from one offset to another, in a steady video
++ * mode and with no load among them. */
++static DRAW_INLINE void draw_graphics_run(int from, int to)
++{
++    uint8_t vmode = vmode11_pipe | vmode16_pipe;
++    int mc = (vmode11_pipe & 0x08) || (cbuf_reg & 0x08);
++    int i;
++
++    if (vmode16_pipe2 && mc) {
++        uint8_t color[4];
++
++        for (i = 0; i < 4; i++) {
++            color[i] = graphics_color(vmode, i);
++        }
++        for (i = from; i < to; i++) {
++            if (gbuf_mc_flop) {
++                gbuf_pixel_reg = gbuf_reg >> 6;
++            }
++            gbuf_reg <<= 1;
++            gbuf_mc_flop ^= 1;
++            render_buffer[i] = color[gbuf_pixel_reg];
++            pri_buffer[i] = gbuf_pixel_reg & 0x2;
++        }
++    } else if (from < to) {
++        uint8_t set = (!vmode16_pipe2 && mc) ? 2 : 3;
++        uint8_t color0 = graphics_color(vmode, 0);
++        uint8_t color1 = graphics_color(vmode, set);
++        const uint8_t *mask = pixel_masks[gbuf_reg];
++        int n = to - from;
++
++        for (i = 0; i < n; i++) {
++            render_buffer[from + i] = color0 ^ ((color0 ^ color1) & mask[i]);
++            pri_buffer[from + i] = mask[i] & 0x2;
++        }
++        gbuf_pixel_reg = mask[n - 1] & set;
++        gbuf_reg = (uint8_t)(gbuf_reg << n);
++        gbuf_mc_flop ^= n & 1;
++    }
++}
++
++/* draw_graphics8() in a steady video mode. */
++static DRAW_INLINE void draw_steady_graphics8(unsigned int cycle_flags)
++{
++    draw_graphics_run(0, xscroll_pipe);
++    vbuf_reg = vbuf_pipe1_reg;
++    cbuf_reg = cbuf_pipe1_reg;
++    gbuf_reg = gbuf_pipe1_reg;
++    gbuf_mc_flop = 1;
++    draw_graphics_run(xscroll_pipe, 8);
++
++    pipe_graphics(cycle_flags);
++}
++
++static DRAW_INLINE void draw_graphics8(unsigned int cycle_flags)
++{
+     /* render pixels */
+     /* pixel 0 */
+     draw_graphics(0);
+@@ -265,33 +417,7 @@ static DRAW_INLINE void draw_graphics8(unsigned int cycle_flags)
+         vmode11_pipe = ( vicii.regs[0x11] & 0x60 ) >> 2;
+     }
+ 
+-    /* shift and put the next data into the pipe. */
+-    vbuf_pipe1_reg = vbuf_pipe0_reg;
+-    cbuf_pipe1_reg = cbuf_pipe0_reg;
+-    gbuf_pipe1_reg = gbuf_pipe0_reg;
+-
+-    /* this makes sure gbuf is 0 outside the visible area
+-       It should probably be done somewhere around the fetch instead */
+-    if (vis_en && vicii.vborder == 0) {
+-        gbuf_pipe0_reg = vicii.gbuf;
+-        xscroll_pipe = vicii.regs[0x16] & 0x07;
+-    } else {
+-        gbuf_pipe0_reg = 0;
+-    }
+-
+-    /* Only update vbuf and cbuf registers in the display state. */
+-    if (vis_en && vicii.vborder == 0) {
+-        if (!vicii.idle_state) {
+-            vbuf_pipe0_reg = vicii.vbuf[dmli];
+-            cbuf_pipe0_reg = vicii.cbuf[dmli];
+-            dmli++;
+-        } else {
+-            vbuf_pipe0_reg = 0;
+-            cbuf_pipe0_reg = 0;
+-        }
+-    } else {
+-        dmli = 0;
+-    }
++    pipe_graphics(cycle_flags);
+ }
+ 
+ 
+@@ -303,16 +429,8 @@ static DRAW_INLINE void draw_graphics8(unsigned int cycle_flags)
+  ******/
+ static DRAW_INLINE uint8_t get_trigger_candidates(int xpos)
+ {
+-    int s;
+-    uint8_t candidate_bits = 0;
+-
+     /* check for partial xpos match */
+-    for (s = 0; s < 8; s++) {
+-        if ((xpos & 0x1f8) == (sprite_x_pipe[s] & 0x1f8)) {
+-            candidate_bits |= 1 << s;
+-        }
+-    }
+-    return candidate_bits;
++    return sprite_x_column[(xpos & 0x1f8) >> 3];
+ }
+ 
+ static DRAW_INLINE void trigger_sprites(int xpos, uint8_t candidate_bits)
+@@ -456,15 +574,166 @@ static DRAW_INLINE void update_sprite_data(unsigned int cycle_flags)
+     }
+ }
+ 
++static void update_sprite_x_column(void)
++{
++    int s;
++
++    memset(sprite_x_column, 0, sizeof(sprite_x_column));
++    for (s = 0; s < 8; s++) {
++        sprite_x_column[(sprite_x_pipe[s] & 0x1f8) >> 3] |= 1 << s;
++    }
++}
++
+ static DRAW_INLINE void update_sprite_xpos(void)
+ {
+     int s;
++
++    if (!vicii.sprite_x_changed) {
++        return;
++    }
++    vicii.sprite_x_changed = 0;
+     for (s = 0; s < 8; s++) {
+         sprite_x_pipe[s] = vicii.sprite[s].x;
+     }
++    update_sprite_x_column();
++}
++
++/* No sprite is being drawn, and none can start in this cycle's 8 pixels. */
++static DRAW_INLINE int sprites_are_idle(unsigned int cycle_flags)
++{
++    uint8_t pending_bits = sprite_pending_bits;
++
++    if (cycle_is_check_spr_disp(cycle_flags)) {
++        pending_bits |= vicii.sprite_display_bits;
++    }
++    return !sprite_active_bits
++           && !(pending_bits & get_trigger_candidates(cycle_get_xpos(cycle_flags)));
++}
++
++/* draw_sprites8() while sprites_are_idle(): the registers it latches. */
++static DRAW_INLINE void step_sprites8(unsigned int cycle_flags)
++{
++    if (cycle_is_sprite_ptr_dma0(cycle_flags)) {
++        sprite_halt_bits |= 1 << cycle_get_sprite_num(cycle_flags);
++    } else if (cycle_is_sprite_dma1_dma2(cycle_flags)) {
++        int s = cycle_get_sprite_num(cycle_flags);
++        sbuf_reg[s] = vicii.sprite[s].data;
++        sprite_halt_bits &= ~(1 << s);
++    }
++    if (cycle_is_check_spr_disp(cycle_flags)) {
++        sprite_pending_bits = vicii.sprite_display_bits;
++    }
++    if (vicii.color_latency) {
++        update_sprite_mc_bits_6569();
++    } else {
++        update_sprite_mc_bits_8565();
++    }
++    sprite_pri_bits = vicii.regs[0x1b];
++    sprite_expx_bits = vicii.regs[0x1d];
++
++    update_sprite_xpos();
++}
++
++
++/* Do the sprites being drawn go on through this cycle's 8 pixels as they are? None
++ * starts, halts or is loaded, and the registers that shape them hold still. */
++static DRAW_INLINE int sprites_are_steady(unsigned int cycle_flags)
++{
++    uint8_t pending_bits = sprite_pending_bits;
++
++    if (cycle_is_sprite_ptr_dma0(cycle_flags) || cycle_is_sprite_dma1_dma2(cycle_flags)) {
++        return 0;
++    }
++    if (cycle_is_check_spr_disp(cycle_flags)) {
++        pending_bits |= vicii.sprite_display_bits;
++    }
++    return sprite_mc_bits == vicii.regs[0x1c] && sprite_expx_bits == vicii.regs[0x1d]
++           && !(pending_bits & get_trigger_candidates(cycle_get_xpos(cycle_flags)));
+ }
+ 
++/* draw_sprites8() for 8 pixels nobody sees, while sprites_are_steady(): the
++ * sprites one after the other, for their collisions and what they leave. */
++static DRAW_INLINE void collide_sprites8(unsigned int cycle_flags)
++{
++    uint8_t shown[8];
++    uint8_t graphics = 0, once = 0, twice = 0;
++    int i, s;
++
++    for (s = 0; s < 8; s++) {
++        uint8_t m = 1 << s;
++        uint32_t sbuf = sbuf_reg[s];
++        uint8_t pixel = sbuf_pixel_reg[s];
++        uint8_t mask = 0;
++
++        if (!(sprite_active_bits & m)) {
++            shown[s] = 0;
++            continue;
++        }
++        if (sprite_halt_bits & m) {
++            if (!sbuf && !pixel) {
++                sprite_active_bits &= ~m;
++            }
++            mask = pixel ? 0xff : 0;
++        } else {
++            int expanded = sprite_expx_bits & m;
++            int multicolor = sprite_mc_bits & m;
++            int expx_flop = sbuf_expx_flops & m;
++            int mc_flop = sbuf_mc_flops & m;
++
++            for (i = 0; i < 8; i++) {
++                if (!sbuf && !pixel) {
++                    sprite_active_bits &= ~m;
++                    break;
++                }
++                if (expx_flop) {
++                    if (multicolor) {
++                        if (mc_flop) {
++                            pixel = (uint8_t)((sbuf >> 22) & 0x03);
++                        }
++                        mc_flop = !mc_flop;
++                    } else {
++                        pixel = (uint8_t)(((sbuf >> 23) & 0x01) << 1);
++                    }
++                    sbuf <<= 1;
++                }
++                expx_flop = expanded ? !expx_flop : 1;
++                if (pixel) {
++                    mask |= 0x80 >> i;
++                }
++            }
++            sbuf_reg[s] = sbuf;
++            sbuf_pixel_reg[s] = pixel;
++            sbuf_expx_flops = (sbuf_expx_flops & ~m) | (expx_flop ? m : 0);
++            sbuf_mc_flops = (sbuf_mc_flops & ~m) | (mc_flop ? m : 0);
++        }
++        shown[s] = mask;
++        twice |= once & mask;
++        once |= mask;
++    }
++
++    if (once) {
++        for (i = 0; i < 8; i++) {
++            if (pri_buffer[i]) {
++                graphics |= 0x80 >> i;
++            }
++        }
++        for (s = 0; s < 8; s++) {
++            if (shown[s] & graphics) {
++                vicii.sprite_background_collisions |= 1 << s;
++            }
++            if (shown[s] & twice) {
++                vicii.sprite_sprite_collisions |= 1 << s;
++            }
++        }
++    }
++
++    if (cycle_is_check_spr_disp(cycle_flags)) {
++        sprite_pending_bits = vicii.sprite_display_bits;
++    }
++    sprite_pri_bits = vicii.regs[0x1b];
+ 
++    update_sprite_xpos();
++}
+ 
+ static DRAW_INLINE void draw_sprites8(unsigned int cycle_flags)
+ {
+@@ -662,6 +931,20 @@ static DRAW_INLINE void draw_colors8(void)
+     update_cregs();
+ }
+ 
++/* draw_colors8() for 8 pixels nobody sees: the color registers alone. */
++static DRAW_INLINE void step_colors8(void)
++{
++    if (vicii.dbuf_offset > VICII_DRAW_BUFFER_SIZE - 8) {
++        return;
++    }
++    if (last_color_reg != 0xff) {
++        cregs[last_color_reg] = last_color_value;
++    }
++    vicii.dbuf_offset += 8;
++
++    update_cregs();
++}
++
+ 
+ /**************************************************************************
+  *
+@@ -669,20 +952,59 @@ static DRAW_INLINE void draw_colors8(void)
+  *
+  ******/
+ 
++#ifdef __LIBRETRO__
++extern int retro_video_skip;
++
++/*
++ * Is the line being drawn one the frontend won't show? The first and the last
++ * line are always drawn: the frontend's frames change in them, so the pixels
++ * still in the pipe there may belong to a frame it does show.
++ */
++static DRAW_INLINE int line_is_unseen(void)
++{
++    return retro_video_skip && vicii.raster_line > 0
++           && vicii.raster_line < vicii.screen_height - 1;
++}
++#else
++#define line_is_unseen() 0
++#endif
++
+ void vicii_draw_cycle(void)
+ {
++    int sprites_idle = sprites_are_idle(cycle_flags_pipe);
++    int unseen = line_is_unseen();
++    int steady = graphics_mode_is_steady();
++
+     /* reset rendering on raster cycle 1 */
+     if (vicii.raster_cycle == 1) {
+         vicii.dbuf_offset = 0;
+     }
+ 
+-    draw_graphics8(cycle_flags_pipe);
+-
+-    draw_sprites8(cycle_flags_pipe);
++    /* the graphics are looked at by a sprite (priority, collisions) or where
++       they show: not on an unseen line, nor behind a closed border */
++    if (sprites_idle && (unseen || (border_state && vicii.main_border)) && steady) {
++        step_graphics8(cycle_flags_pipe);
++    } else if (steady) {
++        draw_steady_graphics8(cycle_flags_pipe);
++    } else {
++        draw_graphics8(cycle_flags_pipe);
++    }
+ 
+-    draw_border8();
++    if (sprites_idle) {
++        step_sprites8(cycle_flags_pipe);
++    } else if (unseen && sprites_are_steady(cycle_flags_pipe)) {
++        collide_sprites8(cycle_flags_pipe);
++    } else {
++        draw_sprites8(cycle_flags_pipe);
++    }
+ 
+-    draw_colors8();
++    if (unseen) {
++        border_state = vicii.main_border;
++        step_colors8();
++    } else {
++        draw_border8();
++        draw_colors8();
++    }
+ 
+     cycle_flags_pipe = vicii.cycle_flags;
+ }
+@@ -708,6 +1030,9 @@ void vicii_draw_cycle_init(void)
+     last_color_reg = 0xff;
+ 
+     cycle_flags_pipe = 0;
++
++    update_sprite_x_column();
++    vicii.sprite_x_changed = 1;
+ }
+ 
+ 
+@@ -812,6 +1137,8 @@ int vicii_draw_cycle_snapshot_read(snapshot_module_t *m)
+             return -1;
+         }
+     }
++    update_sprite_x_column();
++    vicii.sprite_x_changed = 1;
+ 
+     if (0
+         || SMR_B(m, &sprite_pri_bits) < 0
+diff --git a/vice/src/viciisc/vicii-mem.c b/vice/src/viciisc/vicii-mem.c
+index e51373255..621bd7276 100644
+--- a/vice/src/viciisc/vicii-mem.c
++++ b/vice/src/viciisc/vicii-mem.c
+@@ -103,6 +103,7 @@ inline static void store_sprite_x_position_lsb(const uint16_t addr, uint8_t valu
+     VICII_DEBUG_REGISTER(("Sprite #%d X position LSB: $%02X", n, value));
+ 
+     vicii.sprite[n].x = (value | (vicii.regs[0x10] & (1 << n) ? 0x100 : 0));
++    vicii.sprite_x_changed = 1;
+ }
+ 
+ inline static void store_sprite_y_position(const uint16_t addr, uint8_t value)
+@@ -124,6 +125,7 @@ static inline void store_sprite_x_position_msb(const uint16_t addr, uint8_t valu
+     vicii.regs[addr] = value;
+ 
+     /* Recalculate the sprite X coordinates.  */
++    vicii.sprite_x_changed = 1;
+     for (i = 0, b = 0x01; i < 8; b <<= 1, i++) {
+         vicii.sprite[i].x = (vicii.regs[2 * i] | (value & b ? 0x100 : 0));
+     }
+diff --git a/vice/src/viciisc/vicii.c b/vice/src/viciisc/vicii.c
+index bd2afec83..519d84400 100644
+--- a/vice/src/viciisc/vicii.c
++++ b/vice/src/viciisc/vicii.c
+@@ -239,6 +239,7 @@ static void vicii_new_sprites_init(void)
+         vicii.sprite[i].pointer = 0;
+         vicii.sprite[i].exp_flop = 1;
+         vicii.sprite[i].x = 0;
++        vicii.sprite_x_changed = 1;
+     }
+ 
+     vicii.sprite_display_bits = 0;
+diff --git a/vice/src/viciisc/viciitypes.h b/vice/src/viciisc/viciitypes.h
+index f5966c96a..77f6b7daf 100644
+--- a/vice/src/viciisc/viciitypes.h
++++ b/vice/src/viciisc/viciitypes.h
+@@ -253,6 +253,10 @@ struct vicii_s {
+     /* Video chip capabilities.  */
+     struct video_chip_cap_s *video_chip_cap;
+ 
++    /* Set when a sprite's x position may have changed, cleared by
++       vicii-draw-cycle.c once it has taken them into its pipe.  */
++    int sprite_x_changed;
++
+     unsigned int int_num;
+ };
+ typedef struct vicii_s vicii_t;
