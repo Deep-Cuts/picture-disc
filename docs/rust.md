@@ -90,9 +90,9 @@ what changes in the port.
 | `tests/fakecore.py`, `c64prog.py`, `diskimages.py`, `zxsnap.py`, `pngread.py` | test helpers in Rust | The fake core implements `Machine`; the 6502 assembler and disk image builders port as is |
 
 **Dropped:** the `ctypes` layer and its quirks, `make check`'s
-`compileall`, the Python package and tests (at cutover), and, once VICE's
-key patch lands, the C64's second run (`twice`, `run.again`, `may_drift`
-for new captures). **One small change of behaviour:** `sheet --sample N
+`compileall`, the Python package and tests (at cutover), and, since VICE's
+whole-state patch (d646ccf3), the C64's second run on the pinned core
+(`run.again`, `may_drift` for new captures). **One small change of behaviour:** `sheet --sample N
 --seed S` draws its sample with the binary's own generator, so a seed names
 another sample than Python's; the sheet's `# sheet:` line already lists the
 dumps shown, so nothing depends on drawing the same one again.
@@ -324,9 +324,9 @@ callbacks, `retro_init`, `retro_get_system_info`, the load and the ports, in
   `RLIMIT_CPU` 120 s; the parent kills it at 180 s wall. A signal it dies of
   is classified as today (`crashed`, `cpu limit`, `killed`, `timed out`).
   Ctrl-C or SIGTERM kills every child's group and keeps no half report.
-- **The C64's second run** stays a second child until VICE's key patch
-  (task d646ccf3) makes every restore repeat; then the patched core's
-  system has `twice` off.
+- **The C64's second run** is a second child, on a core whose patches don't
+  make its states whole (`whole_states`, below). The pinned `vice_x64sc`'s
+  do, so it runs once (task d646ccf3); `vice_x64` still runs twice.
 - **Jobs per place:** one per hardware thread on a Switchyard place, pace 0,
   as `library-run` does (12 on hoarfrost); 4 at pace 1 on the desktop
   under `lowprio`. A Rust child is the core plus its states, under 300 MB
@@ -347,7 +347,7 @@ the second, 1.23 ms a frame):
 | Python, x64sc (median of the 59 walk games) | 32.6 s | 1.23 to 1.34 ms a frame, 35 to 45% of the dump |
 | Rust, x64sc | about 11 s | the same frames, now most of the dump |
 | Rust, x64sc, silent SID | about 6.5 s | about 0.85 ms a frame (30% less) |
-| Rust, x64sc, silent SID, keys into the matrix (one run) | about 4.5 s | no second run, which added 20 to 68% to the frames |
+| Rust, x64sc, silent SID, keys into the matrix (one run) | about 4.5 s (4.0 s measured, with the other VICE patches) | no second run, which added 20 to 68% to the frames |
 
 The whole C64 library (about 13,000 dumps) goes from about 120 hours of
 desktop CPU to about 16 (estimate), a few hours on a place.
@@ -394,12 +394,12 @@ VRAM) is a patch each, measured after cutover (task da448e8c).
    of the emulation. It goes in before cutover, after the C64's parity,
    since parity still holds with it. Three patches since on top take the
    saving to 61% (vice-patches.md, "What was built on top of 0001").
-2. **Keys into the matrix, one run a walk** (patch 4; task d646ccf3). The
-   libretro port's key events set VICE's keyboard matrix at a frame's start
-   with no queue, delay or alarm, so states hold everything a restore needs
-   and the second run goes. It changes frames: presses land up to a frame
-   apart. After cutover, and what it means for the C64 dumps already
-   captured is the owner's ask 84bbbe21.
+2. **Keys into the matrix, one run a walk** (patch 4; task d646ccf3, done:
+   "What the whole states measured"). The libretro port's key events set
+   VICE's keyboard matrix at a frame's start with no queue, delay or alarm,
+   a state is the core's whole memory, and the second run goes. It changes
+   frames: presses land up to a frame apart. The C64 dumps already captured
+   are captured again under it (the owner's ruling on 84bbbe21).
 3. **The VIC-II fetch log** (patch 2; task 013bd97a). For reading the
    screen's text exactly, split screens included, not for speed. It changes
    what the walker reads, so it comes after cutover too.
@@ -416,7 +416,10 @@ risk to the exactness x64sc is run for.
   sit in a folder per source (`cores/patches/vice/`), not per core:
   `vice_x64sc` and `vice_x64` are built from one source, and only
   `vice_x64sc` lists the patch (the silent SID saves x64 nothing, and the
-  patch was never checked on x64's walk set).
+  patch was never checked on x64's walk set). A patch that makes the core's
+  states hold everything says `whole_states = true`, once `dev repeats` has
+  shown each state repeats the run from power-on on the walk set; a capture
+  whose recipe names it isn't run a second time (`cores::whole_states`).
 - **`cores build`** clones the pin, applies the listed patches with `git
   apply`, stopping on a file whose sha256 isn't the listed one, builds, and
   writes the patches' names and sha256s into the build record beside the
@@ -627,9 +630,9 @@ are in. Each task's note says what done looks like.
 - **`vice_x64`** ports as an opt-in alternate, as ruled; whether the
   silent SID patch is built into it too is moot, since x64 samples its SID
   fast and gains nothing from it (vice-patches.md).
-- **Fist II's frame 1010 state,** which diverges even when restored at once,
-  is part of task d646ccf3; if it is a load through VICE's traps in
-  progress, the key patch may need a rule against saving mid-load.
+- Fist II's frame 1010 state, which diverged even when restored at once, is
+  settled: a state that is the core's whole memory holds a load in progress
+  too, so nothing is ruled out of saving (task d646ccf3).
 
 ## What the pad port measured (2026-12-17)
 
@@ -852,6 +855,50 @@ pinned cores only the patched VICE makes the call, so nothing else changes.
   games cost 28 min of CPU, a median of 26 s a dump, and gave the takes and
   PNG bytes of the desktop's patched core ([batches.md](batches.md), "On a
   place").
+
+## What the whole states measured (2026-12-17)
+
+Task d646ccf3 finished vice-patches.md's patch 4 (`vice/0005`): a key reaches
+the keyboard matrix before the frame runs, a state is the core's whole memory,
+and a capture on the pinned `vice_x64sc` no longer runs a second time.
+
+- **Every restore repeats the run from power-on.** `picture-disc dev repeats`
+  runs a dump twice in two processes: once straight through, and once saving a
+  state every 50 frames, then restoring all of them out of order and running
+  60 frames on from each. It compares the RAM after every frame and the
+  picture on every 6th. On the walk set with each walk's own presses, 6,000
+  frames: 59 of 59 dumps and all 7,080 states, ten of the games on a true
+  1541. A core from Debian's GCC 14, as the places build theirs, repeats on
+  18 of 18 dumps tried (2,160 states, before 0002 to 0004 went under it).
+  The core before it fails the check: 6 of Jetpac's 30 states drift.
+- **CPU a dump** on the desktop, 4 at once, the 59 walk games (hand scripts
+  where there are any, walks again included), the two cores one after the
+  other with the same binary:
+
+| Core | Median | Mean | 90th percentile | Longest | All 59 | Frames emulated |
+|---|---|---|---|---|---|---|
+| 0001 to 0004 (two runs) | 5.7 s | 6.2 s | 10.2 s | 14.7 s | 366 s | 797,286 |
+| 0001 to 0005 (one run) | 4.0 s | 4.2 s | 6.2 s | 8.9 s | 247 s | 537,056 |
+
+  A third less, as the frames are.
+- **Takes:** 78 before and 78 after, none marked `drifts`. 35 games keep theirs
+  byte for byte. 24 differ, all looked at side by side: 19 show the same
+  scene at another moment, and Daredevil Dennis gains three gameplay takes.
+  Dirk's Escape, Zalaga and Zalagan lose their one gameplay take, and those
+  three and Fire One have a moment of play for a title, where Zalagan had the
+  crack's screen, Fire One its "battle over" under the game's name, and the
+  other two a moment of play already. Those titles are the screen before the
+  last press in a walk that found no play, so which moment it is, is chance.
+- **Why Zalaga lost its take:** it moves on Z and X, not on the joystick a poke
+  holds. The old core's two restores drifted apart and the picker took that for
+  an answer. Poking Z and X as well found its play, but took Mr. Cool's logo
+  and BMX Ninja's trainer menu for play too, and cost about a fifth more CPU;
+  it is left to task 079727e1.
+- **BASIC's screen is no title.** With every render repeating, a screen of
+  READY and a blinking cursor no longer came out `unstable`, and Bluemoon and
+  Streets of London kept it, as HesGames and many library dumps already did. A
+  screen all in the machine's colours with the machine's own words on it is
+  now turned down as `boot` (`Walk::machine_screen`).
 
 ## What a C64 capture's frames go on (2026-12-17)
 

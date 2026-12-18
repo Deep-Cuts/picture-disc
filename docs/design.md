@@ -1025,7 +1025,9 @@ dependencies are in.
   that may give a near neighbour rather than the same pixels. Built
   2026-12-16 for the C64 (`System.twice`, `run.again`, `may_drift`), and
   the drift's cause found: VICE seeds its random key delays from the
-  host's clock, now pinned ([c64.md](c64.md)).
+  host's clock, now pinned ([c64.md](c64.md)). Since 2026-12-17 the patched
+  VICE's states hold its whole memory, every restore repeats the run from
+  power-on, and the second run is gone for it.
 - **The C64 walker** (`capture --walk`, `disc::walk`): how it
   presses through crack intros and menus, and what it reached on 59 games,
   is in [c64.md](c64.md).
