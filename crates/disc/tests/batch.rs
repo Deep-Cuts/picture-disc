@@ -445,6 +445,11 @@ fn a_games_next_copy_is_played_only_while_a_picture_is_missing() {
     let played = rounds(&s, &mut dumps, &make).unwrap();
     // The first copies, then the next of the games left short, then the files nothing names.
     assert_eq!(played, [vec!["hop-2.prg", "moth.prg", "wasp.prg"], vec!["hop.prg", "wasp-2.prg"], vec!["unknown.prg"]]);
+    // A title marked bad is no title: the next batch plays that game's next copy, and only that.
+    let mark = format!("{}\nc64\t{}\ttitle\t{}\tbad\twrong\t\t2026-12-18\n", disc::verdicts::HEADER, sha(b"moth"), "a".repeat(16));
+    std::fs::write(s.work.join("verdicts.tsv"), mark).unwrap();
+    assert_eq!(rounds(&s, &mut s.plan(), &make).unwrap(), [vec!["moth-2.prg"]]);
+    std::fs::remove_file(s.work.join("verdicts.tsv")).unwrap();
     // A later batch plays nothing again: not a second copy of a whole game, nor the tool.
     let mut dumps = s.plan();
     let mut g = Games::new(&s.scan(None), &mut dumps, &s.lib, &s.work, batch::now()).unwrap();

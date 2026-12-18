@@ -84,7 +84,9 @@ instead (`disc::games`):
   folder of the library are one game, first sides first (the Spectrum's library).
 - **One copy at a time.** Each game's best copy is played, then the next copy of
   the games that still have no title and gameplay from one copy, and so on until
-  a copy gives both or none is left. A copy that failed is passed over.
+  a copy gives both or none is left. A copy that failed is passed over. A picture
+  marked bad in `verdicts.tsv` is none: run it again after a review, and the games
+  it turned down get their next copy.
 - **Its other disks are in the drive**, as an `.m3u` in `<work>/sets/`, the walk
   turning to the one a screen asks for. The list says which, not the file names.
 - **Files of the kind `other`** (a collection's disk, a file nothing names) are
