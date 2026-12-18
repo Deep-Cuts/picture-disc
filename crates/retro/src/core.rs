@@ -700,7 +700,7 @@ fn pin(path: &Path, handle: *mut c_void, moment: i64) -> Result<Option<i64>, Cor
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! What saving, restoring and the pinned clock do with the core's calls, on a made-up core: no library is loaded.
 
     use super::*;
@@ -725,7 +725,7 @@ mod tests {
     thread_local!(static CALLS: RefCell<Calls> = RefCell::default());
 
     /// The clock and the host are the process's own.
-    static ONE: Mutex<()> = Mutex::new(());
+    pub(crate) static ONE: Mutex<()> = Mutex::new(());
 
     unsafe extern "C" fn zero() -> c_uint {
         0
