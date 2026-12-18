@@ -16,7 +16,8 @@
 #     bash -c 'scripts/library-run gb gbc nes >> ../run.log 2>&1'
 #
 # Each chunk's log is ../<system>-chunk-<n>.log. It refuses to start while another
-# picture-disc batch holds a place: one library batch at a time.
+# picture-disc batch holds the same place. Runs on two places need a checkout each and
+# different systems: nothing merges two work folders.
 #
 # The place runs the picture-disc binary its image builds (docs/rust.md, "The place
 # image"); `lists update` runs here, from this checkout's own build.
@@ -30,8 +31,8 @@ place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} c
 
 [ $# -gt 0 ] || { echo "usage: scripts/library-run SYSTEM..." >&2; exit 2; }
 [ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the place builds an image of its own" >&2
-if yard places 2>/dev/null | grep -Eq 'picture-disc-batch'; then
-  echo "error: a picture-disc batch already holds a place (yard places): one at a time" >&2
+if yard places 2>/dev/null | awk -v place="$place" '/^[^ ]/ { on = $2 == place } on && /picture-disc-batch/ { held = 1 } END { exit !held }'; then
+  echo "error: a picture-disc batch already holds $place (yard places): one at a time" >&2
   exit 1
 fi
 git pull --ff-only || exit 1
