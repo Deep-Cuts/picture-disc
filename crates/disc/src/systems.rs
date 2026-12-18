@@ -57,6 +57,8 @@ pub struct System {
     pub settle: f64,
     /// The pairs a poke holds, each buttons joined by + (Session::poke).
     pub pokes: &'static [(&'static str, &'static str)],
+    /// Pairs held as well once the title is settled, when only gameplay is still looked for.
+    pub play_pokes: &'static [(&'static str, &'static str)],
     /// Pairs of those that answer only when what they changed goes on changing
     /// (Session::goes_on).
     pub goes_on: &'static [(&'static str, &'static str)],
@@ -112,6 +114,7 @@ const BASE: System = System {
     reload: false,
     settle: 0.0,
     pokes: &[("right", "left")],
+    play_pokes: &[],
     goes_on: &[],
     poke_presses: false,
     poke_longer: false,
@@ -205,6 +208,9 @@ const ALL: [System; 6] = [
         // whose patches don't make its states whole (cores.toml's whole_states).
         twice: true,
         sides: true,
+        // Port 1 and up and down reach play that port 2's right and left don't, and menus and
+        // intros as well, so they wait until the title is settled.
+        play_pokes: &[("up", "down"), ("2:right", "2:left"), ("2:up", "2:down")],
         // Two minutes: a walk waits out the load, then presses through intros and menus (the
         // hand-run walks of 59 games ran this long, 2026-12-15).
         seconds: 120.0,

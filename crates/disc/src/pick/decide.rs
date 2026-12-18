@@ -21,6 +21,8 @@ pub trait Oracle {
         Err(missing(format!("land from {t}")))
     }
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error>;
+    /// Poke with System.play_pokes too from here on: the title is settled.
+    fn widen(&mut self) {}
     fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
         Err(missing(format!("effect {}", press.frame)))
     }
@@ -380,6 +382,7 @@ pub fn gameplay(
     let mut walk = Walk::new(lines, fps, screens, pictures);
     walk.titles(oracle, found)?;
     oracle.phase("poke");
+    oracle.widen();
     walk.snaps(oracle, &every)?;
     let (kept, rejects) = walk.result();
     let snap = kept
@@ -498,10 +501,20 @@ pub fn decide_line(
     width: Option<usize>,
     left: bool,
     pictures: bool,
+    machine: &[u32],
 ) -> Result<Picked, Error> {
     oracle.phase("find play");
-    let play = probe::first_play(&samples, presses, fps, &mut |i| oracle.poke(name, i), still)?;
-    let mut title = probe::title_from_presses(&samples, presses, fps, play, &mut |p| oracle.effect(p), first)?;
+    // Port 1 of a C64 shares its wires with the keyboard, so a poke there types at the machine's
+    // prompt, and that is no answer.
+    let mut poke = |i: usize| if probe::machines(&samples[i], machine) { Ok(false) } else { oracle.poke(name, i) };
+    let play = probe::first_play(&samples, presses, fps, &mut poke, still)?;
+    let mut title = match play {
+        None if !machine.is_empty() => probe::title_unplayed(&samples, presses, fps, machine),
+        _ => None,
+    };
+    if title.is_none() {
+        title = probe::title_from_presses(&samples, presses, fps, play, &mut |p| oracle.effect(p), first)?;
+    }
     let after = match (play, &title) {
         (Some(p), _) => samples[p].frame - 1,
         (None, Some(t)) => t.frame,
