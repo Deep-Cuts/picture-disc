@@ -224,10 +224,35 @@ impl Walk {
     }
 
     /// Whether a screen is the machine's own: its text, with nothing on the screen outside the
-    /// machine's colours (the C64's READY, a load's lines). No title, however still it stands.
-    pub fn machine_screen(&self, text: &str, rgb: &[u32]) -> bool {
-        rgb.chunk_by(|a, b| a == b).all(|run| self.machine.contains(&run[0])) && machine_text(text, self.said)
+    /// machine's colours (the C64's READY, a load's lines). No title, however still it stands. On
+    /// the C64 so is a screen in those colours with next to nothing on it (a READY is too little
+    /// for c64_text to find), and one with nothing on it in any.
+    pub fn machine_screen(&self, text: &str, width: usize, rgb: &[u32]) -> bool {
+        let own = rgb.chunk_by(|a, b| a == b).all(|run| self.machine.contains(&run[0]));
+        let cells = if self.text == Some(Reader::C64) { c64_cells(width, rgb) } else { None };
+        own && machine_text(text, self.said) || cells.is_some_and(|n| n == 0 || own && n < SPARE)
     }
+}
+
+/// Under this many of the C64's cells drawn is next to nothing: a READY, what the walk typed
+/// after it, a loader's one line.
+const SPARE: usize = 40;
+
+/// How many of the C64's characters have something drawn in them, leaving out the outermost, which
+/// a narrowed border covers. None for a frame that isn't VICE's.
+fn c64_cells(width: usize, rgb: &[u32]) -> Option<usize> {
+    if width != 384 || rgb.len() != 384 * 272 {
+        return None;
+    }
+    let (top, left) = (TOPS[0], 32);
+    let back = background(rgb, width, top, left, 320);
+    let drawn = |r: usize, c: usize| {
+        (r * 8..r * 8 + 8).any(|y| {
+            let at = (top + y) * width + left + c * 8;
+            rgb[at..at + 8].iter().any(|&v| v != back)
+        })
+    };
+    Some((1..24).flat_map(|r| (1..39).map(move |c| (r, c))).filter(|&(r, c)| drawn(r, c)).count())
 }
 
 /// The walks of the systems that have one.
@@ -635,7 +660,7 @@ pub fn reworded(before: &str, after: &str) -> bool {
 }
 
 /// The machine's own text on the C64: BASIC's READY, a load in progress or failed.
-pub const C64_SAID: &str = r"(?m)\bREADY\.|SEARCHING FOR|^LOADING$|\?LOAD +ERROR|FILE NOT FOUND|PRESS PLAY ON TAPE|\?SYNTAX +ERROR";
+pub const C64_SAID: &str = r"(?m)\bREADY\.|SEARCHING FOR|^LOADING$|\?LOAD +ERROR|FILE NOT FOUND|PRESS PLAY ON TAPE|\?SYNTAX +ERROR|ACTION REPLAY V|DISK TURBO LOADER";
 /// DOS's own: its prompt, and the errors a program that couldn't start leaves.
 pub const DOS_SAID: &str = r"^[A-Z]:\\[^>\n]*>|Bad command or file name|Illegal command|cannot be run in DOS mode|Abort, Retry, Fail|Not enough memory|Packed file is corrupt|Abnormal program termination|Runtime error|Load error|DPMI|Program too big";
 

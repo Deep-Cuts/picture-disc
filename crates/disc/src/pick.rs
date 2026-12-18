@@ -1036,7 +1036,7 @@ impl<M: Machine> Session<M> {
         if let Some((walk, reader)) = crate::walk::walk_of(self.system.id).and_then(|w| w.text.map(|r| (w, r))) {
             let text = crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full);
             words = takes::intro_words(&text);
-            machine = walk.machine_screen(&text, &full);
+            machine = walk.machine_screen(&text, s.width as usize, &full);
         }
         Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words, machine })
     }
