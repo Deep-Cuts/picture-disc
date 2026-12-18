@@ -40,11 +40,13 @@ lowprio=$(command -v lowprio)   # the first build of a fresh clone is a heavy on
 LOWPRIO_HERE=1 $lowprio ./picture-disc lists update || exit 1   # names each dump's list as it is captured
 
 for sys in "$@"; do
+  # The library names two systems' folders its own way.
+  case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; *) folder=$sys ;; esac
   fails=0
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
     echo "=== $sys chunk $i $(date -Is)"
-    yard exec --on "$place" --mem "$mem" -- sh -c "picture-disc batch \"\$YARD_VOLUME_ROMS/library/$sys\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
+    yard exec --on "$place" --mem "$mem" -- sh -c "picture-disc batch \"\$YARD_VOLUME_ROMS/library/$folder\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
     code=$?
     tail -4 "$log"
     echo "=== $sys chunk $i exit $code $(date -Is)"
