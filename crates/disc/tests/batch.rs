@@ -457,6 +457,41 @@ fn a_games_next_copy_is_played_only_while_a_picture_is_missing() {
 }
 
 #[test]
+fn a_sheet_by_game_shows_a_games_best_copy() {
+    let s = Set::new("sheet-by-game");
+    list(
+        &s,
+        "c64",
+        &[
+            ("game", "b", &[b"b title"]),
+            ("game", "b", &[b"b whole"]),
+            ("game", "a", &[b"a play"]),
+            ("game", "a", &[b"a title"]),
+            ("game", "a", &[b"a title too"]),
+            ("other", "z", &[b"z"]),
+            ("other", "z", &[b"z 2"]),
+        ],
+    );
+    let of = |f: &str, kinds: &[&str]| takes(&sha(f.as_bytes()), "c64", kinds);
+    let mut reports = vec![
+        of("a title", &["title"]),
+        of("a title too", &["title"]),
+        of("a play", &["snap"]),
+        of("b title", &["title"]),
+        of("b whole", &["title", "snap"]),
+        of("z", &[]),
+        of("z 2", &[]),
+        of("a tool", &["title"]),
+    ];
+    reports.push(takes(&sha(b"pad"), "gb", &["title"]));
+    let shown = games::one_a_game(reports, &s.work).unwrap();
+    let got: Vec<&str> = shown.iter().map(|r| r["sha1"].as_str().unwrap()).collect();
+    let want = ["b whole", "a play", "a title", "z", "z 2", "pad"].map(|f| sha(f.as_bytes()));
+    assert_eq!(got, want);
+    assert_eq!(shown[0]["name"], "a name");
+}
+
+#[test]
 fn a_listed_games_later_disks_go_in_its_playlist() {
     let s = Set::new("by-game-disks");
     s.put("a.d64", b"one");
