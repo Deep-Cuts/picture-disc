@@ -560,7 +560,7 @@ impl<'a> Batch<'a> {
     /// Capture these dumps; returns a runs.tsv row for each attempt that finished. On
     /// Ctrl-C or SIGTERM, kills the children, keeps what finished and returns.
     pub fn run(&self, dumps: Vec<Dump>) -> Vec<Row> {
-        self.total.store(dumps.len(), std::sync::atomic::Ordering::SeqCst);
+        self.total.fetch_add(dumps.len(), std::sync::atomic::Ordering::SeqCst);
         let workers = self.jobs.min(dumps.len());
         let queue = Mutex::new(VecDeque::from(dumps));
         retro::sys::catch_stops();
