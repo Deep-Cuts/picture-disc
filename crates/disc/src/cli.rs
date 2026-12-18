@@ -937,6 +937,10 @@ fn cmd_verdicts_import(file: &Path, screens: Option<&str>, work: Option<&Path>) 
         path.display(),
         commas(merged.len() as u64)
     );
+    let (title, snap) = (verdicts::needing(&merged, "title").len(), verdicts::needing(&merged, "snap").len());
+    if title + snap > 0 {
+        println!("verdicts: still needed in all: gameplay for {}, a title for {}", commas(snap as u64), commas(title as u64));
+    }
     let boots = verdicts::boot_screens(&work, &merged);
     if !boots.is_empty() {
         let names: std::collections::BTreeSet<&str> = boots.iter().map(|(v, _)| v.system.as_str()).collect();

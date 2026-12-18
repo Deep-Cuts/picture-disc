@@ -10,7 +10,9 @@
 //! line parses, a file named for a system holds only that system, one line per take, no `best`
 //! and `bad` on one take. A take may be marked under the other kind than the rules gave it: a
 //! title screen kept as gameplay, moved to the title. Where a person put the kept takes in order,
-//! `best` is the first and `@2`, `@3` in an `ok` line's ref say the places after it. `merge` is `picture-disc verdicts import`: a contact sheet's file
+//! `best` is the first and `@2`, `@3` in an `ok` line's ref say the places after it. `more` in a
+//! ref says the takes of that kind are worth showing but the game still needs a real one (a menu
+//! kept as gameplay), so a batch by game plays its next copy. `merge` is `picture-disc verdicts import`: a contact sheet's file
 //! joins the work folder's list, a take's new line replacing its old one. `ranked` applies
 //! verdicts to a dump's takes for publishing.
 //!
@@ -62,6 +64,11 @@ impl Verdict {
             return Some(1);
         }
         self.r#ref.split_whitespace().find_map(|w| w.strip_prefix('@')?.parse().ok())
+    }
+
+    /// Whether a good take's kind still needs a real one (`more` in the ref).
+    pub fn more(&self) -> bool {
+        matches!(self.verdict.as_str(), "ok" | "best") && self.r#ref.split_whitespace().any(|w| w == "more")
     }
 
     pub fn line(&self) -> String {
@@ -186,6 +193,12 @@ pub fn merge(old: &[Verdict], new: &[Verdict], dumps: &BTreeSet<(String, String)
         }
     }
     order.into_iter().map(|k| keep.remove(&k).expect("kept")).collect()
+}
+
+/// The dumps the marks say still need a take of this kind: none of theirs fits, or the ones kept
+/// only stand in for it (`more`).
+pub fn needing<'a>(lines: &'a [Verdict], kind: &str) -> BTreeSet<(&'a str, &'a str)> {
+    lines.iter().filter(|v| v.kind == kind && (v.verdict == "none" || v.more())).map(|v| (v.system.as_str(), v.sha1.as_str())).collect()
 }
 
 // -- screens/<system>.tsv -----------------------------------------------------------------
