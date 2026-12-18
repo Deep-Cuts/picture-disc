@@ -1095,7 +1095,7 @@ pub fn picked(
         timeline["played"] = json!({"from": p.start, "samples": timeline_rows(&p.samples)});
     }
     if let Some(path) = &job.timeline {
-        let fixture = pick::fixture(&session, &lines, &result, policy, &inputs, first, width);
+        let fixture = pick::fixture(&mut session, &lines, &result, policy, &inputs, first, width);
         std::fs::write(path, dumps(&fixture, None) + "\n").map_err(Failure::io)?;
     }
     let repeats = if written.is_empty() {
