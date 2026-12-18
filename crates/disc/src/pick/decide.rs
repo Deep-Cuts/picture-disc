@@ -525,7 +525,7 @@ pub fn decide_line(
         others.extend(left_screens.into_iter().filter(|f| Some(f.index) != i));
     }
     let mut found = found_titles(&lines, fps, title.as_ref(), name, None, play, &others);
-    if let (true, Some(play)) = (left, play) {
+    if let (true, Some(play)) = (still, play) {
         // A game with no title page (Smiley, Senet, Zmiy) opens on its play: the screen the
         // title rules pick is play standing still, and every later frame of play was turned down
         // as looking like it. A title that looks like the first play (under takes::APART apart)
@@ -539,7 +539,11 @@ pub fn decide_line(
                     return Ok(false);
                 }
             }
-            Ok(true)
+            // Where every screen left isn't looked at, only a screen the walk never got off, and no
+            // page of words: a menu whose cursor answers the pad isn't play.
+            let like = |s: &&Sample| differ(&s.sig, &samples[index].sig) < takes::APART;
+            let rest = &samples[index..];
+            Ok(left || 2 * rest.iter().filter(like).count() >= rest.len() && !is_text(&oracle.look(name, samples[index].frame)?, "title"))
         };
         let mut kept = Vec::new();
         for f in found {

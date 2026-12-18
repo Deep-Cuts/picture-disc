@@ -67,7 +67,7 @@ use crate::pick::{Observer, Press};
 use crate::pixels::{Grid, Tally};
 
 mod ask;
-pub use ask::{disk_asked, prompts, side_number};
+pub use ask::{disk_asked, prompts, side_number, spectrum};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -143,6 +143,8 @@ pub enum Reader {
     C64,
     /// DOS's text, read off the screen in the VGA card's font (dos::text).
     Dos,
+    /// The Spectrum's, read off the screen in its ROM's font (zx::read).
+    Zx,
 }
 
 /// What a boot starts a dump with: the options it pins and the presses it makes.
@@ -264,6 +266,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
         "zx" => Some(Walk {
             paper: Some((16, 12, 144, 108)),
             shown: true,
+            text: Some(Reader::Zx),
+            said: crate::zx::BASIC_SAID,
             ..Walk::new(&[
                 ("k:space", 6),
                 ("a", 25),
@@ -677,6 +681,7 @@ pub fn read_text(reader: Reader, ram: Option<&[u8]>, width: usize, height: usize
     match reader {
         Reader::C64 => c64_text(ram, width, height, rgb),
         Reader::Dos => crate::dos::text(rgb, width, height),
+        Reader::Zx => crate::zx::read(rgb, width, height),
     }
 }
 
@@ -1253,7 +1258,12 @@ impl Walker {
         self.asked = if self.machine_said {
             Vec::new()
         } else {
-            prompts(&self.text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted)
+            let asked = prompts(&self.text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted);
+            if self.shown {
+                spectrum(&self.text, asked)
+            } else {
+                asked
+            }
         };
         let mut tries: HashMap<&Move, usize> = HashMap::new();
         for m in &self.asked {

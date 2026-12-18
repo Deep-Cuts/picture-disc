@@ -328,6 +328,17 @@ fn test_basics_own_screen() {
 }
 
 #[test]
+fn test_basics_own_words_tell_its_screen() {
+    assert!(zx::basic_says("0 OK, 0:1"));
+    assert!(zx::basic_says("R Tape loading error, 0:1"));
+    assert!(zx::basic_says("Program: JETMAN"));
+    assert!(zx::basic_says("  10 REM A GAME\n  20 PRINT AT 1,1"));
+    assert!(zx::basic_says("\n\n  K"));
+    assert!(!zx::basic_says("1 KEYBOARD\n2 KEMPSTON\n0 START GAME"));
+    assert!(!zx::basic_says("HOW MANY PLAYERS ?"));
+}
+
+#[test]
 fn test_the_fingerprints() {
     assert_eq!(Font::rom().len(), 95);
     assert!(!Font::rom().has(0)); // space is no character
