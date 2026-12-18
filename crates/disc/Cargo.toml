@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "picture-disc-rs"
+name = "picture-disc"
 path = "src/bin/picture-disc.rs"
 
 [dependencies]

@@ -26,7 +26,7 @@ struct Child {
 }
 
 fn child(word: &str) -> Child {
-    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc-rs")));
+    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc")));
     let dir = Tmp::new(&format!("child-{word}"));
     let job = Job {
         core: fakecore::build(&dir.0, "gambatte"),
@@ -133,7 +133,7 @@ fn test_core_output_stays_off_the_report() {
 
 /// A capture with a core that isn't one.
 fn capture(dir: &Tmp, rom: &Path, system: Option<&str>, programs: Option<&Path>) -> Value {
-    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc-rs")));
+    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc")));
     let core = dir.put("fake_libretro.so", b"not a library");
     run::capture(&core, rom, &dir.0.join("out"), system, 1.0, &[], None, false, programs, None, None)
 }

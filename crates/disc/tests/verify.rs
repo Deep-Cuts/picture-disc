@@ -447,7 +447,7 @@ fn test_the_command() {
     let o = Owner::new("command");
     let sub = o.root.join("issue.md");
     std::fs::write(&sub, format!("### Submission\n\n```json\n{}\n```\n", disc::json::dumps(&o.sub, None))).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_picture-disc-rs"))
+    let out = Command::new(env!("CARGO_BIN_EXE_picture-disc"))
         .args([
             "verify",
             sub.to_str().unwrap(),

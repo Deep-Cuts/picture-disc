@@ -18,43 +18,32 @@
 # Each chunk's log is ../<system>-chunk-<n>.log. It refuses to start while another
 # picture-disc batch holds a place: one library batch at a time.
 #
-# Every system the Rust build captures (rust_systems: all six, their parity done) runs
-# picture-disc-rs, the binary the place image builds (docs/rust.md, "How the two live side
-# by side"). HOST=python or HOST=rust runs every system on one.
+# The place runs the picture-disc binary its image builds (docs/rust.md, "The place
+# image"); `lists update` runs here, from this checkout's own build.
 #
 # Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500), CHUNKS (20, the most
-# a system gets in one run), HOST.
+# a system gets in one run).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
-place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20} host=${HOST:-}
-rust_systems=" gb gbc nes c64 zx dos "
-
-# The command that batches a system on the place.
-batcher() {
-  case "$host" in
-    python) echo ./picture-disc ;;
-    rust) echo picture-disc-rs ;;
-    *) case "$rust_systems" in *" $1 "*) echo picture-disc-rs ;; *) echo ./picture-disc ;; esac ;;
-  esac
-}
+place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20}
 
 [ $# -gt 0 ] || { echo "usage: scripts/library-run SYSTEM..." >&2; exit 2; }
 [ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the place builds an image of its own" >&2
-if yard places 2>/dev/null | grep -Eq 'picture-disc(-rs)?-batch'; then
+if yard places 2>/dev/null | grep -Eq 'picture-disc-batch'; then
   echo "error: a picture-disc batch already holds a place (yard places): one at a time" >&2
   exit 1
 fi
 git pull --ff-only || exit 1
-./picture-disc lists update || exit 1   # names each dump's list as it is captured (both builds write the same lists)
+lowprio=$(command -v lowprio)   # the first build of a fresh clone is a heavy one
+LOWPRIO_HERE=1 $lowprio ./picture-disc lists update || exit 1   # names each dump's list as it is captured
 
 for sys in "$@"; do
   fails=0
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
-    cmd=$(batcher "$sys")
-    echo "=== $sys chunk $i $(date -Is) ($cmd)"
-    yard exec --on "$place" --mem "$mem" -- sh -c "$cmd batch \"\$YARD_VOLUME_ROMS/library/$sys\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
+    echo "=== $sys chunk $i $(date -Is)"
+    yard exec --on "$place" --mem "$mem" -- sh -c "picture-disc batch \"\$YARD_VOLUME_ROMS/library/$sys\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
     code=$?
     tail -4 "$log"
     echo "=== $sys chunk $i exit $code $(date -Is)"

@@ -1,31 +1,30 @@
 # The cores Picture Disc runs, each pinned to one commit (docs/design.md
 # section 5; docs/setup.md says how to get or build them).
 #
-# No core ships, ever: scripts/build-cores clones each one at its commit and
+# No core ships, ever: `picture-disc cores build` clones each one at its commit and
 # builds it on the machine that captures. Whoever runs captures is
 # responsible for the cores, any system ROMs inside them and the games.
 #
 # A table per core, named by its file stem (<name>_libretro.so):
-#   systems       the system ids in picturedisc/systems.py it runs (or will)
+#   systems       the system ids in crates/disc/src/systems.rs it runs (or will)
 #   repo          where its source lives
 #   commit        the pinned commit; a recipe records it with the .so's sha256
 #   committed     that commit's day, to see at a glance how old a pin is
 #   licence       SPDX id, read from the licence file and the source headers
-#   licence_file  the licence's path in the repo; build-cores copies it beside the .so
+#   licence_file  the licence's path in the repo; `cores build` copies it beside the .so
 #   make          the build command, run in the repo's root
 #   output        the file the build leaves in the repo's root
 #   note          anything a person setting it up should know
-#   patches       (only when it has any) what `picture-disc-rs cores build` applies
+#   patches       (only when it has any) what `picture-disc cores build` applies
 #                 to the checkout, in this order, each a table:
 #                   file            its path under cores/patches/
 #                   sha256          of that file; a build stops on another
 #                   changes_frames  false once `dev purity` has shown the same RAM and
 #                                   pictures with and without it (docs/vice-patches.md).
 #                                   A patch that changes frames makes another pin.
-#                 scripts/build-cores (Python, until cutover) applies none.
 #
 # Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
-# never pinned here or built by build-cores. Bring your own copy, as
+# never pinned or built here. Bring your own copy, as
 # docs/setup.md says.
 
 [gambatte]

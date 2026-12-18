@@ -30,18 +30,18 @@ What it gets wrong or doesn't know:
   down a title that is a page of text when another one passes.
 - **A story page in an attract demo** is not poked (no input made it), so
   the logo rule and the scores are all that stand between it and a pick.
-- **The walk rules ran on a made-up game only** (`tests/fakecore.py`: a
+- **The walk rules ran on a made-up game only** (`crates/disc/tests/fakegame`: a
   crack intro, an animated title, a level). No C64 game is in
   `tests/roms/`; a made-up one behind a made-up crack intro is built by
-  `tests/c64prog.py` and walked under VICE ([c64.md](c64.md)). A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
+  `crates/disc/src/dev/c64prog.rs` and walked under VICE ([c64.md](c64.md)). A one-line BASIC loop on vice_x64sc took 11.5 s of CPU for
   a 60 s walk and its 21 pokes, peak 219 MB; a VICE state is 190 KB.
 - **Libbet's floor is small** on a big grey screen (coverage 21%), the best
   the still fallback has.
 
 `tests/fixtures/` holds each test ROM's run (every sample's measures and
 signature, and every answer the core gave), recorded by
-`scripts/record-fixtures`; `tests/test_pick.py` decides the picks again from
-them with no core, and `tests/test_cores.py` checks the take ids when the
+`picture-disc dev record-fixtures`; `crates/disc/tests/pick.rs` decides the picks again from
+them with no core, and `capture.rs` beside it checks the take ids when the
 pinned cores are there.
 
 ## Built in phase 4 (df52098b)
@@ -90,12 +90,12 @@ What the code does, and where it differs from the plan in design.md section 7:
 - **Every take carries its facts** (measures, fade, distance from the
   title, logo share, motion, whether it repeats, glyph cells, coarse
   signature, poke answer), and `takes.judge` is the only place a rule
-  lives, so `scripts/check-verdicts` (in `make check`) judges the saved
+  lives, so `verdicts replay` (in `make check`) judges the saved
   facts again. `duplicate` depends on the takes around it and isn't
   replayed.
 
 What it kept on the test ROMs (2026-12-15, pinned cores, looked at by eye;
-`tests/test_pick.py` holds every take and reject with its id):
+`crates/disc/tests/pick.rs` holds every take and reject with its id):
 
 | ROM | Titles | Gameplay | Turned down |
 |---|---|---|---|

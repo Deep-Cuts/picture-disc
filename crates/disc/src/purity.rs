@@ -1,4 +1,4 @@
-//! `picture-disc-rs dev purity`: whether two builds of a core give the same frames
+//! `picture-disc dev purity`: whether two builds of a core give the same frames
 //! (docs/vice-patches.md). Each runs the same dump from power-on with the same presses; the
 //! machine's memory after every frame and the picture on every sample frame are hashed, then
 //! RESTORES states saved on the way are restored in turn and run on a little, the first frame

@@ -6,7 +6,7 @@ repository: https://github.com/dcrespo3d/zx-spectrum-snake
 tag: 1.01 (commit abcee8c59d53dd4d26d530ab0c2104a217e00073)
 licence: MIT (LICENSE)
 source: not kept here; the MIT licence doesn't ask for it
-made: tests/zxsnap.py: the tape run 250 frames under the pinned Fuse (17dc553), to
+made: crates/disc/tests/zx.rs: the tape run 250 frames under the pinned Fuse (17dc553), to
   its menu, the core's state (an SZX) rewritten as a 48K .z80, version 3. RAM and
   registers only, none of the ROM. No openly licensed game shipped as a snapshot
   was found whose art and music are clearly its author's own (docs/zx.md, Tests).

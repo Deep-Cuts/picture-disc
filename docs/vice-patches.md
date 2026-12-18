@@ -6,8 +6,8 @@ pinned libretro VICE (`cd72607`, [setup.md](setup.md)) so that it draws only
 the frames the frontend reads, and hands over the screen's state from memory
 instead of pixels, and what else in the source would cut a C64 capture's CPU?
 Patches 1 and 3 are done (Waybill e2669192, 2026-12-17): `cores.toml` lists
-them as one patch for `vice_x64sc`, and the Rust build's `cores build`
-applies it. Python's `build-cores` applies none. What the finished patch
+them as one patch for `vice_x64sc`, and `picture-disc cores build`
+applies it. What the finished patch
 measured is in [rust.md](rust.md), "What the silent SID measured"; the
 numbers below are the study's.
 
@@ -51,7 +51,7 @@ numbers below are the study's.
 ## How it was measured
 
 A bare C frontend (about 200 lines, not kept) loaded the core with `dlopen`,
-answered the environment calls as `picturedisc/core.py` does (the same core
+answered the environment calls as the runner does (the same core
 options, VICERC and the pinned clock through `time()`), autostarted a dump
 and ran it for a fixed number of frames with nothing pressed, with fire
 held for 6 frames every 300 from frame 600, or with keys (patch 4). It
@@ -105,7 +105,7 @@ there.
 (47, experimental). The core asks it at the start of each `retro_run`; bit 0
 says the frontend wants this frame's picture, bit 1 its sound. A frontend
 that doesn't know the call refuses it, and the core then draws and sounds
-every frame as before, so the Python runner gets exactly what it gets today.
+every frame as before, so a frontend that never answers it gets what it always did.
 On a frame without bit 0 the core hands `video_cb` a NULL frame, which the
 runner already reads as "the last frame again" (`GET_CAN_DUPE`).
 
@@ -249,7 +249,7 @@ log's text with `walk.c64_text` on the walk set's sampled frames). Risk:
 low for the emulation, medium for the reader (a game whose own font puts
 other glyphs on the letters' codes reads as gibberish either way, as now).
 
-**Why not for speed.** In Python, reading the text is most of a capture's
+**Why not for speed.** In the Python build, reading the text was most of a capture's
 CPU (c64.md, "Speed"). In native code `_text_at` is 64 windows of 1,000
 cells, well under a millisecond a read, and the measures and signatures
 every 6th frame are a few hundred microseconds; spread over 6 frames that
@@ -425,7 +425,7 @@ same licence, while this repo is MIT. The patches live in
 than per core, with a [README](../cores/patches/README.md) saying so.
 
 `cores.toml` lists each core's patches in order, by file, sha256 and whether
-they change frames. `picture-disc-rs cores build` applies them with `git
+they change frames. `picture-disc cores build` applies them with `git
 apply` after the checkout and records them in the build record, so a recipe
 names the patched build (`core_patches`; its `core_commit` alone would no
 longer say what was run). [rust.md](rust.md), "How a patched core is named",
@@ -447,11 +447,11 @@ the patches cost it one more answer:
   check frame, and never audio. It knows them before the run starts; a
   NULL frame means nothing new.
 - Read the fetch log, when patch 2 exists, through `retro_get_memory_data`
-  on each sample frame, as the Python walker reads RAM now.
+  on each sample frame, as the walker reads RAM now.
 - Keep a state per sample second as now; with patch 4, trust them and drop
   the second run.
-- The pinned clock (the `time()` slot in the core's GOT, `core.py`) moves to
-  Rust as is. With keys fed straight into the matrix (patch 4) nothing
+- The pinned clock (the `time()` slot in the core's GOT, `retro::clock`) stays
+  as it is. With keys fed straight into the matrix (patch 4) nothing
   random is drawn for keys any more, but the processor port still draws on
   the generator, so the pin stays.
 

@@ -1,22 +1,18 @@
-# Picture Disc: plain Python 3.11+, no dependencies, and its Rust port (docs/rust.md):
-# a Cargo workspace beside it until cutover. Heavy runs go through `LOWPRIO_HERE=1 lowprio make check`.
-PY ?= python3
+# Picture Disc: a Cargo workspace (docs/rust.md, "Crates and build"). Heavy runs go through
+# `LOWPRIO_HERE=1 lowprio make check`.
 CARGO ?= cargo
 
-.PHONY: test check rust
+.PHONY: test check
 
-# The run tests need cores: PICTURE_DISC_CORES, or <work folder>/cores. Without them they skip.
+# The live tests need cores: PICTURE_DISC_CORES, or <work folder>/cores. Without them they skip.
 test:
-	$(PY) -m unittest discover -s tests
+	$(CARGO) test --locked --release
 
-# The Rust half: formatting, lints as errors, and its tests (live core tests skip without cores).
-rust:
+# What CI and the pre-push check run: formatting, lints as errors, the tests (the no-games
+# rule is one, crates/disc/tests/repo.rs), and the rules run again over the work folder's
+# takes with verdicts.
+check:
 	$(CARGO) fmt --check
 	$(CARGO) clippy --locked --all-targets -- -D warnings
 	$(CARGO) test --locked --release
-
-# What CI and the pre-push check run.
-check: test rust
-	$(PY) scripts/check-repo
-	$(PY) scripts/check-verdicts
-	$(PY) -m compileall -q picturedisc
+	./picture-disc verdicts replay

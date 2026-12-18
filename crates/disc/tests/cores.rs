@@ -233,7 +233,7 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
 #[test]
 fn test_the_command_refuses_a_core_with_no_pin() {
     let out =
-        Command::new(env!("CARGO_BIN_EXE_picture-disc-rs")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
+        Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
         .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure (and cwsdpmi)"));

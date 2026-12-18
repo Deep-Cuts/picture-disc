@@ -395,7 +395,7 @@ fn test_a_stop_throws_away_what_was_running() {
 
 /// `picture-disc` with these arguments and this work folder.
 fn command(s: &Set, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_picture-disc-rs"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_picture-disc"));
     c.args(args).arg("--work").arg(&s.work).env_remove("PICTURE_DISC_CORES");
     c
 }
@@ -485,7 +485,7 @@ fn test_the_test_roms() {
     if !cores.join("gambatte_libretro.so").is_file() {
         return eprintln!("skipped: no gambatte_libretro.so in {}", cores.display());
     }
-    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc-rs")));
+    run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc")));
     let s = Set::new("libbet");
     let rom = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/roms/libbet/libbet.gb")).unwrap();
     s.put("libbet.gb", &rom);

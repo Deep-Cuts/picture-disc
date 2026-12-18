@@ -1,4 +1,33 @@
-# Setting up cores
+# Setting up Picture Disc and its cores
+
+## Building Picture Disc
+
+You need Rust ([rustup](https://rustup.rs), a stable toolchain, 1.88 or
+later), a C compiler, `pkg-config`, and zlib's and liblzma's headers
+(`zlib1g-dev` and `liblzma-dev` on Debian and Ubuntu, `zlib` and `xz` on
+Arch). Linux only. From a checkout:
+
+```
+./picture-disc --help
+```
+
+`./picture-disc` is a short script: it has Cargo build whatever changed
+since last time (a minute or so the first time), then runs the binary, so
+it always runs the checkout's own code. To have `picture-disc` on your PATH
+instead, as it is today:
+
+```
+cargo install --locked --path crates/disc
+```
+
+The binary needs nothing beside it: the pins, the contact sheet's page and
+the rest are built into it. Only `cores build` reads the checkout, for the
+patches in `cores/patches`.
+
+On the owner's desktop the first build goes through `LOWPRIO_HERE=1 lowprio
+cargo build --release --locked`, like any heavy job.
+
+## Cores
 
 Picture Disc runs games through libretro cores, and it ships none. You build
 or fetch your own, and you are responsible for the cores you run, for any
@@ -23,7 +52,7 @@ core's commit and the sha256 of its `.so`.
 pinned too but runs a dump only when named: `capture --core vice_x64` or `batch
 --core vice_x64`, into a work folder of its own, since reports are kept by dump,
 not by core. It isn't cycle exact, so some pictures come out otherwise
-([c64.md](c64.md), "Speed"). `scripts/build-cores vice_x64` builds it.
+([c64.md](c64.md), "Speed"). `cores build vice_x64` builds it.
 
 `cores.toml` has the full commits, the build command for each and notes.
 Some cores carry a machine's own ROMs inside them: vice_x64sc holds the
@@ -36,40 +65,37 @@ You need `git`, `make` and a C and C++ compiler (`gcc` and `g++`, or
 `build-essential` on Debian and Ubuntu). Then, from the repo:
 
 ```
-scripts/build-cores
+./picture-disc cores build
 ```
 
 It fetches each core a system runs at its pinned commit (only that commit,
-no history), builds it with the core's own makefile, and leaves three files
+no history), applies the patches `cores.toml` lists for it, builds it with the core's own makefile, and leaves three files
 per core in the cores folder:
 
 - `<core>_libretro.so`, the core
 - `<core>_libretro.LICENSE`, its licence
 - `<core>_libretro.json`, the build record: repo, commit, licence, the
-  `.so`'s sha256, the compiler and the day
+  `.so`'s sha256, the compiler, the day and the patches
 
 The cores folder is `--out DIR`, else `PICTURE_DISC_CORES`, else `cores/`
 in the work folder (`PICTURE_DISC_WORK`, by default
 `~/.local/share/picture-disc`): the same folder `picture-disc capture`
 reads. Name cores to build only those, or the ones no system runs yet
-(`scripts/build-cores fuse dosbox_pure`). `--jobs N` sets `make -j`
+(`cores build fuse dosbox_pure`). `--jobs N` sets `make -j`
 (default 4), and `--build DIR` keeps the source trees instead of removing
 them.
 
 With `dosbox_pure` it also fetches CWSDPMI release 7, the DPMI host DJGPP
 games load, from DJGPP's own site (`csdpmi7b.zip`), checks it against the
-hashes pinned in `picturedisc/dos.py` (`CWSDPMI`), and leaves
+hashes pinned in `crates/disc/src/cores.rs`, and leaves
 `CWSDPMI.EXE` and its terms, `CWSDPMI.DOC`, in the cores folder. The runner
 adds it to a DJGPP game that came without it ([dos.md](dos.md)). Its source
 is at https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip.
-`--no-cwsdpmi` builds `dosbox_pure` without it, and `scripts/build-cores
-cwsdpmi` fetches it alone: the image a Switchyard place runs
-(`docker/yard.Dockerfile`, [batches.md](batches.md)) builds the cores
-first and fetches CWSDPMI in a later step, so a change to `dos.py` doesn't
-build the cores again.
+`--no-cwsdpmi` builds `dosbox_pure` without it, and `cores build cwsdpmi`
+fetches it alone.
 
 A build is a heavy job. Give it idle priority on a machine you're using:
-on the owner's desktop that is `LOWPRIO_HERE=1 lowprio scripts/build-cores`
+on the owner's desktop that is `LOWPRIO_HERE=1 lowprio ./picture-disc cores build`
 (a plain `lowprio` from this repo runs on a Switchyard place,
 [batches.md](batches.md)). With four
 jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
@@ -78,11 +104,11 @@ jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
 To see what you have:
 
 ```
-scripts/build-cores --check
+./picture-disc cores check
 ```
 
 It says, for each pinned core, whether the folder's copy was built at its
-pin, at another commit, or came from elsewhere, and whether CWSDPMI is
+pin with its patches, at another commit, or came from elsewhere, and whether CWSDPMI is
 there, and fails when a core a system runs isn't at its pin or CWSDPMI is
 missing.
 
@@ -90,18 +116,11 @@ missing.
 
 `cores.toml` lists a patch for `vice_x64sc` that leaves out the sound and the
 frames a capture never reads, and changes no frame it does
-([vice-patches.md](vice-patches.md)). The Rust build applies it:
-
-```
-picture-disc-rs cores build vice_x64sc --out DIR
-picture-disc-rs cores check --out DIR
-```
-
-Give it a cores folder of its own: the file has the same name as the one
-`scripts/build-cores` makes, which applies no patch. Captures say which they
-ran (`core_patches` in the recipe), and takes from either verify and publish
-against the other. `./picture-disc` runs a patched core too, only no faster.
-`cores build --unpatched` builds what `scripts/build-cores` does.
+([vice-patches.md](vice-patches.md)); `cores build` applies it, and `cores
+build --unpatched` leaves it out. Captures say which they ran (`core_patches`
+in the recipe), and takes from either verify and publish against the other.
+Both make a file of the same name, so keep the unpatched one, when you want
+it, in a cores folder of its own (`--out DIR`).
 
 ## Using cores from elsewhere
 
@@ -129,7 +148,7 @@ differ, but all four test ROMs gave the same frames at five points from
 power-on through pressing Start into play, and the same timeline of
 measures. A second desktop build in another folder gave byte-identical
 `.so` files, so one toolchain makes one build. `make test` checks those frames whenever the cores folder holds
-gambatte and fceumm built at their pins (`tests/test_cores.py`).
+gambatte and fceumm built at their pins (`crates/disc/tests/capture.rs`).
 
 So a recipe keys on the core's commit. Its `.so` sha256 is recorded too,
 for the day two builds of one commit are found to disagree.
@@ -137,7 +156,7 @@ for the day two builds of one commit are found to disagree.
 ## Moving a pin
 
 1. Change `commit` and `committed` in `cores/cores.toml`.
-2. `scripts/build-cores <core>`, then `make test`.
-3. If the pinned frames in `tests/test_cores.py` changed, look at them
+2. `./picture-disc cores build <core>`, then `make test`.
+3. If the pinned frames in `crates/disc/tests/capture.rs` changed, look at them
    before updating the ids: new frames mean the core's emulation changed,
    and every take captured under the old pin has a recipe that names it.

@@ -28,12 +28,13 @@ rime's database local-capture.md used. Numbers marked "estimate" are
 estimates. No game of the owner's was run and rime was not touched. Nothing
 here is code.
 
-**Since 2026-12-17 the tool is being rewritten in Rust** (the owner's
-ruling, Waybill 9624b702): the libretro frontend, the pickers and batches
-move to one Rust binary that reads and writes the same work folder,
-recipes and takes, and the Python package is retired once Rust matches it
-system by system. How, in what order and against what test:
-[rust.md](rust.md). What follows describes the tool as built in Python.
+**Since 2026-12-17 the tool is one Rust binary** (the owner's ruling,
+Waybill 9624b702), which reads and writes the same work folder, recipes and
+takes as the Python package it replaced. How it got there and against what
+test: [rust.md](rust.md). What follows was designed and first built in
+Python; a module it names (`walk`, `takes`) is the Rust one of that name in
+`crates/disc`, and the costs measured before 2026-12-17 are the Python
+build's.
 
 ## In short
 
@@ -137,7 +138,7 @@ These are in the README in plain words, and the code enforces what it can.
 - **No games, BIOS or keys in any repo.** `make check` fails on any file
   under the repo bigger than 64 KB outside `tests/roms/`, and on any file
   with a ROM, disk, tape, BIOS or archive extension outside it
-  (`scripts/check-repo`). `.md` is also a Mega Drive extension, so a `.md`
+  (`crates/disc/tests/repo.rs`). `.md` is also a Mega Drive extension, so a `.md`
   file passes only as text with no NUL byte in it (phase 1).
 - **Test ROMs** live in `tests/roms/<name>/`, each with its `LICENSE`, a
   `SOURCE` file (upstream repository, tag, sha1) and, for GPL ones, the
@@ -156,13 +157,13 @@ These are in the README in plain words, and the code enforces what it can.
 - **Excluded systems:** anything whose games are encrypted with console keys
   (Switch, 3DS, Wii U, PS3, Vita, Xbox 360, and the Wii, whose emulator
   carries its common key), and every current-generation machine. The
-  excluded list is in `picturedisc/systems.py` and a test keeps it out of
+  excluded list is in `crates/disc/src/systems.rs` and a test keeps it out of
   the core table.
 - **BIOS-backed systems** (PlayStation, Saturn, Amiga) can be captured only
   by someone who supplies their own BIOS to their own runner. The BIOS never
   enters a repo, a release or a recipe; the recipe records its sha1 so a
   verifier knows which one to use.
-- **Neutral names.** The package is `picturedisc`, the command is
+- **Neutral names.** The command is
   `picture-disc`, systems are short neutral ids (`gb`, `gbc`, `nes`, `zx`,
   `c64`, `dos`), never trademarks in file or command names.
 
@@ -186,37 +187,45 @@ takedown can replace the same day.
 ### The code repo
 
 ```
-picturedisc/
-  core.py        libretro through ctypes: environment, pixel formats, RetroPad, save states
-  frames.py      frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
-  run.py         the child process: one dump, one recipe, a JSON report on stdout
-  pick.py        runs the lines of play, asks the core for probes, pokes and renders
-  probe.py       the title's Start probe and its still-run fallback; the title on a walk
-  play.py        the reactive input policy; per-system policies later (keyboard for ZX and C64)
-  walk.py        the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
-  zx.py          the Spectrum's tapes, loading screens and text check (ROM font and own fonts)
-  dos.py         a DOS game's files, its hash, what starts it, and the BIOS-font text check
-  takes.py       candidates, scores, the rules (judge) and their reasons
-  verdicts.py    the verdict list, and the rules run again over its takes
-  systems.py     system ids, cores, pinned options, extensions, excluded systems
-  cores.py       the pinned cores, and the build record beside a built core
-  lists.py       dump lists: read the DATs, sha1 to (system, list)
-  library.py     scan a folder: hash files, zip members and DOS games, match the lists
-  batch.py       capture what's missing, paced by CPU time, resumable
-  sheet.py       the contact sheet (static HTML, its page in sheet.html)
-  publish.py     copy the reviewed takes into masters with the manifest and verdicts; refuse what may not go in
-  takedowns.py   masters' takedown log, and every dump of a game a notice names
-  verify.py      a capture's submission; reproduce a submitted take from the same hash
-  cli.py         `picture-disc <command>`
+Cargo.toml, Cargo.lock   the workspace (rust.md, "Crates and build")
+picture-disc   the command from a checkout: builds what changed, then runs it
+crates/retro/  the libretro host: cores loaded, callbacks, controls, save states, the pinned clock; the only `unsafe`
+crates/disc/   everything else, a library and the `picture-disc` binary
+  src/run.rs       the child process: one dump, one recipe, a JSON report on stdout
+  src/pixels.rs    frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
+  src/pick.rs      runs the lines of play, asks the core for probes, pokes and renders; pick/decide.rs decides the takes
+  src/probe.rs     the title's Start probe and its still-run fallback; the title on a walk
+  src/play.rs      the pad's reactive input policy
+  src/walk.rs      the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
+  src/zx.rs        the Spectrum's tapes, loading screens and text check (ROM font and own fonts)
+  src/dos.rs       a DOS game's files, its hash and what starts it; dos/text.rs the BIOS-font text check
+  src/images.rs    the files on a DOS game's CD and floppy images; src/zip.rs the zips
+  src/takes.rs     candidates, scores, the rules (judge) and their reasons
+  src/verdicts.rs  the verdict list, and the rules run again over its takes
+  src/systems.rs   system ids, cores, pinned options, extensions, excluded systems
+  src/cores.rs     the pinned cores: building them, and the build record beside each
+  src/lists.rs     dump lists: read the DATs (dat.rs), sha1 to (system, list)
+  src/library.rs   scan a folder: hash files, zip members and DOS games, match the lists
+  src/batch.rs     capture what's missing, paced by CPU time, resumable
+  src/sheet.rs     the contact sheet (static HTML, its page in sheet.html)
+  src/publish.rs   copy the reviewed takes into masters with the manifest and verdicts; refuse what may not go in
+  src/takedowns.rs masters' takedown log, and every dump of a game a notice names
+  src/verify.rs    a capture's submission; reproduce a submitted take from the same hash
+  src/cli.rs       `picture-disc <command>`
+  src/dev.rs       hidden `dev` commands: fixtures recorded, pixels timed, two builds of a core compared
+  tests/           the rest of the tests: fixtures replayed, made-up cores and games, live cores, the no-games rule
 cores/
-  cores.toml     each core: systems, repo, pinned commit, licence, build command; none ships
-scripts/build-cores    builds the pinned cores at their commits, under lowprio
-scripts/check-verdicts the rules run again over takes with verdicts (make check)
+  cores.toml     each core: systems, repo, pinned commit, licence, build command, patches; none ships
+  patches/       the patches, under each core's own licence
+scripts/library-run  a whole library folder batched on a place, in chunks (batches.md)
+docker/yard.Dockerfile  the image a place runs
 tests/
   roms/<name>/   homebrew ROM, LICENSE, SOURCE, source archive when GPL
-  fixtures/      sampled timelines from test runs, for the pickers (scripts/record-fixtures)
+  fixtures/      sampled timelines from test runs, for the pickers (`dev record-fixtures`)
+  scripts/       per-dump scripts the tests run
+  proof/         the sha1s each system's captures are checked on
 docs/design.md     this design
-docs/setup.md      which core each system uses, and how to build or bring one
+docs/setup.md      how to build the tool, which core each system uses, and how to build or bring one
 docs/review.md     how to review takes on the contact sheet
 docs/picking.md    what picking and judging takes built and measured (phases 3 and 4)
 docs/batches.md    what batches built and measured (phase 5)
@@ -226,15 +235,16 @@ docs/dos.md        DOS: files, hash, start, setup questions, text, and what it r
 docs/gb.md         the Game Boy and Color: boot, probe, titles, and what the owner's set showed
 docs/nes.md        the NES: headers and lists, text titles, and what the owner's set showed
 docs/publishing.md how frames go into masters, what keeps a take out, takedowns (phase 7, 54c190ed)
-docs/rust.md       the Rust rewrite: scope, parity, the host, speed, build plan (9624b702)
+docs/rust.md       the move to Rust: the host, speed, the crates, what each port measured
+docs/vice-patches.md  what patching VICE saves
 ```
 
-Stdlib Python 3.11 or later, no pip dependencies, as Liner Notes. The
-experiment's frontend and pickers were about 600 lines (measured).
+Few crates, each with its reason ([rust.md](rust.md), "Dependencies").
 
 ### The command
 
-`python3 -m picturedisc` or the `picture-disc` shim:
+`picture-disc`, or `./picture-disc` from a checkout, which builds what
+changed first ([setup.md](setup.md)):
 
 | Command | What it does |
 |---|---|
@@ -250,6 +260,8 @@ experiment's frontend and pickers were about 600 lines (measured).
 | `capture --share FILE` | Capture, then write a submission of the kept takes (added in phase 12) |
 | `verify SUBMISSION --by LOGIN` | Reproduce a contributed take from your own copy |
 | `cost [--system S]` | What the batches cost so far, from `runs.tsv` (added in phase 5) |
+| `verdicts replay` | The rules run again over every take with a verdict (`make check`) |
+| `cores build [CORE...]`, `cores check` | Build the pinned cores, or say which are built at their pins (section 5) |
 
 `--cores DIR` (or `PICTURE_DISC_CORES`) names a folder of cores, so a
 RetroArch install's own cores work, including the non-commercial ones the
@@ -287,23 +299,21 @@ frames, not every frame.
 
 As local-capture.md section 2, with the package renamed and two changes.
 
-- **A libretro frontend in stdlib Python** (`ctypes`, `zlib`): answer the
+- **A libretro frontend of its own** (`crates/retro`): answer the
   environment calls that matter (pixel format, system and save directories,
   option values, `GET_CAN_DUPE`, core options version 0), refuse the rest,
   no audio, RetroPad input from a set of pressed buttons, save and restore
-  states with `argtypes` declared for `retro_serialize` and
-  `retro_unserialize` (without them `ctypes` passes the `size_t` as a 32-bit
-  int and every fceumm restore quietly failed, measured).
+  states.
 - **One child process per dump,** never a core in the calling process:
   `SCHED_IDLE` and nice 19 in the child, `RLIMIT_AS` 768 MB and
   `RLIMIT_CPU` 120 s, a 180 s wall-clock timeout then `SIGKILL`, a fresh
   temporary folder as working, system and save directory, the ROM handed
   over as data. Mesen segfaulted in the experiment and took only its own
   process down (measured). The states a line keeps, one a second, go to an
-  unnamed temporary file once they are a megabyte or more (`core.Spill`):
+  unnamed temporary file once they are a megabyte or more (`retro::Spill`):
   Liquid War's 11 MB DOSBox states (675 MB in 90 s) had run it out of the
   cap (2026-12-16).
-- **Pinned options per system,** in `systems.py`: fceumm overscan 0 and 0
+- **Pinned options per system,** in `disc::systems`: fceumm overscan 0 and 0
   (256x240), gambatte colourisation off, hardware mode Auto and its boot
   ROM option off (the core's default is on; with an empty system folder it
   finds none anyway, but the recipe should say so).
@@ -318,7 +328,7 @@ The changes:
   core's own version string (gambatte gives `v0.5.0-netlink c29be25`) and
   every option the core declared with the value in effect, not only the
   pinned ones. Phase 2 added `core_commit`, read from the build record
-  `scripts/build-cores` leaves beside the `.so` (null for a core from
+  `cores build` leaves beside the `.so` (null for a core from
   anywhere else), and 2026-12-17 `core_patches`, the patches a core was
   built with, only when it has any ([rust.md](rust.md), "How a patched core
   is named").
@@ -350,7 +360,7 @@ The changes:
 | SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
 
 Decided: **Picture Disc publishes no binaries at all.**
-`scripts/build-cores` clones each GPL core at its pinned commit and builds it
+`picture-disc cores build` clones each GPL core at its pinned commit and builds it
 on the capturing machine (under `lowprio` on the owner's desktop). The
 people who capture build or fetch their own cores by the setup guide, and
 consumers get frames, not cores. Some cores carry a machine's own ROMs
@@ -366,7 +376,7 @@ same frames at five points from power-on into play, pressing Start, and the
 same timeline (measured 2026-12-15). One toolchain makes byte-identical
 builds in different folders. So the commit is the key; the `.so` hash
 stays in the recipe for the day two builds of one commit disagree, and
-`tests/test_cores.py` checks the frames whenever pinned cores are present.
+`crates/disc/tests/capture.rs` checks the frames whenever pinned cores are present.
 `docs/setup.md` is the setup guide.
 
 More consoles (SNES through bsnes, GPL-3; Mega Drive through BlastEm, GPL-3;
@@ -377,9 +387,9 @@ libretro core under a licence that allows shipping).
 ## 6. Picking the frames
 
 Built in phase 3 (2912d22a) from local-capture.md sections 4 and 5, with the
-changes below. `pick.py` runs the lines of play and asks the core what the
-pickers need, `probe.py` finds the title, `takes.py` holds the candidates
-and scores, `play.py` the pad policy. A capture with no `--at` keeps up to
+changes below. `disc::pick` runs the lines of play and asks the core what the
+pickers need, `probe` finds the title, `takes` holds the candidates
+and scores, `play` the pad policy. A capture with no `--at` keeps up to
 two titles and four gameplay takes (section 7, phase 4).
 
 - **Measures** on samples every 6th frame, on a grid of every second pixel:
@@ -523,7 +533,7 @@ The owner's verdicts double as a labelled set. `make check` replays the
 rules over every take with an `ok` or `bad` verdict in the work folder and
 prints how many bad ones the rules now catch and how many good ones they
 wrongly reject, so a rule change is judged on real takes, not four test
-ROMs (`scripts/check-verdicts`, which `make check` runs on the work
+ROMs (`picture-disc verdicts replay`, which `make check` runs on the work
 folder's `verdicts.tsv`). A system's first frames wait until a random sample of 200 of its
 takes is 95% good by the owner's eye (estimate of a bar worth holding; his
 call).
@@ -824,7 +834,7 @@ runner reproduces from the same hash.**
   better pick becomes the first. `publish` writes the contributor's login as
   `by` and their recipe, and `make check`'s replay leaves their verdicts out
   (a contributed take has no facts to judge).
-- Tested on made-up submissions (`tests/test_verify.py`) and end to end on
+- Tested on made-up submissions (`crates/disc/tests/verify.rs`) and end to end on
   the test ROMs: a capture shared from one work folder and verified in
   another with gambatte and fceumm at their pins made all of Thwaite's three
   takes (the landing title too) and µCity's title again, byte for byte the
@@ -848,7 +858,8 @@ state, no probe or play), on the same desktop at idle priority (measured
 1.9 s; peak memory 34 to 39 MB, since only the latest frame is kept.
 Mesen segfaulted on Nova again and the parent carried on.
 
-Most of the time is Python looking at frames. Rendering a second title and
+Most of that time was Python looking at frames (the Rust build:
+[rust.md](rust.md), "What the pad port measured"). Rendering a second title and
 a fourth gameplay take is one more run to a frame each (estimate: under a
 second for GB and NES).
 
@@ -921,6 +932,9 @@ Recommendation:
 | ecd5198a | Write captured pictures into the library | stays in liner-notes: Write Picture Disc frames into the library |
 
 ## 16. Build plan
+
+Every phase here was built in Python, before the cutover to Rust
+([rust.md](rust.md)), so the files it names are that build's.
 
 Each phase is one Waybill task under `picture-disc` (or `liner-notes`
 where marked), sized for one session, and leaves the suite working. Ids are
@@ -1012,7 +1026,7 @@ dependencies are in.
   2026-12-16 for the C64 (`System.twice`, `run.again`, `may_drift`), and
   the drift's cause found: VICE seeds its random key delays from the
   host's clock, now pinned ([c64.md](c64.md)).
-- **The C64 walker** (`capture --walk`, `picturedisc/walk.py`): how it
+- **The C64 walker** (`capture --walk`, `disc::walk`): how it
   presses through crack intros and menus, and what it reached on 59 games,
   is in [c64.md](c64.md).
 

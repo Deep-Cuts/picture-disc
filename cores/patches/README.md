@@ -11,14 +11,14 @@ licence, not this repository's MIT licence: everything under `vice/` is
 GPL-2.0-or-later, as VICE is. Keeping them here, in the open, is what lets a
 core built with them be handed on with its source.
 
-**Building.** `picture-disc-rs cores build` applies them to a checkout at the
+**Building.** `picture-disc cores build` applies them to a checkout at the
 pin with `git apply`, after checking each file against the sha256 in
 `cores.toml`, and records their names and sha256s in the build record, where
 a capture finds them for its recipe (`core_patches`). `--unpatched` leaves
-them out. `scripts/build-cores` (Python, until cutover) applies none.
+them out.
 
 **Adding one.** `changes_frames = false` means a capture gives the same
-frames with the patch and without, shown by `picture-disc-rs dev purity`
+frames with the patch and without, shown by `picture-disc dev purity`
 between the two builds on the system's proof set. A patch that changes frames
 makes another pin. A patch a recipe has named is never edited, since its
 sha256 is in the recipe: a fix to it is a new patch on top.
