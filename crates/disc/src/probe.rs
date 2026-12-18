@@ -203,6 +203,53 @@ pub fn screens_left(
     Ok(out)
 }
 
+/// The share of a screen in the machine's own colours that makes it the machine's: its prompt, or
+/// a program unpacking itself over it.
+pub const MACHINES: f64 = 0.6;
+
+/// Whether a sample shows the machine's own screen, by its colours.
+pub fn machines(sample: &Sample, machine: &[u32]) -> bool {
+    let sig = &sample.sig;
+    !machine.is_empty() && sig.iter().filter(|c| machine.contains(c)).count() as f64 >= MACHINES * sig.len() as f64
+}
+
+/// The title on a walk that never reached play, on a machine with a screen of its own (the C64,
+/// `machine` its colours' numbers). The screens the presses were made on, in order, hold a crack
+/// intro, the machine's screen while the game unpacks, the title, then menus and play the pokes
+/// didn't answer, and the title again when a game ends. The title is the first screen that
+/// ignored a press (an intro goes at the first Space), after the last of the machine's own
+/// screens and no later than the first screen that comes round again; when each press left its
+/// screen, the last of those.
+pub fn title_unplayed(samples: &[Sample], presses: &[Press], fps: u32, machine: &[u32]) -> Option<Title> {
+    let mut sorted = presses.to_vec();
+    sorted.sort();
+    // The screens pressed on, one after another: (its sample, the first press made on it).
+    let mut shown: Vec<(usize, Press)> = Vec::new();
+    for p in sorted {
+        let Some(i) = best_before(samples, p.frame as i64 - 1, fps) else { continue };
+        if shown.last().is_none_or(|(j, _)| differ(&samples[*j].sig, &samples[i].sig) >= LEFT) {
+            shown.push((i, p));
+        }
+    }
+    let own = |i: usize| machines(&samples[i], machine);
+    let again = |k: usize| shown[k + 1..].iter().skip(1).any(|(j, _)| differ(&samples[*j].sig, &samples[shown[k].0].sig) < LEFT);
+    let end = (0..shown.len()).find(|&k| !own(shown[k].0) && again(k)).map_or(shown.len(), |k| k + 1);
+    let begin = (0..end).rev().find(|&k| own(shown[k].0)).map_or(0, |k| k + 1);
+    let mut last = None;
+    for (i, p) in shown[begin..end].iter().filter(|(i, _)| samples[*i].colours >= 3) {
+        let title = Title { press: Some(p.frame), ..Title::at(samples, *i, "screen that stayed") };
+        // Within the walk's own JUDGE of letting go, as it decides whether a press took.
+        let (from, until) = (p.frame + p.hold, p.frame + p.hold + (crate::walk::JUDGE * fps as f64) as u64);
+        let left =
+            samples.iter().filter(|s| from < s.frame && s.frame <= until).any(|s| differ(&s.sig, &samples[*i].sig) >= crate::walk::TOOK);
+        if !left {
+            return Some(title);
+        }
+        last = Some(Title { how: "last before play".into(), ..title });
+    }
+    last
+}
+
 /// The title on a line with input: the screen in the second before a press that left it
 /// (`effect(press)`, the share of the screen that press changed, LEFT or more). A console
 /// opens on its title, so `first`: the first screen a press left. A computer's dump often
@@ -300,6 +347,34 @@ mod tests {
             .unwrap();
         assert_eq!(title.state, Some(180));
         assert!(title.frame > 120);
+    }
+
+    #[test]
+    fn test_a_walk_that_never_played_has_the_screen_that_stayed_for_title() {
+        // An intro a key leaves, the machine's screen, the title a key doesn't leave, a menu.
+        let screens = [cells(&[(1, 50), (0, 50)]), cells(&[(7, 90), (0, 10)]), cells(&[(2, 50), (0, 50)]), cells(&[(3, 50), (0, 50)])];
+        let at = |f: u64| {
+            if f <= 300 {
+                0
+            } else if f <= 600 {
+                1
+            } else if f <= 1200 {
+                2
+            } else {
+                3
+            }
+        };
+        let samples: Vec<Sample> = (6..1801).step_by(6).map(|f| sample(f, screens[at(f)].clone(), 0.0)).collect();
+        let presses: Vec<Press> = [300, 700, 1200, 1500].map(|f| Press::new(f, "k:space", 6)).into();
+        let title = title_unplayed(&samples, &presses, FPS, &[7]).unwrap();
+        assert!((600..=700).contains(&title.frame));
+        assert_eq!(title.how, "screen that stayed");
+        // Every press left its screen: the last of them before one comes round again.
+        let presses: Vec<Press> = [300, 1200].map(|f| Press::new(f, "k:space", 6)).into();
+        let title = title_unplayed(&samples, &presses, FPS, &[7]).unwrap();
+        assert!((1140..=1200).contains(&title.frame));
+        assert_eq!(title.how, "last before play");
+        assert!(machines(&samples[60], &[7]) && !machines(&samples[0], &[7]) && !machines(&samples[60], &[]));
     }
 
     #[test]

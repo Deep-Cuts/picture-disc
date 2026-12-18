@@ -442,6 +442,12 @@ impl<M: Machine> Session<M> {
         Ok(sig)
     }
 
+    /// The numbers the machine's own colours have in this session's signatures (Walk.machine).
+    pub fn machine_numbers(&mut self) -> Vec<u32> {
+        let colours = crate::walk::walk_of(self.system.id).map_or(Vec::new(), |w| w.machine);
+        colours.into_iter().map(|c| self.palette.number(c)).collect()
+    }
+
     /// How many cells across a signature is.
     pub fn sig_width(&self) -> Option<usize> {
         self.size.map(|(w, _)| (SIG / 2..w).step_by(SIG).len())
@@ -1112,6 +1118,11 @@ impl<M: Machine> Oracle for Live<'_, M> {
         Ok(samples)
     }
 
+    fn widen(&mut self) {
+        let wider = self.session.system.play_pokes.iter().map(|(a, b)| (a.to_string(), b.to_string()));
+        self.session.pairs.extend(wider);
+    }
+
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {
         self.with_line(line, |s, l| s.poke(l, index))
     }
@@ -1187,6 +1198,7 @@ pub fn walked<M: Machine>(
     let width = session.sig_width();
     let (name, samples) = (line.name.clone(), line.samples.clone());
     let (fps, system) = (session.fps, session.system);
+    let machine = session.machine_numbers();
     let lines = std::iter::once(line).chain(loading).collect();
     let mut live = Live { session, lines, main: name.clone() };
     let result = decide_line(
@@ -1202,6 +1214,7 @@ pub fn walked<M: Machine>(
         width,
         system.titles_left,
         system.font == "dos",
+        &machine,
     )?;
     Ok((result, live.lines, width))
 }
@@ -1229,7 +1242,7 @@ pub fn summary(result: &Picked) -> Value {
 /// `replay` decides again with no core.
 #[allow(clippy::too_many_arguments)]
 pub fn fixture<M: Machine>(
-    session: &Session<M>,
+    session: &mut Session<M>,
     lines: &[Line],
     result: &Picked,
     policy: &str,
@@ -1244,6 +1257,10 @@ pub fn fixture<M: Machine>(
     out.insert("first".into(), first.into());
     if policy != "play" {
         out.insert("width".into(), width.map_or(Value::Null, Value::from));
+        let machine = session.machine_numbers();
+        if !machine.is_empty() {
+            out.insert("machine".into(), machine.into());
+        }
     }
     out.insert("inputs".into(), inputs.iter().map(Press::to_value).collect());
     let mut ls = Map::new();
@@ -1347,6 +1364,7 @@ pub fn replay(data: &Value, screens: &[(String, String)]) -> Result<Picked, Erro
     let loading = lines.iter().find(|(n, _)| n == "loading").map(|(_, s)| s.clone());
     let width = data.get("width").and_then(Value::as_u64).map(|w| w as usize);
     let first = data["first"].as_bool().unwrap_or(true);
+    let machine: Vec<u32> = data["machine"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|v| Some(v.as_u64()? as u32)).collect());
     let mut oracle = Replay { data, lines: &lines, probes, main: name.clone() };
     decide_line(
         &name,
@@ -1361,5 +1379,6 @@ pub fn replay(data: &Value, screens: &[(String, String)]) -> Result<Picked, Erro
         width,
         system.titles_left,
         system.font == "dos",
+        &machine,
     )
 }
