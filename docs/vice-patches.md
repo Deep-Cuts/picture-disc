@@ -6,9 +6,8 @@ pinned libretro VICE (`cd72607`, [setup.md](setup.md)) so that it draws only
 the frames the frontend reads, and hands over the screen's state from memory
 instead of pixels, and what else in the source would cut a C64 capture's CPU?
 Patches 1 and 3 are done (Waybill e2669192, 2026-12-17): `cores.toml` lists
-them as one patch for `vice_x64sc`, and `picture-disc cores build`
-applies it. What the finished patch
-measured is in [rust.md](rust.md), "What the silent SID measured"; the
+them as `0001`, with three patches since on top, and `picture-disc cores
+build` applies them. What `0001` measured is in [rust.md](rust.md), "What the silent SID measured"; the
 numbers below are the study's.
 
 ## In short
@@ -47,6 +46,12 @@ numbers below are the study's.
   not yet working), skipped drawing (1 to 3%, small, done, rides on the
   silent SID's call), the VIC-II fetch log (text reading, medium), a lazy
   VIC-II pixel pipeline (up to 35%, large and risky, not recommended now).
+
+- **Done since (tasks 2d1270ea and 4c76f3ab, 2026-12-17):** the silent SID
+  keeps VICE's own count of cycles, and the VIC-II works out its unseen
+  pixels instead of drawing them. With all four patches x64sc's emulation is
+  61% under the pin's (0001 alone: about 30%) and x64's 50%. "What was built
+  on top of 0001" has both.
 
 ## How it was measured
 
@@ -292,7 +297,8 @@ One case would differ: when VICE's sound buffer fills, `clock_resample`
 stops early and VICE drops the remaining cycles (`sound_run_sound`, "Sound
 buffer overflow"), which the silent clock never does. If it happened on the
 49 games it changed nothing they read; a libretro frontend that drains the
-buffer every frame shouldn't meet it.
+buffer every frame shouldn't meet it. It does happen when a
+state is loaded into a second instance of the core; `0002` fixes it.
 
 Effort: done (44 lines in `resid/sid.cc` and `sid.h`, 2 in the port).
 Risk: low, and checked as above.
@@ -367,7 +373,8 @@ core. Effort: a day or two for the patch and its check, more if the
 Fist II case is a load in progress. Saving: a third of a native capture's
 CPU, and no more takes marked `drifts`.
 
-**5. A lazy VIC-II pixel pipeline (not now).** The per-cycle pipeline is 35%
+**5. A lazy VIC-II pixel pipeline** (judged too large here, and built since as
+`0003`: "What was built on top of 0001"). The per-cycle pipeline is 35%
 of x64sc's emulation, and on a frame nobody sees only its collision results
 matter. A version that, on skipped frames, runs the sprite pipeline and the
 graphics foreground mask only on cycles where a sprite is active, and
@@ -381,14 +388,76 @@ x64sc rather than x64.
 **6. x64, already measured.** VICE's line-based C64 runs the emulation 4.5
 times as fast (c64.md, "Speed") but isn't cycle exact. Patches 1 and 3 do
 less there: its frame is cheap (0.27 ms on Wildride against x64sc's 1.23),
-patch 1 saves 5% of it, and its sound is fast-sampled, so patch 3 saves
-nothing.
+patch 1 saves 5% of it, and its sound is fast-sampled, so patch 3 as first
+written saved nothing. `0002` does: half of x64's emulation with it.
 
 **Not worth doing.** More states, to shorten the run back to a frame after a
 restore: the counts above show those frames are few. A cheaper
 `retro_serialize_size`: the Rust frontend can ask it once per line, and a
 call is 0.03 ms. VICE's own frame skip and warp (`vsync_should_skip_frame`)
 skip only layer 3; another agent measured those settings.
+
+## What was built on top of 0001 (2026-12-17)
+
+**`0002`, the silent SID reworked.** The agent that offered 0001's sound part
+upstream found its fault: 0001 clocked every cycle VICE asked for, where VICE
+stops once its sound buffer is full and drops the rest. One instance of the
+core never meets that; a state loaded into a second instance, whose clock is
+far behind, does. A bare frontend with two instances showed it: in four ways
+of passing states between them, 650 frames each, 0001's RAM differed from the
+unpatched core's on up to all 650 frames, under resampling and interpolation.
+`0002` follows libretro/vice-libretro#579: VICE's loop over samples and its
+count of cycles stay, and only the filters, the output and the resampling go.
+It differs on none, in all three sampling modes.
+
+- It acts on the call's hard disable audio bit (8), which our host answers on
+  every frame (`retro::host`). `libretro.h` says no state is saved while that
+  bit is set; we do save them, and it is safe here: a VICE snapshot doesn't
+  hold the filters' state, and no register a program reads depends on it.
+- The voices are clocked from event to event and not cycle by cycle. A
+  separate test ran both ways side by side on random register writes, both SID
+  models and every sampling mode: the same over 1,362 million cycles.
+- The filters' tables, 4 to 8% of a whole capture and built again in every
+  process, are built when a sound is first made. A SID built silent and heard
+  later gives the same samples as one built to be heard.
+- Fast sampling keeps its steps and loses only its filters, which is why x64
+  saves now.
+
+**`0003`, the VIC-II's unseen pixels.** The pipeline was 35% of the emulation.
+On a line nobody will see, or behind a closed border, only what it leaves
+behind matters. With the video mode steady, a cycle's 8 pixels are one step;
+where sprites are drawn there, each sprite gives a mask of its 8 pixels and
+the collisions come from the masks; where the graphics do show, a byte is
+drawn from a table. Anything else (a mode change, a sprite starting, halting
+or being loaded in that cycle) takes the old path. The first and last raster
+lines always do, since the pipe there may hold the other frame's pixels.
+
+**`0004`** ends a crash: VICE frees the name of a dump it can't autostart, and
+the libretro port frees it again. Two of 310 library dumps tried died of it.
+
+**Checked**, on the cores `cores build` makes from these patches: `dev purity`
+against the pins, 60 of 60 dumps the same over 6,000 frames on x64sc, with
+fire and without, and 60 of 60 on x64 with fire.
+
+| Core | Against the pin, median | Range |
+|---|---|---|
+| x64sc, 0001 to 0004 | 61.5% less emulation (61.2% with fire) | 52.7 to 78.3% |
+| x64, 0001, 0002 and 0004 | 50.0% (with fire) | 41.7 to 68.7% |
+
+Six games walked whole on x64sc, twice each in turn, 6 at once: 0.93 ms of
+CPU a frame with 0001 alone, 0.48 with all four.
+
+**What didn't pay:**
+
+- *The CPU loop run a whole frame a call,* with the 6510's registers in
+  locals: pure, and no faster (0.513 ms a frame against 0.507). Not kept.
+- *The alarms, the CIAs and the memory tables:* each is under 2% of what is
+  left, spread over many small functions.
+- *The drive:* nothing runs in it unless it is a true 1541, whose CPU and disk
+  are 5 and 4% of such a walk. Its motor's sound (1.7%) is gone with `0002`.
+- What is left is spread thin. In the last profile (two games, before the
+  sprite masks and the table) the VIC-II's drawing was 22 to 34%, its own
+  cycle 16%, its fetches about 12% and the 6510 11%.
 
 ## The other pinned cores
 
@@ -435,7 +504,7 @@ receives a built core, and the cores remain built by whoever captures, as
 before. A narrower silent SID was offered upstream on 2026-12-17
 ([vice-libretro#579](https://github.com/libretro/vice-libretro/pull/579)): it
 acts only on the call's "hard disable audio" bit and keeps VICE's sample
-count, and it leaves patch 1 out.
+count, and it leaves patch 1 out. `0002` brings ours in line with it.
 
 ## How it fits a Rust frontend
 

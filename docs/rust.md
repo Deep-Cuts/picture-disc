@@ -392,7 +392,8 @@ VRAM) is a patch each, measured after cutover (task da448e8c).
    them before each `retro_run`: sample frames, renders, the state check),
    never audio. Pure (59 of 59 games the same RAM every frame), about 30%
    of the emulation. It goes in before cutover, after the C64's parity,
-   since parity still holds with it.
+   since parity still holds with it. Three patches since on top take the
+   saving to 61% (vice-patches.md, "What was built on top of 0001").
 2. **Keys into the matrix, one run a walk** (patch 4; task d646ccf3). The
    libretro port's key events set VICE's keyboard matrix at a frame's start
    with no queue, delay or alarm, so states hold everything a restore needs
@@ -851,6 +852,13 @@ pinned cores only the patched VICE makes the call, so nothing else changes.
   games cost 28 min of CPU, a median of 26 s a dump, and gave the takes and
   PNG bytes of the desktop's patched core ([batches.md](batches.md), "On a
   place").
+
+## What a C64 capture's frames go on (2026-12-17)
+
+Task 2d1270ea counted a capture's frames by what they are for and took a
+median C64 dump from 9.9 s of CPU to 5.8, with walks that end early and three
+more VICE patches. The frame budget, the limits and every idea's result are in
+[c64-cost.md](c64-cost.md).
 
 ## What the pixel port measured (2026-12-17)
 
