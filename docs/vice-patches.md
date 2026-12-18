@@ -5,10 +5,12 @@ pickers (Waybill 9624b702). Question: how much work would it be to patch the
 pinned libretro VICE (`cd72607`, [setup.md](setup.md)) so that it draws only
 the frames the frontend reads, and hands over the screen's state from memory
 instead of pixels, and what else in the source would cut a C64 capture's CPU?
-Patches 1 and 3 are done (Waybill e2669192, 2026-12-17): `cores.toml` lists
-them as `0001`, with three patches since on top, and `picture-disc cores
-build` applies them. What `0001` measured is in [rust.md](rust.md), "What the silent SID measured"; the
-numbers below are the study's.
+Patches 1 and 3 are done (Waybill e2669192, 2026-12-17) as `0001`, with three
+patches since on top, and patch 4 (d646ccf3, the same day) as `0005`:
+`cores.toml` lists them, and `picture-disc cores build` applies them. What
+they measured is in [rust.md](rust.md), "What the silent SID measured" and
+"What the whole states measured"; the numbers below are the study's, but for
+patch 4's "What was built".
 
 ## In short
 
@@ -41,9 +43,11 @@ numbers below are the study's.
   pending alarm) is outside the snapshot too. Feeding keys straight into the
   keyboard matrix at the start of a frame would leave none of the keyboard
   outside it; that is the patch to try, at a day or two with its check.
+  **Done, another way:** keys do go straight to the matrix, and a state is
+  now the core's whole memory, so there is no hidden state left to hunt.
 - Ranked by saving against effort: silent SID (30%, small, done), keys
   without a queue and no second run (a third of a native capture, medium,
-  not yet working), skipped drawing (1 to 3%, small, done, rides on the
+  done), skipped drawing (1 to 3%, small, done, rides on the
   silent SID's call), the VIC-II fetch log (text reading, medium), a lazy
   VIC-II pixel pipeline (up to 35%, large and risky, not recommended now).
 
@@ -323,7 +327,41 @@ Counted on five captures (first run only):
 | Jetpac | 6,015 | 9,657 | 52 | 4,626 |
 | Fist II | 12,030 | 15,676 | 36 | 10,650 |
 
-The second run adds 20 to 68% to the frames emulated (mean about 45%), and
+**What was built** (`cores/patches/vice/0005-whole-states.patch`). The study
+below went looking for each variable VICE's snapshot leaves out. The patch
+doesn't: it saves all of the core's memory instead, so nothing can be missing.
+
+- **A state is the core's memory.** On x64sc on Linux
+  (`libretro/libretro-wholestate.c`), `retro_serialize` copies the core's
+  writable static data and its heap, as the 4 KB pages that differ from a
+  copy taken at the first save, and `retro_unserialize` puts them back. The
+  core's own `malloc` and C++ `new` come from a private 128 MB area for
+  this (the link map keeps them local to the core). Saving runs nothing in
+  the emulation, where VICE's own snapshot steps the CPU on to an instruction
+  boundary.
+- **What it leaves out:** pages never written, pages of zeros (given back to
+  the kernel at the first save), and reSID's 20.7 MB table of filter
+  constants, which never changes once made.
+- **Such a state lives as long as its process.** It holds addresses, so a
+  state from another run of the core is refused. The runner never keeps one
+  past its child.
+- **Files** the core opens to read live in that heap too, so a disk's
+  position and what was written to it go back with the state; those writes
+  never reach the file.
+- **Keys** skip the queue, the random delay and the alarm: a key event is
+  in the matrix before the frame runs.
+- **Fist II's frame 1010** was a load through VICE's kernal traps in
+  progress, half of it on the host's side of the trap. A whole state holds
+  it like anything else.
+- **One thing was the host's:** whether the second pad was plugged in is set
+  by the frontend when it is first pressed, and outlived a restore. 31 of the
+  59 games drifted from that press on until the runner kept it with each
+  state (`retro::Core.whole`).
+
+It costs about 540 KB and 0.39 ms a save, and 0.25 ms a restore (VICE's own:
+190 KB, 0.03 and 0.07 ms), at a state a second under 1% of the emulation.
+
+**The study.** The second run adds 20 to 68% to the frames emulated (mean about 45%), and
 with native pickers the emulation is most of a capture's cost. Frames run
 again after a restore to reach a frame (`Session.goto`) were only 78 to 204
 a capture; the rest of the extra frames are the picker's other lines
@@ -517,8 +555,8 @@ the patches cost it one more answer:
   NULL frame means nothing new.
 - Read the fetch log, when patch 2 exists, through `retro_get_memory_data`
   on each sample frame, as the walker reads RAM now.
-- Keep a state per sample second as now; with patch 4, trust them and drop
-  the second run.
+- Keep a state per sample second as now; with patch 4 they are trusted and
+  there is no second run.
 - The pinned clock (the `time()` slot in the core's GOT, `retro::clock`) stays
   as it is. With keys fed straight into the matrix (patch 4) nothing
   random is drawn for keys any more, but the processor port still draws on

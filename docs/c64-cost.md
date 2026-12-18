@@ -100,4 +100,5 @@ library run yet to take theirs from.
 - *Starting every walk from a booted machine's state:* 1.5 to 2% at best (boot's
   share of the frames); not tried, for a state per model and option set.
 - *The second run from power-on only for the walk that is kept:* 12% of the
-  library sample. Task d646ccf3 removes the second run altogether.
+  library sample. Task d646ccf3 removed the second run altogether the same
+  day ([rust.md](rust.md), "What the whole states measured").
