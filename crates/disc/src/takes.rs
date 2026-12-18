@@ -724,6 +724,57 @@ mod tests {
     }
 
     #[test]
+    fn test_rules() {
+        let title = sample(60, cells(&[(1, 40), (9, 60)]), 0.0);
+        let moving = |frames: std::ops::Range<u64>, head: u32| -> Vec<Sample> {
+            let sig = |f: u64| [vec![head; 40], (0..60).map(|k| ((f / 6 + k) % 7) as u32).collect()].concat();
+            frames.step_by(6).map(|f| sample(f, sig(f), 0.1)).collect()
+        };
+        let fade = (1206..1261).step_by(6).map(|f| Sample { bg: 1.0, colours: 1, ..sample(f, vec![0; 100], 0.5) }).collect();
+        // Play, a fade, play again, then the title's logo back over moving play.
+        let played = [moving(600..1201, 5), fade, moving(1266..1801, 5), moving(1806..2401, 1)].concat();
+        let logo: Vec<usize> = (0..40).collect();
+        let ranked =
+            |after: &[(String, u64)]| candidates(Some(&title), &logo, &[("played", &played)], FPS, &after.iter().cloned().collect());
+        let all = ranked(&[]);
+        let frames: BTreeSet<u64> = all.iter().map(|c| c.frame).collect();
+        assert!(frames.contains(&600));
+        assert!(frames.iter().all(|f| (600..=1140).contains(f) || (1326..=1800).contains(f)), "{frames:?}");
+        assert!(all.iter().all(|c| c.moving));
+        let later = ranked(&[("played".into(), 1500)]);
+        assert!(!later.is_empty() && later.iter().all(|c| c.frame > 1500));
+    }
+
+    #[test]
+    fn test_a_blink_now_and_then_holds_still() {
+        // A dungeon view's health bars blink, 5% of the screen every 1.5 s: steady. A screen
+        // changing that much every other sample, or once by a cut, isn't.
+        let holds = |diffs: &[f64]| steady(&diffs.iter().enumerate().map(|(k, d)| sample(6 * k as u64, vec![0], *d)).collect::<Vec<_>>());
+        let once = |d: f64| [vec![0.0; 6], vec![d], vec![0.0; 9]].concat();
+        assert!(holds(&once(0.048)));
+        assert!(holds(&[0.0; 16]));
+        assert!(!holds(&[0.0, 0.048].repeat(8)));
+        assert!(!holds(&once(0.4)));
+    }
+
+    #[test]
+    fn test_still_title_takes_the_longest_detailed_screen() {
+        let at = |f: u64, c: u32, detail: f64, diff: f64| Sample { detail, ..sample(f, vec![c; 10], diff) };
+        let mut samples: Vec<Sample> = (6..300).step_by(6).map(|f| at(f, 1, 0.1, 0.0)).collect();
+        samples.extend((300..900).step_by(6).map(|f| at(f, 2, 0.4, if f == 300 { 0.2 } else { 0.0 })));
+        assert!(samples[still_title(&samples, FPS, 0).unwrap()].frame >= 300);
+    }
+
+    #[test]
+    fn test_reasons_are_one_fixed_list() {
+        assert_eq!(REASONS, ["blank", "fade", "title", "still", "duplicate", "unstable", "boot", "text", "story", "wrong", "other"]);
+    }
+
+    fn cells(parts: &[(u32, usize)]) -> Vec<u32> {
+        parts.iter().flat_map(|&(c, n)| std::iter::repeat_n(c, n)).collect()
+    }
+
+    #[test]
     fn near_takes_the_samples_either_side() {
         let samples: Vec<Sample> = (6..120).step_by(6).map(|f| sample(f, vec![0], 0.0)).collect();
         let got: Vec<u64> = near(&samples, 5, 12).iter().map(|s| s.frame).collect();
@@ -775,6 +826,8 @@ mod tests {
         let f = facts(json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "moves": 0.8, "apart": 0.6}), json!({"screen": sig}));
         assert_eq!(judge(&f, "snap", &[(sig, "READY".into())]), ["boot"]);
         // A sparse screen of many colours is play; a title is blank by its one colour alone.
+        let sparse = Sample { frame: 6, bg: 0.98, detail: 0.01, colours: 13, diff: 0.0, sig: vec![0; 4] };
+        assert!(!sparse.blank() && sparse.blank_title());
         assert!(snap(json!({"bg": 0.9975, "colours": SPARSE})).is_empty());
         assert_eq!(snap(json!({"bg": 0.9975, "colours": SPARSE - 1})), ["blank"]);
         assert_eq!(title(json!({"bg": 0.98, "colours": 13})), ["blank"]);

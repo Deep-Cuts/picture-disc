@@ -1,4 +1,4 @@
-//! The walker, fed made-up screens; no core is loaded (tests/test_walk.py, case by case).
+//! The walker, fed made-up screens; no core is loaded.
 
 use std::cell::RefCell;
 use std::path::Path;

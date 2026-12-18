@@ -1,10 +1,11 @@
-//! The runner on the homebrew test ROMs in tests/roms, through real cores (test_capture.py).
+//! The runner on the homebrew test ROMs in tests/roms, through real cores.
 //!
 //! Skipped when the cores aren't there: name a folder of <core>_libretro.so files with
 //! PICTURE_DISC_CORES, or keep them in <work folder>/cores.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -32,7 +33,9 @@ fn capture(rom: &str, core: &str, args: &[&str]) -> Option<(Work, Value)> {
         return None;
     }
     let stem = Path::new(rom).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned());
-    let work = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-{core}-{stem}", std::process::id())));
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let work = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-{n}-{core}-{stem}", std::process::id())));
     let out = Command::new(env!("CARGO_BIN_EXE_picture-disc-rs"))
         .arg("capture")
         .arg("--work")
@@ -65,7 +68,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn ucity_frames_are_pythons() {
-    // `capture --at 600 --at 1200` of µCity under the Python runner (and the spike, 2026-12-17).
+    // `capture --at 600 --at 1200` of µCity under the first runner, in Python (2026-12-17).
     let Some((work, r)) = capture("ucity/ucity.gbc", "gambatte", &["--at", "600", "--at", "1200", "--seconds", "25"]) else { return };
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["system"], "gbc");
@@ -117,7 +120,9 @@ fn libbet_picks_its_fixtures_takes() {
     }
 }
 
-mod c64prog;
+use disc::dev::c64prog;
+
+mod support;
 
 /// The made-up C64 game written to a fresh folder, and that folder.
 fn made_up(name: &str, title: bool) -> (Work, PathBuf) {
@@ -156,7 +161,7 @@ fn first(r: &Value, kind: &str) -> Option<(u64, String)> {
 
 #[test]
 fn the_made_up_c64_game_is_pythons() {
-    // tests/c64prog.py's bytes, the files tests/fixtures/c64-hop*.json were recorded on
+    // the files tests/fixtures/c64-hop*.json were recorded on
     use sha1::{Digest, Sha1};
     let sha = |b: &[u8]| Sha1::digest(b).iter().map(|x| format!("{x:02x}")).collect::<String>();
     assert_eq!(sha(&c64prog::prg(true)), "0cf5e27c8fa723cb9dbb3cc6343998d6f47267dc");
@@ -165,7 +170,7 @@ fn the_made_up_c64_game_is_pythons() {
 
 #[test]
 fn pinned_cores_walk_the_made_up_c64_game() {
-    // test_cores.py's test of the same name: the walk reaches the fixture's takes, and run
+    // The walk reaches the fixture's takes, and run
     // again from power-on in another process the recipe gives every one.
     if pinned("vice_x64sc").is_none() {
         return;
@@ -193,7 +198,7 @@ fn pinned_cores_walk_the_made_up_c64_game() {
 #[test]
 fn the_fast_c64_walks_the_made_up_game_and_repeats() {
     // vice_x64, the C64's alternate: its walk reaches the title and play, and run again from
-    // power-on in another process it gives every take (test_cores.py).
+    // power-on in another process it gives every take.
     if pinned("vice_x64").is_none() {
         return;
     }
@@ -211,7 +216,7 @@ fn the_fast_c64_walks_the_made_up_game_and_repeats() {
 
 #[test]
 fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
-    // test_cores.py's test_pinned_cores_walk_to_the_pinned_takes on the Spectrum: the fixtures'
+    // The pinned takes on the Spectrum: the fixtures'
     // takes, the first title and gameplay take of each. Snake's tape runs by its script.
     if pinned("fuse").is_none() {
         return;
@@ -241,7 +246,7 @@ fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
 }
 
 /// RTC.COM: reads the CMOS's year, month, day, hours, minutes and seconds and prints them as
-/// YY-MM-DD HH:MM:SS over and over, until a key is down (test_cores.py has it by instruction).
+/// YY-MM-DD HH:MM:SS over and over, until a key is down.
 #[rustfmt::skip]
 const RTC: [u8; 98] = [
     0xb0, 0x09, 0xe8, 0x42, 0x00, 0xb2, 0x2d, 0xe8, 0x51, 0x00, 0xb0, 0x08, 0xe8, 0x38, 0x00, 0xb2,
@@ -281,7 +286,7 @@ fn shown_at_2400(game: &Path) -> Option<(Value, usize, String)> {
 #[test]
 fn the_dos_clock_is_pinned() {
     // A program reading the CMOS clock (ports 70h and 71h) reads 1990-01-01 at midnight and
-    // on by the frames run, not the host's time (test_cores.py).
+    // on by the frames run, not the host's time.
     let Some(so) = pinned("dosbox_pure") else { return };
     let slots = retro::got_slots(&so, &["time", "localtime"]);
     assert_eq!(slots.keys().collect::<Vec<_>>(), ["localtime", "time"]);
@@ -397,4 +402,220 @@ fn smiley_walks_to_its_fixture() {
 #[test]
 fn mistral_walks_to_its_fixture() {
     walks_to_its_fixture("mistral");
+}
+
+#[test]
+fn zmiy_walks_to_its_fixture() {
+    walks_to_its_fixture("zmiy");
+}
+
+// On the four pad ROMs
+
+/// (ROM, system, core, its native size)
+type Rom = (&'static str, &'static str, &'static str, (usize, usize));
+const GAMES: [Rom; 4] = [
+    ("libbet/libbet.gb", "gb", "gambatte", (160, 144)),
+    ("ucity/ucity.gbc", "gbc", "gambatte", (160, 144)),
+    ("thwaite/thwaite.nes", "nes", "fceumm", (256, 240)),
+    ("nova/nova.nes", "nes", "fceumm", (256, 240)),
+];
+
+/// A script file of these inputs, in a folder of its own.
+fn script(name: &str, script: &Value) -> (Work, PathBuf) {
+    let work = Work(std::env::temp_dir().join(format!("pd-script-{}-{name}", std::process::id())));
+    std::fs::create_dir_all(&work.0).unwrap();
+    let path = work.0.join("script.json");
+    std::fs::write(&path, script.to_string()).unwrap();
+    (work, path)
+}
+
+fn takes_at(r: &Value) -> Vec<(u64, &str)> {
+    r["frames"].as_array().unwrap().iter().map(|f| (f["frame"].as_u64().unwrap(), f["take"].as_str().unwrap())).collect()
+}
+
+#[test]
+fn test_each_rom_boots_to_native_frames() {
+    for (rom, system, core, size) in GAMES {
+        let Some((work, r)) = capture(rom, core, &["--seconds", "12", "--at", "300", "--at", "600"]) else { return };
+        assert_eq!(r["ok"], true, "{rom}: {r}");
+        let sha1 = support::sha(&std::fs::read(roms().join(rom)).unwrap());
+        assert_eq!((&r["system"], &r["sha1"]), (&system.into(), &sha1.as_str().into()));
+        assert_eq!(takes_at(&r).iter().map(|t| t.0).collect::<Vec<_>>(), [300, 600], "{rom}");
+        let credit = disc::pixels::credit(system, &sha1);
+        for f in r["frames"].as_array().unwrap() {
+            let png = std::fs::read(work.0.join("frames").join(system).join(&sha1).join(f["file"].as_str().unwrap())).unwrap();
+            let (w, h, px) = disc::dev::read_png(&png).unwrap();
+            assert_eq!((w, h), size, "{rom}");
+            assert_eq!(png[25], 3, "{rom}: a GB or NES screen is indexed");
+            assert_eq!(disc::pixels::take_id(w as u32, h as u32, &px), f["take"].as_str().unwrap(), "{rom}");
+            assert!(png.windows(credit.len() + 12).any(|x| x == format!("tEXtComment\0{credit}").as_bytes()), "{rom}");
+            assert!(png.len() < 8000 && f["bytes"] == png.len(), "{rom}: {}", png.len());
+        }
+        // The samples run every 6th frame from power-on.
+        let samples = r["timeline"]["samples"].as_array().unwrap();
+        assert_eq!(samples[0][0], 6, "{rom}");
+        assert!(samples.windows(2).all(|s| s[1][0].as_u64().unwrap() - s[0][0].as_u64().unwrap() == 6), "{rom}");
+        assert_eq!(r["state"]["repeats"], true, "{rom}: a restored state must run to the same frame");
+        assert_eq!(r["limits"]["sched"], "idle", "{rom}");
+        let id = r["recipe_id"].as_str().unwrap();
+        assert!(id.len() == 12 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{id}");
+        assert_eq!(r["core"]["pins_missed"], serde_json::json!([]), "{rom}");
+        let pinned = disc::systems::get(system).unwrap().options;
+        assert!(!pinned.is_empty());
+        for (k, v) in pinned {
+            assert_eq!(r["recipe"]["options"][k], *v, "{rom}: {k}");
+        }
+    }
+}
+
+#[test]
+fn test_same_dump_same_frames() {
+    let run = || capture("thwaite/thwaite.nes", "fceumm", &["--seconds", "8", "--at", "450"]);
+    let Some((_a, a)) = run() else { return };
+    drop(_a);
+    let (_b, b) = run().unwrap();
+    assert!(a["ok"] == true && b["ok"] == true);
+    assert_eq!(takes_at(&a), takes_at(&b));
+    assert_eq!(a["recipe_id"], b["recipe_id"]);
+    assert_eq!(a["timeline"], b["timeline"]);
+}
+
+#[test]
+fn test_a_press_after_the_state_still_repeats() {
+    // 25 s on the NES: the state is saved at frame 751, and Start at 800 falls inside the 60
+    // frames the check runs again. The check must hold it too (2026-12-15: it didn't).
+    let (_dir, script) = script("start", &serde_json::json!({"inputs": [[800, "start", 6]]}));
+    for rom in ["thwaite/thwaite.nes", "nova/nova.nes"] {
+        let args = ["--seconds", "25", "--at", "900", "--script", script.to_str().unwrap()];
+        let Some((_work, r)) = capture(rom, "fceumm", &args) else { return };
+        assert_eq!(r["ok"], true, "{rom}: {r}");
+        assert_eq!(r["state"]["repeats"], true, "{rom}");
+    }
+}
+
+#[test]
+fn test_title_screens_show() {
+    // Each game is on its title well before 10 s; a title has something on it.
+    for (rom, _, core, _) in GAMES {
+        let Some((_work, r)) = capture(rom, core, &["--seconds", "10"]) else { return };
+        let last = r["timeline"]["samples"].as_array().unwrap().last().unwrap().clone();
+        let (bg, detail) = (last[1].as_f64().unwrap(), last[2].as_f64().unwrap());
+        assert!(bg < disc::pixels::BLANK && detail > 0.01, "{rom}: {last}");
+    }
+}
+
+// On the pinned cores
+
+#[test]
+fn test_pinned_cores_make_the_pinned_frames() {
+    // Take ids under the pinned cores at these frames, pressing as the script does. The same
+    // on the owner's desktop (Arch, gcc 16) and in a clean Debian container (gcc 14), though
+    // the two builds' .so files differ (2026-12-15). A moved pin gives other ids only when
+    // the core's emulation changed: look at the frames before updating them.
+    let at = [60, 300, 900, 1200, 1400];
+    let pins = [
+        ["a1564160c8367d0c", "0f20213a3bc74f5e", "e5856b767de67788", "ec383f50da7476fc", "ec383f50da7476fc"],
+        ["f2d186eafe5b0a40", "55ee417f39a40cba", "fce7729501bbb092", "c031e43288e4eba6", "ea4ca50e092a043c"],
+        ["ee08422ed1f59892", "ee08422ed1f59892", "7b5f7d43cd73c0a3", "02cfd7fd636ec6e0", "d6ddde28bb757597"],
+        ["d6ee6bf875df716c", "d6ee6bf875df716c", "10902f1e1ed9eb23", "f5a996026f1266f7", "f5a996026f1266f7"],
+    ];
+    let presses = serde_json::json!({"note": "Start through the title, then hold right and press A",
+        "inputs": [[600, "start", 6], [800, "start", 6], [1000, "start", 6], [1100, "right", 300], [1150, "a", 6], [1300, "a", 6]]});
+    let (_dir, script) = script("pinned", &presses);
+    for ((rom, _, core, _), takes) in GAMES.into_iter().zip(pins) {
+        if pinned(core).is_none() {
+            return;
+        }
+        // 25 s: past frame 1400 at 59.7 frames a second
+        let mut args = vec!["--seconds", "25", "--script", script.to_str().unwrap()];
+        let at = at.map(|f| f.to_string());
+        args.extend(at.iter().flat_map(|f| ["--at", f]));
+        let Some((_work, r)) = capture(rom, core, &args) else { return };
+        assert_eq!(r["ok"], true, "{rom}: {r}");
+        assert_eq!(r["recipe"]["core_commit"], disc::cores::pins()[core].commit, "{rom}");
+        assert_eq!(takes_at(&r), at.iter().map(|f| f.parse().unwrap()).zip(takes).collect::<Vec<_>>(), "{rom}");
+    }
+}
+
+#[test]
+fn test_pinned_cores_pick_the_pinned_takes() {
+    // What a capture keeps with no frames named: the first title's and the first gameplay
+    // take's (frame, take id), looked at by eye, 2026-12-15. tests/pick.rs decides the same
+    // takes again from the fixtures with no core.
+    type Pick = Option<(u64, &'static str)>;
+    let picks: [(Pick, Pick); 4] = [
+        (Some((408, "fa741a1d6fa17351")), Some((588, "d1137061b7b6a731"))),
+        (Some((60, "f2d186eafe5b0a40")), None),
+        (Some((210, "49db4e2819688d5d")), Some((318, "f98d3090caf063a6"))),
+        (Some((18, "d6ee6bf875df716c")), Some((2364, "9caa0223fc2484a4"))),
+    ];
+    for ((rom, system, core, _), (title, snap)) in GAMES.into_iter().zip(picks) {
+        if pinned(core).is_none() {
+            return;
+        }
+        let Some((work, r)) = capture(rom, core, &["--seconds", "40"]) else { return };
+        assert_eq!(r["ok"], true, "{rom}: {r}");
+        let files = |names: Vec<String>| names.into_iter().collect::<std::collections::BTreeSet<_>>();
+        let frames = r["frames"].as_array().unwrap();
+        assert_eq!(
+            files(
+                walk(&work.0.join("frames").join(system)).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            ),
+            files(frames.iter().map(|f| f["file"].as_str().unwrap().to_string()).collect()),
+            "{rom}"
+        );
+        let name = rom.split('/').next().unwrap();
+        let fixture = std::fs::read(roms().join(format!("../fixtures/{name}.json"))).unwrap();
+        let fixture: Value = serde_json::from_slice(&fixture).unwrap();
+        assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{rom}: the takes the fixture was recorded with");
+        let picked = |kind: &str| r["picks"][kind].as_object().map(|p| (p["frame"].as_u64().unwrap(), p["take"].as_str().unwrap()));
+        assert_eq!((picked("title"), picked("snap")), (title, snap), "{rom}");
+        assert!(frames.iter().filter(|f| f.get("rank").is_some()).all(|f| f["repeats"] == true), "{rom}: rendered again, the same frame");
+        assert_eq!(r["recipe"]["policy"], "play");
+        let start = r["timeline"]["played"]["from"].as_u64().unwrap() + 1;
+        assert_eq!(r["recipe"]["inputs"][0], serde_json::json!([start, "start", 6]), "{rom}");
+        // Every kept take is its recipe's frame from power-on, a title Start led to too
+        // (Thwaite's, on the landing line): the index's recipe and frame make it again.
+        let mut made: std::collections::BTreeMap<String, (Value, Vec<&Value>)> = Default::default();
+        for t in r["takes"].as_array().unwrap() {
+            let recipe = disc::run::take_recipe(&r, t).unwrap();
+            made.entry(disc::run::recipe_id(&recipe).unwrap()).or_insert((recipe, Vec::new())).1.push(t);
+        }
+        for (id, (recipe, takes)) in made {
+            let (_dir, script) = script(&id, &serde_json::json!({"options": recipe["options"], "inputs": recipe["inputs"]}));
+            let want: std::collections::BTreeMap<u64, &str> =
+                takes.iter().map(|t| (t["frame"].as_u64().unwrap(), t["take"].as_str().unwrap())).collect();
+            let seconds = (want.keys().max().unwrap() / 50 + 1).to_string();
+            let at: Vec<String> = want.keys().map(|f| f.to_string()).collect();
+            let mut args = vec!["--seconds", &seconds, "--script", script.to_str().unwrap()];
+            args.extend(at.iter().flat_map(|f| ["--at", f]));
+            let (_work, again) = capture(rom, core, &args).unwrap();
+            assert_eq!(takes_at(&again).into_iter().collect::<std::collections::BTreeMap<_, _>>(), want, "{rom}: recipe {id}");
+        }
+    }
+}
+
+#[test]
+fn test_c64_runs_repeat_after_a_key_press() {
+    // The made-up game's intro left by Space and its title by fire, run three times in three
+    // processes a second apart: the same frames after each press. Before the clock was
+    // pinned, VICE's random key delays gave two outcomes, 4 runs to 2 (2026-12-16).
+    if pinned("vice_x64sc").is_none() {
+        return;
+    }
+    let (_game, game) = made_up("c64-keys", true);
+    let (_dir, script) = script("c64-keys", &serde_json::json!({"inputs": [[463, "k:space", 6], [625, "b", 25]]}));
+    let args = ["--seconds", "50", "--at", "700", "--at", "1200", "--at", "2400", "--script", script.to_str().unwrap()];
+    let mut runs = Vec::new();
+    for n in 0..3 {
+        if n > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1100)); // the host's clock on to another second
+        }
+        let Some((_work, r)) = capture(game.to_str().unwrap(), "vice_x64sc", &args) else { return };
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["recipe"]["clock"], "1990-01-01");
+        runs.push(takes_at(&r).into_iter().map(|(f, t)| (f, t.to_string())).collect::<Vec<_>>());
+    }
+    assert_eq!(runs[0].len(), 3);
+    assert!(runs[0] == runs[1] && runs[0] == runs[2], "{runs:?}");
 }

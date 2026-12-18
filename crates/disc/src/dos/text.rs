@@ -269,3 +269,16 @@ pub fn text(px: &[u32], width: usize, height: usize) -> String {
     }
     best
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_heights() {
+        let rows = |height: usize| fonts(height).iter().map(|f| f.rows).collect::<Vec<_>>();
+        assert_eq!((rows(350), rows(200), rows(400), rows(600)), (vec![14], vec![8], vec![16, 8], vec![16, 8]));
+        // No box-drawing character is one of the printable ones.
+        assert!(FONTS.iter().all(|f| f.boxes.iter().all(|b| !f.prints.contains(b))));
+    }
+}

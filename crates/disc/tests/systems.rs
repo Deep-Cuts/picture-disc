@@ -1,0 +1,137 @@
+//! The systems and their pinned options.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use disc::systems::{self, System};
+
+fn system(id: &str) -> &'static System {
+    systems::get(id).unwrap()
+}
+
+fn option(id: &str, key: &str) -> Option<&'static str> {
+    system(id).options.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
+fn of(name: &str) -> Option<&'static str> {
+    systems::by_extension(name, None).map(|s| s.id)
+}
+
+#[test]
+fn test_excluded_systems_have_no_core() {
+    for (id, why) in systems::EXCLUDED {
+        assert!(systems::get(id).is_none(), "{id}");
+        assert!(!why.is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn test_ids_are_short_and_plain() {
+    for id in systems::systems().iter().map(|s| s.id).chain(systems::EXCLUDED.iter().map(|(id, _)| *id)) {
+        assert!((2..=8).contains(&id.len()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{id}");
+    }
+}
+
+#[test]
+fn test_each_extension_names_one_system() {
+    // .tap is the C64's and the Spectrum's: by_extension tells them apart by the bytes.
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
+    for s in systems::systems() {
+        for e in s.extensions {
+            assert!(e.starts_with('.') && *e == e.to_lowercase(), "{e}");
+            let before = seen.insert(e, s.id);
+            assert!(before.is_none() || *e == ".tap", "{e} in {before:?} and {}", s.id);
+        }
+    }
+}
+
+#[test]
+fn test_two_kinds_of_tape() {
+    let of = |name, data: &[u8]| systems::by_extension(name, Some(data)).unwrap().id;
+    assert_eq!(of("Zone7.tap", b"C64-TAPE-RAW\x01\x00\x00\x00"), "c64");
+    assert_eq!(of("snake.TAP", b"\x13\x00\x00\x00GAME"), "zx");
+    assert_eq!(systems::by_extension("x.tap", None).unwrap().id, "c64"); // no bytes: as it was
+}
+
+#[test]
+fn test_pinned_options() {
+    assert_eq!(system("nes").core, "fceumm");
+    assert_eq!((option("nes", "fceumm_overscan_v_top"), option("nes", "fceumm_overscan_v_bottom")), (Some("0"), Some("0")));
+    for id in ["gb", "gbc"] {
+        assert_eq!(system(id).core, "gambatte");
+        assert_eq!(option(id, "gambatte_gb_colorization"), Some("disabled"));
+        assert_eq!(option(id, "gambatte_gb_hwmode"), Some("Auto"));
+        assert_eq!(option(id, "gambatte_gb_bootloader"), Some("disabled"));
+    }
+    assert!(system("gb").greys);
+    assert!(!system("gbc").greys);
+}
+
+#[test]
+fn test_by_extension() {
+    assert_eq!(of("Thwaite.NES"), Some("nes"));
+    assert_eq!(of("x.gbc"), Some("gbc"));
+    assert_eq!(of("readme.txt"), None);
+    assert_eq!(of("noext"), None);
+}
+
+// -- the C64 through VICE ------------------------------------------------------------------------
+
+#[test]
+fn test_c64_files() {
+    for name in ["Zone7.prg", "game.t64", "disk.d64", "cart.crt", "tape.tap", "file.p00"] {
+        assert_eq!(of(name), Some("c64"), "{name}");
+    }
+    assert_eq!(system("c64").core, "vice_x64sc");
+}
+
+#[test]
+fn test_vice_leaves_nothing_to_chance() {
+    // Random RAM bits, a random autostart delay and a wobbling drive made one dump run
+    // differently each time (HesGames' loads hung in 2 captures of 4): VICE reads its vicerc
+    // from the core's folder, which the capture writes.
+    assert_eq!(option("c64", "vice_read_vicerc"), Some("enabled"));
+    let rc = system("c64").files.iter().find(|(n, _)| *n == "vicerc").unwrap().1;
+    assert!(rc.starts_with("[C64SC]\n"));
+    // x64, the alternate, reads the [C64] section: the same lines there.
+    let mut sections: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut at = "";
+    for line in rc.lines().filter(|l| !l.is_empty()) {
+        if line.starts_with('[') {
+            at = line;
+        } else {
+            sections.entry(at).or_default().push(line);
+        }
+    }
+    assert_eq!(sections.keys().copied().collect::<BTreeSet<_>>(), ["[C64SC]", "[C64]"].into());
+    assert_eq!(sections["[C64SC]"], sections["[C64]"]);
+    for line in ["RAMInitRandomChance=0", "AutostartDelayRandom=0", "Drive8WobbleFrequency=0", "Drive8WobbleAmplitude=0"] {
+        assert!(sections["[C64]"].contains(&line), "{line}");
+    }
+}
+
+#[test]
+fn test_x64_is_an_alternate_with_x64scs_pictures() {
+    // x64, VICE's fast C64, runs a dump only when named. Its default draws 16-bit colour:
+    // pinned, both cores draw 24-bit. ReSID's sampling isn't pinned: x64sc's resampling is its
+    // default, and the fast way changed some games' frames (docs/c64.md, "Speed").
+    let c64 = system("c64");
+    assert_eq!(c64.alternates, ["vice_x64"]);
+    assert_eq!(systems::core_for(c64, None), "vice_x64sc");
+    assert_eq!(systems::core_for(c64, Some("vice_x64")), "vice_x64");
+    assert_eq!(systems::core_for(system("nes"), Some("vice_x64")), "fceumm");
+    assert_eq!(option("c64", "vice_gfx_colors"), Some("24bit"));
+    assert_eq!(option("c64", "vice_resid_sampling"), None);
+}
+
+#[test]
+fn test_runs_repeat() {
+    // VICE seeds its random numbers (autostart's delay, every key's) from time(): pinned. Its
+    // states don't hold them, so a walk or script is run twice (run::again).
+    assert!(!system("c64").clock.is_empty());
+    assert!(system("c64").twice);
+}
+
+#[test]
+fn test_its_border_is_read_for_raster_bars() {
+    assert_eq!(system("c64").border, 32); // VICE's, left and right of the screen
+}

@@ -91,6 +91,7 @@ pub type KeyboardEventFn = unsafe extern "C" fn(bool, c_uint, u32, u16);
 pub type LogFn = extern "C" fn(c_uint, *const c_char);
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct LogCallback {
     pub log: LogFn,
 }
@@ -98,6 +99,7 @@ pub struct LogCallback {
 /// retro_perf_callback. VICE calls it without checking that it was given one, so the
 /// host hands over a set that measures nothing (frames must not depend on time).
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct PerfCallback {
     pub get_time_usec: extern "C" fn() -> i64,
     pub get_cpu_features: extern "C" fn() -> u64,

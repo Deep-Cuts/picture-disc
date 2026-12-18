@@ -1,5 +1,5 @@
 //! Contributed takes: sharing a capture, checking a submission by making it again, and what
-//! happens to the takes after (tests/test_verify.py, case for case). No core runs here: a
+//! happens to the takes after. No core runs here: a
 //! made-up capture stands in for run::capture.
 
 use std::cell::RefCell;
@@ -294,7 +294,7 @@ impl Owner {
     }
 }
 
-/// A PNG's tEXt Comment (publish.png_info's).
+/// A PNG's tEXt Comment.
 fn png_comment(data: &[u8]) -> Option<String> {
     let mut at = 8;
     while at + 8 <= data.len() {

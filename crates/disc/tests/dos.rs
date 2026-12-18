@@ -1,11 +1,11 @@
 //! DOS: a game's files, its hash, what starts it, its disk images, the screen's text and
-//! the walker's answers (tests/test_dos.py, case by case, and test_library.py's DOS CDs).
+//! the walker's answers.
 //! No core is loaded; the games are a few made-up files, and the one screen read is DOSBox
 //! Pure's own prompt (tests/fixtures/dos-prompt.png). The limits are the real ones: a big
 //! file is a sparse one, or 16 MB of a pattern.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Write};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use disc::dos::{self, Data, Error, Files, NoStart, Start, StartError};
@@ -13,16 +13,11 @@ use disc::pick::{self, Line, Machine, Session};
 use disc::{images, library, run, systems, walk};
 use retro::{CoreError, Frame};
 use serde_json::{json, Value};
-use sha1::{Digest, Sha1};
 
 mod diskimages;
+mod support;
 
-/// A DOS program: no new header.
-fn exe() -> Vec<u8> {
-    let mut b = b"MZ".to_vec();
-    b.resize(64, 0);
-    b
-}
+use support::{deflated, exe, sha, zipped, Tmp};
 
 /// A Windows one.
 fn pe() -> Vec<u8> {
@@ -38,94 +33,12 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn sha(b: &[u8]) -> String {
-    Sha1::digest(b).iter().map(|x| format!("{x:02x}")).collect()
-}
-
 fn files(of: &[(&str, &[u8])]) -> Files {
     of.iter().map(|(n, d)| (n.to_string(), Data::Bytes(d.to_vec()))).collect()
 }
 
 fn none() -> BTreeSet<String> {
     BTreeSet::new()
-}
-
-struct Tmp(PathBuf);
-
-impl Tmp {
-    fn new(name: &str) -> Tmp {
-        let d = std::env::temp_dir().join(format!("pd-dos-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        Tmp(d)
-    }
-
-    fn put(&self, name: &str, data: &[u8]) -> PathBuf {
-        let p = self.0.join(name);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(&p, data).unwrap();
-        p
-    }
-
-    /// A file of `size` bytes that starts with `data`, sparse after it.
-    fn sparse(&self, name: &str, data: &[u8], size: u64) -> PathBuf {
-        let p = self.put(name, data);
-        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(size).unwrap();
-        p
-    }
-}
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A zip of these members in this order, deflated or stored, all dated `date` (DOS's form).
-fn zipped(members: &[(&str, &[u8], bool)], date: u16) -> Vec<u8> {
-    let (mut out, mut central) = (Vec::new(), Vec::new());
-    for (name, data, deflate) in members {
-        let mut crc = flate2::Crc::new();
-        crc.update(data);
-        let body = if *deflate {
-            let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
-            z.write_all(data).unwrap();
-            z.finish().unwrap()
-        } else {
-            data.to_vec()
-        };
-        let mut head = Vec::new();
-        for v in [20, 0, if *deflate { 8 } else { 0 }, 0, date] {
-            head.extend(u16::to_le_bytes(v));
-        }
-        for v in [crc.sum(), body.len() as u32, data.len() as u32] {
-            head.extend(v.to_le_bytes());
-        }
-        head.extend((name.len() as u16).to_le_bytes());
-        head.extend([0; 2]);
-        let at = out.len() as u32;
-        out.extend(b"PK\x03\x04");
-        out.extend(&head);
-        out.extend(name.as_bytes());
-        out.extend(body);
-        central.extend(b"PK\x01\x02\x14\x00");
-        central.extend(&head);
-        central.extend([0; 10]);
-        central.extend(at.to_le_bytes());
-        central.extend(name.as_bytes());
-    }
-    let at = out.len() as u32;
-    out.extend(&central);
-    out.extend(b"PK\x05\x06\0\0\0\0");
-    out.extend([(members.len() as u16).to_le_bytes(), (members.len() as u16).to_le_bytes()].concat());
-    out.extend((central.len() as u32).to_le_bytes());
-    out.extend(at.to_le_bytes());
-    out.extend([0; 2]);
-    out
-}
-
-fn deflated(members: &[(&str, &[u8])]) -> Vec<u8> {
-    zipped(&members.iter().map(|(n, d)| (*n, *d, true)).collect::<Vec<_>>(), 0x2A44)
 }
 
 fn no_start<T: std::fmt::Debug>(r: Result<T, StartError>) -> NoStart {
@@ -383,7 +296,7 @@ fn the_clock() {
 
 // -- disk images -----------------------------------------------------------------------------
 
-/// The images are tests/diskimages.py's bytes, as sha1sum gives them there.
+/// The images' bytes, held to their sha1s.
 #[test]
 fn the_made_up_images_are_pythons() {
     let movie = pattern(8192);
@@ -697,7 +610,7 @@ fn the_limits() {
     }
     let why = value_error(dos::unpack(&tmp.0.join("read")));
     assert!(why.contains("unpacked"), "{why}");
-    // an image over what library.read holds of a file is still read, as DOS
+    // an image over what library::read holds of a file is still read, as DOS
     let iso = tmp.sparse("C.ISO", &diskimages::iso(&[("GAME.EXE", &exe())]), 70 * 1024 * 1024);
     assert_eq!(library::read(&iso, Some("dos")).unwrap().system.unwrap().id, "dos");
 }
@@ -803,7 +716,7 @@ fn a_picture_is_not_text() {
 #[test]
 fn what_changed() {
     // A poke's two screens: the words of the prompt moving, or a few cells of anything else
-    // (a player on a board, ZZT's), told apart (pick.Session._words).
+    // (a player on a board, ZZT's), told apart (Session::words).
     let (w, h, px) = prompt();
     assert_eq!(dos::changed_words(&px, &px, w, h), (0, 0));
     let scrolled = [&px[16 * w..], &px[..16 * w]].concat();

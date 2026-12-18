@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -1085,7 +1086,12 @@ pub fn picked(
 /// Restore the state saved after frame `check_at` and run STATE_CHECK frames on, holding
 /// what the run held on each of them: the take id of the frame it reaches, which must be
 /// the run's own at check_at + STATE_CHECK.
-pub fn state_repeats(core: &mut Core, state: &[u8], pressed: &BTreeMap<u64, BTreeSet<String>>, check_at: u64) -> Result<String, Failure> {
+pub fn state_repeats<M: pick::Machine>(
+    core: &mut M,
+    state: &[u8],
+    pressed: &BTreeMap<u64, BTreeSet<String>>,
+    check_at: u64,
+) -> Result<String, Failure> {
     core.restore(state)?;
     let none = BTreeSet::new();
     for f in check_at + 1..=check_at + STATE_CHECK {
@@ -1167,6 +1173,14 @@ pub(crate) fn temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     Err(std::io::Error::other("no temporary folder"))
 }
 
+static CHILD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Start children from this build of `picture-disc` and not from the running program: the
+/// tests supervise a child from a program of their own.
+pub fn children_run(binary: &Path) {
+    let _ = CHILD.set(binary.to_path_buf());
+}
+
 /// Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn however
 /// it ended into a report. The folder is removed whatever happens. With `started`, the
 /// child gets a session of its own, so a Ctrl-C at the terminal reaches only the caller (a
@@ -1179,9 +1193,10 @@ pub fn supervise(job: &Job, wall_seconds: f64, started: Started) -> Value {
         Err(e) => return failed("core", format!("no temporary folder: {e}"), b"", start),
     };
     let report = (|| {
-        let exe = std::env::current_exe().map_err(|e| failed("core", e.to_string(), b"", start))?;
+        // This very binary, though a build may have replaced its file since it started.
+        let exe = CHILD.get().map_or(Path::new("/proc/self/exe"), PathBuf::as_path);
         let mut cmd = Command::new(exe);
-        cmd.arg("child").current_dir(&tmp).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.arg0("picture-disc").arg("child").current_dir(&tmp).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if started.is_some() {
             retro::sys::own_session(&mut cmd);
         }
@@ -1398,6 +1413,11 @@ mod tests {
         assert_eq!(h[&10], BTreeSet::from(["start".to_string()]));
         assert_eq!(h[&20].len(), 2);
         assert!(!h.contains_key(&15));
+        // Keys, pad 2, a disk swap, and the joystick a DOS game may ask for (test_walk.py).
+        let s = read_script(&json!({"joystick": true, "inputs": [[10, "m:x4+m:click", 6], [20, "2:b+k:return", 6], [5000, "d:2", 25]]}));
+        assert_eq!(s.as_ref().map(|s| (s.joystick, s.inputs[2].clone())), Ok((true, (5000, "d:2".to_string(), 25))));
+        assert!(read_script(&json!({"joystick": "yes"})).is_err());
+        assert!(read_script(&json!({"inputs": [[10, "k:nope", 6]]})).is_err());
     }
 
     #[test]

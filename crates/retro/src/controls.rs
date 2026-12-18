@@ -141,9 +141,15 @@ mod tests {
         assert_eq!(control("m:x12").map(|c| c.id), Some(MOUSE_X));
         assert_eq!(control("m:y-8").map(|c| c.id), Some(MOUSE_Y));
         assert_eq!(control("d:2"), Some(Control { port: 0, device: DEVICE_DISK, id: 2 }));
-        for bad in ["d:0", "d:100", "k:F1", "m:x0", "m:x4097", "m:z1", "q", "2:k", "k:", "m:x-0", "m:x01"] {
+        for bad in ["d:0", "d:x", "d:", "d:100", "k:nope", "m:wheel", "k:F1", "m:x0", "m:x4097", "m:z1", "q", "2:k", "k:", "m:x-0", "m:x01"]
+        {
             assert_eq!(control(bad), None, "{bad}");
         }
         assert_eq!(moves("m:x-4096"), Some((-4096, 0)));
+        assert_eq!((moves("m:x12"), moves("m:y-8")), (Some((12, 0)), Some((0, -8))));
+        assert_eq!(control("m:rclick").map(|c| (c.device, c.id)), Some((DEVICE_MOUSE, 3)));
+        for bad in ["m:x", "m:x0", "m:z3", "m:x1.5", "m:x99999", "k:x3"] {
+            assert_eq!(moves(bad), None, "{bad}");
+        }
     }
 }
