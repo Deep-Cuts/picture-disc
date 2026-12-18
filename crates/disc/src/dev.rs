@@ -44,7 +44,7 @@ pub fn timeline(
         at: Vec::new(),
         script,
         memory_mb: run::MEMORY_MB,
-        cpu_seconds: run::CPU_SECONDS,
+        cpu_seconds: run::limits(seconds).0,
         programs: None,
         parent: Some(retro::sys::pid()),
         timeline: Some(abs(timeline)),
@@ -52,7 +52,7 @@ pub fn timeline(
         walk,
         purity: None,
     };
-    let report = run::supervise(&job, run::WALL_SECONDS, None);
+    let report = run::supervise(&job, run::limits(seconds).1, None);
     run::twice(report, &job, None)
 }
 

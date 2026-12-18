@@ -56,6 +56,14 @@ pub const MEMORY_MB: u64 = 768;
 pub const CPU_SECONDS: u64 = 120;
 /// The parent's timeout, then SIGKILL.
 pub const WALL_SECONDS: f64 = 180.0;
+
+/// The CPU and wall seconds a child may take to run `seconds` of a machine's time: the limits
+/// above for up to two minutes, and as many more as it is longer. With 120 for every length half
+/// the C64 library's second walks on a true 1541 (240 s) died on the server, most likely of it.
+pub fn limits(seconds: f64) -> (u64, f64) {
+    let more = (seconds - CPU_SECONDS as f64).max(0.0).ceil();
+    (CPU_SECONDS + more as u64, WALL_SECONDS + more)
+}
 /// Frames run twice from one state to check restores repeat.
 pub const STATE_CHECK: u64 = 60;
 /// What a report's `host` says.
