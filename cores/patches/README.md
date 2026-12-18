@@ -33,3 +33,6 @@ and what it saves.
   sound, on the hard disable audio bit of the same call: the SID is clocked
   for exactly the cycles VICE would give it, in as few steps as its state
   allows, and nothing is built or mixed for a sound nobody hears.
+- `vice/0003-vicii-unseen-pixels.patch`: x64sc's VIC-II works out what its
+  pixels leave behind (collisions, the pipeline's registers) without drawing
+  them, on the lines of a frame nobody reads.
