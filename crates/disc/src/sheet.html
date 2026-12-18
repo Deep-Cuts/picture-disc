@@ -134,17 +134,47 @@ main { padding: 6px 28px 120px; }
 .toast code { display: block; margin-top: 6px; font: 12px var(--mono); color: var(--accent); user-select: all; }
 .toast small { display: block; margin-top: 6px; color: var(--dim); }
 /* Quick view: one game at a time, sized to the window. */
-.keys.quick-keys, body.quick .keys.sheet-keys { display: none; }
-body.quick .keys.quick-keys { display: flex; }
+body.quick .keys.sheet-keys { display: none; }
 body.quick main { padding-top: 0; }
 body.quick .dump { border-bottom: 0; padding-top: 4px; }
 body.quick .head h2 { font-size: 24px; }
 .where { display: flex; align-items: baseline; gap: 16px; padding: 14px 0 0; font-size: 13px; color: var(--dim); }
-.where .hint { color: var(--accent); display: none; }
-main.taking .where .hint { display: inline; }
-.head .act { margin-left: auto; display: flex; gap: 8px; }
-.head .act .good:hover { color: var(--good); border-color: var(--good); }
-.head .act .bad:hover { color: var(--bad); border-color: var(--bad); }
+.board { display: flex; gap: 40px; align-items: flex-start; }
+.bucket h3, .pool h3 { margin: 0 0 8px; font: 600 13px var(--sans); color: var(--text); }
+.bucket h3 small, .pool h3 small { margin-left: 8px; font: 400 12px var(--sans); color: var(--dim); }
+.slots { display: grid; gap: 12px; }
+.slot { position: relative; display: grid; place-items: center; border-radius: 4px; background: var(--panel);
+        outline: 1px dashed var(--line2); color: var(--faint); font-size: 13px; text-align: center; }
+.slot.full { outline: 1px solid var(--line2); cursor: grab; }
+.slot img, .card img { display: block; border-radius: 4px; -webkit-user-drag: none; user-select: none; }
+.slot img.px, .card img.px { image-rendering: pixelated; }
+.slot .n { position: absolute; left: 8px; top: 8px; min-width: 22px; padding: 5px 7px; border-radius: 999px; text-align: center;
+           font: 600 12px/1 var(--sans); background: rgba(14, 12, 10, .86); color: var(--text); pointer-events: none; }
+.slot .x { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%; font-size: 17px; line-height: 1;
+           background: rgba(14, 12, 10, .86); color: var(--text); opacity: 0; }
+.slot:hover .x { opacity: 1; }
+.slot .x:hover { background: var(--bad); color: #220a0a; }
+.pool { margin-top: 20px; padding: 12px 14px 14px; border-radius: 8px; background: var(--panel); min-height: 110px; }
+.cards { display: flex; flex-wrap: wrap; gap: 10px; }
+.card { position: relative; cursor: grab; border-radius: 4px; box-shadow: 0 0 0 1px var(--line2); }
+.card .why { opacity: .9; }
+.card .to { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; gap: 5px; justify-content: center; opacity: 0; }
+.card:hover .to { opacity: 1; }
+.card .to button { border: 0; border-radius: 999px; padding: 6px 10px; font: 600 11px/1 var(--sans);
+                   background: rgba(14, 12, 10, .9); color: var(--text); box-shadow: 0 0 0 1px var(--line2); }
+.card .to button:hover { background: var(--accent); color: var(--accent-ink); }
+.lifted { opacity: .35; }
+.over { outline: 3px solid var(--accent) !important; outline-offset: 1px; }
+body.dragging .slot .x, body.dragging .card .to { opacity: 0; }
+body.quick main { padding-bottom: 130px; }
+.done-bar { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; align-items: center; gap: 12px; padding: 12px 28px;
+            background: rgba(14, 12, 10, .96); border-top: 1px solid var(--line); }
+body.quick .done-bar { display: flex; }
+.done-bar .tip { flex: 1; text-align: center; font-size: 13px; color: var(--dim); }
+.done-bar .chip-btn { padding: 11px 18px; font-size: 14px; }
+.done-bar .big { border: 0; border-radius: 10px; padding: 15px 64px; font: 700 19px/1 var(--sans); background: var(--good); color: #0f1a0e; }
+.done-bar .big:hover { filter: brightness(1.1); }
+body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden; }
 .end { margin: 80px auto; max-width: 560px; text-align: center; color: var(--dim); font-size: 15px; }
 .end h2 { font: 600 22px var(--serif); color: var(--text); }
 .end .act { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
@@ -159,21 +189,17 @@ main.taking .where .hint { display: inline; }
   <div class="spacer"></div>
   <button class="chip-btn" id="mode" title="Q switches between the quick view and the whole sheet">Whole sheet</button>
   <button class="chip-btn" id="filter" aria-pressed="false">To review only</button>
-  <button class="save" id="save">Save verdicts<b id="unsaved">0</b></button>
+  <button class="save" id="save">Save<b id="unsaved">0</b></button>
 </header>
 <main id="sheet"></main>
 <div class="picker" id="picker" hidden></div>
 <div class="toast" id="toast"></div>
-<footer class="keys quick-keys">
-  <span><kbd>G</kbd> kept takes good, next game</span>
-  <span><kbd>B</kbd> bad, next game (<kbd>Enter</kbd> skips the reason)</span>
-  <span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> game</span>
-  <span><kbd>U</kbd> undo</span>
-  <span><kbd>C</kbd> clear the game</span>
-  <span><kbd>Tab</kbd> one take: <kbd>G</kbd> <kbd>K</kbd> <kbd>X</kbd> <kbd>C</kbd> <kbd>N</kbd> mark it, <kbd>Esc</kbd> back</span>
-  <span><kbd>Q</kbd> whole sheet</span>
-  <span><kbd>-</kbd> <kbd>=</kbd> size</span>
-  <span><kbd>S</kbd> save</span>
+<footer class="done-bar">
+  <button class="chip-btn" id="back" title="Left arrow">&larr; Back</button>
+  <button class="chip-btn nothing" id="nothing" title="B">Nothing usable here</button>
+  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>U</kbd> undoes.</span>
+  <button class="chip-btn" id="skip" title="Right arrow">Skip &rarr;</button>
+  <button class="big" id="finish">Done</button>
 </footer>
 <footer class="keys sheet-keys">
   <span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> take</span>
@@ -229,9 +255,9 @@ let at = Number.isInteger(saved.at) ? Math.min(Math.max(saved.at, 0), N) : -1;  
 let filtering = !!saved.filtering;
 function persist() {
   try {
-    localStorage.setItem(STORE, JSON.stringify({marks, unsaved, zoom, qzoom, quick, at, filtering}));
+    localStorage.setItem(STORE, JSON.stringify({marks, unsaved, zoom, qzoom, quick, at, filtering, drafts}));
   } catch (e) {   // the browser's storage is full: the marks live on in this tab until saved
-    if (!persist.warned) note("The browser can't remember more marks for this page. Save verdicts now and import them.");
+    if (!persist.warned) note("The browser can't remember more marks for this page. Save now and import them.");
     persist.warned = true;
   }
 }
@@ -246,19 +272,24 @@ let doneCount = 0;
 DATA.dumps.forEach((d, di) => { d.di = di; d.tiles = []; d.el = null; });
 
 // Every change of marks goes through here, so it can be undone: edits is key -> mark, or null to clear.
+// The quick view's buckets moved but not done yet: "system:sha1" -> {title: [take, ...], snap: [take, ...]}.
+const drafts = saved.drafts || {};
+const dumpKey = (d) => `${d.system}:${d.sha1}`;
+const MOST = {title: 1, snap: 4};   // the places in each bucket
 const undos = [];
 function change(d, edits) {
   const before = {};
   for (const [k, m] of Object.entries(edits)) {
     const old = marks[k];
-    if (m ? old && old.verdict === m.verdict && (old.reason || "") === m.reason : !old) continue;
+    if (m ? old && old.verdict === m.verdict && (old.reason || "") === m.reason && (old.ref || "") === m.ref : !old) continue;
     before[k] = old || null;
     if (m) marks[k] = m;
     else delete marks[k];
   }
   const n = Object.keys(before).length;
   if (!n) return 0;
-  undos.push({di: d.di, before});
+  undos.push({di: d.di, before, draft: drafts[dumpKey(d)]});
+  delete drafts[dumpKey(d)];
   if (undos.length > 2000) undos.shift();
   unsaved += n;
   persist();
@@ -273,6 +304,9 @@ function undo() {
     if (m) marks[k] = m;
     else delete marks[k];
   }
+  const key = dumpKey(DATA.dumps[u.di]);
+  if (u.draft) drafts[key] = u.draft;
+  else delete drafts[key];
   unsaved += Object.keys(u.before).length;
   persist();
   paint(DATA.dumps[u.di]);
@@ -330,31 +364,14 @@ function badGame(di) {
 }
 
 function advance() {
-  if (quick) return next();
   const x = tiles[focus];
   if (filtering && x && reviewed(x.d)) applyFilter();
   game(1);
 }
 
 function scale(d, reject) {
-  if (quick) {
-    const s = fit(d) * qzoom;
-    return reject ? s / 3 : s;
-  }
   const base = (d.h <= 160 ? 2 : 1) * zoom;
   return reject ? base / 2 : base;
-}
-
-const MISSING = 0.4;   // a kind with nothing kept: its empty frame's width in the quick view, in frames
-
-// The quick view's size: the kept takes side by side across the window, leaving room for the turned-down ones.
-function fit(d) {
-  const counts = KINDS.map((kind) => d.takes.filter((t) => t.kind === kind && t.rank != null).length || MISSING);
-  const cols = counts.reduce((a, b) => a + b, 0);
-  const width = document.documentElement.clientWidth - 56 - 44 * (KINDS.length - 1) - 12 * Math.max(0, Math.ceil(cols) - KINDS.length);
-  const height = (innerHeight - 290) * (d.takes.some((t) => t.rank == null) ? 0.7 : 1);
-  const s = Math.min(width / (cols * d.w), height / d.h, 4);
-  return s >= 1 ? Math.floor(s * 2) / 2 : Math.max(0.25, s);
 }
 
 function clock(frame, fps) {
@@ -366,8 +383,8 @@ function tile(d, t, di) {
   const reject = isReject(t);
   const s = scale(d, reject);
   const img = h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "",
-                        loading: quick ? null : "lazy", decoding: "async",
-                        class: s >= 1 && (quick || Number.isInteger(s)) ? "px" : null});
+                        loading: "lazy", decoding: "async",
+                        class: s >= 1 && Number.isInteger(s) ? "px" : null});
   const btn = (v, word) => h("button", {type: "button", onclick: (e) => { e.stopPropagation(); act(i, v, e.currentTarget); }}, word);
   const facts = [`take ${t.take}`, `frame ${t.frame} on the ${t.line} line`, t.how && `found by ${t.how}`,
                  t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`,
@@ -400,19 +417,14 @@ function band(d, di) {
       h("div", {class: "label"}, kindName(kind),
         h("button", {type: "button", class: "none", onclick: (e) => noneFit(d, kind, e.currentTarget)}, "none fit")),
       h("div", {class: "row"}, kept.length ? kept.map((t) => tile(d, t, di))
-        : h("div", {class: "missing", style: `width:${Math.round(d.w * s * (quick ? MISSING : 1))}px;height:${Math.round(d.h * s)}px`},
+        : h("div", {class: "missing", style: `width:${Math.round(d.w * s)}px;height:${Math.round(d.h * s)}px`},
             kind === "title" ? "No title kept" : "No gameplay kept")),
       sent.length ? h("div", {class: "turned sent"}, h("div", {class: "turned-label"}, `Sent by contributors (${sent.length})`),
         h("div", {class: "row"}, sent.map((t) => tile(d, t, di)))) : null,
       rejects.length ? h("div", {class: "turned"}, h("div", {class: "turned-label"}, `Turned down by rule (${rejects.length})`),
         h("div", {class: "row"}, rejects.map((t) => tile(d, t, di)))) : null);
   });
-  const act = quick
-    ? h("span", {class: "act"},
-        h("button", {type: "button", class: "chip-btn", onclick: () => gameClear(d)}, "Clear (C)"),
-        h("button", {type: "button", class: "chip-btn good", onclick: () => allGood(di)}, "Good (G)"),
-        h("button", {type: "button", class: "chip-btn bad", onclick: () => badGame(di)}, "Bad (B)"))
-    : h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good");
+  const act = h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), act),
@@ -472,7 +484,6 @@ function setFocus(i, scroll = true) {
   x.el.classList.add("focus");
   x.d.el.classList.add("current");
   x.el.focus({preventScroll: true});
-  main.classList.toggle("taking", quick);
   if (scroll) x.el.scrollIntoView({block: "nearest", behavior: "smooth"});
 }
 
@@ -484,27 +495,174 @@ function unfocus() {
     x.el.blur();
   }
   focus = -1;
-  main.classList.remove("taking");
 }
 
-// Left and right between takes. The whole sheet goes on into the next game; the quick view stays in its game.
+// Left and right between takes, and on into the next game.
 function step(dir) {
   const x = tiles[focus];
   const list = x ? x.d.tiles : null;
   const j = list ? list.indexOf(x) + dir : -1;
   if (list && j >= 0 && j < list.length) return setFocus(list[j].i);
-  if (quick) {
-    const d = DATA.dumps[at];
-    if (d && d.tiles.length) setFocus(d.tiles[dir > 0 ? 0 : d.tiles.length - 1].i);
-    return;
-  }
   const di = gridMove(x ? x.di : (dir > 0 ? -1 : N), dir);
   if (di < 0) return;
   const d = place(di);
   setFocus(d.tiles[dir > 0 ? 0 : d.tiles.length - 1].i);
 }
 
-// The quick view: one game, drawn alone; the next few games' frames load while you look.
+// The quick view: one game, its pictures in buckets you drag between; the next few games' frames load
+// while you look. The buckets are the marks, read back: a bucket's first take is best, the next ones
+// ok with their place in the ref (@2), a kept take left out is bad, and an empty bucket is none.
+const placeOf = (m) => (!m ? 99 : m.verdict === "best" ? 1 : Number((/(?:^|\s)@(\d+)/.exec(m.ref || "") || [])[1]) || 99);
+const refOf = (old, n) => [(old && old.ref || "").replace(/(^|\s)@\d+/g, "").trim(), n > 1 ? `@${n}` : ""].filter(Boolean).join(" ");
+
+// A game's pictures by take, kept ones first; one the rules judged as both kinds counts once.
+function pictures(d) {
+  const out = new Map();
+  for (const t of d.takes) if (!out.has(t.take)) out.set(t.take, t);
+  return out;
+}
+
+function buckets(d) {
+  const draft = drafts[dumpKey(d)];
+  if (draft) return {title: [...draft.title], snap: [...draft.snap]};
+  const out = {};
+  for (const kind of KINDS) {
+    const rank = new Map();
+    if (!marks[keyOf(d, kind, "*")]) {
+      d.takes.forEach((t, i) => {
+        const m = marks[keyOf(d, kind, t.take)];
+        const own = t.kind === kind && t.rank != null;
+        if (!(m ? m.verdict !== "bad" : own) || (kind === "snap" && out.title.includes(t.take))) return;
+        const at = placeOf(m) * 1e6 + (own ? t.rank : 1000 + i);
+        if (!rank.has(t.take) || at < rank.get(t.take)) rank.set(t.take, at);
+      });
+    }
+    const b = [...rank.keys()].sort((a, b) => rank.get(a) - rank.get(b));
+    while (b.length > MOST[kind]) {   // marked take by take: one a person brought back stays over the rules' own
+      const i = b.findLastIndex((take) => d.takes.some((t) => t.take === take && t.kind === kind && t.rank != null));
+      b.splice(i < 0 ? b.length - 1 : i, 1);
+    }
+    out[kind] = b;
+  }
+  return out;
+}
+
+// A picture into a bucket's place, or with no kind out of them. One more than fits pushes the last out.
+function move(d, take, kind, i = 99) {
+  const now = buckets(d);
+  const b = {title: now.title.filter((t) => t !== take), snap: now.snap.filter((t) => t !== take)};
+  if (kind) {
+    b[kind].splice(Math.min(i, MOST[kind] - 1), 0, take);
+    b[kind] = b[kind].slice(0, MOST[kind]);
+  }
+  if (JSON.stringify(b) !== JSON.stringify(now)) arrange(d, b);
+}
+
+function arrange(d, b) {
+  undos.push({di: d.di, before: {}, draft: drafts[dumpKey(d)]});
+  if (undos.length > 2000) undos.shift();
+  drafts[dumpKey(d)] = b;
+  persist();
+  show(d.di, false);
+}
+
+function finish(b) {
+  const d = DATA.dumps[at];
+  if (!d) return;
+  b = b || buckets(d);
+  const edits = {};
+  for (const kind of KINDS) {
+    const star = keyOf(d, kind, "*");
+    edits[star] = b[kind].length ? null : marks[star] || mk("none");
+    for (const take of pictures(d).keys()) {
+      const k = keyOf(d, kind, take);
+      const old = marks[k];
+      const n = b[kind].indexOf(take) + 1;
+      if (n) edits[k] = {...mk(n > 1 ? "ok" : "best"), ref: refOf(old, n)};
+      else if (old && old.verdict === "bad") continue;   // with its reason
+      else edits[k] = b[kind].length && d.takes.some((t) => t.take === take && t.kind === kind && t.rank != null) ? mk("bad") : null;
+    }
+  }
+  change(d, edits);
+  delete drafts[dumpKey(d)];
+  next();
+}
+const nothing = () => finish({title: [], snap: []});
+
+let lifted = null;   // the take being dragged
+function lift(el, take) {
+  el.setAttribute("draggable", "true");
+  el.addEventListener("dragstart", (e) => {
+    lifted = take;
+    e.dataTransfer.setData("text/plain", take);
+    e.dataTransfer.effectAllowed = "move";
+    const img = el.querySelector("img");
+    e.dataTransfer.setDragImage(img, img.width / 2, img.height / 2);
+    setTimeout(() => { el.classList.add("lifted"); document.body.classList.add("dragging"); });
+  });
+  el.addEventListener("dragend", () => { lifted = null; el.classList.remove("lifted"); document.body.classList.remove("dragging"); });
+  return el;
+}
+
+function drop(el, d, kind, i) {
+  el.addEventListener("dragover", (e) => {
+    if (!lifted) return;
+    e.preventDefault();
+    e.stopPropagation();
+    for (const o of main.querySelectorAll(".over")) if (o !== el) o.classList.remove("over");
+    el.classList.add("over");
+  });
+  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); });
+  el.addEventListener("drop", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const take = lifted;
+    lifted = null;
+    document.body.classList.remove("dragging");
+    el.classList.remove("over");
+    if (take) move(d, take, kind, i);
+  });
+  return el;
+}
+
+// The title's place is as tall as two rows of gameplay, and both fill the window above the rest.
+function board(d, di) {
+  const b = buckets(d);
+  const all = pictures(d);
+  const ar = d.w / d.h;
+  const wide = document.documentElement.clientWidth - 56 - 40 - 12;
+  const tall = Math.max(220, Math.min(innerHeight - 450, wide / (2 * ar))) * qzoom;
+  const img = (t, height) => h("img", {src: t.src, width: Math.round(height * ar), height: Math.round(height), alt: "", decoding: "async",
+                                       draggable: "false", class: height >= d.h ? "px" : null});
+  const slot = (kind, i, height, empty) => {
+    const t = all.get(b[kind][i]);
+    const size = `width:${Math.round(height * ar)}px;height:${Math.round(height)}px`;
+    const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`}, t ? img(t, height) : empty,
+      kind === "snap" ? h("span", {class: "n"}, i + 1) : null,
+      t ? h("button", {type: "button", class: "x", title: "Take it out", onclick: () => move(d, t.take)}, "\u00d7") : null);
+    return drop(t ? lift(el, t.take) : el, d, kind, i);
+  };
+  const half = (tall - 12) / 2;
+  const left = [...all.values()].filter((t) => !b.title.includes(t.take) && !b.snap.includes(t.take));
+  const small = Math.min(130, d.h) * qzoom;
+  const card = (t) => lift(h("div", {class: "card", "data-take": t.take}, img(t, small),
+    t.reasons ? h("span", {class: "why"}, t.reasons[0]) : t.by ? h("span", {class: "why by"}, `by ${t.by}`) : null,
+    h("span", {class: "to"}, KINDS.map((kind) => h("button", {type: "button", onclick: () => move(d, t.take, kind)}, kindName(kind))))), t.take);
+  d.tiles = [];
+  drawn.add(d);
+  d.el = h("section", {class: "dump", "data-i": di},
+    h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
+      h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`)),
+    h("div", {class: "board"},
+      h("div", {class: "bucket"}, h("h3", {}, "Title"), slot("title", 0, tall, "Drop the title screen here")),
+      h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal")),
+        h("div", {class: "slots", style: "grid-template-columns:auto auto"}, [0, 1, 2, 3].map((i) => slot("snap", i, half, "Drop gameplay here"))))),
+    drop(h("div", {class: "pool"}, h("h3", {}, "Turned down", h("small", {}, left.length ? "drag one up to use it" : "nothing here")),
+      h("div", {class: "cards"}, left.map(card))), d, null));
+  paint(d);
+  return d.el;
+}
+
 function next() {
   const i = qMove(at, 1);
   show(i < 0 ? N : i);
@@ -519,26 +677,26 @@ function qMove(from, dir) {
   return -1;
 }
 
-function show(i) {
+function show(i, top = true) {
   unfocus();
   for (const d of drawn) { d.el = null; d.tiles = []; }
   drawn.clear();
   tiles.length = 0;
   at = Math.max(0, Math.min(i, N));
   persist();
+  document.body.classList.toggle("at-end", at >= N);
   if (!N) return empty();
   if (at >= N) {
     main.replaceChildren(h("div", {class: "end"},
       h("h2", {}, filtering ? "Nothing left to review" : "That was the last game"),
       h("p", {}, `${doneCount} of ${N} games reviewed${unsaved ? `, ${unsaved} marks not saved yet` : ""}.`),
       h("div", {class: "act"}, h("button", {type: "button", class: "chip-btn", onclick: back}, "Back a game (\u2190)"),
-        h("button", {type: "button", class: "save", onclick: save}, "Save verdicts (S)"))));
+        h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
     return;
   }
   const d = DATA.dumps[at];
-  main.replaceChildren(h("div", {class: "where"}, `Game ${(at + 1).toLocaleString()} of ${N.toLocaleString()}`,
-    h("span", {class: "hint"}, "One take chosen: G K X C N mark it alone, Esc goes back to the whole game")), band(d, at));
-  scrollTo(0, 0);
+  main.replaceChildren(h("div", {class: "where"}, `Game ${(at + 1).toLocaleString()} of ${N.toLocaleString()}`), board(d, at));
+  if (top) scrollTo(0, 0);
   prefetch(at);
 }
 
@@ -639,7 +797,7 @@ function setMode(q) {
   quick = q;
   persist();
   document.body.classList.toggle("quick", quick);
-  document.getElementById("mode").textContent = quick ? "Whole sheet" : "Quick view";
+  document.getElementById("mode").textContent = quick ? "Whole sheet" : "One at a time";
   if (quick) {
     observer.disconnect();
     show(di >= 0 ? di : start());
@@ -670,7 +828,7 @@ function pick(anchor, heading, hot, optional, done) {
   picker.hidden = false;
   const left = Math.min(box.left + scrollX, scrollX + document.documentElement.clientWidth - picker.offsetWidth - 12);
   picker.style.left = `${Math.max(12, left)}px`;
-  const room = innerHeight - document.querySelector(quick ? ".quick-keys" : ".sheet-keys").offsetHeight - box.bottom - 16;
+  const room = innerHeight - document.querySelector(".sheet-keys").offsetHeight - box.bottom - 16;
   const top = room >= picker.offsetHeight ? box.bottom + 8 : box.top - picker.offsetHeight - 8;
   picker.style.top = `${top + scrollY}px`;
   picking = {done, hot, optional};
@@ -683,24 +841,15 @@ function act(i, verdict, anchor) {
   const {d, t, el} = tiles[i];
   const m = marks[keyOf(d, t.kind, t.take)];
   if (verdict === "clear") return setMark(d, t.kind, t.take, null);
-  // In the quick view a second good means the whole game, not "take the mark off": C does that.
-  if (quick && verdict === "ok" && m && m.verdict === "ok") return allGood(d.di);
-  if (verdict !== "bad") return finishing(d, () => setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict));
+  if (verdict !== "bad") return setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict);
   pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.reasons ? t.reasons[0] : null, !t.reasons,
-       (r) => finishing(d, () => setMark(d, t.kind, t.take, "bad", r)));
-}
-
-// The quick view goes on once the last unmarked take has its mark; a change to a finished game stays.
-function finishing(d, mark) {
-  const before = reviewed(d);
-  mark();
-  if (quick && !before && reviewed(d)) next();
+       (r) => setMark(d, t.kind, t.take, "bad", r));
 }
 
 function noneFit(d, kind, anchor) {
   if (marks[keyOf(d, kind, "*")]) return setMark(d, kind, "*", null);
   pick(anchor, `None of these fit as the ${kindName(kind).toLowerCase()}. Why?`, null, true,
-       (r) => finishing(d, () => setMark(d, kind, "*", "none", r)));
+       (r) => setMark(d, kind, "*", "none", r));
 }
 
 function applyFilter() {
@@ -723,6 +872,9 @@ filterBtn.addEventListener("click", () => {
   if (di >= 0) goGrid(di);
 });
 document.getElementById("mode").addEventListener("click", () => setMode(!quick));
+for (const [id, go] of [["finish", () => finish()], ["nothing", nothing], ["back", back], ["skip", next]]) {
+  document.getElementById(id).addEventListener("click", (e) => { e.currentTarget.blur(); go(); });
+}
 
 function relayout() {
   if (quick) return show(at);
@@ -792,12 +944,9 @@ document.addEventListener("keydown", (e) => {
   const keys = quick ? {
     ...common,
     arrowright: next, arrowdown: next, arrowleft: back, arrowup: back,
-    tab: () => step(e.shiftKey ? -1 : 1),
-    g: () => { if (x) act(focus, "ok"); else if (at < N) allGood(at); },
-    c: () => { if (x) act(focus, "clear"); else if (at < N) gameClear(DATA.dumps[at]); },
-    b: () => at < N && badGame(at),
-    a: () => at < N && allGood(at),
-    escape: () => { unfocus(); toast.classList.remove("show"); },
+    enter: () => finish(), " ": () => finish(), g: () => finish(), b: nothing,
+    k: null, x: null, c: null, n: null,
+    escape: () => toast.classList.remove("show"),
   } : {
     ...common,
     arrowright: () => step(1), arrowleft: () => step(-1), arrowdown: () => game(1), arrowup: () => game(-1),
@@ -809,6 +958,7 @@ document.addEventListener("keydown", (e) => {
   };
   if (!keys[k]) return;
   e.preventDefault();
+  if (quick && e.repeat && !k.startsWith("arrow")) return;   // a key held down is one game done
   keys[k]();
 });
 document.addEventListener("click", (e) => { if (picking && !picker.contains(e.target)) picking.close(null); }, true);

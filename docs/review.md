@@ -22,39 +22,44 @@ or write it with `--out` where you want it.
 
 ## The quick view
 
-The sheet opens in the quick view: one game at a time, by file name, its
-kept takes as large as the window allows and the takes the rules turned
-down small below them. Only that game's frames load, with the next four
-games' fetched behind it, so a sheet of a whole system (13,000 games) opens
-at once and the next game is there when you press a key.
+The sheet opens in the quick view: one game at a time, by file name. Its
+pictures sit in buckets, and you drag them where they belong:
 
-| Key | Button | Means | Verdict lines |
-|---|---|---|---|
-| G | Good | every kept take with no mark is good; next game | `ok` |
-| B | Bad | every kept take is bad, then a reason by its underlined letter, or Enter for none; next game | `bad` and the reason |
-| right, down | | next game, marking nothing | |
-| left, up | | the game before | |
-| U or Ctrl+Z | | undo the last mark, and go back to its game | |
-| C | Clear | clear every mark on the game, to mark it again | |
+- **Title** has one place: the game's own title screen. Drop a picture on it
+  and the one that was there goes down to **Turned down**.
+- **Gameplay** has four places, best first; two or more is the goal. Drop a
+  picture on a place and it goes in there, the ones after it move along, and
+  a fifth pushes the last one out. Drag within the bucket to reorder.
+- **Turned down** holds every other picture the capture took, with the rule's
+  reason on the ones the rules turned down. Drag a picture down there (or use
+  its x) to leave it out. A picture can go to either bucket, whichever kind
+  the rules took it for; hover one for buttons that do the same as a drag.
 
-A game is one key: G for most, B B for a blank one. A game with nothing kept
-has nothing to mark; G or B moves on.
+Then **Done** (Enter, Space or G) keeps what is in the buckets and goes to
+the next game. A game that is right as it stands is one key.
 
-For a game that needs more, choose one take: Tab (Shift+Tab back) or a
-click. Then G, K, X, C and N mark that take as on the whole sheet (below),
-and Esc goes back to the whole game. G then marks the rest good, since it
-never changes a mark already there: Tab, X T (the title take is bad as
-`title`), Esc, G. To turn a game you marked good into bad, B; the other way,
-C then G (or U straight after). Marking takes one by one works too: the page
-goes on to the next game once every kept take has a mark, and G on a take
-that is already good marks the rest of the game good and goes on. Takes a contributor sent are never marked by
-G or B; mark each one.
+| Key | Button | Means |
+|---|---|---|
+| Enter, Space, G | Done | keep the buckets as they are; next game |
+| B | Nothing usable here | empty both buckets; next game |
+| right, down | Skip | next game, marking nothing |
+| left, up | Back | the game before |
+| U or Ctrl+Z | | undo the last drag or Done, and go back to its game |
 
-With **To review only** on, the next game is the next one not yet reviewed
-(stepping back still goes one game back). The page remembers which game
-you were at; a new sheet starts at the first game left to review. `-` and `=`
-change the size, S saves. Q (or the **Whole sheet** button) switches to the
-whole sheet at the same game, and back.
+What Done writes: the first picture of a bucket is `best`, the ones after it
+`ok` with their place in the ref (`@2`), a kept picture you left out `bad`
+with no reason, and an empty bucket `none` (so `batch --by-game` plays the
+game's next copy). `verdicts replay` doesn't hold a `bad` with no reason, or a
+picture moved to the other bucket, against the rules.
+
+Only that game's frames load, with the next four games' fetched behind it,
+so a sheet of a whole system (13,000 games) opens at once and the next game
+is there when you press a key. With **To review only** on, the next game is
+the next one not yet reviewed (stepping back still goes one game back). The
+page remembers which game you were at and what you dragged before Done; a new
+sheet starts at the first game left to review. `-` and `=` change the size, S
+saves. Q (or the **Whole sheet** button) switches to the whole sheet at the
+same game, and back. Marking a picture with a reason is done there.
 
 ## The whole sheet
 
@@ -105,7 +110,7 @@ marks in the open tab are kept.
 
 ## Save and import
 
-**Save verdicts** (or S) downloads `verdicts-<system>-<day>.tsv`, a verdict
+**Save** (or S) downloads `verdicts-<system>-<day>.tsv`, a verdict
 list in the format of design.md section 8 with one more comment line
 naming the games the sheet showed. Import it:
 
