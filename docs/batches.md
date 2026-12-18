@@ -69,6 +69,31 @@ their pins, under `lowprio`: the takes were the ones `capture` keeps
 90 KB written a dump, most of it the report's timeline. A stop half-way and
 a second batch captured only the dump the stop threw away.
 
+## By game (2026-12-18)
+
+The first run of the whole library played every file by itself. The C64's 13,132
+dumps were about 4,500 games: the rest were further copies, second sides that
+don't start by themselves, collections, loose pieces and tools, and 310 games on
+several disks had only their first one in the drive. `batch --by-game` plays games
+instead (`disc::games`):
+
+- **What a game is** comes from `<work>/games/<system>.tsv`: a line a file, in the
+  order to try them, with its kind, its game, its sha1 (then its later disks') and
+  a name. Liner Notes writes it from what its shelf knows:
+  `linernotes games c64 > work/games/c64.tsv`. With no list, the files below one
+  folder of the library are one game, first sides first (the Spectrum's library).
+- **One copy at a time.** Each game's best copy is played, then the next copy of
+  the games that still have no title and gameplay from one copy, and so on until
+  a copy gives both or none is left. A copy that failed is passed over.
+- **Its other disks are in the drive**, as an `.m3u` in `<work>/sets/`, the walk
+  turning to the one a screen asks for. The list says which, not the file names.
+- **Files of the kind `other`** (a collection's disk, a file nothing names) are
+  played after every game. A file the list leaves out isn't played.
+
+A report by older rules counts as done, so a library captured before needs a work
+folder of its own to be played again. Copy `hashes.jsonl` into it and no file is
+read twice.
+
 ## On a place (2026-12-16)
 
 A batch runs on a Switchyard place, another machine with Docker, instead of
@@ -114,7 +139,8 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   the checkout. Run it from a clone of its own in a folder named
   `picture-disc`, under `systemd-run --user` so it outlives the shell;
   its header has the lines. It refuses while another picture-disc batch
-  holds the same place (`PLACE=rime` runs on the other box). The Game Boys and the NES come to about 5 hours of CPU,
+  holds the same place (`PLACE=rime` runs on the other box). `BY_GAME=1` plays
+  by game. The Game Boys and the NES come to about 5 hours of CPU,
   half an hour on twelve jobs ([gb.md](gb.md), [nes.md](nes.md)).
 - **Reading a failure.** `yard exec` writes `===== sync =====`,
   `===== image =====` and `===== output =====` to stderr and leaves stdout

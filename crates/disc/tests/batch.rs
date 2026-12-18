@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 
 use disc::batch::{self, Batch, Dump};
+use disc::games::{self, Games};
 use disc::library::{self, File};
 use disc::lists::{self, Lists};
 use disc::{run, systems};
@@ -377,6 +378,127 @@ fn test_computers_walk_for_their_length() {
     assert_eq!((calls[0].walk, calls[0].seconds), (true, 120.0));
     let (calls, _, _) = run_with(&s, s.plan(), |b| b.seconds = Some(30.0), &|_, _| None, None);
     assert_eq!(calls[0].seconds, 30.0);
+}
+
+// -- by game -----------------------------------------------------------------------------------
+
+/// A report of these kinds of take, as a capture gives it.
+fn takes(sha1: &str, system: &str, kinds: &[&str]) -> Value {
+    let mut r = report(sha1, system, 0.01);
+    r["takes"] = kinds.iter().map(|k| json!({"kind": k, "take": "a".repeat(16), "frame": 1})).collect();
+    r
+}
+
+/// Play the set by game, `make` the report of each file by its name: the files of each round.
+fn rounds(s: &Set, dumps: &mut [Dump], make: &(dyn Fn(&str, &str) -> Value + Sync)) -> Result<Vec<Vec<String>>, String> {
+    let mut g = Games::new(&s.scan(None), dumps, &s.lib, &s.work, batch::now())?;
+    let mut out = Vec::new();
+    loop {
+        let next = g.next(dumps);
+        if next.is_empty() {
+            return Ok(out);
+        }
+        let (calls, _, _) = run_with(s, next.clone(), |_| {}, &|file, sha1| Some(make(file, sha1)), None);
+        assert_eq!(calls.len(), next.len());
+        out.push(next.iter().map(|d| name(&d.path)).collect());
+        g.captured(&next, dumps, &s.work, batch::now());
+    }
+}
+
+fn list(s: &Set, system: &str, rows: &[(&str, &str, &[&[u8]])]) {
+    let path = games::list_path(&s.work, system);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let line = |(kind, game, files): &(&str, &str, &[&[u8]])| {
+        let sha1s: Vec<String> = files.iter().map(|f| sha(f)).collect();
+        format!("{kind}\t{game}\t{}\ta name\n", sha1s.join(","))
+    };
+    std::fs::write(path, "# a header\n".to_string() + &rows.iter().map(line).collect::<String>()).unwrap();
+}
+
+#[test]
+fn a_games_next_copy_is_played_only_while_a_picture_is_missing() {
+    let s = Set::new("by-game");
+    for f in ["hop", "hop-2", "hop-3", "moth", "moth-2", "wasp", "wasp-2", "tool", "unknown"] {
+        s.put(&format!("{f}.prg"), f.as_bytes());
+    }
+    list(
+        &s,
+        "c64",
+        &[
+            ("game", "hop", &[b"hop-2"]),
+            ("game", "hop", &[b"hop"]),
+            ("game", "hop", &[b"hop-3"]),
+            ("game", "moth", &[b"moth"]),
+            ("game", "moth", &[b"moth-2"]),
+            ("game", "wasp", &[b"not in the library"]),
+            ("game", "wasp", &[b"wasp"]),
+            ("game", "wasp", &[b"wasp-2"]),
+            ("other", "hop", &[b"unknown"]),
+        ],
+    );
+    let make = |file: &str, sha1: &str| match file {
+        "hop-2.prg" | "wasp-2.prg" => takes(sha1, "c64", &["title"]),
+        "wasp.prg" => crashed(sha1, 0.01),
+        _ => takes(sha1, "c64", &["title", "snap"]),
+    };
+    let mut dumps = s.plan();
+    let played = rounds(&s, &mut dumps, &make).unwrap();
+    // The first copies, then the next of the games left short, then the files nothing names.
+    assert_eq!(played, [vec!["hop-2.prg", "moth.prg", "wasp.prg"], vec!["hop.prg", "wasp-2.prg"], vec!["unknown.prg"]]);
+    // A later batch plays nothing again: not a second copy of a whole game, nor the tool.
+    let mut dumps = s.plan();
+    let mut g = Games::new(&s.scan(None), &mut dumps, &s.lib, &s.work, batch::now()).unwrap();
+    assert_eq!(g.next(&dumps), []);
+    assert_eq!(
+        g.summary(&dumps),
+        ["c64 by game: 3 games, 2 with a title and gameplay, 0 with a copy left to play; 1 other files, 0 left to play"]
+    );
+    g.captured(&[], &mut dumps, &s.work, batch::now());
+}
+
+#[test]
+fn a_listed_games_later_disks_go_in_its_playlist() {
+    let s = Set::new("by-game-disks");
+    s.put("a.d64", b"one");
+    s.put("b.d64", b"two");
+    s.put("c.prg", b"three");
+    // Named as two sides of one game, which the list says they aren't.
+    s.put("Viz (Side 1).d64", b"viz");
+    s.put("Viz (Side 2).d64", b"other viz");
+    list(&s, "c64", &[("game", "x", &[b"one", b"two", b"three"]), ("game", "viz", &[b"viz"]), ("game", "viz 2", &[b"other viz"])]);
+    let mut dumps = s.plan();
+    let g = Games::new(&s.scan(None), &mut dumps, &s.lib, &s.work, batch::now()).unwrap();
+    let next = g.next(&dumps);
+    assert_eq!(
+        next.iter().map(|d| name(&d.path)).collect::<Vec<_>>(),
+        [format!("{}.m3u", sha(b"one")), "Viz (Side 1).d64".into(), "Viz (Side 2).d64".into()]
+    );
+    let disks = library::read(Path::new(&next[0].path), None).unwrap().disks.unwrap();
+    assert_eq!(disks.iter().map(|d| d.data.clone()).collect::<Vec<_>>(), [b"one", b"two"], "a program isn't a disk");
+}
+
+#[test]
+fn without_a_list_a_folder_is_a_game() {
+    let s = Set::new("by-folder");
+    s.put("Rex/Rex (Side 2).tzx", b"ZXTape!\x1a\x01\x14two");
+    s.put("Rex/Rex (Side A).tzx", b"ZXTape!\x1a\x01\x14one");
+    s.put("Rex/more/Rex copy.tzx", b"ZXTape!\x1a\x01\x14copy");
+    s.put("Alone.tzx", b"ZXTape!\x1a\x01\x14alone");
+    let mut dumps = s.plan();
+    let played = rounds(&s, &mut dumps, &|_, sha1| takes(sha1, "zx", &["title"])).unwrap();
+    assert_eq!(played, [vec!["Alone.tzx", "Rex (Side A).tzx"], vec!["Rex copy.tzx"], vec!["Rex (Side 2).tzx"]]);
+}
+
+#[test]
+fn a_games_list_that_doesnt_read_says_where() {
+    let sha1 = "0".repeat(40);
+    for (text, why) in [
+        ("game\tx\tab\tname", "line 1: not a sha1".to_string()),
+        (&format!("# h\ntool\tx\t{sha1}\tname"), "line 2: the kind is neither game nor other".into()),
+        (&format!("game\tx\t{sha1}"), "line 1: not kind, game, sha1s, name".into()),
+    ] {
+        assert_eq!(games::read(text), Err(why));
+    }
 }
 
 #[test]

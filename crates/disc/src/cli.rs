@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, games, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc", about = "Picture Disc: the suite's command line")]
@@ -102,6 +102,9 @@ struct BatchArgs {
     /// capture at most this many this time
     #[arg(long)]
     limit: Option<usize>,
+    /// play a game's best copy, and its next only while no copy gave a title and gameplay both; games are <work>/games/<system>.tsv's, else the folder's folders
+    #[arg(long)]
+    by_game: bool,
     /// how long to run each (default: the system's)
     #[arg(long)]
     seconds: Option<f64>,
@@ -678,7 +681,7 @@ fn cmd_batch(a: BatchArgs) -> i32 {
             return 1;
         }
     };
-    let (found, dumps, mut kept) = match scan_plan(&a.folder, a.system.as_deref(), &work) {
+    let (found, mut dumps, mut kept) = match scan_plan(&a.folder, a.system.as_deref(), &work) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("batch: {e}");
@@ -686,10 +689,22 @@ fn cmd_batch(a: BatchArgs) -> i32 {
         }
     };
     println!("{}", batch::summary(&found, &dumps, &mut kept).join("\n"));
-    let mut todo = batch::todo(&dumps);
-    if let Some(limit) = a.limit {
-        todo.truncate(limit);
+    let mut games = None;
+    if a.by_game {
+        match games::Games::new(&found, &mut dumps, &a.folder, &work, batch::now()) {
+            Ok(g) => {
+                println!("{}", g.summary(&dumps).join("\n"));
+                games = Some(g);
+            }
+            Err(e) => {
+                eprintln!("batch: {e}");
+                return 1;
+            }
+        }
     }
+    let mut todo = games.as_ref().map_or_else(|| batch::todo(&dumps), |g| g.next(&dumps));
+    let mut left = a.limit.unwrap_or(usize::MAX);
+    todo.truncate(left);
     let mut gone: Vec<String> = todo
         .iter()
         .filter_map(|d| {
@@ -716,7 +731,7 @@ fn cmd_batch(a: BatchArgs) -> i32 {
     let mut sids: Vec<&str> = todo.iter().map(|d| d.system.as_str()).collect();
     sids.sort();
     sids.dedup();
-    let left: Vec<String> = sids
+    let ahead: Vec<String> = sids
         .iter()
         .map(|sid| {
             let k = todo.iter().filter(|d| d.system == *sid).count();
@@ -726,11 +741,21 @@ fn cmd_batch(a: BatchArgs) -> i32 {
             format!("{} {sid}{hours}", commas(k as u64))
         })
         .collect();
-    println!("capturing {}; {} at a time, pace {}", left.join("; "), a.jobs, run::py_g(a.pace));
-    let total = todo.len();
+    println!("capturing {}; {} at a time, pace {}", ahead.join("; "), a.jobs, run::py_g(a.pace));
+    let mut total = 0;
     let log = |m: String| println!("{m}");
     let b = batch::Batch::new(&work, &cores, a.jobs, a.pace, a.seconds, core, &log);
-    let rows = b.run(todo);
+    let mut rows = Vec::new();
+    while !todo.is_empty() {
+        total += todo.len();
+        left -= todo.len();
+        rows.extend(b.run(todo.clone()));
+        let Some(g) = games.as_mut().filter(|_| !b.stopped.load(std::sync::atomic::Ordering::SeqCst)) else { break };
+        g.captured(&todo, &mut dumps, &work, batch::now());
+        println!("{}", g.summary(&dumps).join("\n"));
+        todo = g.next(&dumps);
+        todo.truncate(left);
+    }
     let cost = batch::cost(&rows);
     if !cost.is_empty() {
         println!("{}", cost.join("\n"));

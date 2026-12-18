@@ -22,12 +22,17 @@
 # The place runs the picture-disc binary its image builds (docs/rust.md, "The place
 # image"); `lists update` runs here, from this checkout's own build.
 #
+# BY_GAME=1 plays a game's best copy and its next only while a picture is missing
+# (docs/batches.md, "By game"). Put the system's list in work/games/<system>.tsv first;
+# without one, each folder of the library is a game.
+#
 # Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500), CHUNKS (20, the most
-# a system gets in one run).
+# a system gets in one run), BY_GAME.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
 place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20}
+by_game=${BY_GAME:+--by-game}
 
 [ $# -gt 0 ] || { echo "usage: scripts/library-run SYSTEM..." >&2; exit 2; }
 [ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the place builds an image of its own" >&2
@@ -48,11 +53,11 @@ for sys in "$@"; do
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
     echo "=== $sys chunk $i $(date -Is)"
-    yard exec --on "$place" --mem "$mem" -- sh -c "picture-disc batch \"\$YARD_VOLUME_ROMS/library/$folder\" --system $sys --jobs $jobs --pace 0 --limit $limit" > "$log" 2>&1
+    yard exec --on "$place" --mem "$mem" -- sh -c "picture-disc batch \"\$YARD_VOLUME_ROMS/library/$folder\" --system $sys --jobs $jobs --pace 0 --limit $limit $by_game" > "$log" 2>&1
     code=$?
     tail -4 "$log"
     echo "=== $sys chunk $i exit $code $(date -Is)"
-    if grep -q 'to capture 0\b' "$log"; then echo "=== $sys done: nothing left"; break; fi
+    if grep -q 'to capture 0\b\|^nothing to capture' "$log"; then echo "=== $sys done: nothing left"; break; fi
     if [ $code -ne 0 ]; then
       fails=$((fails + 1))
       [ $fails -ge 2 ] && { echo "=== stopping: two failed chunks of $sys"; exit 1; }

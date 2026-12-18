@@ -1,0 +1,241 @@
+//! Capturing game by game: which files are one game, and which of them to try next.
+//!
+//! An old computer's library holds the same game many times over, beside second sides that don't
+//! start by themselves, loose pieces and tools: 13,000 C64 files were 4,500 games (2026-12-18).
+//! `batch --by-game` plays a game's best copy and goes on to its next one only when no copy yet
+//! gave a title and gameplay both. What a game is comes from
+//!
+//! - `<work>/games/<system>.tsv`, when there is one: a line a file, `kind, game, sha1s, name`, in
+//!   the order to try them (Liner Notes writes it: `linernotes games SYSTEM`). `sha1s` are the
+//!   file's, then its later disks', which are put in the drive with it as one playlist. The kind
+//!   `other` is a file that may hold a game (a collection's disk, one nothing names): those are
+//!   played after every game, each whatever the others gave. A file the list doesn't name is
+//!   left out.
+//! - else the library's folders: the files below one folder are one game, a first side before a
+//!   second, and a file in no folder is a game of its own.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::batch::{self, Dump};
+use crate::library::{self, File, DISKS_MOST};
+use crate::systems;
+
+/// One file to play, in its place in the order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Play {
+    /// Whether it is known to be a game's; else it waits for all that are.
+    pub known: bool,
+    /// The same for every copy of a game.
+    pub game: String,
+    /// The file's sha1, then its later disks'.
+    pub sha1s: Vec<String>,
+}
+
+/// A system's list in the work folder.
+pub fn list_path(work: &Path, system: &str) -> PathBuf {
+    work.join("games").join(format!("{system}.tsv"))
+}
+
+/// Read a games list; the error names the line.
+pub fn read(text: &str) -> Result<Vec<Play>, String> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let bad = |why: &str| Err(format!("line {}: {why}", n + 1));
+        let [kind, game, sha1s, _name] = cells[..] else { return bad("not kind, game, sha1s, name") };
+        if !["game", "other"].contains(&kind) {
+            return bad("the kind is neither game nor other");
+        }
+        let sha1s: Vec<String> = sha1s.split(',').map(String::from).collect();
+        if sha1s.iter().any(|s| s.len() != 40 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+            return bad("not a sha1");
+        }
+        out.push(Play { known: kind == "game", game: game.into(), sha1s });
+    }
+    Ok(out)
+}
+
+/// Where each dump's file is in the library: (system, sha1) to the first path read without an error.
+type Paths<'a> = HashMap<(&'a str, &'a str), &'a str>;
+
+fn paths(found: &[File]) -> Paths<'_> {
+    let mut out = HashMap::new();
+    for f in found.iter().filter(|f| f.error.as_deref().is_none_or(str::is_empty)) {
+        if let (Some(system), Some(sha1)) = (f.system.as_deref(), f.sha1.as_deref()) {
+            out.entry((system, sha1)).or_insert(f.path.as_str());
+        }
+    }
+    out
+}
+
+/// The games of a library with no list, by the folders under `root`.
+fn folders(dumps: &[Dump], system: &str, paths: &Paths, root: &Path) -> Vec<Play> {
+    let mut rows: Vec<(String, u32, &str, &str)> = dumps
+        .iter()
+        .filter(|d| d.system == system && d.state != "side")
+        .map(|d| {
+            let path = paths[&(system, d.sha1.as_str())];
+            let inside = Path::new(path).strip_prefix(root).unwrap_or(Path::new(path));
+            let game = inside.components().next().map_or(String::new(), |c| c.as_os_str().to_string_lossy().into_owned());
+            (game, library::side_of(path).map_or(1, |(_, side)| side), path, d.sha1.as_str())
+        })
+        .collect();
+    rows.sort();
+    rows.into_iter().map(|(game, _, _, sha1)| Play { known: true, game, sha1s: vec![sha1.into()] }).collect()
+}
+
+/// Whether a report kept a title and gameplay both.
+fn both(report: &Value) -> bool {
+    let has = |kind: &str| report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind));
+    report["ok"] == true && has("title") && has("snap")
+}
+
+/// One game of a system: its copies' places among the batch's dumps, best first.
+struct Game {
+    system: String,
+    known: bool,
+    copies: Vec<usize>,
+}
+
+/// The games of one batch, and what is known of them so far.
+pub struct Games {
+    games: Vec<Game>,
+    at: HashMap<(String, String), usize>,
+    /// Dumps that gave a title and gameplay both.
+    both: HashSet<usize>,
+    /// Dumps this batch has played: none is played twice, whatever became of it.
+    played: HashSet<usize>,
+}
+
+impl Games {
+    /// The games among the dumps batch::plan made of the files found under `root`. Puts each
+    /// listed game's later disks in a playlist with its first.
+    pub fn new(found: &[File], dumps: &mut [Dump], root: &Path, work: &Path, now: f64) -> Result<Games, String> {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let paths = paths(found);
+        let at: HashMap<(String, String), usize> = dumps.iter().enumerate().map(|(i, d)| ((d.system.clone(), d.sha1.clone()), i)).collect();
+        let ids: BTreeSet<String> = dumps.iter().map(|d| d.system.clone()).collect();
+        let mut games: Vec<Game> = Vec::new();
+        for system in ids {
+            let list = list_path(work, &system);
+            let plays = if list.is_file() {
+                let said = |e: String| format!("{}: {e}", list.display());
+                let plays = read(&std::fs::read_to_string(&list).map_err(|e| said(e.to_string()))?).map_err(said)?;
+                listed(&plays, &system, &paths, dumps, &at, work, now).map_err(|e| said(e.to_string()))?;
+                plays
+            } else {
+                folders(dumps, &system, &paths, &root)
+            };
+            let mut place: HashMap<&str, usize> = HashMap::new();
+            for p in &plays {
+                let Some(&i) = at.get(&(system.clone(), p.sha1s[0].clone())) else { continue };
+                match place.get(p.game.as_str()).filter(|_| p.known) {
+                    Some(&g) => games[g].copies.push(i),
+                    None => {
+                        if p.known {
+                            place.insert(&p.game, games.len());
+                        }
+                        games.push(Game { system: system.clone(), known: p.known, copies: vec![i] });
+                    }
+                }
+            }
+        }
+        let mut out = Games { games, at, both: HashSet::new(), played: HashSet::new() };
+        for (i, d) in dumps.iter().enumerate() {
+            out.look(i, d, work);
+        }
+        Ok(out)
+    }
+
+    fn look(&mut self, i: usize, d: &Dump, work: &Path) {
+        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r)) {
+            self.both.insert(i);
+        }
+    }
+
+    /// Read what these dumps' captures left.
+    pub fn captured(&mut self, played: &[Dump], dumps: &mut [Dump], work: &Path, now: f64) {
+        for d in played {
+            let i = self.at[&(d.system.clone(), d.sha1.clone())];
+            self.played.insert(i);
+            (dumps[i].state, dumps[i].tries, dumps[i].due) = batch::state(work, &d.system, &d.sha1, now);
+            self.look(i, &dumps[i], work);
+        }
+    }
+
+    /// A game's next copy to play: none once one gave both pictures, or all were played.
+    fn copy(&self, g: &Game, dumps: &[Dump]) -> Option<usize> {
+        let left = |i: &&usize| ["missing", "retry"].contains(&dumps[**i].state) && !self.played.contains(i);
+        if g.copies.iter().any(|i| self.both.contains(i)) {
+            return None;
+        }
+        g.copies.iter().find(left).copied()
+    }
+
+    /// The dumps to capture now: each known game's next copy, else the other files.
+    pub fn next(&self, dumps: &[Dump]) -> Vec<Dump> {
+        let of = |known: bool| -> Vec<Dump> {
+            self.games.iter().filter(|g| g.known == known).filter_map(|g| self.copy(g, dumps)).map(|i| dumps[i].clone()).collect()
+        };
+        Some(of(true)).filter(|d| !d.is_empty()).unwrap_or_else(|| of(false))
+    }
+
+    /// A line a system: its games, those with both pictures from one copy, and what is left.
+    pub fn summary(&self, dumps: &[Dump]) -> Vec<String> {
+        let c = |n: usize| crate::cli::commas(n as u64);
+        let systems: BTreeSet<&str> = self.games.iter().map(|g| g.system.as_str()).collect();
+        systems
+            .into_iter()
+            .map(|system| {
+                let of = |known: bool| self.games.iter().filter(move |g| g.system == system && g.known == known);
+                let left = |known: bool| of(known).filter(|g| self.copy(g, dumps).is_some()).count();
+                let both = of(true).filter(|g| g.copies.iter().any(|i| self.both.contains(i))).count();
+                format!(
+                    "{system} by game: {} games, {} with a title and gameplay, {} with a copy left to play; {} other files, {} left to play",
+                    c(of(true).count()),
+                    c(both),
+                    c(left(true)),
+                    c(of(false).count()),
+                    c(left(false))
+                )
+            })
+            .collect()
+    }
+}
+
+/// Make a system's dumps fit its list: every file it plays is played as itself, with its later
+/// disks in a playlist behind it, whatever the files' names say.
+fn listed(
+    plays: &[Play],
+    system: &str,
+    paths: &Paths,
+    dumps: &mut [Dump],
+    at: &HashMap<(String, String), usize>,
+    work: &Path,
+    now: f64,
+) -> std::io::Result<()> {
+    let of = |sha1: &str| at.get(&(system.to_string(), sha1.to_string())).copied();
+    let kind = |p: &str| Path::new(p).extension().map(|e| e.to_ascii_lowercase());
+    let sides = systems::get(system).is_some_and(|s| s.sides);
+    for p in plays {
+        let Some(i) = of(&p.sha1s[0]) else { continue };
+        let first = paths[&(system, p.sha1s[0].as_str())];
+        let mut disks = vec![PathBuf::from(first)];
+        let later = p.sha1s[1..].iter().filter(|_| sides).filter_map(|s| paths.get(&(system, s.as_str())));
+        disks.extend(later.filter(|l| kind(l) == kind(first)).take(DISKS_MOST - 1).map(PathBuf::from));
+        dumps[i].path = first.to_string();
+        if disks.len() > 1 {
+            let m3u = work.join("sets").join(system).join(format!("{}.m3u", p.sha1s[0]));
+            std::fs::create_dir_all(m3u.parent().expect("a folder"))?;
+            library::playlist(&disks, &m3u)?;
+            dumps[i].path = m3u.to_string_lossy().into_owned();
+        }
+        if dumps[i].state == "side" {
+            (dumps[i].state, dumps[i].tries, dumps[i].due) = batch::state(work, system, &p.sha1s[0], now);
+        }
+    }
+    Ok(())
+}
