@@ -1,0 +1,250 @@
+# Missing and wrong pictures: what goes wrong, and what fixes it
+
+Waybill 5c1bd7eb, 2026-12-18. The whole library had been captured (43,988
+dumps), and too many games had no title, no gameplay, or the wrong picture.
+This note says why, what change fixes each cause, and what each change gained
+and lost when it was tried. Nothing here is on main yet: the changes are
+prototypes on the branch `t3/missing-pictures-assessment`.
+
+## In short
+
+**In most failing games the right picture was on the screen.** The rules took
+another moment, or turned the right one down. So this is mostly a matter of
+picking, not of emulation or longer walks.
+
+With every change below on at once, estimated over the whole library:
+
+| System | Dumps | Right title | Any gameplay | Title and two gameplay |
+|---|---|---|---|---|
+| Spectrum | 28,556 | 11,000 to 17,800 | 9,700 to 13,300 | 3,300 to 5,000 |
+| C64 | 12,998 | 3,700 to 4,900 | 2,900 to 5,500 | 1,500 to 2,800 |
+| NES | 955 | about 70 more | 760 to 800 | 560 to 650 |
+| GB | 601 | about 40 more | 480 to 510 | 380 to 450 |
+| GBC | 542 | about 20 more | 430 to 450 | 350 to 360 |
+| DOS | 263 | not changed | not changed | not changed |
+
+These are estimates from about 80 dumps a system, so read them as rough: a
+thousand either way on the Spectrum and the C64. "Any gameplay" also counts the
+wrong ones. About three in four new gameplay pictures looked at by eye were
+real play; the rest were menus, name entry or story pages.
+
+Build them in this order:
+
+1. The Spectrum title rules, with Fuse's whole states.
+2. The C64 gameplay pokes and title rule.
+3. The text rule, which every system shares.
+4. The pad title rule.
+
+DOS gets nothing: the rule tried for it gained one title in 34 (cause 8).
+
+Then capture everything again once, not once per change.
+
+## How it was measured
+
+- **A fixed test set**: 497 dumps, drawn at random from each way of failing
+  and from those that looked right (`/scratch/picture-disc/triage/testset.tsv`).
+  DOS has 72 of them, and 14 of those never start.
+- **An answer key.** For all 92 Spectrum and 92 C64 dumps, the screens of the
+  walk were laid out in a strip and marked by eye: which one is the title, which
+  ones are play, or that neither ever showed (`strip-marks.tsv`). The same for
+  the titles of 66 pad games and 34 DOS games (`pad-title-marks.tsv`,
+  `dos-title-marks.tsv`). These are an agent's marks, not the owner's: the
+  owner's own sheet had no verdicts yet.
+- **Same core before and after**, except where the core is the change.
+- **Estimates** weigh each result by how many dumps of the library failed the
+  same way.
+
+What the marks say is possible at most:
+
+| | Title was shown | Play was shown | Neither |
+|---|---|---|---|
+| Spectrum, of 92 | 71 | 41 | 10 |
+| C64, of 92 | 56 | 44 | 31 |
+
+## The causes, most games first
+
+### 1. Spectrum titles: the walk's last screen is kept, not its first
+
+When the rules find no play, they kept the screen before the walk's **last**
+press. The walk goes on pressing for up to 24 presses, so that screen is often
+a menu, a game over or play itself. And when they do find play, they kept the
+last screen a press left, which is often the controls menu.
+
+A Spectrum tape seldom opens on a crack intro, so the first screen a press
+left is the better pick. Two smaller changes go with it:
+
+- Play standing still is no longer kept as the title (games with no title page).
+- A game's own plain-text menu is no longer taken for BASIC. Both use the
+  ROM's font. Two thirds of the 1,567 Spectrum dumps turned down as `boot` were
+  such menus. Reading the words tells them apart ("0 OK, 0:1", "Program:").
+
+| Of the 71 that showed a title | Right | Wrong | None |
+|---|---|---|---|
+| Today | 33 | 18 | 20 |
+| Fuse's whole states (cause 2) | 42 | 23 | 6 |
+| and the first screen | 52 | 10 | 9 |
+| and the two smaller changes | 54 | 11 | 6 |
+| and menu reading (cause 5) | 55 | 10 | 6 |
+
+Dump by dump, 27 titles were gained and 5 lost. Gameplay was gained on 16 dumps and
+lost on 3, for a reason given in cause 3.
+
+### 2. Spectrum pictures turned down as `unstable`
+
+A picture is rendered again from a saved state, and turned down if it comes out
+different. Fuse's saved state left out where the tape stands and the phase of
+the flashing cursor, so the second picture often differed: 3,330 dumps have no
+title for that reason alone.
+
+The fix saves the core's whole memory, as was done for VICE
+(`cores/patches/fuse/0002-whole-states.patch`). On the test set `unstable` fell
+from 46 to 0, and 900 of 900 states checked on 30 dumps repeated exactly. It
+costs no CPU (199 to 188 s).
+
+One trap, found by building it: a core built to count what runs (`cores build` trains it
+that way) keeps those counts in the same memory, as linked lists. Loading a state then
+wound back a list it was adding to, and went round in it for ever. The state code now
+counts nothing. VICE's version of the same code has the same gap and has not hit it yet.
+The trained core gives the same takes as the plain one on all 92 dumps.
+
+It has one consequence: the patch changes pictures, so by the publishing rules
+no Spectrum picture from the old core can be published. **All 28,556 Spectrum
+dumps have to be captured again.** The title rules above need that anyway.
+
+### 3. A wrong title takes the gameplay with it
+
+When play is kept as the title, every later frame of play is turned down for
+looking like the title. Worse, only frames after the title are tried at all, so a
+title taken late in the walk leaves nothing. Of the 42 Spectrum and C64 test dumps
+that showed play and kept none, nothing was even tried on 28. With all the changes
+on, 11 of those 28 have gameplay.
+
+### 4. C64 gameplay: only one joystick, only left and right
+
+To tell play from a story page, the rules hold right, then left, and see whether
+the picture differs. On the C64 that was joystick port 2 only, and never up or
+down. Many games use port 1.
+
+Adding port 1 and up and down at once made things worse: menus and intros answer
+too, and then they count as play and move the title (34 right titles fell to 23).
+Port 1 also shares its wires with the keyboard, so a poke at the READY prompt
+types on it. So the title is settled first, with the old pokes, and only then are
+the new ones used.
+
+| C64, 92 dumps | Right title, of 56 | Dumps with gameplay | Title and two gameplay |
+|---|---|---|---|
+| Today | 26 | 24 | 13 |
+| With the title rule (below) | 34 | 25 | |
+| With the text rule (cause 6) | 34 | 27 | |
+| With the new pokes | 34 | 40 | 21 |
+
+Of the 13 dumps the pokes gained, 8 are real play (Wizard of War, Superbowl,
+Thunderhead, Number Nabber and others), 5 are menus or a title. Their cost is at
+the end of this note.
+
+**The C64 title rule.** When no play was found, the last press was right 8 times
+and wrong 20. The new rule looks at the screens the walk pressed on, in order:
+after the machine's own blue screens, and before any screen comes round again,
+the first one that a press did not leave is the title. A crack intro goes away at
+the first key; a title often wants a certain one. That is 26 to 34 right of 56:
+9 gained, 1 lost. No C64 dump lost its gameplay.
+
+This is close to what rules can do here. The best rule fitted to the answer key
+itself reached 35 to 37. The other 20 need someone, or something, that can tell
+a crack intro from a title by looking.
+
+### 5. Spectrum menus nobody reads
+
+The walk pressed the same keys on every Spectrum game, whatever the menu said. It
+now reads the screen when it is in the ROM's font, and presses the key for START,
+for Kempston, or ENTER as the menu asks. Six more test dumps got gameplay, all of
+it real play (Captain Blood, Flak, Space Command), and none lost it. Games that
+draw their own letters are still not read.
+
+### 6. Tiles taken for text
+
+A frame is a page of text when half of its 8 by 8 cells could be letters. A maze, a
+brick wall or a tennis court is made of small tiles that could be letters as well,
+so Pac-Man, Dexterity, Bugs Bunny Crazy Castle and Night Flight lost all their play.
+
+Letters stand in words; tiles repeat. The new rule counts only cells that stand in a
+row of three or more **different** shapes, and wants four such rows. It is used only
+for a frame that answered the pad. Of 66 frames of play marked by eye it frees 64,
+and it still holds 30 of 34 menus.
+
+On the 231 pad dumps, gameplay was gained on 19 and lost on none. Over the saved
+reports of the whole library, it frees a frame for 214 C64, 53 Spectrum, 23 GB, 7
+GBC and 9 NES dumps that have no gameplay now.
+
+### 7. Pad games: the demo is kept as the title
+
+The rules press Start every second and keep the first screen Start leaves, unless
+it leads to a screen the game reaches by itself. That exception, made for intros
+(Link's Awakening), also throws out real titles: Start on Bomberman's title leads to
+stage 1, and so does the demo. The title is passed over and the demo is kept.
+
+But Start in the demo goes **back** to the title. So when Start leads to a screen the
+game showed before, that screen is the title. On the 231 dumps this fixed 12 titles
+(Olympic Summer Games, Bomberman, Fist of the North Star, Pipe Dream, Karateka,
+Tetris 2) and lost 2 (Rodland, Ghosts'n Goblins), and 11 more dumps got gameplay. It
+costs nothing: the probes were made already.
+
+With causes 6 and 7 together, 30 pad dumps got gameplay that had none, and none lost
+it. 24 of the 30 are real play.
+
+### 8. DOS: the maker's logo is kept as the title
+
+A DOS game shows a logo, then its title, then a menu, and the first still picture is
+kept. Of 72 dumps 58 ran, and 34 of those showed a title. Today 13 of the 34 are right.
+
+A logo is small on a plain ground, so taking the screens that are less than 60% one
+colour first looked good on the strips: 20 of 34 instead of 13. Run for real it gave
+**14 at best**. Titles are also missed because the picture never stands still or the
+walk has already answered a setup page, and no order of the list helps with that. The
+prototype was taken out again. For 263 games, picking the title by eye in review is
+cheaper than another rule.
+
+## Where the first guesses were wrong
+
+The task came with seven likely causes. Tested one by one:
+
+| Guess | Verdict |
+|---|---|
+| The title is the first screen Start leaves, not the title | Half right. On pads as many wrong titles come from too late (the demo) as from too early. On the Spectrum and C64 it is the other way round: the **last** screen was kept |
+| A wrong title takes the gameplay with it | Right, and bigger than said: it also stops any try at all |
+| `unstable` on the Spectrum is the flash phase | Right, but too narrow: the tape's place is lost as well |
+| `unstable` and `boot` on the C64 are programs that never started | Out of date for `unstable`: the current core has none. Right for `boot` |
+| `story` turns down real play that waits for another button | Mostly wrong as something to fix. Pressing A and B turns story pages rather than finding play. Up and down found 12 more pad dumps, but 5 of them were menus |
+| Walks type `10nya2` into prompts | Seen, but it spoils few pictures once the title is taken earlier. Not worked on |
+| DOS: DOSBox's screen, setup programs, games left out | Right for DOSBox's screen (63ff9042). The logo is the bigger one, but no simple rule fixes it |
+
+## What stays unfixable, or isn't worth doing
+
+- **C64 dumps with no game to show: about a third** (31 of 92). Data disks, second
+  sides, loose files that fall back to READY, tools and demos. Starting another file
+  of the disk (c58a4b28) may help some; no picking rule will.
+- **Pad titles behind a language menu or a long story**: 10 of 36 wrong titles
+  (Mission: Impossible, Looney Tunes, Mega Man Xtreme, Final Fantasy). The title
+  never shows without pressing on, and pressing on can't tell a title from the menu
+  after it. That is about 200 games. A script for the ones that matter is cheaper.
+- **Pad titles caught a second early** (Skate or Die, Toy Story). Looking a little
+  further ahead fixed 4 and broke 2. Not worth it.
+- **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu.
+- **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens).
+- **Menus kept as gameplay** are the main thing these changes get wrong, about one new
+  picture in four. They are easy to see in review.
+
+## What it costs
+
+Processor time for the same test dumps, before and after, with the same load on the
+machine:
+
+| System | Change |
+|---|---|
+| GB, GBC, NES | 3 to 7% less |
+| Spectrum | 15% more (menu reading, and more games that go on to play) |
+| C64 | 18% more (the new pokes) |
+
+
+Capturing the Spectrum and the C64 again is the real cost. From the last run's pace the
+C64's 10,620 older dumps alone were put at about 3 hours on hoarfrost (7cd9ce5e).
