@@ -337,9 +337,6 @@ pub struct Job {
     pub purity: Option<crate::purity::Ask>,
 }
 
-/// The systems the Rust build picks takes on by rule.
-pub const PICKS: [&str; 6] = ["gb", "gbc", "nes", "c64", "zx", "dos"];
-
 /// Why a child's capture failed, as `_classify` sorts it.
 #[derive(Debug)]
 pub enum Failure {
@@ -471,12 +468,6 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let cpu0 = retro::sys::process_cpu();
     let mut dump = library::read(&job.rom, job.system.as_deref()).map_err(|e| Failure::Unreadable(e.detail))?;
     let Some(system) = dump.system else { return Err(Failure::Unreadable("no system for this file; name one".into())) };
-    if job.at.is_empty() && !PICKS.contains(&system.id) {
-        return Err(Failure::Other(format!(
-            "ValueError: picking takes on {} isn't in the Rust build yet; name frames with --at or run ./picture-disc",
-            system.name
-        )));
-    }
     let script = job.script.clone();
     let mut pressed = held(script.as_ref().map_or(&[][..], |s| &s.inputs));
     let mut launched = BTreeMap::new();
