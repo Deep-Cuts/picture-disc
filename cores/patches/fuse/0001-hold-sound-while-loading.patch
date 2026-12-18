@@ -1,0 +1,158 @@
+Keep the sound synths while a tape loads, instead of building them again.
+
+For libretro/fuse-libretro at 17dc5532aa29448a764a922a1b99f57d5e308dde.
+GPL-2.0-or-later, as Fuse.
+
+Fast loading turns sound off when the tape starts and on again when it stops,
+which deleted some twenty Blip_Synths and built them again, their impulses
+worked out with cos() each time. A loader Fuse detects starts and stops the
+tape over and over: 82 of 27,949 Spectrum dumps spent 120 s of CPU in there
+and were killed. Sound is now held for the load and let go as silent as if it
+were new. A change of machine or of a sound setting still builds it again.
+
+diff --git a/fuse/sound.c b/fuse/sound.c
+index 5fcac52..bdb4730 100644
+--- a/fuse/sound.c
++++ b/fuse/sound.c
+@@ -65,6 +65,10 @@ int sound_stereo_ay = SOUND_STEREO_AY_NONE; /* local copy of settings_current.st
+ 
+ int sound_framesiz;
+ 
++/* Sound is off while the tape loads, with everything sound_init() built kept
++   for when it stops (sound_hold() and sound_unpause()) */
++static int sound_held = 0;
++
+ static int sound_channels;
+ 
+ static unsigned int ay_tone_levels[16];
+@@ -290,6 +294,9 @@ sound_init( const char *device )
+   float hz;
+   double treble;
+ 
++  /* What was held was built for the settings before: build it again */
++  if( sound_held ) sound_end();
++
+   /* Allow sound as long as emulation speed is greater than 2%
+      (less than that and a single Speccy frame generates more
+      than a seconds worth of sound which is bigger than the
+@@ -379,10 +386,66 @@ sound_init( const char *device )
+ void
+ sound_pause( void )
+ {
+-  if( sound_enabled )
++  if( sound_enabled || sound_held )
+     sound_end();
+ }
+ 
++/* Turn sound off for a fastload. Some loaders start and stop the tape
++   thousands of times, and building each Blip_Synth's impulses again every time
++   took nearly all the time a tape needed, so they are kept */
++void
++sound_hold( void )
++{
++  if( !sound_enabled ) return;
++
++  sound_enabled = 0;
++  sound_held = 1;
++}
++
++/* Leave a synth as a new one is, its impulses aside */
++static void
++sound_quiet_synth( Blip_Synth *synth )
++{
++  if( synth ) synth->impl.last_amp = 0;
++}
++
++/* Turn held sound on again, as silent as newly built */
++static void
++sound_release( void )
++{
++  sound_quiet_synth( left_beeper_synth );
++  sound_quiet_synth( right_beeper_synth );
++
++  sound_quiet_synth( ay_a_synth );
++  sound_quiet_synth( ay_b_synth );
++  sound_quiet_synth( ay_c_synth );
++  sound_quiet_synth( ay_a_synth_r );
++  sound_quiet_synth( ay_b_synth_r );
++  sound_quiet_synth( ay_c_synth_r );
++
++  sound_quiet_synth( ts_ay_a_synth );
++  sound_quiet_synth( ts_ay_b_synth );
++  sound_quiet_synth( ts_ay_c_synth );
++  sound_quiet_synth( ts_ay_a_synth_r );
++  sound_quiet_synth( ts_ay_b_synth_r );
++  sound_quiet_synth( ts_ay_c_synth_r );
++
++  sound_quiet_synth( left_specdrum_synth );
++  sound_quiet_synth( right_specdrum_synth );
++
++  sound_quiet_synth( left_covox_synth );
++  sound_quiet_synth( right_covox_synth );
++
++  sound_quiet_synth( left_sp0256_synth );
++  sound_quiet_synth( right_sp0256_synth );
++
++  if( left_buf ) blip_buffer_clear( left_buf, BLIP_BUFFER_DEF_ENTIRE_BUFF );
++  if( right_buf ) blip_buffer_clear( right_buf, BLIP_BUFFER_DEF_ENTIRE_BUFF );
++
++  sound_held = 0;
++  sound_enabled = 1;
++}
++
+ void
+ sound_unpause( void )
+ {
+@@ -390,13 +453,18 @@ sound_unpause( void )
+   if( settings_current.fastload && timer_fastloading_active() )
+     return;
+ 
++  if( sound_held ) {
++    sound_release();
++    return;
++  }
++
+   sound_init( settings_current.sound_device );
+ }
+ 
+ void
+ sound_end( void )
+ {
+-  if( sound_enabled ) {
++  if( sound_enabled || sound_held ) {
+     delete_Blip_Synth( &left_beeper_synth );
+     delete_Blip_Synth( &right_beeper_synth );
+ 
+@@ -430,6 +498,7 @@ sound_end( void )
+       sound_lowlevel_end();
+     libspectrum_free( samples );
+     sound_enabled = 0;
++    sound_held = 0;
+   }
+ }
+ 
+diff --git a/fuse/sound.h b/fuse/sound.h
+index 5712822..0984e61 100644
+--- a/fuse/sound.h
++++ b/fuse/sound.h
+@@ -31,6 +31,7 @@ void sound_register_startup( void );
+ 
+ void sound_init( const char *device );
+ void sound_pause( void );
++void sound_hold( void );
+ void sound_unpause( void );
+ void sound_end( void );
+ void sound_ay_write( int chip, int reg, int val, libspectrum_dword now );
+diff --git a/fuse/timer/timer.c b/fuse/timer/timer.c
+index d3cd8f7..56b787d 100644
+--- a/fuse/timer/timer.c
++++ b/fuse/timer/timer.c
+@@ -151,7 +151,7 @@ void
+ timer_start_fastloading( void )
+ {
+   /* If we're fastloading, turn sound off */
+-  if( settings_current.fastload ) sound_pause();
++  if( settings_current.fastload ) sound_hold();
+ }
+ 
+ void
