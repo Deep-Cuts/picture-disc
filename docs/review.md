@@ -45,7 +45,9 @@ click. Then G, K, X, C and N mark that take as on the whole sheet (below),
 and Esc goes back to the whole game. G then marks the rest good, since it
 never changes a mark already there: Tab, X T (the title take is bad as
 `title`), Esc, G. To turn a game you marked good into bad, B; the other way,
-C then G (or U straight after). Takes a contributor sent are never marked by
+C then G (or U straight after). Marking takes one by one works too: the page
+goes on to the next game once every kept take has a mark, and G on a take
+that is already good marks the rest of the game good and goes on. Takes a contributor sent are never marked by
 G or B; mark each one.
 
 With **To review only** on, the next game is the next one not yet reviewed
@@ -83,7 +85,7 @@ up and down between games). Then:
 |---|---|---|---|
 | G | good | this take is fine | `ok` |
 | K | keep | this is the one to show for its kind (one a kind) | `best` |
-| X | bad | wrong, then a reason by its underlined letter | `bad` and the reason |
+| X | bad | wrong, then a reason by its underlined letter, or Enter for none | `bad` and the reason |
 | N | none fit | no take of this kind will do (reason optional) | `none`, take `*` |
 | C | | clear the take's mark | |
 | A | All kept are good | mark every unmarked kept take good, go to the next game | `ok` |
