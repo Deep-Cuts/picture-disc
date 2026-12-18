@@ -478,6 +478,10 @@ pub fn walked(script: Option<&Path>, system: &str) -> bool {
     }
 }
 
+/// What captures a dump: run::capture, or a made-up one in the tests.
+pub type Capture<'a> = &'a (dyn Fn(&Path, &Path, &Path, Option<&str>, f64, &[i64], Option<&run::Script>, bool, Option<&Path>, Option<&Path>, run::Started) -> Value
+         + Sync);
+
 /// Capture dumps into a work folder with `jobs` workers, paced by CPU time.
 pub struct Batch<'a> {
     pub work: PathBuf,
@@ -488,6 +492,7 @@ pub struct Batch<'a> {
     /// A core the systems that run it as an alternate run instead of their own.
     pub alternate: Option<String>,
     pub log: &'a (dyn Fn(String) + Sync),
+    pub capture: Capture<'a>,
     stop: Mutex<bool>,
     woken: Condvar,
     running: Mutex<HashMap<std::thread::ThreadId, i32>>,
@@ -514,6 +519,7 @@ impl<'a> Batch<'a> {
             seconds,
             alternate,
             log,
+            capture: &run::capture,
             stop: Mutex::new(false),
             woken: Condvar::new(),
             running: Mutex::new(HashMap::new()),
@@ -621,7 +627,7 @@ impl<'a> Batch<'a> {
                 let core = self.core(&d.system);
                 let path = Path::new(&d.path);
                 let walk = walked(script.as_deref(), &d.system);
-                let mut report = run::capture(
+                let mut report = (self.capture)(
                     &core,
                     path,
                     &out,
@@ -637,7 +643,7 @@ impl<'a> Batch<'a> {
                 // A walk that never got going is walked again (a true 1541 for the C64), and a
                 // game that asked for a joystick walked again with one.
                 let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {
-                    Ok(p) => run::capture(
+                    Ok(p) => (self.capture)(
                         &core,
                         path,
                         where_,

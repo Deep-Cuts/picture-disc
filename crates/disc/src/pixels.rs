@@ -1187,18 +1187,53 @@ mod tests {
         assert_eq!(&p[24..26], &[1, 3]); // 1 bit, indexed
     }
 
+    /// A picture of these colours, and its PNG read back the same: the PNG.
+    fn round_trip(colours: &[u32], w: usize, h: usize) -> Vec<u8> {
+        let px: Vec<u32> = (0..h).flat_map(|y| (0..w).map(move |x| x * 7 + y * 3)).map(|k| colours[k % colours.len()]).collect();
+        let p = png(w as u32, h as u32, &px, Some("a comment")).unwrap();
+        assert_eq!(crate::dev::read_png(&p).unwrap(), (w, h, px));
+        assert_eq!(comment(&p).as_deref(), Some("a comment"));
+        p
+    }
+
+    /// The PNG's Comment text chunk.
+    fn comment(png: &[u8]) -> Option<String> {
+        let at = png.windows(12).position(|w| w == b"tEXtComment\0")?;
+        let n = u32::from_be_bytes(png[at - 4..at].try_into().unwrap()) as usize;
+        Some(String::from_utf8(png[at + 12..at + 4 + n].to_vec()).unwrap())
+    }
+
     #[test]
     fn test_indexed_depths() {
         for (n, depth) in [(1u32, 1u8), (2, 1), (3, 2), (4, 2), (5, 4), (16, 4), (17, 8), (256, 8)] {
             let colours: Vec<u32> = (0..n).map(|i| (i << 16) | ((255 - i) << 8) | ((i * 7) & 255)).collect();
-            let px: Vec<u32> =
-                (0..11).flat_map(|y| (0..37).map(move |x| (x * 7 + y * 3) as usize)).map(|k| colours[k % colours.len()]).collect();
-            let p = png(37, 11, &px, Some("a comment")).unwrap();
+            let p = round_trip(&colours, 37, 11);
             assert_eq!((p[24], p[25]), (depth, 3), "{n} colours");
         }
-        let px: Vec<u32> = (0..800).map(|i| (i % 300) * 97).collect();
-        let p = png(40, 20, &px, None).unwrap();
+    }
+
+    #[test]
+    fn test_rgb_past_256_colours() {
+        let p = round_trip(&(0..300).map(|i| i * 97).collect::<Vec<_>>(), 40, 20);
         assert_eq!((p[24], p[25]), (8, 2));
+        assert!(!p.windows(4).any(|w| w == b"PLTE"));
+    }
+
+    #[test]
+    fn test_no_comment() {
+        let p = png(2, 1, &[0, 0xFFFFFF], None).unwrap();
+        assert!(!p.windows(4).any(|w| w == b"tEXt"));
+    }
+
+    #[test]
+    fn test_small_like_libretros() {
+        // A Game Boy screen in four greys, as libretro-thumbnails keeps them: 2 bits, a few
+        // hundred bytes.
+        let greys = [0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000];
+        let px: Vec<u32> = (0..144).flat_map(|y| (0..160).map(move |x| greys[(x / 8 + y / 8) % 4])).collect();
+        let p = png(160, 144, &px, None).unwrap();
+        assert_eq!(p[24], 2);
+        assert!(p.len() < 1000, "{}", p.len());
     }
 
     #[test]
@@ -1208,6 +1243,8 @@ mod tests {
             credit("nes", &sha1),
             format!("Captured by Picture Disc from a verified dump, nes sha1:{sha1}. The game belongs to its publisher.")
         );
+        let line = credit("nes", &sha1);
+        assert_eq!(comment(&png(4, 4, &[0; 16], Some(&line)).unwrap()), Some(line));
     }
 
     // A 5 by 7 font of four letters, enough to fill a screen with words (test_frames.py).

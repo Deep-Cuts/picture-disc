@@ -1,4 +1,4 @@
-//! Snake as a .z80 snapshot, made from its own tape (tests/zxsnap.py): the core's state (Fuse
+//! Snake as a .z80 snapshot, made from its own tape: the core's state (Fuse
 //! saves an SZX snapshot) rewritten as a 48K .z80, version 3. RAM and registers only, none
 //! of the ROM.
 

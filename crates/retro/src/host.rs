@@ -322,6 +322,62 @@ mod tests {
         host().unread = false;
     }
 
+    /// A struct a core asks for, filled in by the answer to `cmd`.
+    fn asked<T: Copy>(cmd: c_uint, mut out: T) -> T {
+        // SAFETY: an out pointer of the type libretro.h gives the call, our own.
+        assert!(unsafe { environment(cmd, &mut out as *mut T as *mut c_void) }, "{cmd} refused");
+        out
+    }
+
+    // VICE asks for a log, perf counters and an assets folder during retro_init and crashed
+    // when refused (2026-12-15; test_c64.py).
+
+    #[test]
+    fn test_assets_directory_is_the_system_directory() {
+        host().directory = CString::new("/tmp/somewhere").unwrap();
+        for cmd in [ENV_GET_CORE_ASSETS_DIRECTORY, ENV_GET_SYSTEM_DIRECTORY] {
+            assert_eq!(text(asked(cmd, std::ptr::null::<c_char>())).as_deref(), Some("/tmp/somewhere"));
+        }
+    }
+
+    #[test]
+    fn test_log_interface() {
+        extern "C" fn other(_: c_uint, _: *const c_char) {
+            panic!("not the host's log");
+        }
+        // callable, and says nothing
+        (asked(ENV_GET_LOG_INTERFACE, LogCallback { log: other }).log)(1, c"hello %s".as_ptr());
+    }
+
+    #[test]
+    fn test_perf_interface_measures_nothing() {
+        extern "C" fn time() -> i64 {
+            7
+        }
+        extern "C" fn count() -> u64 {
+            7
+        }
+        extern "C" fn counter(_: *mut c_void) {
+            panic!("not the host's counter");
+        }
+        extern "C" fn done() {
+            panic!("not the host's log");
+        }
+        let perf = PerfCallback {
+            get_time_usec: time,
+            get_cpu_features: count,
+            get_perf_counter: count,
+            perf_register: counter,
+            perf_start: counter,
+            perf_stop: counter,
+            perf_log: done,
+        };
+        let perf = asked(ENV_GET_PERF_INTERFACE, perf);
+        assert_eq!(((perf.get_time_usec)(), (perf.get_perf_counter)(), (perf.get_cpu_features)()), (0, 0, 0));
+        (perf.perf_register)(std::ptr::null_mut());
+        (perf.perf_log)();
+    }
+
     #[test]
     fn variables() {
         assert_eq!(parse_variable("Colours; a|b|c"), vec!["a", "b", "c"]);

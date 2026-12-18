@@ -1,7 +1,6 @@
 //! Picking the title and a gameplay frame by rule, decided again from the fixtures in
-//! tests/fixtures (test_pick.py's FixtureTest). No core is loaded: each fixture holds every
-//! sample's measures and signature and every answer the core gave, recorded by
-//! scripts/record-fixtures from the Python runner.
+//! tests/fixtures. No core is loaded: each fixture holds every sample's measures and
+//! signature and every answer the core gave, as `dev record-fixtures` records them.
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +30,7 @@ fn names() -> Vec<String> {
     out
 }
 
-/// The pad fixtures' picks and takes as test_pick.py's EXPECTED and TAKES give them.
+/// The pad fixtures' picks and takes.
 fn pads() -> Vec<(&'static str, Value, Value)> {
     vec![
         (
@@ -84,7 +83,7 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
     ]
 }
 
-/// The DOS fixtures' (the pinned dosbox_pure, 90 s, walked), as test_pick.py gives them.
+/// The DOS fixtures' (the pinned dosbox_pure, 90 s, walked).
 fn dos() -> Vec<(&'static str, Value, Value)> {
     vec![
         (
@@ -129,7 +128,7 @@ fn replay(data: &Value) -> pick::Picked {
     pick::replay(data, &[]).expect("the fixture answers everything asked")
 }
 
-/// The Spectrum fixtures' picks and takes, as test_pick.py's EXPECTED and TAKES give them.
+/// The Spectrum fixtures' picks and takes,.
 fn spectrum() -> Vec<(&'static str, Value, Value)> {
     vec![
         (
@@ -305,4 +304,142 @@ fn pack_writes_the_fixtures_bytes() {
             assert_eq!(takes::pack(&samples, false), l["samples"], "{name} {line}");
         }
     }
+}
+
+// -- the variety rule, on made-up lines ------------------------
+
+/// Every frame looks fine, but for those that render otherwise; a poke answers but on the
+/// samples in `pages`.
+#[derive(Default)]
+struct Fine {
+    unstable: Vec<u64>,
+    pages: Vec<usize>,
+}
+
+impl pick::Oracle for Fine {
+    fn poke(&mut self, _: &str, index: usize) -> Result<bool, Error> {
+        Ok(!self.pages.contains(&index))
+    }
+
+    fn look(&mut self, line: &str, frame: u64) -> Result<takes::Facts, Error> {
+        let facts = json!({"take": format!("{line}{frame}"), "repeats": !self.unstable.contains(&frame),
+                           "glyphs": 0, "filled": 10, "screen": ""});
+        Ok(facts.as_object().expect("facts").clone())
+    }
+}
+
+/// A sample at `frame` with `shown` in the 10 cells under a sky of 90.
+fn under_sky(frame: u64, shown: [u32; 10]) -> Sample {
+    sample(frame, &[vec![0; 90], shown.to_vec()].concat(), 0.1)
+}
+
+/// A candidate for each of a line's samples, scored from `top` down.
+fn candidates(line: &str, samples: &[Sample], top: f64, step: f64) -> Vec<takes::Candidate> {
+    let facts = json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
+                       "steady": false, "fallback": false, "apart": 0.6, "logo": 0.1});
+    let one = |(index, s): (usize, &Sample)| takes::Candidate {
+        line: line.into(),
+        index,
+        frame: s.frame,
+        score: top - index as f64 * step,
+        moving: true,
+        parts: takes::Facts::new(),
+        facts: facts.as_object().expect("facts").clone(),
+        reasons: Vec::new(),
+    };
+    samples.iter().enumerate().map(one).collect()
+}
+
+/// What the walk down these lines' candidates keeps, as (line, frame), and turns down, as
+/// (frame, reasons).
+type Kept = (Vec<(String, u64)>, Vec<(u64, Vec<String>)>);
+fn kept(lines: Vec<(&str, Vec<Sample>, f64, f64)>, mut oracle: Fine) -> Kept {
+    let judged: Vec<takes::Candidate> = lines.iter().flat_map(|(n, s, top, step)| candidates(n, s, *top, *step)).collect();
+    let lines: pick::Lines = lines.into_iter().map(|(n, s, ..)| (n.to_string(), std::rc::Rc::new(s))).collect();
+    let mut w = pick::Walk::new(&lines, 60, &[], false);
+    w.snaps(&mut oracle, &judged).expect("walked");
+    (w.snaps.iter().map(|t| (t.line.clone(), t.frame)).collect(), w.rejects.iter().map(|t| (t.frame, t.reasons.clone())).collect())
+}
+
+fn on(line: &str, frames: &[u64]) -> Vec<(String, u64)> {
+    frames.iter().map(|&f| (line.to_string(), f)).collect()
+}
+
+#[test]
+fn test_two_from_one_source_while_the_other_has_more() {
+    let played = (1..6).map(|k| under_sky(600 * k, [k as u32; 10])).collect();
+    let boot = (1..3).map(|k| under_sky(600 * k, [10 + k as u32; 10])).collect();
+    let (takes, _) = kept(vec![("played", played, 0.9, 0.01), ("boot", boot, 0.5, 0.01)], Fine::default());
+    assert_eq!(takes, [on("played", &[600, 1200]), on("boot", &[600, 1200])].concat());
+}
+
+#[test]
+fn test_close_takes_are_duplicates() {
+    // The second differs in 1 of the 10 cells that show something, the third is under GAP
+    // seconds on.
+    let played =
+        vec![under_sky(600, [1; 10]), under_sky(1200, [1, 1, 1, 1, 1, 1, 1, 1, 1, 2]), under_sky(750, [3; 10]), under_sky(1800, [4; 10])];
+    let (takes, rejects) = kept(vec![("played", played, 0.9, 0.1)], Fine::default());
+    assert_eq!(takes, on("played", &[600, 1800]));
+    assert_eq!(rejects, [(1200, vec!["duplicate".to_string()]), (750, vec!["duplicate".to_string()])]);
+}
+
+#[test]
+fn test_a_frame_that_renders_otherwise_is_unstable_and_the_next_one_goes_up() {
+    let played = (1..4).map(|k| under_sky(600 * k, [k as u32; 10])).collect();
+    let (takes, rejects) = kept(vec![("played", played, 0.9, 0.01)], Fine { unstable: vec![600], pages: vec![] });
+    assert_eq!(takes, on("played", &[1200, 1800]));
+    assert_eq!(rejects, [(600, vec!["unstable".to_string()])]);
+}
+
+#[test]
+fn test_a_poke_that_fails_is_a_story_page() {
+    let played = (1..3).map(|k| under_sky(600 * k, [k as u32; 10])).collect();
+    let (takes, rejects) = kept(vec![("played", played, 0.9, 0.01)], Fine { unstable: vec![], pages: vec![0] });
+    assert_eq!(takes, on("played", &[1200]));
+    assert_eq!(rejects, [(600, vec!["story".to_string()])]);
+}
+
+// -- play or an animated title? -----------------------------
+
+mod fakegame;
+use fakegame::{Game, Scene};
+
+/// The made-up game (a crack intro Space leaves, a title Fire leaves when it `starts`, play
+/// the pad answers) walked as a C64 game at 50 frames a second: what was picked, and the
+/// scene at the title's frame and the snap's.
+fn walked(starts: bool, logo: bool, seconds: u64) -> (pick::Picked, Option<Scene>, Option<Scene>) {
+    let system = disc::systems::get("c64").expect("the C64");
+    let mut session = pick::Session::new(Game::new(starts, logo), 50.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let mut walker = disc::walk::Walker::new(&disc::walk::walk_of("c64").expect("a walk"), 50.0, true, &[], &[]);
+    let line = pick::Line::new("walk");
+    let (r, lines, _) = pick::walked(&mut session, line, seconds * 50, Some(&mut walker), &[], false, &[], None).expect("walked");
+    let mut scene = |frame: Option<u64>| {
+        session.goto(&lines[0], frame?).expect("gone to");
+        Some(session.core.scene)
+    };
+    let (title, snap) = (scene(r.title.as_ref().map(|t| t.frame)), scene(r.snap.as_ref().map(|c| c.frame)));
+    (r, title, snap)
+}
+
+#[test]
+fn test_play_after_an_intro_and_a_title() {
+    let (r, title, snap) = walked(true, true, 40);
+    assert!(r.play.is_some());
+    assert_eq!(r.title.expect("a title").how, "last screen left");
+    assert_eq!((title, snap), (Some(Scene::Title), Some(Scene::Play)), "not the crack intro");
+}
+
+#[test]
+fn test_an_animated_title_it_cant_leave_is_the_title_and_not_play() {
+    let (r, title, snap) = walked(false, true, 60);
+    assert_eq!((r.play, title, snap), (None, Some(Scene::Title), None));
+}
+
+#[test]
+fn test_a_title_moving_all_over_still_doesnt_answer() {
+    // No fixed logo for the logo rule to catch: only the poke tells it from play.
+    let (r, _, snap) = walked(false, false, 40);
+    assert_eq!(snap, None);
+    assert!(!r.poked.is_empty() && r.poked.iter().all(|p| p["answers"] == false), "{:?}", r.poked);
 }

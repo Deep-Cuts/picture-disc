@@ -1,6 +1,5 @@
 //! The Spectrum: tapes and loading screens, the ROM font check, what a poke changed, the
-//! number-key pokes, the walker's keys and its wait for a tape (tests/test_zx.py, case by
-//! case). Tapes, screens and games are made up here; one test loads the pinned Fuse, when
+//! number-key pokes, the walker's keys and its wait for a tape. Tapes, screens and games are made up here; one test loads the pinned Fuse, when
 //! it is there.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +31,7 @@ fn screen_bytes(ink: u8, paper: u8, pattern: u8, rows: std::ops::Range<usize>) -
     out
 }
 
-/// test_zx.py's default screen: white ink on black, every other pixel.
+/// The default screen: white ink on black, every other pixel.
 fn a_screen() -> Vec<u8> {
     screen_bytes(7, 0, 0xAA, 0..192)
 }
@@ -286,7 +285,7 @@ fn made_up_font() -> Font {
     Font::new([zx::glyph(GLYPH)])
 }
 
-/// zx.rom_text and zx.font_text.
+/// zx::text's two counts.
 fn rom_text(px: &[u32], font: &Font) -> (usize, usize) {
     let t = zx::text(px, W, H, font);
     (t.rom, t.filled)
@@ -616,7 +615,7 @@ const PASSWORD: i64 = 2;
 const PLAY: i64 = 3;
 const SKILLS: i64 = 4;
 
-/// test_zx.py's Keyed, a game read only from number keys: a menu where holding 1 for 10
+/// A game read only from number keys: a menu where holding 1 for 10
 /// frames starts it and holding 2 opens another page; play, a ship that 7 moves right and 6
 /// left for as long as they are held; or Snake's menu, where a number key picks a skill
 /// level, the lowest of those down, and a mark shows it. Its state: scene, x, frames held.

@@ -224,6 +224,24 @@ pub fn get(id: &str) -> Option<&'static System> {
     ALL.iter().find(|s| s.id == id)
 }
 
+/// Never captured (design, recorded decisions 4 and 9): systems whose games are encrypted
+/// with the console's keys, and every current-generation machine. The ids are only labels for
+/// this list and the test that keeps them out of the systems.
+pub const EXCLUDED: [(&str, &str); 12] = [
+    ("3ds", "encrypted with console keys"),
+    ("wiiu", "encrypted with console keys"),
+    ("wii", "encrypted; its emulator carries the console's common key"),
+    ("ps3", "encrypted with console keys"),
+    ("ps4", "encrypted with console keys"),
+    ("vita", "encrypted with console keys"),
+    ("x360", "encrypted with console keys"),
+    ("xone", "encrypted with console keys"),
+    ("switch", "encrypted with console keys"),
+    ("switch2", "current generation"),
+    ("ps5", "current generation"),
+    ("xseries", "current generation"),
+];
+
 /// The ids Liner Notes and masters give the systems whose id differs from Picture Disc's.
 pub const LINER_NOTES: [(&str, &str); 1] = [("zx", "zxspectrum")];
 

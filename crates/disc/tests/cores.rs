@@ -1,4 +1,4 @@
-//! test_cores.py's PinsTest and RecordTest, and `cores build` on a made-up core in a local
+//! The pins, the build records, and `cores build` on a made-up core in a local
 //! git repository: fetched at its pin, patched in name order, built, recorded.
 
 use std::path::{Path, PathBuf};
@@ -133,6 +133,13 @@ fn test_records() {
     // the commit of this very file
     std::fs::write(cores::record_path(&so), format!("{{\"commit\": \"{}\", \"sha256\": \"{digest}\"}}", "c".repeat(40))).unwrap();
     assert_eq!(cores::commit(&so, &digest), Some("c".repeat(40)));
+    // a recipe names the patches in the core; one built without any says nothing
+    assert_eq!(cores::recipe_patches(&so, &digest), None);
+    let patched = serde_json::json!({"commit": "c".repeat(40), "sha256": digest,
+                                     "patches": [{"name": "0001-a.patch", "sha256": "d".repeat(64)}]});
+    std::fs::write(cores::record_path(&so), patched.to_string()).unwrap();
+    let named = serde_json::json!([{"name": "0001-a.patch", "sha256": "d".repeat(12)}]);
+    assert_eq!(cores::recipe_patches(&so, &digest), Some(named));
     // a record of another build is ignored: a core replaced by hand keeps the old record beside it
     std::fs::write(cores::record_path(&so), format!("{{\"commit\": \"{}\", \"sha256\": \"{}\"}}", "c".repeat(40), "0".repeat(64))).unwrap();
     assert_eq!(cores::commit(&so, &digest), None);

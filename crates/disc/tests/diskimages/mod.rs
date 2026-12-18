@@ -1,4 +1,4 @@
-//! Disk images built for the tests from files, as tests/diskimages.py builds them: an ISO
+//! Disk images built for the tests from files: an ISO
 //! 9660 CD, a FAT12 floppy, a booter. Only as much of each format as images.rs and DOSBox
 //! Pure read: files at the top of the disk, 8.3 names, no dates that mean anything.
 
@@ -136,5 +136,5 @@ pub fn floppy(files: &[(&str, &[u8])], boot: &[u8]) -> Vec<u8> {
 }
 
 /// A boot sector's code: print BOOTED through the BIOS (INT 10h, AH=0Eh) and stop
-/// (tests/diskimages.py has it by instruction).
+///.
 pub const BOOTED: &[u8] = b"\x31\xc0\x8e\xd8\x31\xdb\xbe\x52\x7c\xac\x08\xc0\x74\xfe\xb4\x0e\xcd\x10\xeb\xf5BOOTED\x00";

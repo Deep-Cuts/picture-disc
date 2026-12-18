@@ -395,6 +395,16 @@ mod tests {
     }
 
     #[test]
+    fn test_reads_signatures_and_names() {
+        let path = std::env::temp_dir().join(format!("pd-screens-{}.tsv", std::process::id()));
+        let (a, b) = ("1".repeat(576), "2".repeat(576));
+        std::fs::write(&path, format!("# known bad screens\n{a}\tREADY prompt\n\n{b}\n")).unwrap();
+        assert_eq!(read_screens(&path).unwrap(), [(a, "READY prompt".to_string()), (b, "known screen".to_string())]);
+        let _ = std::fs::remove_file(&path);
+        assert!(screens(Path::new("/nonexistent"), "nes").is_empty());
+    }
+
+    #[test]
     fn files() {
         let dir = std::env::temp_dir().join(format!("pd-verdicts-{}", std::process::id()));
         write(&dir.join("verdicts.tsv"), &[v("2", "ok"), v("1", "bad")]).unwrap();

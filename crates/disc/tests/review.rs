@@ -1,4 +1,4 @@
-//! test_sheet.py and test_publish.py, case for case: the contact sheet's data, verdict
+//! The contact sheet's data, verdict
 //! import and the list's check, re-ranking, publishing into a scratch masters from a
 //! made-up work folder, and the takedown log. Nothing runs a core or reaches GitHub.
 
@@ -47,7 +47,7 @@ fn v(system: &str, sha1: &str, kind: &str, take: &str, verdict: &str, reason: &s
     }
 }
 
-// -- test_sheet.py ------------------------------------------------------------------------
+// -- the contact sheet ------------------------------------------------------------------------
 
 fn snap() -> Value {
     json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
@@ -391,7 +391,7 @@ fn test_replay_counts_catches_and_wrong_rejects() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
-// -- test_publish.py ----------------------------------------------------------------------
+// -- publishing ----------------------------------------------------------------------
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";

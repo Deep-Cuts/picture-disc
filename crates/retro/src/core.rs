@@ -685,6 +685,10 @@ mod tests {
         restores: Vec<usize>,
         /// How many of them fail first.
         fails: usize,
+        /// What each frame's run read of nine controls (run).
+        seen: Vec<[i16; 9]>,
+        /// Runs, restores and ports plugged in, in order.
+        order: Vec<&'static str>,
     }
 
     thread_local!(static CALLS: RefCell<Calls> = RefCell::default());
@@ -697,7 +701,25 @@ mod tests {
     }
     unsafe extern "C" fn nothing() {}
     unsafe extern "C" fn run() {
-        CALLS.with_borrow_mut(|c| c.ran += 1);
+        // What a core reads of Right on ports 1 and 0, of the keys P, D and Return, and of the
+        // mouse: X and Y on port 0, X on port 1, and the left button.
+        let held = [
+            (1, DEVICE_JOYPAD, 7),
+            (0, DEVICE_JOYPAD, 7),
+            (2, DEVICE_KEYBOARD, 112),
+            (2, DEVICE_KEYBOARD, 100),
+            (2, DEVICE_KEYBOARD, 13),
+            (0, DEVICE_MOUSE, 0),
+            (0, DEVICE_MOUSE, 1),
+            (1, DEVICE_MOUSE, 0),
+            (0, DEVICE_MOUSE, 2),
+        ]
+        .map(|(port, device, id)| host::input_state(port, device, 0, id));
+        CALLS.with_borrow_mut(|c| {
+            c.ran += 1;
+            c.seen.push(held);
+            c.order.push("run");
+        });
     }
     unsafe extern "C" fn reset() {
         CALLS.with_borrow_mut(|c| c.resets += 1);
@@ -711,6 +733,7 @@ mod tests {
     unsafe extern "C" fn unserialize(_: *const c_void, n: usize) -> bool {
         CALLS.with_borrow_mut(|c| {
             c.restores.push(n);
+            c.order.push("restore");
             c.restores.len() > c.fails
         })
     }
@@ -722,7 +745,9 @@ mod tests {
     unsafe extern "C" fn state(_: crate::ffi::InputStateFn) {}
     unsafe extern "C" fn info(_: *mut SystemInfo) {}
     unsafe extern "C" fn av(_: *mut crate::ffi::SystemAvInfo) {}
-    unsafe extern "C" fn port(_: c_uint, _: c_uint) {}
+    unsafe extern "C" fn port(_: c_uint, _: c_uint) {
+        CALLS.with_borrow_mut(|c| c.order.push("plug"));
+    }
     unsafe extern "C" fn load(_: *const GameInfo) -> bool {
         true
     }
@@ -842,5 +867,107 @@ mod tests {
         let mut c = core(99);
         assert!(c.restore(b"four").is_err());
         CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran), (0, 0)));
+    }
+    fn pressed(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn test_keys_and_ports() {
+        // The Spectrum's wiring (test_zx.py): pad 1 answers on port 1, where Fuse reads a
+        // Kempston, and holds the keys a game may read for the same way.
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(0);
+        c.pads = vec![1];
+        c.wiring = [("right".to_string(), vec!["k:p".to_string(), "k:d".to_string()])].into();
+        c.run(1, &pressed(&["right"])).unwrap();
+        c.run(1, &pressed(&["k:return"])).unwrap();
+        c.run(1, &pressed(&[])).unwrap();
+        CALLS.with_borrow(|x| {
+            assert_eq!(x.seen, [[1, 0, 1, 1, 0, 0, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0, 0, 0], [0; 9]]);
+            assert!(!x.order.contains(&"plug"), "Fuse's port 1 stays a Kempston");
+        });
+    }
+
+    #[test]
+    fn test_the_mouse_moves_only_while_held() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(0);
+        c.run(1, &pressed(&["m:x5", "m:y-3", "m:click"])).unwrap();
+        c.run(1, &pressed(&[])).unwrap();
+        CALLS.with_borrow(|x| assert_eq!(x.seen, [[0, 0, 0, 0, 0, 5, -3, 0, 1], [0; 9]]));
+    }
+
+    #[test]
+    fn test_a_restore_lets_go_first() {
+        // Fuse keeps a key held before a restore down after it: GLAZX's hidden key 1 took
+        // Right's place in the poke (2026-12-15). One frame holding nothing is run first, only
+        // when the last frame held something.
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = core(0);
+        c.run(3, &pressed(&["k:1"])).unwrap();
+        c.restore(b"four").unwrap();
+        c.restore(b"four").unwrap();
+        CALLS.with_borrow(|x| assert_eq!(x.order, ["run", "run", "run", "run", "restore", "restore"]));
+    }
+
+    /// The made-up drive's: whether the disk is out, the image in it, and the calls made.
+    static DRIVE: Mutex<(bool, u32, Vec<String>)> = Mutex::new((false, 0, Vec::new()));
+
+    unsafe extern "C" fn eject(out: bool) -> bool {
+        let mut d = DRIVE.lock().unwrap();
+        d.0 = out;
+        d.2.push(if out { "out" } else { "in" }.into());
+        true
+    }
+    unsafe extern "C" fn index() -> c_uint {
+        DRIVE.lock().unwrap().1
+    }
+    unsafe extern "C" fn pick(i: c_uint) -> bool {
+        let mut d = DRIVE.lock().unwrap();
+        d.1 = i;
+        d.2.push(format!("pick {i}"));
+        true
+    }
+    unsafe extern "C" fn two() -> c_uint {
+        2
+    }
+    unsafe extern "C" fn path_of(i: c_uint, buf: *mut std::ffi::c_char, size: usize) -> bool {
+        let path = CString::new(format!("/tmp/side{}.d64", i + 1)).unwrap();
+        assert!(path.as_bytes_with_nul().len() <= size);
+        buf.copy_from(path.as_ptr(), path.as_bytes_with_nul().len());
+        true
+    }
+
+    #[test]
+    fn test_a_swap_holds_the_disk_out_then_puts_it_in() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table = DiskControl {
+            set_eject_state: Some(eject),
+            get_image_index: Some(index),
+            set_image_index: Some(pick),
+            get_num_images: Some(two),
+            get_image_path: Some(path_of),
+            ..DiskControl::default()
+        };
+        let mut c = core(0);
+        let mut version: c_uint = 0;
+        // SAFETY: what a core hands over: its table, and an int to fill in.
+        unsafe {
+            assert!(host::environment(ENV_SET_DISK_CONTROL_EXT_INTERFACE, &mut table as *mut DiskControl as *mut c_void));
+            assert!(host::environment(ENV_GET_DISK_CONTROL_INTERFACE_VERSION, &mut version as *mut c_uint as *mut c_void));
+        }
+        assert_eq!((version, c.disks(), c.disk_label(1).as_str()), (1, Some((2, 0)), "side2.d64"));
+        let drive = || DRIVE.lock().unwrap().clone();
+        c.run(3, &pressed(&["d:2"])).unwrap();
+        assert_eq!((drive().0, drive().1), (true, 1));
+        c.run(1, &pressed(&["d:2"])).unwrap(); // still held: nothing more
+        c.run(1, &pressed(&[])).unwrap();
+        assert_eq!(drive().2, ["out", "pick 1", "in"]);
+        c.run(1, &pressed(&["d:3"])).unwrap(); // no third image: the disk stays in
+        assert_eq!(drive().2, ["out", "pick 1", "in"]);
+        assert!(!drive().0);
+        CALLS.with_borrow(|x| assert!(x.seen.iter().all(|s| *s == [0; 9]), "the core is never asked for it"));
+        host().disks = None;
     }
 }
