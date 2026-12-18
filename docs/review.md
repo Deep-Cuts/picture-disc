@@ -35,6 +35,11 @@ pictures sit in buckets, and you drag them where they belong:
   its x) to leave it out. A picture can go to either bucket, whichever kind
   the rules took it for; hover one for buttons that do the same as a drag.
 
+**Still needs gameplay** (and **Still needs a title**) is for a game whose
+pictures are worth showing but aren't the real thing: a menu, a name entry
+screen, a faded title. Keep them, press the button, and the next capture
+goes on trying for that game. An empty bucket needs one anyway.
+
 Then **Done** (Enter, Space or G) keeps what is in the buckets and goes to
 the next game. A game that is right as it stands is one key.
 
@@ -42,13 +47,16 @@ the next game. A game that is right as it stands is one key.
 |---|---|---|
 | Enter, Space, G | Done | keep the buckets as they are; next game |
 | B | Nothing usable here | empty both buckets; next game |
+| N | Still needs gameplay | keep these, but go on looking for real play |
+| T | Still needs a title | the same for the title |
 | right, down | Skip | next game, marking nothing |
 | left, up | Back | the game before |
 | U or Ctrl+Z | | undo the last drag or Done, and go back to its game |
 
 What Done writes: the first picture of a bucket is `best`, the ones after it
 `ok` with their place in the ref (`@2`), a kept picture you left out `bad`
-with no reason, and an empty bucket `none` (so `batch --by-game` plays the
+with no reason, and an empty bucket `none`. **Still needs** puts `more` in
+the first picture's ref; like a `none`, it keeps the game unfinished (so `batch --by-game` plays the
 game's next copy). `verdicts replay` doesn't hold a `bad` with no reason, or a
 picture moved to the other bucket, against the rules.
 
