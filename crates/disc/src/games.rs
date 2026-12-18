@@ -3,7 +3,8 @@
 //! An old computer's library holds the same game many times over, beside second sides that don't
 //! start by themselves, loose pieces and tools: 13,000 C64 files were 4,500 games (2026-12-18).
 //! `batch --by-game` plays a game's best copy and goes on to its next one only when no copy yet
-//! gave a title and gameplay both. What a game is comes from
+//! gave a title and gameplay both. A picture marked bad in `<work>/verdicts.tsv` is none, so a
+//! batch after a review plays the next copy of the games it turned down. What a game is comes from
 //!
 //! - `<work>/games/<system>.tsv`, when there is one: a line a file, `kind, game, sha1s, name`, in
 //!   the order to try them (Liner Notes writes it: `linernotes games SYSTEM`). `sha1s` are the
@@ -22,6 +23,7 @@ use serde_json::Value;
 use crate::batch::{self, Dump};
 use crate::library::{self, File, DISKS_MOST};
 use crate::systems;
+use crate::verdicts;
 
 /// One file to play, in its place in the order.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,13 +91,29 @@ fn folders(dumps: &[Dump], system: &str, paths: &Paths, root: &Path) -> Vec<Play
     rows.into_iter().map(|(game, _, _, sha1)| Play { known: true, name: game.clone(), game, sha1s: vec![sha1.into()] }).collect()
 }
 
-fn kept(report: &Value, kind: &str) -> bool {
-    report["ok"] == true && report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind))
+/// What the work folder's verdicts turn down: (system, sha1, kind, take), the take `*` when none of
+/// the kind's is good.
+type Bad = HashSet<(String, String, String, String)>;
+
+fn bad(work: &Path) -> Result<Bad, String> {
+    let path = work.join("verdicts.tsv");
+    if !path.is_file() {
+        return Ok(Bad::new());
+    }
+    Ok(verdicts::read(&path)?.into_iter().filter(|v| ["bad", "none"].contains(&v.verdict.as_str())).map(|v| v.key()).collect())
+}
+
+/// Whether a report kept a take of this kind that nobody has marked bad.
+fn kept(report: &Value, kind: &str, bad: &Bad) -> bool {
+    let word = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let says = |take: String| bad.contains(&(word(&report["system"]), word(&report["sha1"]), kind.to_string(), take));
+    let marked = |t: &Value| !bad.is_empty() && (says("*".into()) || says(word(&t["take"])));
+    report["ok"] == true && report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind && !marked(t)))
 }
 
 /// Whether a report kept a title and gameplay both.
-fn both(report: &Value) -> bool {
-    kept(report, "title") && kept(report, "snap")
+fn both(report: &Value, bad: &Bad) -> bool {
+    kept(report, "title", bad) && kept(report, "snap", bad)
 }
 
 /// The reports to look at for each game, in its list's order and by its name there: the copy that
@@ -104,6 +122,7 @@ fn both(report: &Value) -> bool {
 /// list doesn't name is left out.
 pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String> {
     let systems: BTreeSet<String> = reports.iter().filter_map(|r| r["system"].as_str().map(String::from)).collect();
+    let bad = bad(work)?;
     let mut out = Vec::new();
     let mut left = reports;
     for system in systems {
@@ -132,8 +151,8 @@ pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String
             }
         }
         for (p, copies) in games {
-            let first = |kind: &str| copies.iter().position(|r| kept(r, kind));
-            let show: BTreeSet<usize> = match copies.iter().position(|r| both(r)) {
+            let first = |kind: &str| copies.iter().position(|r| kept(r, kind, &bad));
+            let show: BTreeSet<usize> = match copies.iter().position(|r| both(r, &bad)) {
                 Some(i) => [i].into(),
                 None => first("title").into_iter().chain(first("snap")).collect(),
             };
@@ -161,6 +180,7 @@ pub struct Games {
     at: HashMap<(String, String), usize>,
     /// Dumps that gave a title and gameplay both.
     both: HashSet<usize>,
+    bad: Bad,
     /// Dumps this batch has played: none is played twice, whatever became of it.
     played: HashSet<usize>,
 }
@@ -198,7 +218,7 @@ impl Games {
                 }
             }
         }
-        let mut out = Games { games, at, both: HashSet::new(), played: HashSet::new() };
+        let mut out = Games { games, at, both: HashSet::new(), bad: bad(work)?, played: HashSet::new() };
         for (i, d) in dumps.iter().enumerate() {
             out.look(i, d, work);
         }
@@ -206,7 +226,7 @@ impl Games {
     }
 
     fn look(&mut self, i: usize, d: &Dump, work: &Path) {
-        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r)) {
+        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r, &self.bad)) {
             self.both.insert(i);
         }
     }
