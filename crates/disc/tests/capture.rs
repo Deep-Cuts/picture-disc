@@ -196,6 +196,20 @@ fn pinned_cores_walk_the_made_up_c64_game() {
 }
 
 #[test]
+fn a_c64_game_named_like_vices_temp_folder_loads() {
+    // VICE took any dump whose name begins with "temp" for one in its TEMP folder, and crashed.
+    if pinned("vice_x64sc").is_none() {
+        return;
+    }
+    let (dir, game) = made_up("temple", true);
+    let temple = dir.0.join("Temple.prg");
+    std::fs::rename(game, &temple).unwrap();
+    let Some((_work, r)) = capture(temple.to_str().unwrap(), "vice_x64sc", &["--walk", "--seconds", "120"]) else { return };
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(first(&r, "title").is_some() && first(&r, "snap").is_some(), "{}", r["takes"]);
+}
+
+#[test]
 fn the_fast_c64_walks_the_made_up_game_and_repeats() {
     // vice_x64, the C64's alternate: its walk reaches the title and play, and run again from
     // power-on in another process it gives every take.
