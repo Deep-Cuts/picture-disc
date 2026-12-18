@@ -1,15 +1,16 @@
 # Core patches
 
 Patches to the pinned cores (`cores/cores.toml`), in a folder per source
-repository: `vice/` is libretro/vice-libretro, which both `vice_x64sc` and
-`vice_x64` are built from. A core is built with the patches its table in
+repository: `fuse/` is libretro/fuse-libretro and `vice/` is
+libretro/vice-libretro, which both `vice_x64sc` and `vice_x64` are built from. A core is built with the patches its table in
 `cores.toml` lists, in that order, and no others: `vice_x64sc` with all of
 `vice/`, `vice_x64` with all but `0003` and `0005`, which are x64sc's.
 
 **Licence.** Each patch changes a core's source, so it carries that core's
 licence, not this repository's MIT licence: everything under `vice/` is
-GPL-2.0-or-later, as VICE is. Keeping them here, in the open, is what lets a
-core built with them be handed on with its source.
+GPL-2.0-or-later, as VICE is, and under `fuse/` too, as Fuse is. Keeping them
+here, in the open, is what lets a core built with them be handed on with its
+source.
 
 **Building.** `picture-disc cores build` applies them to a checkout at the
 pin with `git apply`, after checking each file against the sha256 in
@@ -44,3 +45,10 @@ and what it saves.
   before the frame runs, with no random delay, and on Linux a state of x64sc
   is the core's whole memory, so it repeats the run it was saved in. It
   changes frames. The states load only in the process that saved them.
+- `fuse/0001-hold-sound-while-loading.patch`: Fuse keeps its sound synths
+  while a tape loads fast, instead of deleting and building them again each
+  time the tape stops. Some loaders stop it thousands of times: 82 of the
+  library's 27,949 Spectrum dumps hit the 120 s CPU cap there. Of three
+  tried, Dangerous Kiss fell from 80.6 to 11.7 s, and Alien and Colour Clash
+  finished in 46 and 74 s. The same RAM and pictures on 40 of 40 tapes, with
+  fire and without (2026-12-18).
