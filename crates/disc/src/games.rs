@@ -32,6 +32,8 @@ pub struct Play {
     pub game: String,
     /// The file's sha1, then its later disks'.
     pub sha1s: Vec<String>,
+    /// The game's name, as the list gives it.
+    pub name: String,
 }
 
 /// A system's list in the work folder.
@@ -45,7 +47,7 @@ pub fn read(text: &str) -> Result<Vec<Play>, String> {
     for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         let cells: Vec<&str> = line.split('\t').collect();
         let bad = |why: &str| Err(format!("line {}: {why}", n + 1));
-        let [kind, game, sha1s, _name] = cells[..] else { return bad("not kind, game, sha1s, name") };
+        let [kind, game, sha1s, name] = cells[..] else { return bad("not kind, game, sha1s, name") };
         if !["game", "other"].contains(&kind) {
             return bad("the kind is neither game nor other");
         }
@@ -53,7 +55,7 @@ pub fn read(text: &str) -> Result<Vec<Play>, String> {
         if sha1s.iter().any(|s| s.len() != 40 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
             return bad("not a sha1");
         }
-        out.push(Play { known: kind == "game", game: game.into(), sha1s });
+        out.push(Play { known: kind == "game", game: game.into(), sha1s, name: name.into() });
     }
     Ok(out)
 }
@@ -84,13 +86,66 @@ fn folders(dumps: &[Dump], system: &str, paths: &Paths, root: &Path) -> Vec<Play
         })
         .collect();
     rows.sort();
-    rows.into_iter().map(|(game, _, _, sha1)| Play { known: true, game, sha1s: vec![sha1.into()] }).collect()
+    rows.into_iter().map(|(game, _, _, sha1)| Play { known: true, name: game.clone(), game, sha1s: vec![sha1.into()] }).collect()
+}
+
+fn kept(report: &Value, kind: &str) -> bool {
+    report["ok"] == true && report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind))
 }
 
 /// Whether a report kept a title and gameplay both.
 fn both(report: &Value) -> bool {
-    let has = |kind: &str| report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind));
-    report["ok"] == true && has("title") && has("snap")
+    kept(report, "title") && kept(report, "snap")
+}
+
+/// The reports to look at for each game, in its list's order and by its name there: the copy that
+/// gave a title and gameplay both; else the first with a title and the first with gameplay; else
+/// the first that was captured. A report of a system with no list is kept as it is, and one its
+/// list doesn't name is left out.
+pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String> {
+    let systems: BTreeSet<String> = reports.iter().filter_map(|r| r["system"].as_str().map(String::from)).collect();
+    let mut out = Vec::new();
+    let mut left = reports;
+    for system in systems {
+        let (mine, rest): (Vec<Value>, Vec<Value>) = left.into_iter().partition(|r| r["system"] == system.as_str());
+        left = rest;
+        let list = list_path(work, &system);
+        if !list.is_file() {
+            out.extend(mine);
+            continue;
+        }
+        let said = |e: String| format!("{}: {e}", list.display());
+        let plays = read(&std::fs::read_to_string(&list).map_err(|e| said(e.to_string()))?).map_err(said)?;
+        let by: HashMap<&str, &Value> = mine.iter().filter_map(|r| Some((r["sha1"].as_str()?, r))).collect();
+        let mut games: Vec<(&Play, Vec<&Value>)> = Vec::new();
+        let mut place: HashMap<&str, usize> = HashMap::new();
+        for p in &plays {
+            let Some(&r) = by.get(p.sha1s[0].as_str()) else { continue };
+            match place.get(p.game.as_str()).filter(|_| p.known) {
+                Some(&g) => games[g].1.push(r),
+                None => {
+                    if p.known {
+                        place.insert(&p.game, games.len());
+                    }
+                    games.push((p, vec![r]));
+                }
+            }
+        }
+        for (p, copies) in games {
+            let first = |kind: &str| copies.iter().position(|r| kept(r, kind));
+            let show: BTreeSet<usize> = match copies.iter().position(|r| both(r)) {
+                Some(i) => [i].into(),
+                None => first("title").into_iter().chain(first("snap")).collect(),
+            };
+            let show = if show.is_empty() { [0].into() } else { show };
+            for i in show {
+                let mut r = copies[i].clone();
+                r["name"] = p.name.as_str().into();
+                out.push(r);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One game of a system: its copies' places among the batch's dumps, best first.

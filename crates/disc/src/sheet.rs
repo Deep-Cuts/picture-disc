@@ -239,16 +239,20 @@ impl Rng {
 }
 
 /// Write the contact sheet; returns its path and how many dumps it shows. `sample` picks
-/// that many dumps at random (the 200-take check before a first release). Err for a
-/// verdicts.tsv it can't read.
+/// that many dumps at random (the 200-take check before a first release); `by_game` shows a game's
+/// best copy, not every file (games::one_a_game). Err for a verdicts.tsv or games list it can't read.
 pub fn build(
     work: &Path,
     system: Option<&str>,
     sample: Option<usize>,
     out: Option<&Path>,
     seed: Option<i64>,
+    by_game: bool,
 ) -> Result<(PathBuf, usize), String> {
     let mut picked = reports(work, system);
+    if by_game {
+        picked = crate::games::one_a_game(picked, work)?;
+    }
     if let Some(k) = sample.filter(|k| *k < picked.len()) {
         let keep = Rng::new(seed).sample(picked.len(), k);
         picked = picked.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, r)| r).collect();

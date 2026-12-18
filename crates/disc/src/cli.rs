@@ -146,6 +146,9 @@ struct SheetArgs {
     /// N dumps at random, for the check before a release
     #[arg(long, value_name = "N")]
     sample: Option<usize>,
+    /// one card a game, its best copy's, by the games lists in <work>/games
+    #[arg(long)]
+    by_game: bool,
     /// the sample's random seed, to draw the same sample again
     #[arg(long)]
     seed: Option<i64>,
@@ -848,7 +851,7 @@ pub fn as_uri(p: &Path) -> String {
 
 fn cmd_sheet(a: SheetArgs) -> i32 {
     let work = work_folder(a.work.as_deref());
-    let (path, n) = match sheet::build(&work, a.system.as_deref(), a.sample, a.out.as_deref(), a.seed) {
+    let (path, n) = match sheet::build(&work, a.system.as_deref(), a.sample, a.out.as_deref(), a.seed, a.by_game) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("sheet: {e}");

@@ -138,7 +138,7 @@ impl Sheet {
 #[test]
 fn test_the_page_holds_each_dump_kept_first_then_its_rejects_best_first() {
     let s = Sheet::new("order");
-    let (path, n) = sheet::build(&s.work, Some("nes"), None, None, None).unwrap();
+    let (path, n) = sheet::build(&s.work, Some("nes"), None, None, None, false).unwrap();
     assert_eq!((path.clone(), n), (s.work.join("sheet-nes.html"), 2));
     let page = s.page(&path);
     let names: Vec<&str> = page["dumps"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
@@ -179,7 +179,7 @@ fn test_the_page_holds_each_dump_kept_first_then_its_rejects_best_first() {
 fn test_frames_are_named_from_where_the_page_is() {
     let s = Sheet::new("rel");
     let out = s.work.join("elsewhere").join("s.html");
-    sheet::build(&s.work, Some("gb"), None, Some(&out), None).unwrap();
+    sheet::build(&s.work, Some("gb"), None, Some(&out), None, false).unwrap();
     assert_eq!(s.page(&out)["dumps"][0]["takes"][0]["src"], format!("../frames/gb/{}/{}.png", rep("ef", 20), rep("8", 16)));
 }
 
@@ -190,7 +190,7 @@ fn test_the_page_script_parses() {
         return;
     }
     let s = Sheet::new("node");
-    let page = std::fs::read_to_string(sheet::build(&s.work, Some("nes"), None, None, None).unwrap().0).unwrap();
+    let page = std::fs::read_to_string(sheet::build(&s.work, Some("nes"), None, None, None, false).unwrap().0).unwrap();
     let start = page.find("<script>\n").unwrap() + "<script>\n".len();
     let script = &page[start..start + page[start..].find("</script>").unwrap()];
     let file = s.work.join("page.js");
@@ -203,10 +203,10 @@ fn test_the_page_script_parses() {
 #[test]
 fn test_a_sample_is_that_many_dumps_and_the_same_for_a_seed() {
     let s = Sheet::new("sample");
-    let (_, n) = sheet::build(&s.work, None, Some(2), None, Some(3)).unwrap();
+    let (_, n) = sheet::build(&s.work, None, Some(2), None, Some(3), false).unwrap();
     let shas = |p: &Value| p["dumps"].as_array().unwrap().iter().map(|d| d["sha1"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     let first = shas(&s.page(&s.work.join("sheet-all-sample.html")));
-    sheet::build(&s.work, None, Some(2), None, Some(3)).unwrap();
+    sheet::build(&s.work, None, Some(2), None, Some(3), false).unwrap();
     assert_eq!((n, first.len()), (2, 2));
     assert_eq!(shas(&s.page(&s.work.join("sheet-all-sample.html"))), first);
 }
@@ -219,7 +219,7 @@ fn test_the_page_opens_with_the_marks_so_far() {
         &[v("nes", &s.a, "snap", &rep("2", 16), "best", "", "#4"), v("gb", &rep("ef", 20), "title", &rep("8", 16), "ok", "", "")],
     )
     .unwrap();
-    let marks = &s.page(&sheet::build(&s.work, Some("nes"), None, None, None).unwrap().0)["marks"];
+    let marks = &s.page(&sheet::build(&s.work, Some("nes"), None, None, None, false).unwrap().0)["marks"];
     assert_eq!(marks, &json!({format!("nes:{}:snap:{}", s.a, rep("2", 16)): {"verdict": "best", "reason": "", "ref": "#4", "day": DAY}}));
 }
 

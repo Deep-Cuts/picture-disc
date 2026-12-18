@@ -11,6 +11,7 @@ you open in a browser straight from the work folder. Nothing runs a server.
 ./picture-disc sheet --system nes             # every captured NES dump
 ./picture-disc sheet --system nes --sample 200 --seed 1   # 200 at random, the same 200 for seed 1
 ./picture-disc sheet                          # every system on one sheet
+./picture-disc sheet --system c64 --by-game   # a card a game, its best copy's
 ```
 
 It prints the sheet's `file://` address. The sheet is
