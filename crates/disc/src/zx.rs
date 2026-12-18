@@ -392,6 +392,50 @@ impl Font {
     }
 }
 
+/// The text on a Spectrum screen in the ROM's font, in either colour of its cells: 24 rows of 32
+/// characters less their trailing spaces, a cell of anything else a space. A walk reads its menus
+/// by this (walk::Reader::Zx), and BASIC's own words tell its screen from a game's (basic_says).
+pub fn read(pixels: &[u32], width: usize, height: usize) -> String {
+    static CHARS: LazyLock<HashMap<Glyph, char>> = LazyLock::new(|| {
+        let byte = |g: &str, k: usize| u8::from_str_radix(&g[2 * k..2 * k + 2], 16).expect("ten hex digits");
+        // 0x60 is the pound sign and 0x7F the copyright sign.
+        let chars = (0x21..=0x7Fu8).map(|c| match c {
+            0x60 => '\u{a3}',
+            0x7F => '\u{a9}',
+            c => c as char,
+        });
+        ROM_FONT.split_whitespace().map(|g| [0, 1, 2, 3, 4].map(|k| byte(g, k))).zip(chars).collect()
+    });
+    let mut known: HashMap<u64, char> = HashMap::new();
+    let mut rows: Vec<String> = Vec::new();
+    for (k, px) in grid(pixels, width, height).enumerate() {
+        if k % 32 == 0 {
+            rows.push(String::new());
+        }
+        let first = px[0];
+        let c = if px.iter().all(|&p| p == first) {
+            ' '
+        } else {
+            let ink = px.iter().fold(0u64, |m, &p| m << 1 | u64::from(p == first));
+            *known.entry(ink).or_insert_with(|| {
+                let of = |m: u64| CHARS.get(&glyph(m.to_be_bytes())).copied();
+                of(ink).or_else(|| of(!ink)).unwrap_or(' ')
+            })
+        };
+        rows.last_mut().expect("a row").push(c);
+    }
+    rows.iter().map(|r| r.trim_end()).collect::<Vec<_>>().join("\n")
+}
+
+/// What only BASIC itself writes: a report ("0 OK, 0:1", "R Tape loading error, 0:1"), a
+/// loader's lines ("Program: name"), the machine's copyright line, a listing's lines.
+pub const BASIC_SAID: &str = r"^[0-9A-R] [A-Z][A-Z ,=]+, ?\d+:\d+|R TAPE LOADING|^\s?(?:PROGRAM|BYTES|NUMBER ARRAY|CHARACTER ARRAY): |1982 (?:SINCLAIR RESEARCH|AMSTRAD)|^\s{0,3}\d{1,4}[ >]\s?(?:REM|LET|PRINT|GO|IF|FOR|INPUT|POKE|BORDER|DATA|DIM|CLEAR|LOAD|RANDOMIZE|NEXT|PAPER|INK|CLS|PAUSE|READ|DEF|STOP|RETURN|PLOT|DRAW|BEEP|SAVE|RUN|OVER|BRIGHT|FLASH|RESTORE)\b";
+
+/// Whether a screen's text holds any of BASIC_SAID, or next to nothing (a prompt's cursor).
+pub fn basic_says(text: &str) -> bool {
+    text.chars().filter(|c| !c.is_whitespace()).count() < 6 || crate::walk::machine_text(text, BASIC_SAID)
+}
+
 /// Whether a colour is one of BASIC's own: black, or the white (not bright) of its paper
 /// and border, a light grey in every palette (Fuse Standard's 0xC6C6C6, 0xC6C3C6 as the
 /// core's 16-bit pixels give it).
