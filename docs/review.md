@@ -53,6 +53,11 @@ the next game. A game that is right as it stands is one key.
 | left, up | Back | the game before |
 | U or Ctrl+Z | | undo the last drag or Done, and go back to its game |
 
+A game nobody has marked opens with an agent's picks in the buckets when the
+work folder's `suggestions.tsv` has some ([suggestions.md](suggestions.md)), and says
+so by its name. Done is what makes them marks, so every picture that goes out
+was still looked at.
+
 What Done writes: the first picture of a bucket is `best`, the ones after it
 `ok` with their place in the ref (`@2`), a kept picture you left out `bad`
 with no reason, and an empty bucket `none`. **Still needs** puts `more` in
