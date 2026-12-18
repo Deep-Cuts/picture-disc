@@ -119,6 +119,7 @@ make = ["make", "-f", "Makefile.libretro"]
 output = "fuse_libretro.so"
 patches = [
   { file = "fuse/0001-hold-sound-while-loading.patch", sha256 = "b285f293f406a9ae0ed302e02792c574dc45157d28ce7569e3f54d62f38d6a34", changes_frames = false },
+  { file = "fuse/0002-whole-states.patch", sha256 = "4adcb60c26af0ea1435cf0d18cae572e5090d67c92fa101de03cb8054ecb7b80", changes_frames = true, whole_states = true },
 ]
 flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto"]
 train = [

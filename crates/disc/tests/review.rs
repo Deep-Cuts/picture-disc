@@ -442,7 +442,14 @@ impl Work {
     fn dump(&self, system: &str, sha1: &str, kept: &[&str], o: Dump) -> HashMap<String, String> {
         let core = systems::get(system).unwrap().core;
         let commit = o.commit.map_or_else(|| cores::pins()[core].commit.clone(), String::from);
-        let recipe = json!({"runner": run::RUNNER, "core": core, "core_commit": commit, "options": {}, "inputs": [], "bios": null});
+        let mut recipe = json!({"runner": run::RUNNER, "core": core, "core_commit": commit, "options": {}, "inputs": [], "bios": null});
+        // Made by the core at its pin, patches that change frames and all.
+        let pins = cores::pins();
+        let patches: Vec<Value> =
+            pins[core].patches.iter().filter(|p| p.changes_frames).map(|p| json!({"name": p.name(), "sha256": p.sha256[..12]})).collect();
+        if !patches.is_empty() {
+            recipe["core_patches"] = patches.into();
+        }
         let mut report = json!({"ok": true, "system": system, "sha1": sha1, "name": "secret file name.nes",
                                 "recipe": recipe, "recipe_id": run::recipe_id(&recipe).unwrap(), "takes": [], "rejects": []});
         let mut ids = HashMap::new();

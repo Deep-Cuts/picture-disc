@@ -52,3 +52,8 @@ and what it saves.
   tried, Dangerous Kiss fell from 80.6 to 11.7 s, and Alien and Colour Clash
   finished in 46 and 74 s. The same RAM and pictures on 40 of 40 tapes, with
   fire and without (2026-12-18).
+- `fuse/0002-whole-states.patch`: on Linux a state of Fuse is the core's whole
+  memory, as vice/0005 makes VICE's. A .szx snapshot left out the tape's
+  place and the flash phase, so a picture rendered from one often wasn't the
+  picture of the run. It changes frames. The states load only in the process
+  that saved them.
