@@ -22,6 +22,13 @@
 #                   changes_frames  false once `dev purity` has shown the same RAM and
 #                                   pictures with and without it (docs/vice-patches.md).
 #                                   A patch that changes frames makes another pin.
+#   flags         (when tuned) compiler flags added after the makefile's own. They may
+#                 change the speed and the .so, never a frame: docs/core-flags.md
+#                 has what each was measured to give
+#   train         (when tuned) the repository's test games a profile guided build runs
+#                 to see what the core spends its time on, and for how many frames.
+#                 Not for a core with threads of its own: what it counts depends on
+#                 how they fall, and one pin would give more than one .so
 #
 # Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
 # never pinned or built here. Bring your own copy, as
@@ -36,6 +43,11 @@ licence = "GPL-2.0-only"
 licence_file = "COPYING"
 make = ["make", "-f", "Makefile.libretro"]
 output = "gambatte_libretro.so"
+flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto"]
+train = [
+  { game = "libbet", frames = 6000 },
+  { game = "ucity", frames = 6000 },
+]
 
 [fceumm]
 systems = ["nes"]
@@ -46,6 +58,11 @@ licence = "GPL-2.0-or-later"
 licence_file = "Copying"
 make = ["make", "-f", "Makefile.libretro"]
 output = "fceumm_libretro.so"
+flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto"]
+train = [
+  { game = "thwaite", frames = 6000 },
+  { game = "nova", frames = 6000 },
+]
 
 [vice_x64sc]
 systems = ["c64"]
@@ -56,6 +73,11 @@ licence = "GPL-2.0-or-later"
 licence_file = "COPYING"
 make = ["make", "EMUTYPE=x64sc"]
 output = "vice_x64sc_libretro.so"
+flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto", "-fprofile-exclude-files=libretro-wholestate.c"]
+train = [
+  { game = "c64-hop", frames = 4000 },
+  { game = "c64-hopcut", frames = 4000 },
+]
 patches = [
   { file = "vice/0001-audio-video-enable.patch", sha256 = "0511b65001a4960f8d4189e91468d893d55a70bf0785ecc3375df6a708789a62", changes_frames = false },
   { file = "vice/0002-silent-sid-keeps-vices-count.patch", sha256 = "2dd144d5cefa1449971ca0cc7050b6e9ecfb1b44676eeab59475f857d7be520d", changes_frames = false },
@@ -74,6 +96,11 @@ licence = "GPL-2.0-or-later"
 licence_file = "COPYING"
 make = ["make", "EMUTYPE=x64"]
 output = "vice_x64_libretro.so"
+flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto"]
+train = [
+  { game = "c64-hop", frames = 4000 },
+  { game = "c64-hopcut", frames = 4000 },
+]
 patches = [
   { file = "vice/0001-audio-video-enable.patch", sha256 = "0511b65001a4960f8d4189e91468d893d55a70bf0785ecc3375df6a708789a62", changes_frames = false },
   { file = "vice/0002-silent-sid-keeps-vices-count.patch", sha256 = "2dd144d5cefa1449971ca0cc7050b6e9ecfb1b44676eeab59475f857d7be520d", changes_frames = false },
@@ -90,6 +117,13 @@ licence = "GPL-3.0-only"
 licence_file = "LICENSE"
 make = ["make", "-f", "Makefile.libretro"]
 output = "fuse_libretro.so"
+flags = ["-O3", "-ffp-contract=off", "-fvisibility=hidden", "-fno-semantic-interposition", "-flto=auto"]
+train = [
+  { game = "snake", frames = 5000 },
+  { game = "oneway", frames = 5000 },
+  { game = "666", frames = 5000 },
+  { game = "snakez80", frames = 5000 },
+]
 note = "The libretro glue is GPL-3.0 (its README); the Fuse and libspectrum sources inside are GPL-2.0-or-later. Carries the Spectrum's own ROMs inside the core. The zx system (docs/zx.md)."
 
 [dosbox_pure]

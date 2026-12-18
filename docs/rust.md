@@ -907,6 +907,11 @@ median C64 dump from 9.9 s of CPU to 5.8, with walks that end early and three
 more VICE patches. The frame budget, the limits and every idea's result are in
 [c64-cost.md](c64-cost.md).
 
+## What the tuned cores measured (2026-12-18)
+
+[core-flags.md](core-flags.md): compiler flags and a profile guided build for
+every core but DOSBox Pure, and GCC 16 in the place image (973b088c).
+
 ## What the pixel port measured (2026-12-17)
 
 Task f2ecae53 ported frames.py's measures, signatures and pixel rules,
