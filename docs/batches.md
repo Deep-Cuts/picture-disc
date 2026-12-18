@@ -133,3 +133,19 @@ commit in the recipe) and the desktop's by Arch's GCC 16 (`60b85883...`, no
 build record). The desktop took 11.2 min and 37 min of CPU; hoarfrost
 (Ryzen 7 5800XT) 17.0 min and 57 min of CPU, plus 0.6 s to sync the tree,
 2 min to build the image the first time and 0.6 s to bring `work/` back.
+
+Measured 2026-12-17 on the same 59 games with the Rust binary and the patched
+VICE ([vice-patches.md](vice-patches.md)), each place's core built by its own
+image (task cf403097): the image on rime lists `0001-audio-video-enable.patch`
+in its `vice_x64sc` record and has no Python. The 59 reports, the take ids and
+the 208 PNGs are the desktop's byte for byte; only `core_sha256`, and so the
+recipe ids, and the costs differ. All 59 were walked, Street Rod too, which
+has a hand script in the proof set.
+
+| | Jobs | CPU, 59 dumps | Median a dump | Longest |
+|---|---|---|---|---|
+| rime | 6 | 28.2 min | 26.3 s | 63.8 s |
+| The desktop | 8 | 14.5 min | 13.4 s | 34.0 s |
+
+(Median and longest are of the 57 that ran as a batch.) The longest takes half
+the 120 s of CPU a child may use.
