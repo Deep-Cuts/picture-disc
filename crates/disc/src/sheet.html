@@ -142,6 +142,10 @@ body.quick .head h2 { font-size: 24px; }
 .board { display: flex; gap: 40px; align-items: flex-start; }
 .bucket h3, .pool h3 { margin: 0 0 8px; font: 600 13px var(--sans); color: var(--text); }
 .bucket h3 small, .pool h3 small { margin-left: 8px; font: 400 12px var(--sans); color: var(--dim); }
+.need { margin-left: 12px; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; background: transparent;
+        font: 500 12px var(--sans); color: var(--dim); }
+.need:hover { color: var(--text); border-color: var(--dim); }
+.need[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .slots { display: grid; gap: 12px; }
 .slot { position: relative; display: grid; place-items: center; border-radius: 4px; background: var(--panel);
         outline: 1px dashed var(--line2); color: var(--faint); font-size: 13px; text-align: center; }
@@ -197,7 +201,7 @@ body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden;
 <footer class="done-bar">
   <button class="chip-btn" id="back" title="Left arrow">&larr; Back</button>
   <button class="chip-btn nothing" id="nothing" title="B">Nothing usable here</button>
-  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>U</kbd> undoes.</span>
+  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>U</kbd> undoes.</span>
   <button class="chip-btn" id="skip" title="Right arrow">Skip &rarr;</button>
   <button class="big" id="finish">Done</button>
 </footer>
@@ -511,9 +515,11 @@ function step(dir) {
 
 // The quick view: one game, its pictures in buckets you drag between; the next few games' frames load
 // while you look. The buckets are the marks, read back: a bucket's first take is best, the next ones
-// ok with their place in the ref (@2), a kept take left out is bad, and an empty bucket is none.
+// ok with their place in the ref (@2), a kept take left out is bad, and an empty bucket is none. `more`
+// in the first one's ref: these are worth showing, but the game still needs a real one.
 const placeOf = (m) => (!m ? 99 : m.verdict === "best" ? 1 : Number((/(?:^|\s)@(\d+)/.exec(m.ref || "") || [])[1]) || 99);
-const refOf = (old, n) => [(old && old.ref || "").replace(/(^|\s)@\d+/g, "").trim(), n > 1 ? `@${n}` : ""].filter(Boolean).join(" ");
+const refOf = (old, n, more) => [(old && old.ref || "").replace(/(^|\s)(@\d+|more)(?=\s|$)/g, "").trim(), n > 1 ? `@${n}` : more ? "more" : ""]
+  .filter(Boolean).join(" ");
 
 // A game's pictures by take, kept ones first; one the rules judged as both kinds counts once.
 function pictures(d) {
@@ -523,9 +529,13 @@ function pictures(d) {
 }
 
 function buckets(d) {
+  const more = KINDS.filter((kind) => d.takes.some((t) => {
+    const m = marks[keyOf(d, kind, t.take)];
+    return m && m.verdict !== "bad" && /(^|\s)more(\s|$)/.test(m.ref || "");
+  }));
   const draft = drafts[dumpKey(d)];
-  if (draft) return {title: [...draft.title], snap: [...draft.snap]};
-  const out = {};
+  if (draft) return {title: [...draft.title], snap: [...draft.snap], more: draft.more || more};
+  const out = {more};
   for (const kind of KINDS) {
     const rank = new Map();
     if (!marks[keyOf(d, kind, "*")]) {
@@ -550,12 +560,18 @@ function buckets(d) {
 // A picture into a bucket's place, or with no kind out of them. One more than fits pushes the last out.
 function move(d, take, kind, i = 99) {
   const now = buckets(d);
-  const b = {title: now.title.filter((t) => t !== take), snap: now.snap.filter((t) => t !== take)};
+  const b = {title: now.title.filter((t) => t !== take), snap: now.snap.filter((t) => t !== take), more: now.more};
   if (kind) {
     b[kind].splice(Math.min(i, MOST[kind] - 1), 0, take);
     b[kind] = b[kind].slice(0, MOST[kind]);
   }
   if (JSON.stringify(b) !== JSON.stringify(now)) arrange(d, b);
+}
+
+// The game still needs a real title or gameplay, whatever is kept.
+function need(d, kind) {
+  const b = buckets(d);
+  if (b[kind].length) arrange(d, {...b, more: KINDS.filter((k) => b.more.includes(k) !== (k === kind))});
 }
 
 function arrange(d, b) {
@@ -578,7 +594,7 @@ function finish(b) {
       const k = keyOf(d, kind, take);
       const old = marks[k];
       const n = b[kind].indexOf(take) + 1;
-      if (n) edits[k] = {...mk(n > 1 ? "ok" : "best"), ref: refOf(old, n)};
+      if (n) edits[k] = {...mk(n > 1 ? "ok" : "best"), ref: refOf(old, n, b.more.includes(kind))};
       else if (old && old.verdict === "bad") continue;   // with its reason
       else edits[k] = b[kind].length && d.takes.some((t) => t.take === take && t.kind === kind && t.rank != null) ? mk("bad") : null;
     }
@@ -587,7 +603,7 @@ function finish(b) {
   delete drafts[dumpKey(d)];
   next();
 }
-const nothing = () => finish({title: [], snap: []});
+const nothing = () => finish({title: [], snap: [], more: []});
 
 let lifted = null;   // the take being dragged
 function lift(el, take) {
@@ -648,14 +664,17 @@ function board(d, di) {
   const card = (t) => lift(h("div", {class: "card", "data-take": t.take}, img(t, small),
     t.reasons ? h("span", {class: "why"}, t.reasons[0]) : t.by ? h("span", {class: "why by"}, `by ${t.by}`) : null,
     h("span", {class: "to"}, KINDS.map((kind) => h("button", {type: "button", onclick: () => move(d, t.take, kind)}, kindName(kind))))), t.take);
+  // An empty bucket needs one whatever the button says.
+  const flag = (kind, word, key) => h("button", {type: "button", class: "need", title: key, onclick: () => need(d, kind),
+    "aria-pressed": String(!b[kind].length || b.more.includes(kind))}, word);
   d.tiles = [];
   drawn.add(d);
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`)),
     h("div", {class: "board"},
-      h("div", {class: "bucket"}, h("h3", {}, "Title"), slot("title", 0, tall, "Drop the title screen here")),
-      h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal")),
+      h("div", {class: "bucket"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
+      h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal"), flag("snap", "Still needs gameplay", "N")),
         h("div", {class: "slots", style: "grid-template-columns:auto auto"}, [0, 1, 2, 3].map((i) => slot("snap", i, half, "Drop gameplay here"))))),
     drop(h("div", {class: "pool"}, h("h3", {}, "Turned down", h("small", {}, left.length ? "drag one up to use it" : "nothing here")),
       h("div", {class: "cards"}, left.map(card))), d, null));
@@ -945,7 +964,8 @@ document.addEventListener("keydown", (e) => {
     ...common,
     arrowright: next, arrowdown: next, arrowleft: back, arrowup: back,
     enter: () => finish(), " ": () => finish(), g: () => finish(), b: nothing,
-    k: null, x: null, c: null, n: null,
+    n: () => at < N && need(DATA.dumps[at], "snap"), t: () => at < N && need(DATA.dumps[at], "title"),
+    k: null, x: null, c: null,
     escape: () => toast.classList.remove("show"),
   } : {
     ...common,
