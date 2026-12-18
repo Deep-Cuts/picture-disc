@@ -36,7 +36,7 @@ fn capture(rom: &str, core: &str, args: &[&str]) -> Option<(Work, Value)> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
     let work = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-{n}-{core}-{stem}", std::process::id())));
-    let out = Command::new(env!("CARGO_BIN_EXE_picture-disc-rs"))
+    let out = Command::new(env!("CARGO_BIN_EXE_picture-disc"))
         .arg("capture")
         .arg("--work")
         .arg(&work.0)
@@ -100,7 +100,7 @@ fn a_script_presses_and_pins() {
 
 #[test]
 fn libbet_picks_its_fixtures_takes() {
-    // Picked by rule as scripts/record-fixtures runs it (40 s): tests/fixtures/libbet.json.
+    // Picked by rule as `dev record-fixtures` runs it (40 s): tests/fixtures/libbet.json.
     let Some((work, r)) = capture("libbet/libbet.gb", "gambatte", &["--seconds", "40"]) else { return };
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["recipe"]["policy"], "play");
@@ -357,7 +357,7 @@ fn a_dos_cd_over_the_memory_cap() {
     assert!(text.contains("90-01-01 00:00:3"), "{text}");
 }
 
-/// A DOS test game walked as scripts/record-fixtures walks it gives its fixture's takes, and
+/// A DOS test game walked as `dev record-fixtures` walks it gives its fixture's takes, and
 /// each kept one again when rendered again.
 fn walks_to_its_fixture(name: &str) {
     if pinned("dosbox_pure").is_none() {

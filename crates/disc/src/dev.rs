@@ -1,9 +1,8 @@
-//! `picture-disc-rs dev`: hidden commands for the port itself (docs/rust.md, "How each
-//! phase is measured"). `dev timeline` runs a capture with `--at` that writes what the
-//! pixel measures and rules made of it (trace.rs), or without that writes what the
-//! pickers read and were told (a test fixture, pick.rs), for scripts/parity to compare
-//! with the Python runner's; `dev bench` times the pixel pass on fixed frames, Picture Disc's own
-//! PNGs, and prints microseconds per call as JSON lines.
+//! `picture-disc dev`: hidden commands for working on Picture Disc itself. `dev timeline`
+//! picks one dump's takes and writes what the pickers read and were told (a test fixture,
+//! pick.rs), `dev record-fixtures` makes tests/fixtures that way; `dev bench` times the pixel
+//! pass on fixed frames, Picture Disc's own PNGs, and prints microseconds per call as JSON
+//! lines. `dev purity` is purity.rs.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,8 +17,7 @@ use crate::run::{self, Job};
 use crate::systems::{self, System};
 use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 
-/// A capture of frames named, its pixel trace written to `timeline`, or picked, its
-/// fixture written there: the report. A walk (`walk`) or script that picks takes on the C64
+/// A capture that picks its takes, its fixture written to `timeline`: the report. A walk (`walk`) or script that picks takes on the C64
 /// runs again from power-on, as capture's do (run::twice).
 #[allow(clippy::too_many_arguments)]
 pub fn timeline(
@@ -28,7 +26,6 @@ pub fn timeline(
     out: &Path,
     system: Option<&str>,
     seconds: f64,
-    at: &[i64],
     script: Option<&Path>,
     walk: bool,
     timeline: &Path,
@@ -44,7 +41,7 @@ pub fn timeline(
         out: abs(out),
         system: system.map(String::from),
         seconds,
-        at: at.to_vec(),
+        at: Vec::new(),
         script,
         memory_mb: run::MEMORY_MB,
         cpu_seconds: run::CPU_SECONDS,
@@ -118,7 +115,7 @@ fn record(name: &str, file: &str, tests: &Path, cores: &Path, tmp: &Path, to: &P
     let system = dump.system.ok_or("no system reads it")?;
     let core = crate::cli::core_path(cores, system, None);
     let run = |script: Option<&Path>, walk: bool, seconds: f64, out: &Path| {
-        let r = timeline(&core, &rom, &tmp.join(name), None, seconds, &[], script, walk, out);
+        let r = timeline(&core, &rom, &tmp.join(name), None, seconds, script, walk, out);
         if r["ok"] == true {
             Ok(r)
         } else {

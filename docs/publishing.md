@@ -169,5 +169,5 @@ check; the forms moved to Deep-Cuts/pressings.
   152 bytes for a three-letter system id, 5 to 12.5% of a 1.2 to 3 KB frame.
 - **Checked 2026-12-16:** a scratch masters filled by `publish` passes
   Liner Notes' `press check-masters`, and fails it once a frame line
-  withdraws a take still there (`tests/test_publish.py`, run when a
+  withdraws a take still there (`crates/disc/tests/review.rs`, run when a
   liner-notes checkout sits beside this one).

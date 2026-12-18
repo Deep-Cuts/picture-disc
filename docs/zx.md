@@ -155,7 +155,7 @@ after each press spent all 24 on them before the ride
 answer), and the tutorial page gave way to the ride with no cut, so the
 title's "logo" was every cell the two share (it now ends at the press that
 left the title). No test game needs the number-key pokes; a made-up one
-covers them (`tests/test_zx.py`).
+covers them (`crates/disc/tests/zx.rs`).
 
 ZalaXa (whose engine's licence is unclear, so it is not in the tests and
 was not run again) had no title on 2026-12-15: its stars-and-logo title was
@@ -186,15 +186,15 @@ Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 2026-12-16's pokes and cells, 68 MB at its peak, a 49 KB state. Takes are
 0.6 to 2.5 KB.
 
-On 53 files (these games and 46 library dumps, 2026-12-17) Python took
+On 53 files (these games and 46 library dumps, 2026-12-17) the Python build took
 7.25 s at the median and the Rust build 1.01 s, for the same reports, takes
 and PNGs ([rust.md](rust.md), "What the Spectrum port measured").
 
 ## Tests
 
 Snake (MIT), A World of One-Way (Apache-2.0) and 666 (ISC) are in
-`tests/roms/`, with fixtures (`tests/test_pick.py`) and live runs at the
-pin (`tests/test_cores.py`): One-Way, 666 and Snake's `.z80` snapshot
+`tests/roms/`, with fixtures (`crates/disc/tests/pick.rs`) and live runs at the
+pin (`crates/disc/tests/capture.rs`): One-Way, 666 and Snake's `.z80` snapshot
 (below) walked, Snake's tape by its per-dump script
 (`tests/scripts/zx/<sha1>.json`), so a script on a real Spectrum line stays
 covered.
@@ -210,19 +210,19 @@ found to take GLAZX's place: ParaZXland (GPL-3.0) built its loading screen
 from Craiyon pictures, No Future's loading screen and tune have
 no stated source, and 7.7.7.7's loading screen is a photograph. What they
 covered is kept by Snake's script and by made-up tests
-(`tests/test_pick.py`): a frame round the screen isn't a logo, and a screen
+(`crates/disc/tests/pick.rs`): a frame round the screen isn't a logo, and a screen
 is poked again only after the press that showed it.
 
 A real `.z80` snapshot run went with 3D Dungeon. No openly licensed game
 shipped as a snapshot was found to take its place, so Snake's tape is made
-into one (`tests/zxsnap.py`, `tests/roms/snakez80`, 2026-12-16): run 250
+into one (`crates/disc/tests/zx.rs`, `tests/roms/snakez80`, 2026-12-16): run 250
 frames under the pinned Fuse to its menu, the core's state (Fuse saves an
 SZX snapshot) rewritten as a 48K `.z80` version 3, RAM and registers only.
 It is made again byte for byte at the pin. Walked, it keeps the same menu
 as the tape (the same take id) and its first level at skill 5. It opens on
 the game, not on BASIC, so BASIC's own screen (`boot`) is met on a real
-run no more; `tests/test_zx.py` covers it with no core.
+run no more; `crates/disc/tests/zx.rs` covers it with no core.
 
-`tests/test_zx.py` covers tapes, loading screens, the font check, BASIC's
+`crates/disc/tests/zx.rs` covers tapes, loading screens, the font check, BASIC's
 screen, the keyboard, the number-key pokes, the snapshot's rewriting and
 the walk with no core.

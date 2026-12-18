@@ -173,7 +173,7 @@ fn each_fixture_picks_and_keeps_what_test_pick_says() {
     }
 }
 
-/// Every fixture, pads and walks alike, decides what the Python pickers recorded in it.
+/// Every fixture, pads and walks alike, decides what the pickers recorded in it.
 #[test]
 fn each_fixture_picks_what_it_recorded() {
     let names = names();

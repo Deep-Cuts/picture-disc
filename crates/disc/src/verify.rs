@@ -260,7 +260,7 @@ pub fn problems(sub: &Value, pins: &BTreeMap<String, Pin>) -> Vec<String> {
         let pin = pins.get(system.core);
         if !pin.is_some_and(|p| p.made(recipe)) {
             let short: String = pin.map_or("none", |p| p.commit.as_str()).chars().take(12).collect();
-            out.push(format!("recipe {rid}: its core wasn't built at the pin ({short}); scripts/build-cores builds it there"));
+            out.push(format!("recipe {rid}: its core wasn't built at the pin ({short}); picture-disc cores build builds it there"));
         }
         if let Err(e) = script(recipe) {
             out.push(format!("recipe {rid}: {e}"));
@@ -600,7 +600,12 @@ pub fn verify(
     if !built {
         return Outcome::said(
             "error",
-            vec![format!("{} isn't {} built at its pin {}: scripts/build-cores builds it", core.display(), system.core, &pin.commit[..12])],
+            vec![format!(
+                "{} isn't {} built at its pin {}: picture-disc cores build builds it",
+                core.display(),
+                system.core,
+                &pin.commit[..12]
+            )],
         );
     }
     let capture: &Capture = capture.unwrap_or(&run_capture);

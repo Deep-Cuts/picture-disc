@@ -109,16 +109,16 @@ floppy image: an `.img` or `.ima` of a floppy's size) has them mounted by
 floppy as A: (`dos.drives`). DOSBox Pure mounts a game's images itself only
 from its own start menu, which the batch file skips. The program is looked
 for by the same rules among the game's own files first (an install beside
-its CD), then on the CD, then on the floppy (`images.py` reads an ISO 9660
+its CD), then on the CD, then on the floppy (`disc::images` reads an ISO 9660
 track, 2048 or 2352 bytes a sector, and FAT12 or FAT16, in memory). A floppy
 with no program on it is booted (`BOOT`), as a game that is its own system;
 a hard disk image is left alone. A script's start may name a drive
 (`{"start": "D:\\GAME.EXE"}`), and DOS.dat's keys take the programs on the
 images too. No freely licensed DOS game was found on a disk image or with a
 `dosbox.conf` of its own (Floppy Bird has both, but its pictures are Flappy
-Bird's), so `tests/test_cores.py` runs `RTC.COM` from an ISO, a cue and raw
+Bird's), so `crates/disc/tests/capture.rs` runs `RTC.COM` from an ISO, a cue and raw
 track, a floppy and two confs, and boots a floppy whose boot sector prints
-BOOTED, all made by `tests/diskimages.py`.
+BOOTED, all made by `crates/disc/tests/diskimages`.
 
 A CD image is most often bigger than the 64 MB read into memory, and the
 capture child may hold 768 MB at most (`run.MEMORY_MB`). So a big image is
@@ -128,7 +128,7 @@ bank) is left there too (`images.Part`, or an `OnDisk` of its own on an
 `.iso`), and the zip the core gets is written into the child's folder a piece
 at a time (`dos.write_dosz`, the same bytes as before), which DOSBox Pure
 reads from there: it takes its game as a file, so the frontend no longer
-copies it into memory either (`Core.load`). `tests/test_cores.py` runs
+copies it into memory either (`Core.load`). `crates/disc/tests/capture.rs` runs
 `RTC.COM` from an 800 MB `.iso` (a sparse file: the test CD and nothing after
 it) under the 768 MB cap. The library reads a DOS game's images past its
 96 MB a file (`library.READ_LIMIT`, still the cap on a file read whole).
@@ -182,9 +182,9 @@ walked (`batch.walked`). The report and the recipe say what started and why
   state is the `never ran` error, with the screen's last line.
 - **CWSDPMI for DJGPP games.** A DJGPP program loads `CWSDPMI.EXE`, its DPMI
   host, from its own folder, and stops at "Load error: no DPMI" without it.
-  FreeDOS's packages of DJGPP games leave it out. `scripts/build-cores`
+  FreeDOS's packages of DJGPP games leave it out. `picture-disc cores build`
   fetches CWSDPMI release 7 from DJGPP's site with `dosbox_pure`, checked
-  against its pinned hashes (`dos.CWSDPMI`), into the cores folder with its
+  against its pinned hashes (`crates/disc/src/cores.rs`), into the cores folder with its
   terms (`CWSDPMI.DOC`: free to pass on unmodified, with word that its
   source is at DJGPP's site). The runner puts it beside each DJGPP program
   (`dos.djgpp`: the stub's own words) of a dump that has no `CWSDPMI.EXE`
@@ -211,7 +211,7 @@ walked (`batch.walked`). The report and the recipe say what started and why
     writes and DOS's temporary file names too. The recipe says so
     (`"clock": "1990-01-01"`); a core that imports no `time()` keeps the
     host's and its recipe says nothing. `RTC.COM`, 98 bytes in
-    `tests/test_cores.py`, prints the CMOS date and time: 90-01-01 00:00:34
+    `crates/disc/tests/capture.rs`, prints the CMOS date and time: 90-01-01 00:00:34
     at frame 2400, the same every run.
   - *A state saved mid-frame.* The core saves wherever its thread has got
     to, so a line restored from a state ran on from a slightly different
@@ -340,7 +340,7 @@ Drop new), then to 10 of 16 (Says Who, NGE Nibbles, DOS Defender and Liquid
 War new; Mirror Magic's and Mistral's menus, EW Snake's dialog, Zmiy's
 snake in letters and Four in a Row's number keys still miss). Seven of them are fixtures (ZZT, Says Who, Smiley, Mistral
 Report, Senet, Zmiy, Block Drop), with their misses written into
-`tests/test_pick.py`.
+`crates/disc/tests/pick.rs`.
 
 ## Cost
 
@@ -352,7 +352,7 @@ to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
 of a megabyte or more went to a temporary file (`core.Spill`), Mirror Magic
 II peaks at 300 MB and Liquid War, with 11 MB states, at 240 to 320 MB. Takes are 1 to 34 KB. Not measured on the owner's
 library. The Rust build runs the same games at 17.8 s at the median against
-Python's 33.0 s that day, for the same reports and takes ([rust.md](rust.md)).
+the Python build's 33.0 s that day, for the same reports and takes ([rust.md](rust.md)).
 Emeritus Pong passed the 120 s CPU limit in both on 2026-12-17 and keeps
 nothing now. The clicks and the reading of what a poke changed cost little: the six
 fixtures' runs took within 2 s of the CPU they did, and ZZT's 8 s less, as
@@ -362,12 +362,12 @@ its play is found sooner.
 
 ZZT, Says Who, Smiley, Mistral Report, Senet, Zmiy and Block Drop are in
 `tests/roms/` (ZZT under MIT, the others under their own BSD or GPL
-licences; each SOURCE says where it came from), with fixtures (`tests/test_pick.py`) and live
-runs at the pin (`tests/test_cores.py`, with `RTC.COM` for the CMOS clock).
-`tests/test_dos.py` covers files, the hash, the start rules, disk images and
+licences; each SOURCE says where it came from), with fixtures (`crates/disc/tests/pick.rs`) and live
+runs at the pin (`crates/disc/tests/capture.rs`, with `RTC.COM` for the CMOS clock).
+`crates/disc/tests/dos.rs` covers files, the hash, the start rules, disk images and
 confs, CWSDPMI and the clock, the font reading, the walk's answers and the core's revive, reload
-and pinned clock with no core; `tests/test_lists.py` and
-`tests/test_publish.py` the naming by DOS.dat.
+and pinned clock with no core; `lists.rs` and
+`review.rs` beside it the naming by DOS.dat.
 
 ## Left open
 
@@ -386,7 +386,7 @@ Liquid War's walk isn't the same from run to run (two different sets of
 takes in five runs at the same commit), and its title is Allegro's start-up
 log. A paused take (Block
 Drop's) is turned down since 2026-12-16; the walk still presses Space in
-play, as it never decides it is in play (walk.py).
+play, as it never decides it is in play (`disc::walk`).
 
 Emeritus Pong's General Protection Fault as play starts (33f6c8d1) isn't
 the time-stamp counter. Looked into on 2026-12-16 at the pin: the fault is

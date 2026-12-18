@@ -7,10 +7,10 @@ against it and what it measured. Section numbers below are design.md's.
 ## Built in phase 5 (5d668cb2)
 
 `picture-disc lists update`, `scan DIR`, `batch DIR` and `cost`
-(`lists.py`, `library.py`, `batch.py`). What they do, and where they differ
+(`disc::lists`, `library`, `batch`). What they do, and where they differ
 from the plan in design.md section 12:
 
-- **Lists.** Each system names its DATs (`systems.System.lists`); `lists
+- **Lists.** Each system names its DATs (`System.lists`); `lists
   update` lists the four libretro-database folders (no-intro, redump, tosec,
   homebrew: four requests) and fetches a DAT only when its blob sha moved,
   checking the bytes against that sha. It keeps the DAT's sha1s, nothing
@@ -52,7 +52,7 @@ from the plan in design.md section 12:
   after the first and a month after each one since. Reports are written
   whole or not at all. Ctrl-C or SIGTERM kills the running children and
   throws away their work, so a stopped batch picks up where it was. Each
-  child runs in a session of its own (`run.supervise`), so the batch kills
+  child runs in a session of its own (`run::supervise`), so the batch kills
   it and a Ctrl-C at the terminal can't land half-way into a report.
 - **Pacing** as planned: after `c` seconds of a capture's CPU a worker waits
   `c * --pace` (default 1). `--jobs` defaults to 4. Run under `lowprio` on
@@ -78,22 +78,18 @@ waits for one of them when both are full or down; it never runs on the
 desktop. A place needs a live grant of `YARD_SSH_KEY` (`broker request --for
 24h --reason "..." YARD_SSH_KEY`); without one `yard places` shows it down
 with `no_grant`. Every `lowprio` from the repo goes there too, so a job
-that has to run on the desktop (its own cores, `scripts/record-fixtures`, a
+that has to run on the desktop (its own cores, `dev record-fixtures`, a
 window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
 
-- **The image** is `docker/yard.Dockerfile`: Debian trixie, Python 3.13,
-  the five cores `scripts/build-cores` builds at their pins, in
-  `/opt/picture-disc/cores` (`PICTURE_DISC_CORES`), and the Rust binary
-  `picture-disc-rs` on the PATH, built in a stage of its own with Debian's
-  Rust (docs/rust.md, "The place image"). No Python code is in it; the
-  synced tree is mounted at `/src`. Its first build on hoarfrost took 2 min
-  (the cores 36 s of it). It is built again only when the Dockerfile,
-  `cores/cores.toml`, `scripts/build-cores` or `picturedisc/cores.py`
-  changes, or `dos.py`, which only fetches CWSDPMI again, or the Rust
-  workspace (`crates/`, `Cargo.toml`, `Cargo.lock`) or
-  `picturedisc/sheet.html`, which rebuild only the binary. The image is
-  tagged `yard/<folder>`, so run from a folder named `picture-disc` to
-  reuse it.
+- **The image** is `docker/yard.Dockerfile`: Debian trixie, the
+  `picture-disc` binary on the PATH, built in a stage of its own
+  ([rust.md](rust.md), "The place image"), and the five cores that binary
+  builds at their pins with their patches (`cores build`), in
+  `/opt/picture-disc/cores` (`PICTURE_DISC_CORES`). The synced tree is
+  mounted at `/src`. It is built again when the Dockerfile, the workspace
+  (`crates/`, `Cargo.toml`, `Cargo.lock`) or `cores/` changes, the cores
+  only when the binary or a patch comes out different. The image is tagged
+  `yard/<folder>`, so run from a folder named `picture-disc` to reuse it.
 - **The work folder** is `work/` in the checkout (`PICTURE_DISC_WORK=work`
   in the image). It goes to the place with the tree, so a batch picks up
   where the last one stopped, and comes back when the job ends, failed or
@@ -104,7 +100,7 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   command for `sh -c`. To run the whole C64 folder:
 
   ```
-  yard exec --mem 8G -- sh -c './picture-disc batch "$YARD_VOLUME_ROMS/library/c64" --system c64 --jobs 8 --pace 0 --limit 2500'
+  yard exec --mem 8G -- sh -c 'picture-disc batch "$YARD_VOLUME_ROMS/library/c64" --system c64 --jobs 8 --pace 0 --limit 2500'
   ```
 
   `--pace 0` because nothing else wants the place's CPU; `--jobs 8`, one
@@ -115,9 +111,7 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
 - **A whole library folder** is `scripts/library-run <system>...`, the
   command above in chunks until one finds nothing left to capture
   (2026-12-17): it pulls, updates the lists, and logs each chunk beside
-  the checkout. Every system batches with
-  `picture-disc-rs` (`HOST=python` runs `./picture-disc` instead).
-  Run it from a clone of its own in a folder named
+  the checkout. Run it from a clone of its own in a folder named
   `picture-disc`, under `systemd-run --user` so it outlives the shell;
   its header has the lines. It refuses while another picture-disc batch
   holds a place. The Game Boys and the NES come to about 5 hours of CPU,

@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, library, lists, publish, purity, roundtrip, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, library, lists, publish, purity, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
-#[command(name = "picture-disc-rs", about = "Picture Disc: the suite's command line (Rust)")]
+#[command(name = "picture-disc", about = "Picture Disc: the suite's command line")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -44,7 +44,7 @@ enum Cmd {
     /// run one capture as a child process (a job as JSON on stdin, the report on stdout)
     #[command(hide = true)]
     Child,
-    /// checks for the port: formats round-tripped, submissions made from reports, pixel traces and benches
+    /// fixtures recorded, two builds of a core compared, the pixel pass timed
     #[command(hide = true, subcommand)]
     Dev(Dev),
 }
@@ -172,7 +172,7 @@ enum VerdictsCmd {
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
     },
-    /// run the rules again over every take with a verdict (what scripts/check-verdicts did)
+    /// run the rules again over every take with a verdict
     Replay {
         /// work folder (or PICTURE_DISC_WORK)
         #[arg(long)]
@@ -248,7 +248,7 @@ enum CoresCmd {
         /// the folder cores.toml's patches are in (default: this repository's cores/patches)
         #[arg(long, value_name = "DIR")]
         patches: Option<PathBuf>,
-        /// build from the pinned commits alone, as scripts/build-cores does
+        /// build from the pinned commits alone
         #[arg(long, conflicts_with = "patches")]
         unpatched: bool,
     },
@@ -262,27 +262,7 @@ enum CoresCmd {
 
 #[derive(Subcommand)]
 enum Dev {
-    /// read file names a line each on stdin and print each one's game and side (library::side_of), tab-separated
-    Sides,
-    /// read every work folder file and write it back into OUT, saying what came out otherwise
-    Formats {
-        #[arg(value_name = "WORK")]
-        work: PathBuf,
-        #[arg(long, value_name = "DIR")]
-        out: PathBuf,
-    },
-    /// write the submission a capture's report makes, as `capture --share` would
-    Share {
-        #[arg(value_name = "REPORT")]
-        report: PathBuf,
-        /// the dump's file, which the submission must not name
-        #[arg(value_name = "FILE")]
-        file: PathBuf,
-        #[arg(long)]
-        work: Option<PathBuf>,
-    },
-    /// capture frames named and write what the pixel measures and rules made of the run;
-    /// with no frames named, pick takes and write what the pickers read (a test fixture)
+    /// pick a dump's takes and write what the pickers read and were told (a test fixture)
     Timeline {
         #[arg(long)]
         core: PathBuf,
@@ -295,14 +275,12 @@ enum Dev {
         system: Option<String>,
         #[arg(long)]
         seconds: f64,
-        #[arg(long, value_name = "FRAME")]
-        at: Vec<i64>,
         #[arg(long, value_name = "FILE")]
         script: Option<PathBuf>,
         /// walk it (a system with a walk), as capture --walk does
         #[arg(long)]
         walk: bool,
-        /// where the trace or fixture goes
+        /// where the fixture goes
         #[arg(long, value_name = "FILE")]
         timeline: PathBuf,
     },
@@ -690,7 +668,7 @@ fn cmd_batch(a: BatchArgs) -> i32 {
     if !gone.is_empty() {
         let names: Vec<String> = gone.iter().map(|c| format!("{c}_libretro.so")).collect();
         eprintln!(
-            "batch: no {} in {}; build them (picture-disc-rs cores build) or name a folder with --cores",
+            "batch: no {} in {}; build them (picture-disc cores build) or name a folder with --cores",
             names.join(", "),
             cores.display()
         );
@@ -951,7 +929,7 @@ fn cmd_verdicts_check(files: &[PathBuf]) -> i32 {
     i32::from(failed)
 }
 
-/// scripts/check-verdicts: the rules run again over the work folder's verdicts. Fails only
+/// `verdicts replay`: the rules run again over the work folder's verdicts. Fails only
 /// on a list it can't read or whose lines don't go together.
 fn cmd_verdicts_replay(work: Option<&Path>) -> i32 {
     let work = work_folder(work);
@@ -1124,7 +1102,7 @@ fn cmd_cores(c: CoresCmd) -> i32 {
             if !unknown.is_empty() {
                 let pinned: Vec<String> = cores::pin_order().into_iter().map(|(n, _)| n).collect();
                 eprintln!(
-                    "picture-disc-rs cores build: error: no pin for {}; pinned: {} (and {})",
+                    "picture-disc cores build: error: no pin for {}; pinned: {} (and {})",
                     unknown.join(", "),
                     pinned.join(", "),
                     cores::CWSDPMI
@@ -1166,48 +1144,8 @@ fn cmd_cores(c: CoresCmd) -> i32 {
 
 fn cmd_dev(d: Dev) -> i32 {
     match d {
-        Dev::Sides => {
-            for name in std::io::stdin().lines().map_while(Result::ok) {
-                match library::side_of(&name) {
-                    Some((title, side)) => println!("{title}\t{side}"),
-                    None => println!("-"),
-                }
-            }
-            0
-        }
-        Dev::Formats { work, out } => {
-            if std::path::absolute(&out).ok() == std::path::absolute(&work).ok() || out.starts_with(&work) {
-                eprintln!("dev formats: --out must be outside the work folder");
-                return 2;
-            }
-            let (lines, all) = roundtrip::formats(&work, &out);
-            for l in lines {
-                println!("{l}");
-            }
-            i32::from(!all)
-        }
-        Dev::Share { report, file, work } => {
-            let work = work_folder(work.as_deref());
-            let r: serde_json::Value = match std::fs::read(&report).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
-                Some(r) => r,
-                None => {
-                    eprintln!("dev share: {} isn't a report", report.display());
-                    return 2;
-                }
-            };
-            match verify::write_share(&work, &r, &file) {
-                Ok(out) => {
-                    println!("{}", out.display());
-                    0
-                }
-                Err(e) => {
-                    eprintln!("dev share: nothing to share: {e}");
-                    1
-                }
-            }
-        }
-        Dev::Timeline { core, rom, out, system, seconds, at, script, walk, timeline } => {
-            let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), walk, &timeline);
+        Dev::Timeline { core, rom, out, system, seconds, script, walk, timeline } => {
+            let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, script.as_deref(), walk, &timeline);
             println!("{}", crate::json::dumps(&r, None));
             i32::from(r["ok"] != true)
         }

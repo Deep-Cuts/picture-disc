@@ -17,15 +17,16 @@ Emulation is deterministic, so one dump gives the same frame on every
 machine. Every frame is keyed by the sha1 of the dump it came from, and
 anyone with the same file can make the same frame again and check it.
 
-It's being built. `./picture-disc capture FILE...` boots a game headless,
+It's being built, in Rust. `./picture-disc capture FILE...` boots a game headless,
 keeps up to two titles and four frames of play by rule as PNGs, and turns
 down bad takes with a reason, with a JSON report of what it saw and why. `--at FRAME`
 keeps the frames you name instead. `--script FILE` holds keys at frames
 you choose, and `--walk` (C64, ZX Spectrum, DOS) presses its own way past crack intros,
 loaders, setup questions and menus, recording the presses in the recipe. It needs libretro cores in a
 folder you name with `--cores` or `PICTURE_DISC_CORES`:
-`scripts/build-cores` builds them at their pinned commits, and
-[docs/setup.md](docs/setup.md) says which core each system uses.
+`./picture-disc cores build` builds them at their pinned commits, and
+[docs/setup.md](docs/setup.md) says how to build Picture Disc itself and which
+core each system uses.
 [docs/design.md](docs/design.md) is the plan; [docs/picking.md](docs/picking.md),
 [docs/batches.md](docs/batches.md), [docs/c64.md](docs/c64.md),
 [docs/zx.md](docs/zx.md), [docs/dos.md](docs/dos.md), [docs/gb.md](docs/gb.md) and
@@ -84,7 +85,7 @@ and the takes for each dump, and a line in `runs.tsv` for each attempt.
 
 ## What it does
 
-- Runs a libretro core headless from a small stdlib Python frontend, one
+- Runs a libretro core headless from a small frontend of its own, one
   child process per game, at idle priority with memory and CPU limits.
 - Finds the title screen with a save-state probe (the screen showing when
   Start first takes the game somewhere the untouched boot never goes).
