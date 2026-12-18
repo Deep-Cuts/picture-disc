@@ -802,9 +802,9 @@ impl pick::Machine for Timed {
     }
 
     fn pass(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
-        let t = retro::sys::process_cpu();
+        let t = retro::sys::thread_cpu();
         let r = self.core.pass(frames, pressed);
-        self.emu += retro::sys::process_cpu() - t;
+        self.emu += retro::sys::thread_cpu() - t;
         r
     }
 
