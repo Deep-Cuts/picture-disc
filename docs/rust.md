@@ -436,8 +436,8 @@ risk to the exactness x64sc is run for.
 - **GPL.** VICE is GPL-2.0-or-later, and so are the patches; they live in
   `cores/patches/vice/` with a README saying so, published with the repo,
   which is the source offer for anyone who builds a core from them. No core
-  ships, as before. Offering patches 1 and 3 upstream to
-  libretro/vice-libretro is the owner's to do (ask c13302f0).
+  ships, as before. A narrower silent SID was offered upstream
+  (libretro/vice-libretro#579, 2026-12-17; vice-patches.md).
 
 ### Cheap hooks on the other cores
 
@@ -611,9 +611,6 @@ are in. Each task's note says what done looks like.
 - **The C64 dumps captured before the key patch** (ask 84bbbe21, pick:
   capture the whole C64 library again under it, about 16 CPU hours; a take
   whose picture comes out the same keeps its verdict by its id).
-- **Offering the silent SID patch upstream** (ask c13302f0, pick: offer
-  patches 1 and 3 once task e2669192 lands; the owner opens the pull
-  request).
 - **Picks taken on 9624b702 for the owner to look over:** the place image
   builds the binary; Python finishes the library runs already queued and a
   run started after a system's parity uses Rust.

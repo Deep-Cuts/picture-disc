@@ -432,9 +432,10 @@ longer say what was run). [rust.md](rust.md), "How a patched core is named",
 has the rules, and [setup.md](setup.md) the commands. The patches are
 published with the repo, which covers the GPL's source offer for anyone who
 receives a built core, and the cores remain built by whoever captures, as
-before. Better still, offer patches 1 and 3 upstream to
-libretro/vice-libretro (the owner's ask c13302f0): they implement a standard
-libretro call and change nothing for frontends that don't make it.
+before. A narrower silent SID was offered upstream on 2026-12-17
+([vice-libretro#579](https://github.com/libretro/vice-libretro/pull/579)): it
+acts only on the call's "hard disable audio" bit and keeps VICE's sample
+count, and it leaves patch 1 out.
 
 ## How it fits a Rust frontend
 
