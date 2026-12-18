@@ -1,10 +1,56 @@
-//! Publish reviewed frames into masters (publish.py; design section 10; Liner Notes'
-//! docs/design/masters.md section 6), or with `--own` into a folder for your own Liner
-//! Notes. Reads the reports and PNGs, the verdicts (masters' with the work folder's over
-//! them), masters' takedown log, the dump lists and the pins; writes, for each system,
-//! `frames/<system>/<sha1>/<take>.png`, the manifest `frames/<system>.tsv` and
-//! `verdicts/<system>.tsv`, under Liner Notes' system ids. What doesn't go in is written to
-//! `<work>/refused.tsv` with why. Nothing here runs git or reaches GitHub.
+//! Publish reviewed frames into masters (design section 10; Liner Notes' docs/design/masters.md
+//! section 6).
+//!
+//! Masters is the private Deep-Cuts/masters, everything a Liner Notes pressing is made from.
+//! `picture-disc publish --repo ~/Sites/masters` reads
+//!
+//! - the reports and PNGs a capture left (`takes/`, `frames/`),
+//! - the verdicts: masters' `verdicts/<system>.tsv`, with the work folder's own `verdicts.tsv`
+//!   over them (`verdicts::ranked` applies them),
+//! - the takedown log: masters' `withdrawn.tsv`, its `frame` lines (takedowns.rs),
+//! - the dump lists (`lists/`, and `hashes.jsonl` for a NES dump's headerless sha1 and a DOS
+//!   game's programs),
+//! - the pinned cores (`cores/cores.toml`), to hold every take to a core built at its pin,
+//!
+//! and writes into masters, for each system it publishes:
+//!
+//! ```text
+//! frames/<system>/<sha1>/<take>.png  each take that passes, its PNG as capture wrote it
+//! frames/<system>.tsv                the manifest: index format 1 with the PNG's sha256 added,
+//!                                    sorted by sha1, kind (title first), rank and take
+//! verdicts/<system>.tsv              the verdicts, masters' and the work folder's together
+//! ```
+//!
+//! and removes the PNGs of takes that no longer pass. The system ids there are Liner Notes'
+//! (systems::liner_notes_id: `zxspectrum`, not `zx`), as masters' check (Liner Notes' `press
+//! check-masters`) reads them; each PNG's credit line keeps Picture Disc's. The owner commits
+//! and pushes; nothing here runs git.
+//!
+//! A take goes in only when every rule lets it, and each one it doesn't is written to
+//! `<work>/refused.tsv` (never into masters) with why:
+//!
+//! ```text
+//! unlisted     no public dump list names its dump (design section 9)
+//! withdrawn    masters' takedown log covers its dump or the take (section 11)
+//! verdict      marked bad, or its kind marked none (section 8)
+//! unreviewed   nobody marked it ok or best: every take is looked at first
+//!              (Settled after the C64 proof of concept)
+//! unpinned     its core wasn't built at the pin (docs/setup.md)
+//! no line      its recipe can't say how to reach it: a take on the screen Start led to,
+//!              captured before reports kept each line's presses (run::take_recipe)
+//! no frame     its PNG isn't in the work folder
+//! credit       its PNG doesn't carry the credit line for its dump
+//! ```
+//!
+//! Pictures reach the public only as fair use (the owner's ruling, Waybill f75caa64; masters.md
+//! section 8), so before it writes anything `framing` checks that masters says so: its README
+//! has a "Fair use" section naming the purposes, that no rights are claimed, that the pictures
+//! are not for commercial use and how one is taken down. Publish refuses a masters without it.
+//!
+//! `--own --out DIR` writes a folder for your own Liner Notes instead (`index.tsv` and
+//! `<system>/<sha1>/<take>.png`, as Liner Notes' pixels.rs reads it): unlisted dumps and
+//! unreviewed takes go in (list `unlisted`), the other rules hold, it writes nothing into
+//! masters, and a NOT-FOR-UPLOAD file marks it so a pressing build refuses it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -224,7 +270,7 @@ pub fn utc_day(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Today's local date, YYYY-MM-DD (datetime.date.today()).
+/// Today's local date, YYYY-MM-DD.
 pub fn today() -> String {
     let out = std::process::Command::new("date").arg("+%F").output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).ok().filter(|d| d.len() == 10).unwrap_or_else(|| {
@@ -497,7 +543,7 @@ fn table(header: &str, columns: &[&str], rows: &[&Row]) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Every path under a folder (rglob("*")), sorted as Python sorts paths.
+/// Every path under a folder, sorted as Python sorts paths.
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut todo = vec![dir.to_path_buf()];

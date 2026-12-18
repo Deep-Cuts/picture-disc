@@ -104,10 +104,10 @@ pub unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
     }
 }
 
-/// The answers the Python host gave, and one it refused, GET_AUDIO_VIDEO_ENABLE, which only
-/// a core patched to keep its frames asks (docs/rust.md, "VICE patches"): answering a call
-/// Python refused can change what a core does. None refuses the call (recorded in
-/// `refused`); false declines it as the Python host did without recording it.
+/// The calls answered are the ones the first host, in Python, answered, and one it refused,
+/// GET_AUDIO_VIDEO_ENABLE, which only a core patched to keep its frames asks (docs/rust.md,
+/// "VICE patches"): answering a call that was refused can change what a core does. None refuses the call (recorded in
+/// `refused`); false declines it without recording it.
 unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
     let needs_data = !matches!(
         cmd,

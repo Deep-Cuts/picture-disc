@@ -1,8 +1,45 @@
 //! DOS: a game is a folder of files, and something in it has to be started.
 //!
-//! picturedisc/dos.py: the game's files as DOS sees them, their key, the zip the core gets,
-//! its disk images (images.rs reads what is on them) and what to start. The notes on every
-//! rule live there. The screen's text, read in the VGA card's font, is dos/text.rs.
+//! A DOS game comes as a zip (or DOSBox Pure's `.dosz`, a zip by another name) or as the folder
+//! itself. DOSBox Pure mounts a zip as drive C:, so the runner hands it one, built here in
+//! memory from the game's files:
+//!
+//! - **The files, as DOS sees them.** Names upper-cased (DOS is blind to case), a folder that
+//!   holds everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE` are one game), a Mac's
+//!   `__MACOSX` and `.DS_Store` left out. The zip is stored, not compressed, in name order,
+//!   every file dated 1980-01-01, so the same files always give the same bytes. UNPACKED caps
+//!   what is read into memory. A file of BIG or more (a CD image, its tracks) stays where it is
+//!   and is read from there as needed (Data::OnDisk), up to ON_DISK in all: the zip is written
+//!   to the core's folder a piece at a time (write_dosz), and the core reads it from there.
+//! - **The dump's hash is its files', not its zip's.** No public list names a DOS zip
+//!   (libretro-database's DOS.dat names a game's main program by CRC and size), and a zip's
+//!   bytes change every time someone packs it again. So a DOS dump's sha1 is the sha1 of its
+//!   manifest: a line for each file, its DOS path, its size and its own sha1, in name order
+//!   (`manifest`). A zip, the same zip packed again and the folder it came from have one hash. A
+//!   game that is one CD and nothing else is keyed by the CD's first data track instead, as a
+//!   disc is (`dump_key`).
+//! - **What to start** (`start`). A per-dump script's `start` first; else the game's own
+//!   `dosbox.conf` when its [autoexec] runs something (DOSBox Pure reads it and runs its
+//!   autoexec, CLOCK put first: `with_clock`); else a `DOSBOX.BAT` at the top, which DOSBox Pure
+//!   runs; else the one program it finds: a DOS `.exe`, `.com` or `.bat` (a Windows program
+//!   isn't one) that isn't a setup, installer, readme viewer, order form, DOS extender, driver
+//!   or archiver (NOT_THE_GAME), and isn't in a folder of sources, documents or tools (NOT_IN).
+//!   Of several, a batch file that runs another of them and that none runs is the way in; then
+//!   the ones nearest the top; then the one named as the dump is; then a START, PLAY, GO, RUN or
+//!   GAME; then the one program libretro-database's DOS.dat names as a game's main program, by
+//!   its CRC32 and size (`named`, the kept list lists::PROGRAMS). Still several is `NoStart`:
+//!   the dump needs a script naming one. The runner then adds a `DOSBOX.BAT` that sets the clock
+//!   (CLOCK), changes to the program's folder and runs it, which DOSBox Pure starts in place of
+//!   its own menu. A `dosbox.conf` with no [autoexec] lines still sets the machine up (its
+//!   cycles, its sound card) for that start.
+//! - **Disk images** (`drives`, images.rs). A game on its disks (a CD image, a .cue with its
+//!   tracks, a floppy image), alone or beside its files, has the first CD mounted as D: and the
+//!   first floppy as A: by IMGMOUNT lines in that `DOSBOX.BAT` (DOSBox Pure mounts a game's
+//!   images itself only when it shows its own menu). The program is looked for among the game's
+//!   own files first, then on the CD, then on the floppy, by the same rules; a floppy with no
+//!   program on it is booted (BOOT), as a game that is its own system.
+//!
+//! The screen's text, read in the VGA card's font, is dos/text.rs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -25,11 +62,16 @@ pub const UNPACKED: u64 = 64 * 1024 * 1024;
 pub const BIG: u64 = 16 * 1024 * 1024;
 /// The most a game's files left on disk may come to.
 pub const ON_DISK: u64 = 2048 * 1024 * 1024;
+/// Read this much at a time from a file left on disk
 const CHUNK: u64 = 1024 * 1024;
 pub const PROGRAMS: [&str; 3] = [".EXE", ".COM", ".BAT"];
 const DISK: [&str; 2] = [".IMG", ".IMA"];
+/// An image that is a game by itself (a .cue needs its tracks beside it).
 pub const ALONE: [&str; 3] = [".ISO", ".IMG", ".IMA"];
 
+/// Programs that aren't the way into a game, by name without the extension: setup and install,
+/// sound and joystick setup, readme viewers, order forms, DOS extenders, drivers, memory
+/// managers and archivers. A name starting with one of PREFIXES counts too.
 const NOT_THE_GAME: &str = "SETUP INSTALL INSTAL INSTALLR UNINSTAL UNINST DEINSTAL CONFIG CONFIGUR CONFIGURE SETSOUND
 SNDSETUP SOUNDSET SETBLAST SETMIDI SETUPSND SETJOY CALIBRAT SETCARD SETMODE SOUND
 README READ READ_ME READTHIS READMOI LIESMICH VIEW VIEWER VIEWDOC SHOWDOC MANUAL HELP HELPME
@@ -38,12 +80,22 @@ DOS4GW DOS32A PMODEW CWSDPMI CWSDSTUB UNIVBE VBEPLUS LOADFIX EMM386 HIMEM SMARTD
 MOUSE CTMOUSE GMOUSE GO32 GO32-V2 PKUNZIP PKZIP UNZIP ZIP LHA ARJ RAR UNRAR LZEXE PKLITE DIET
 DEBUG EDIT FORMAT SHARE KEYB MODE CHOICE XCOPY DELTREE DEICE";
 const PREFIXES: [&str; 5] = ["SETUP", "INSTAL", "UNINST", "README", "CONFIG"];
+/// Folders whose programs aren't the way in: sources, documents, a FreeDOS package's APPINFO and
+/// BATLINKS (whose batch files run the game from where FreeDOS installs it), tools and drivers.
 const NOT_IN: &str = "SOURCE SOURCES SRC APPINFO BATLINKS LINKS DOC DOCS UTIL UTILS TOOLS DRIVER DRIVERS EXTRAS";
 const LAUNCHERS: [&str; 5] = ["START", "PLAY", "GO", "RUN", "GAME"];
 
+/// The machine's clock, set before the game starts. DOSBox starts its BIOS tick count and DOS
+/// date from the host's clock, so a game that seeds its random numbers from the timer (SaysWho's
+/// sequence) played differently on every run. CLOCK is a 23-byte program the runner adds beside
+/// the game: INT 1Ah function 01h sets the tick count to 0 (midnight), INT 21h function 2Bh the
+/// date to 1990-01-01, and it exits. The CMOS clock can't be set from inside (DOSBox Pure
+/// ignores writes to it and reads the host's time on every read): the runner pins the core's own
+/// time() to midnight of the same day instead (Core.clock, System.clock), so a game that reads
+/// the CMOS sees 1990 too.
 pub const CLOCK_NAME: &str = "PDCLOCK.COM";
 /// INT 1Ah function 01h sets the tick count to 0, INT 21h function 2Bh the date to
-/// 1990-01-01, and it exits (dos.CLOCK).
+/// 1990-01-01, and it exits.
 pub const CLOCK: [u8; 23] = [
     0xB4, 0x01, 0x31, 0xC9, 0x31, 0xD2, 0xCD, 0x1A, 0xB4, 0x2B, 0xB9, 0xC6, 0x07, 0xBA, 0x01, 0x01, 0xCD, 0x21, 0xB8, 0x00, 0x4C, 0xCD,
     0x21,
@@ -52,12 +104,21 @@ pub const CLOCK: [u8; 23] = [
 mod text;
 pub use text::{changed_words, letters, text};
 
+/// CWSDPMI, the DPMI host a DJGPP program loads from its own folder when nothing else provides
+/// one: without it the program stops at "Load error: no DPMI". FreeDOS's packages of DJGPP games
+/// leave it out (Empong, Kraptor, Wing, EW Snake, NGE Nibbles), though a copy as its makers
+/// shipped it usually has it. It is Charles W Sandmann's freeware, free to pass on unmodified
+/// with word of where its source is; the repository holds no program, so `cores build` fetches
+/// it from DJGPP's own site, checked against these hashes, into the cores folder (dpmi_host),
+/// and `launch` adds it to a dump that needs it. The dump's hash is its own files' (manifest),
+/// so adding it changes nothing there; the recipe says it was added (Start.added).
 pub const DPMI_NAME: &str = "CWSDPMI.EXE";
 pub const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";
 
-/// A file's bytes: read, or left where they are (`size` bytes from `at` in `path`: a CD
-/// image, or one stored in a zip), so a big one is never held in memory; or a big file on a
-/// raw CD track, read from its sectors as needed.
+/// A file's bytes left where they are: `size` bytes from `at` in the file `path` (a CD image, or
+/// one stored in a zip). Or, read, its bytes; or a big file on a raw CD track, read from its
+/// sectors as needed. A CD image is often over UNPACKED, and the zip the core gets is written to
+/// its folder, so it is never held in memory (845c0baf, 2026-12-16).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Data {
     Bytes(Vec<u8>),
@@ -103,7 +164,8 @@ impl Data {
         self.slice(0, self.len())
     }
 
-    /// The bytes a piece at a time.
+    /// A file's bytes a piece at a time: itself, or the chunks of one left on disk (a Data::OnDisk,
+    /// or a big file on a CD image, Data::Part).
     pub fn pieces(&self) -> Box<dyn Iterator<Item = io::Result<Vec<u8>>> + '_> {
         match self {
             Data::Bytes(b) => Box::new(std::iter::once(Ok(b.clone()))),
@@ -147,7 +209,7 @@ impl Data {
 
 pub type Files = BTreeMap<String, Data>;
 
-/// Why a game's files can't be read as one: dos.py's ValueError.
+/// Why a game's files can't be read as one.
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
@@ -212,8 +274,12 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-/// A game's files as (name with / between folders, bytes): a zip's members, a folder's
-/// files, a disk image on its own, or a cue sheet and the tracks it names beside it.
+/// A game's files as (name with / between folders, bytes): a zip's members, a folder's files, a
+/// disk image on its own (images::ALONE: the game is the image), or a cue sheet and the tracks
+/// it names beside it (the game is that CD). A file of BIG or more on disk, or stored in a zip,
+/// is a Data::OnDisk; the rest are read. An error for anything else, when it can't be
+/// read, and past UNPACKED read or ON_DISK left on disk (a compressed zip
+/// member counts as read).
 pub fn unpack(path: &Path) -> Result<Vec<(String, Data)>, Error> {
     let mut out = Vec::new();
     let mut budget = Budget { memory: 0, disk: 0 };
@@ -338,7 +404,8 @@ pub fn dump_key(files: &Files) -> Result<String, Error> {
     Ok(manifest(files)?)
 }
 
-/// The zip the core gets, written to `out`: stored, in name order, dated 1980-01-01.
+/// dosz written to `out` (a file open for writing), a file left on disk (Data::OnDisk) copied a
+/// piece at a time, so a CD image is never held in memory. The same bytes as dosz.
 pub fn write_dosz<W: io::Write + Seek>(files: &Files, out: &mut W) -> io::Result<()> {
     let entries = files.iter().map(|(n, d)| Entry { name: n, size: d.len(), pieces: d.pieces() }).collect();
     crate::zip::write_stored(entries, out)
@@ -538,7 +605,8 @@ fn no_start(message: String, programs: Vec<String>) -> StartError {
     StartError::NoStart(NoStart { message, programs })
 }
 
-/// The program to start and why (dos.choose).
+/// The program to start and why, by the rules in the module's notes; `named` holds the programs
+/// DOS.dat names (`key`), asked only when the other rules leave several. NoStart when they still do.
 pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(String, String), StartError> {
     let found = programs(files)?;
     if found.is_empty() {
@@ -613,7 +681,7 @@ pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(St
     ))
 }
 
-/// How the game is started (dos.Start).
+/// How the game is started.
 #[derive(Clone, Debug, Default)]
 pub struct Start {
     pub how: String,
@@ -665,7 +733,9 @@ fn py_strip(s: &str) -> &str {
     s.trim_matches(py_space)
 }
 
-/// Whether a dosbox.conf runs anything: a line in its [autoexec] that isn't empty or a comment.
+/// Whether a dosbox.conf runs anything: a line in its [autoexec] that DOSBox Pure reads (not
+/// empty, not a comment). A conf with none only sets the machine up, and DOSBox Pure then runs
+/// the DOSBOX.BAT beside it.
 pub fn autoexec(conf: &Data) -> io::Result<bool> {
     let mut section: Option<String> = None;
     for line in py_lines(&latin1(&conf.whole()?)) {
@@ -684,7 +754,7 @@ pub fn autoexec(conf: &Data) -> io::Result<bool> {
     Ok(false)
 }
 
-/// What starts the game (dos.start): a script's `wanted` (a program, its drive named when
+/// What starts the game: a script's `wanted` (a program, its drive named when
 /// it is on a disk image, and any arguments), its own dosbox.conf when it runs something,
 /// its own DOSBOX.BAT, or the program `choose` finds: among its own files, else on its CD,
 /// else on its floppy; else a floppy with no program on it is booted.
@@ -766,14 +836,17 @@ fn encode_latin1(s: &str) -> Result<Vec<u8>, Error> {
     s.chars().map(|c| u8::try_from(c as u32).map_err(|_| Error::Value(format!("'latin-1' codec can't encode character {c:?}")))).collect()
 }
 
-/// Whether a program is a DJGPP one whose stub loads CWSDPMI.EXE.
+/// Whether a program is a DJGPP one whose stub loads CWSDPMI.EXE when no DPMI host is running
+/// (the stub's own words, in its first 2 KB).
 fn djgpp(data: &Data) -> io::Result<bool> {
     let head = data.slice(0, 2048)?;
     let has = |w: &[u8]| head.windows(w.len()).any(|x| x == w);
     Ok(head.starts_with(b"MZ") && has(b"go32stub") && has(DPMI_NAME.as_bytes()))
 }
 
-/// The folders of the DJGPP programs that would stop for want of CWSDPMI.
+/// The folders (as `canonical` names them, "" for the top) of the DJGPP programs that would stop
+/// for want of CWSDPMI: none when the dump has a CWSDPMI.EXE anywhere, as the game's own batch
+/// files may know where it is.
 pub fn dpmi_folders(files: &Files) -> io::Result<Vec<String>> {
     if files.keys().any(|n| n.rsplit('/').next() == Some(DPMI_NAME)) {
         return Ok(Vec::new());
@@ -793,7 +866,8 @@ pub fn dpmi_host(folder: &Path) -> Option<Vec<u8>> {
     (hex(&Sha1::digest(&data)) == DPMI_SHA1).then_some(data)
 }
 
-/// A dosbox.conf with CLOCK run first in its autoexec, from C:.
+/// A dosbox.conf with CLOCK run first in its autoexec, from C: (the game's zip), which it then
+/// stays on: a conf written for DOSBox mounts C: itself, which DOSBox Pure has done.
 fn with_clock(conf: &Data) -> Result<Vec<u8>, Error> {
     let text = latin1(&conf.whole()?);
     let mut lines: Vec<String> = py_lines(&text).into_iter().map(String::from).collect();
@@ -805,7 +879,12 @@ fn with_clock(conf: &Data) -> Result<Vec<u8>, Error> {
     encode_latin1(&(lines.join("\r\n") + "\r\n"))
 }
 
-/// The files of the zip the core gets and how it starts the game (dos.launch_files).
+/// The files of the zip the core gets and how it starts the game: the files and CLOCK, with a
+/// DOSBOX.BAT added (or put in place of the game's) when a program is to be started, or CLOCK
+/// run first from the game's own, and with `dpmi` (CWSDPMI.EXE) beside each DJGPP program that
+/// needs it (dpmi_folders), or NoStart. A game's own dosbox.conf that runs something runs
+/// its autoexec with CLOCK first (on C:, where its relative paths then point). `named` holds the
+/// programs DOS.dat names, for `choose`.
 pub fn launch_files(
     files: &Files,
     name: &str,

@@ -1,13 +1,28 @@
-//! Gameplay candidates and their scores, by rule (picturedisc/takes.py). No core here.
-//! `judge` also replays verdicts over the facts a report saved (verdicts.rs).
+//! Gameplay candidates and their scores, by rule (design section 6). No core here.
 //!
-//! Everything works on a run's samples: every 6th frame's measures (bg, detail, colours,
-//! diff) and its signature, the screen's colour at every SIG-th pixel each way from half a
-//! step in, each colour as its number in the order the run first saw it
-//! (pixels::Palette). Every sample gets the facts the rules read; a rendered take adds its
-//! own. `judge` turns facts into reasons from the fixed list REASONS, and it is the only
-//! place a rule lives. pick.rs walks the candidates best first and keeps up to two titles
-//! and four gameplay takes by the variety rule.
+//! Everything works on a run's samples: every 6th frame's measures (bg, detail, colours, diff,
+//! as pixels.rs gives them) and its signature, the screen's colour at every SIG-th pixel each
+//! way, starting half a step in. The signature is what screens are compared by: the title
+//! against a candidate, a probe against the untouched boot, a poke against its other half. Its
+//! colours are numbered in the order a run first sees them (pixels::Palette), so a signature is
+//! a small array, cheap to keep for every sample of a run and to save as a test fixture.
+//! Starting half a step in matters: the consoles draw in 8 by 8 tiles, and a point on each
+//! tile's corner misses most letters (Thwaite's Start, from a page of text to a menu, changed 3%
+//! of such a grid and 11% of this one).
+//!
+//! A candidate is a moving, non-blank sample far from the title with the title's fixed part
+//! gone. On a line of play with input (the played line after Start, a walk, a script) it must
+//! also answer the pad: a poke holds Right for about a second, then Left from the same state,
+//! and the two screens must differ. A title, a story page, a cutscene or an attract demo runs
+//! the same whatever is held; play doesn't.
+//!
+//! Several takes (design section 7): every sample gets the facts the rules read (its measures, a
+//! fade near it, how far it is from the title, how much of the title's logo it shows, how much
+//! it moves), and a rendered take adds its own (whether it renders again the same, how much of
+//! it is font glyphs, its coarse signature, whether it answered a poke). `judge` turns facts
+//! into reasons from the fixed list REASONS, and it is the only place a rule lives, so the rules
+//! can be run again over a take's saved facts (`verdicts replay`). pick.rs walks the candidates
+//! best first and keeps up to two titles and four gameplay takes by the variety rule.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,7 +35,9 @@ pub use crate::pixels::SIG;
 /// (Python's dict of facts).
 pub type Facts = Map<String, Value>;
 
-/// The reasons a take is turned down, by a rule or a person's verdict.
+/// Why a take is bad: one fixed list for the rules, the contact sheet, the issue form and the
+/// verdicts (design section 7). other is for people, and wrong too but for a crack intro
+/// (judge).
 pub const REASONS: [&str; 11] = ["blank", "fade", "title", "still", "duplicate", "unstable", "boot", "text", "story", "wrong", "other"];
 
 /// bg at or over this is a blank gameplay sample.
@@ -63,12 +80,19 @@ pub const REJECTS: usize = 2;
 pub const TEXT_SHARE: f64 = 0.5;
 /// ... and at least this many glyph cells (a few words).
 pub const TEXT_MIN: f64 = 12.0;
-/// A title Start left (the `start` fact) is a page of text only with this share or more:
-/// a console's title draws its logo in tiles, whose edges in one colour read as glyphs.
+/// A title Start left (the `start` fact, the Start probe's) is a page of text only with this
+/// share or more: a console's title draws its logo in tiles, whose edges in one colour read as
+/// glyphs. Ninja Gaiden's title, its name in big letters over four lines of credits, was 63%
+/// glyphs and turned down for an intro scene; Hatris's copyright page is 98%, Final Fantasy's
+/// prologue 99% (2026-12-17). A title a walk found keeps TEXT_SHARE: 666's tutorial page, words
+/// in its own font, is 68%.
 pub const TITLE_TEXT_SHARE: f64 = 0.8;
 /// A known bad screen matches with up to this many of 192 cells different.
 pub const SCREEN_CELLS: usize = 4;
-/// Words only a cracker's screen says.
+/// A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
+/// game's own screens (a publisher presents, a homebrew game's credits greet: Mistral Report's
+/// "Greets:") over raster bars rolling through the border (pixels::bars), which a game's own
+/// title may have by themselves too.
 pub const CRACKED: [&str; 7] = ["CRACKED", "CRACKER", "CRACKERS", "CRACKING", "TRAINED", "TRAINER", "TRAINERS"];
 /// Words a crack intro shares with a game's own screens, a crack intro's only over raster bars.
 pub const PRESENTED: [&str; 5] = ["PRESENTS", "PRESENT", "GREETINGS", "GREETS", "GREETZ"];
@@ -96,14 +120,18 @@ impl Sample {
         empty(self.bg, self.colours, BLANK_SNAP)
     }
 
-    /// Blank as a title is: BLANK_TITLE of it one colour, however many others show.
+    /// Blank as a title is: BLANK_TITLE of it one colour, however many others show. A loading
+    /// page of a few words in a game's own font is sparse, and no title (Mirror Magic's,
+    /// 2026-12-16).
     pub fn blank_title(&self) -> bool {
         self.bg >= BLANK_TITLE
     }
 }
 
-/// Whether a screen is blank: `limit` or more of it is its most common colour, and it
-/// shows fewer than SPARSE colours.
+/// Whether a screen is blank: `limit` or more of it is its most common colour, and it shows
+/// fewer than SPARSE colours. A screen of many colours on a little of it is sparse, not blank:
+/// DOS Defender's ship and stars on dark grey are 99.7% one colour and 5 to 13 colours, a DOS
+/// prompt or a black screen 1 to 2 (2026-12-16).
 pub fn empty(bg: f64, colours: usize, limit: f64) -> bool {
     bg >= limit && colours < SPARSE
 }
@@ -198,8 +226,11 @@ pub fn logo(samples: &[Sample], i: usize, fps: u32, width: Option<usize>, end: O
     }
 }
 
-/// The cells (of a signature `width` across and `height` down) on straight runs across
-/// or down FRAME_LINE of the screen or more: a frame drawn round the play area.
+/// The cells (of a signature `width` across and `height` down) on straight runs across or down
+/// FRAME_LINE of the screen or more: a frame drawn round the play area, which a game keeps on
+/// its title, its menus and its play alike, so it says nothing of which screen is the title
+/// (GLAZX, 2026-12-15: its logo cycles colours, so its red frame was all the title's fixed part,
+/// and every screen of play still showed it).
 pub fn frame_lines(cells: &[usize], width: usize, height: usize) -> BTreeSet<usize> {
     let on: BTreeSet<usize> = cells.iter().copied().collect();
     let mut out = BTreeSet::new();
@@ -321,9 +352,15 @@ pub fn known_screen<'a, F: Fields + ?Sized>(facts: &F, screens: &'a [(String, St
     screens.iter().find(|(known, _)| crate::pixels::screens_apart(sig, known) <= SCREEN_CELLS).map(|(_, name)| name.as_str())
 }
 
-/// The reasons a take with these facts is bad, in REASONS order; empty when it passes.
-/// Facts a take doesn't have yet (a sample not rendered, a frame never poked) pass.
-/// `duplicate` depends on the other takes, so the walk in pick.rs gives it, not this.
+/// The reasons a take with these facts is bad, in REASONS order; empty when it passes. Facts a
+/// take doesn't have yet (a sample not rendered, a frame never poked) pass. `duplicate` depends
+/// on the other takes, so the walk in pick.rs gives it, not this. A title that is a page of text
+/// is bad only when another title passes (`alone` false): some games' only title is a page of
+/// text (Libbet's). A gameplay take that answered a poke by something other than words moving
+/// (`plays`, DOS: Session::words) isn't a page of words, however many it shows: ZZT plays on a
+/// board of them. A title that is a crack intro (crack_intro) is `wrong`, even when it is the
+/// only one: a cracked dump's intro is never the game's title. A gameplay take can't be one, as
+/// an intro ignores the pad.
 pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, String)]) -> Vec<&'static str> {
     let mut out = Vec::new();
     let bg = num(facts, "bg").unwrap_or(0.0);
@@ -475,7 +512,10 @@ pub fn judged(
     out
 }
 
-/// The gameplay candidates that pass the sample rules (blank, fade, title, still), best first.
+/// The gameplay candidates that pass the sample rules (blank, fade, title, still), best first:
+/// moving ones, or, when no sample anywhere moves, the still fallback's (a puzzle, a board
+/// game). `after` gives each line's first frame that may count (the title's frame on the boot
+/// line).
 pub fn candidates(
     title: Option<&Sample>,
     cells: &[usize],
@@ -486,9 +526,11 @@ pub fn candidates(
     judged(title, cells, lines, fps, after).into_iter().filter(|c| c.reasons.is_empty()).collect()
 }
 
-/// Whether a screen holds still through these samples (the ones within a second of it):
-/// no change over STILL, or one over it now and then (BLINKS of them at most), each no more
-/// than BLINK.
+/// Whether a screen holds still through these samples (the ones within a second of it): no
+/// change over STILL, or one over it now and then (BLINKS of them at most), each no more than
+/// BLINK. A game waiting for a key often blinks something: 3D Dungeon's health bars swap with a
+/// picture of blood every 1.5 s, 5% of the screen, too little and too seldom to move and too
+/// much to hold still by STILL alone (2026-12-16).
 pub fn steady(around: &[Sample]) -> bool {
     let changes: Vec<f64> = around.iter().map(|n| n.diff).filter(|&d| d > STILL).collect();
     changes.iter().all(|&d| d <= BLINK) && changes.len() as f64 <= BLINKS * around.len() as f64
@@ -594,7 +636,7 @@ fn measure(x: f64, ints: bool) -> String {
 }
 
 /// Samples as JSON-friendly text, xz-compressed and base64'd: the measures as rows, the
-/// signatures as one block (takes.pack). With `ints`, the measures are written as ints
+/// signatures as one block. With `ints`, the measures are written as ints
 /// (a fixture's probes, whose measures are all 0).
 pub fn pack(samples: &[Sample], ints: bool) -> Value {
     let top = samples.iter().filter_map(|s| s.sig.iter().max()).max().copied().unwrap_or(0);
@@ -791,7 +833,7 @@ mod tests {
         assert_eq!(logo_share(&[1], &title, &[0]), None);
     }
 
-    // -- judge (test_takes.py's JudgeTest) ------------------------------------------------
+    // -- judge -------------------------------------------------
 
     fn facts(base: Value, more: Value) -> Facts {
         let mut f = base.as_object().expect("an object").clone();
@@ -900,7 +942,7 @@ mod tests {
 
     // -- judge over a report's saved facts (verdicts) ---------------------------------------
 
-    /// test_takes.py's SNAP: a gameplay take every rule passes.
+    /// A gameplay take every rule passes.
     fn snap_value() -> Value {
         serde_json::json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "fade": false, "moves": 0.8,
                "steady": false, "fallback": false, "apart": 0.6, "logo": 0.1})

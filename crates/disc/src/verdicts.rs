@@ -1,10 +1,24 @@
-//! People's verdicts on takes, and the rules run again over them (verdicts.py): the list
-//! format, its check and merge, ranking a dump's takes by them for publishing, the replay
-//! `verdicts replay` (scripts/check-verdicts) prints, and the known bad screens takes marked
-//! `boot` add to (screens/<system>.tsv).
+//! People's verdicts on takes, and the rules run again over them (design sections 7 and 8).
 //!
-//! A verdict line is tab-separated: system, sha1, kind, take, verdict, reason, ref, day
-//! (`# ` lines are comments).
+//! A verdict line is tab-separated: system, sha1, kind, take, verdict, reason, ref, day (`# `
+//! lines are comments). `verdict` is ok, best, bad or none; `reason` is from takes::REASONS. The
+//! owner's own verdicts wait in the work folder's verdicts.tsv until `picture-disc publish`
+//! writes them into masters' verdicts/<system>.tsv (there under Liner Notes' system ids,
+//! publish.rs).
+//!
+//! `check` is the list's own check (`verdicts check`, and masters' check reads the same): every
+//! line parses, a file named for a system holds only that system, one line per take, no `best`
+//! and `bad` on one take. `merge` is `picture-disc verdicts import`: a contact sheet's file
+//! joins the work folder's list, a take's new line replacing its old one. `ranked` applies
+//! verdicts to a dump's takes for publishing.
+//!
+//! `replay` judges every take with an ok, best or bad verdict again from the facts its dump's
+//! report saved (takes::judge, with the work folder's known screens), so a rule change is
+//! measured on real takes: how many bad takes the rules catch, and how many good ones they turn
+//! down. `duplicate` depends on the takes around it and isn't replayed; a take judged only a
+//! duplicate counts as passing.
+//!
+//! Takes marked `boot` add their screens to the known bad ones (screens/<system>.tsv).
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -169,7 +183,7 @@ pub fn screens_path(work: &Path, system: &str) -> PathBuf {
     work.join("screens").join(format!("{system}.tsv"))
 }
 
-/// Known bad screens (run.read_screens): one per line, its coarse signature and a name,
+/// Known bad screens (run::read_screens): one per line, its coarse signature and a name,
 /// tab-separated; # starts a comment.
 pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
     let text = std::fs::read_to_string(path)?;
@@ -195,7 +209,7 @@ pub fn screens(work: &Path, system: &str) -> Vec<(String, String)> {
 }
 
 /// Add a screen a take marked bad as `boot` showed to its system's screens/<system>.tsv,
-/// named for the take (verdicts.add_screens, one screen). Returns the file.
+/// named for the take. Returns the file.
 pub fn add_screen(work: &Path, v: &Verdict, sig: &str) -> std::io::Result<PathBuf> {
     use std::io::Write;
     let path = screens_path(work, &v.system);

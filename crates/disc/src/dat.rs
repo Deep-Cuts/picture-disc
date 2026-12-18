@@ -1,5 +1,4 @@
-//! Reading libretro-database's clrmamepro DATs (lists.py's SHA1_RE, ROM_RE, ROM_NAME,
-//! ROM_SIZE, ROM_CRC and takedowns.py's GAME), by hand: each reader matches what its regex
+//! Reading libretro-database's clrmamepro DATs by hand: each reader matches what its regex
 //! matches, scanning as `re.finditer` and `re.search` do.
 
 use std::collections::BTreeSet;
@@ -83,12 +82,12 @@ fn sha1_matches(dat: &[u8]) -> Vec<String> {
     })
 }
 
-/// Every rom sha1 a clrmamepro DAT gives, lower case, sorted, once each (lists.sha1s).
+/// Every rom sha1 a clrmamepro DAT gives, lower case, sorted, once each (lists::sha1s).
 pub fn sha1s(dat: &[u8]) -> Vec<String> {
     sha1_matches(dat).into_iter().map(|s| s.to_lowercase()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-/// The sha1s of an entry's body, lower case, in order (takedowns.games).
+/// The sha1s of an entry's body, lower case, in order (takedowns::games).
 pub fn sha1s_in_order(body: &[u8]) -> Vec<String> {
     sha1_matches(body).into_iter().map(|s| s.to_lowercase()).collect()
 }
@@ -152,7 +151,7 @@ pub fn is_program(name: &[u8]) -> bool {
 }
 
 /// Every program (.exe, .com, .bat) a clrmamepro DAT names, as `<crc32>:<size>` (crc32
-/// lower case), sorted, once each (lists.program_keys).
+/// lower case), sorted, once each (lists::program_keys).
 pub fn program_keys(dat: &[u8]) -> Vec<String> {
     let mut out = BTreeSet::new();
     for rom in roms(dat) {

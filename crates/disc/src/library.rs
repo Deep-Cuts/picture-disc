@@ -1,7 +1,22 @@
-//! Reading dumps: one file, the one game in a zip, a DOS game's files, a set of disks.
+//! Reading dumps from a library: one file, or the one game in a zip, and a whole folder.
 //!
-//! As picturedisc/library.py: `read`, a cue sheet's disc keyed by its first data track,
-//! `scan` of a library folder into hashes.jsonl, and the games on several disks or sides.
+//! A zipped file is hashed by its one game member, as Liner Notes' `cartridge.py` does, with its
+//! limits. `scan` walks a library folder and hashes every file a system captures, keeping each
+//! file's hashes in `<work>/hashes.jsonl` with its size and modification time, so a folder is
+//! read once and a scan after a stop picks up where it was. That file is also the way back from
+//! a dump's sha1 to the library's copy of it.
+//!
+//! A DOS game is a zip, a `.dosz` or a folder of files, hashed by its files (dos::manifest)
+//! rather than by the zip's bytes, and handed to the core as a zip built from them (dos::dosz).
+//! A zip with no other system's game in it is a DOS game when it holds a DOS program; a scan for
+//! DOS also takes each folder that holds one (or a disk image) as a game, without looking inside
+//! it for more, and a CD or floppy image on its own (dos::drives mounts them).
+//!
+//! A disc is keyed by its first data track (images::first_data), as Redump's DATs in
+//! libretro-database name one and Liner Notes keys one: a `.cue` is read with the tracks it
+//! names beside it, and a scan doesn't read those tracks again as files of their own. DOS is the
+//! first system with discs: a DOS game that is one CD and nothing else is keyed that way
+//! (dos::dump_key), whether it comes as the cue, its folder or a zip.
 
 use std::path::Path;
 
@@ -143,9 +158,10 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     Ok(Dump { name, data, sha1, system: want.or(found), files: None, disks: None })
 }
 
-/// A disc as its cue sheet and the tracks it names, keyed by its first data track's sha1
-/// (images.first_data). Its data is the cue's text; like an ISO, a cue needs --system dos
-/// to be run.
+/// A disc as its cue sheet and the tracks it names (images::cue_paths), keyed by its first data
+/// track's sha1 (images::first_data). Its data is the cue's text: a core that runs discs is
+/// handed their files, not one file's bytes. Only DOS runs discs yet, by read_dos, so this gives
+/// a disc's key and nothing a core could run; like an ISO, a cue needs --system dos.
 pub fn read_disc(path: &Path, want: Option<&'static System>) -> Result<Dump, DumpError> {
     let cant = |e: std::io::Error| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false };
     let cue = std::fs::read(path).map_err(cant)?;
@@ -171,8 +187,10 @@ pub fn read_disc(path: &Path, want: Option<&'static System>) -> Result<Dump, Dum
     Ok(Dump { name, data: cue, sha1, system: want, files: None, disks: None })
 }
 
-/// A game on several disks or sides: an .m3u naming their files, one a line, the disk it
-/// boots from first. Its name, data and sha1 are the first disk's.
+/// A game on several disks or sides: an .m3u playlist naming their files, one a line (relative
+/// to it, or absolute; # starts a comment), the disk it boots from first. Its name, data and
+/// sha1 are the first disk's, so it is listed and captured as that dump, and `disks` holds them
+/// all. Every file must be a dump of one system.
 pub fn read_disks(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -206,13 +224,19 @@ fn dos_error(e: dos::Error) -> DumpError {
     }
 }
 
-/// A DOS game: a zip, a .dosz, a folder, a disk image, or a cue sheet with its tracks, keyed
-/// by its files (by its first data track when it is one CD and nothing else).
+/// A DOS game: a zip, a .dosz, a folder, a disk image (images::ALONE) or a cue sheet with its
+/// tracks. Keyed by its files (dos::dump_key: by its first data track when it is one CD and
+/// nothing else, else dos::manifest); its data is the zip the core gets (dos::dosz), its start
+/// chosen later (run::boot). It needs a DOS program, among its files or on a disk image of
+/// theirs, or a floppy image to boot (dos::startable). With `quiet` (a zip nobody said was DOS),
+/// a zip with no DOS program in it is no game.
 pub fn read_dos(path: &Path, quiet: bool) -> Result<Dump, DumpError> {
     let files = dos::unpack(path).and_then(dos::canonical).map_err(dos_error)?;
     if !dos::startable(&files).map_err(dos_error)? {
         return if quiet { no_game("no DOS program in it") } else { dump_error("no DOS program in it") };
     }
+    // The zip the core gets, when it fits in memory; a game with files left on disk (a CD image,
+    // Data::OnDisk) has its zip written for the core a piece at a time (run::boot).
     let in_memory = files.values().all(|d| matches!(d, dos::Data::Bytes(_)));
     let data = if in_memory { dos::dosz(&files).map_err(|e| dos_error(e.into()))? } else { Vec::new() };
     let sha1 = dos::dump_key(&files).map_err(dos_error)?;
@@ -222,11 +246,11 @@ pub fn read_dos(path: &Path, quiet: bool) -> Result<Dump, DumpError> {
 
 // -- hashes.jsonl -----------------------------------------------------------------------
 
-/// How DOS dumps are keyed: 1, a game that is one CD by its first data track (dos.dump_key).
+/// How DOS dumps are keyed: 1, a game that is one CD by its first data track (dos::dump_key).
 pub const KEYED: i64 = 1;
 
-/// One library file read by a scan: a line of hashes.jsonl (library.File), its fields in
-/// the Python version's order, which is the order a line is written in.
+/// One library file read by a scan: a line of hashes.jsonl, its fields in
+/// the order a line is written in.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct File {
@@ -269,7 +293,7 @@ impl File {
 }
 
 /// `<work>/hashes.jsonl`: one line per file read, the last line for a file wins. Files keep
-/// the order their first line came in, as the Python version's dict does.
+/// the order their first line came in.
 pub struct Hashes {
     pub path: std::path::PathBuf,
     files: Vec<File>,
@@ -378,7 +402,7 @@ fn file_names(folder: &Path) -> Vec<String> {
 }
 
 /// Every file under `folder` a system captures (by extension) and every zip, in name order,
-/// as library.files walks them (os.walk, top down). Hidden files and folders are left out.
+/// top down. Hidden files and folders are left out.
 /// For DOS, a folder that holds a program or a disk image is a game, given whole, and so
 /// is a CD or disk image on its own and a cue sheet with its tracks; a file a cue sheet in
 /// its folder names is a track of that disc, never given on its own.
@@ -452,8 +476,9 @@ fn mtime_ns(m: &std::fs::Metadata) -> i64 {
     m.mtime() * 1_000_000_000 + m.mtime_nsec()
 }
 
-/// (size, modification time in ns) of a file, or of a folder's files together (their sum
-/// and the newest); a cue sheet's with its tracks'.
+/// (size, modification time in ns) of a file, or of a folder's files together (their sum and the
+/// newest), so a DOS game's folder reads again when any file in it changes; a cue sheet's with
+/// its tracks', so a disc reads again when a track changes.
 pub fn stat(p: &Path) -> std::io::Result<(i64, i64)> {
     if !p.is_dir() {
         let m = std::fs::metadata(p)?;
@@ -661,9 +686,12 @@ fn side_mark_at(s: &[char], i: usize) -> Option<(usize, u32)> {
     None
 }
 
-/// A file name's game and which of its disks or sides it is, from its mark: "Street Rod
-/// (Side 2).d64" is ("street rod", 2). None for a name with no mark, or more than one, or
-/// nothing but one (library.side_of).
+/// A file name's game and which of its disks or sides it is, from its mark: "(Side 2)", "(Disk 1
+/// of 2)", "(Side B)", "Side2", "-side2 ", "Side II". Words that only contain one (Darkside,
+/// Inside Out, Disk97a, a compilation's "Disk 847") aren't marks. "Street Rod (Side 2).d64" is
+/// ("street rod", 2): the game is the name without the mark or extension, folded to lower case
+/// and single spaces, for matching the other sides. None for a name with no mark, or more than
+/// one, or nothing but one.
 pub fn side_of(name: &str) -> Option<(String, u32)> {
     let base = Path::new(name).file_name().map_or(name.to_string(), |b| b.to_string_lossy().into_owned());
     let ext = suffix(&base);
@@ -722,7 +750,7 @@ mod tests {
 
     #[test]
     fn sides() {
-        // library.side_of's own cases (tests/test_library.py) and the edges of its regex
+        // the cases it was written for, and the edges of its pattern
         let cases: &[(&str, Option<(&str, u32)>)] = &[
             ("Street Rod (Side 2).d64", Some(("street rod", 2))),
             ("Street Rod (Side 1).d64", Some(("street rod", 1))),

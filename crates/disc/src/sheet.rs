@@ -1,8 +1,24 @@
-//! The contact sheet: a static HTML page of takes to review, and its verdicts (sheet.py,
-//! design section 8). The page is `picturedisc/sheet.html` as it is, built into the binary;
-//! this writes the data it shows. `--sample` draws with the binary's own generator, so a
-//! seed names another sample than Python's (docs/rust.md); the sheet's `# sheet:` line lists
-//! the dumps shown, so nothing depends on drawing the same one again.
+//! The contact sheet: a static HTML page of takes to review, and its verdicts (design section
+//! 8). The page is sheet.html, built into the binary; this writes the data it shows.
+//!
+//! `build` writes one HTML file into the work folder: for each dump, its kept takes in rank
+//! order and the takes the rules turned down (dimmed, with their reasons), each kind apart. The
+//! owner marks a take good, picks the one to keep, or marks it bad with a reason, by key or by
+//! click; the page keeps the marks in the browser's storage until **Save verdicts** downloads
+//! them as a verdict list (verdicts.rs's format, with a `# sheet:` line naming the dumps shown).
+//! No server: `picture-disc verdicts import` reads the download into the work folder's
+//! verdicts.tsv, where `make check` and publishing read them.
+//!
+//! The page opens in a quick view, one game at a time (G marks its kept takes good, B bad, and
+//! it moves on), and draws the whole sheet only as it scrolls, so a whole system's sheet opens
+//! at once (docs/review.md).
+//!
+//! The frames stay where capture wrote them; the page names them by relative path, so it opens
+//! from the work folder and stays small for a whole library. The verdicts already in
+//! verdicts.tsv are written into the page, so a sheet opens with what was marked before.
+//!
+//! `--sample` draws dumps by a seed with the binary's own generator. The sheet's `# sheet:` line
+//! lists the dumps shown, so nothing depends on drawing the same ones again.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -16,7 +32,7 @@ use crate::verdicts::{self, Verdict};
 use crate::verify;
 
 /// The page, with `__TITLE__` and `__DATA__` to fill.
-pub const TEMPLATE: &str = include_str!("../../../picturedisc/sheet.html");
+pub const TEMPLATE: &str = include_str!("sheet.html");
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -143,7 +159,7 @@ pub fn relpath(path: &Path, start: &Path) -> String {
     }
 }
 
-/// A page's id: the time and eight random hex digits, as sheet.data's.
+/// A page's id: the time and eight random hex digits.
 fn page_id() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let mut bytes = [0u8; 4];

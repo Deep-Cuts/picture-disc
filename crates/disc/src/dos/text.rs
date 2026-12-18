@@ -1,9 +1,17 @@
-//! The screen's text (dos.text, dos.letters, dos.changed_words). A DOS program that writes
-//! through the BIOS draws its characters from the VGA card's own font: 8 by 16 in text mode,
-//! 8 by 14 on an EGA, 8 by 8 in 320 by 200. DOSBox Pure draws text mode 640 pixels wide, so
-//! the cells sit on an 8 pixel grid from the top left. Only fingerprints of the font are
-//! kept: the first 4 bytes of the sha256 of a character's rows, a row a byte, its top bit
-//! the leftmost pixel.
+//! The screen's text (`text`, `letters`, `changed_words`).
+//!
+//! A DOS program that writes through the BIOS draws its characters from the VGA card's own font:
+//! 8 by 16 in the 80 by 25 text mode, 8 by 14 on an EGA, 8 by 8 in 320 by 200. DOSBox Pure draws
+//! text mode 640 pixels wide, so the cells sit on an 8 pixel grid from the top left. FONT keeps
+//! a fingerprint of each printable character of DOSBox's font in those three sizes (never the
+//! font: only the first 4 bytes of the sha256 of its rows, a row a byte, its top bit the
+//! leftmost pixel), so a cell can be read as a letter. A page of words (a prompt, a setup menu,
+//! a DOS error) is mostly letters; a text mode title drawn in blocks, shades and lines (ANSI
+//! art) is not, so it is kept as a title while the page of words is turned down as `text`. The
+//! box-drawing characters (BOX) framing a page count for neither, and in text mode a cell of one
+//! colour for nothing, so a framed dialog on a coloured screen still reads as the page of words
+//! it is. Games that print through the BIOS in a graphics mode use the same font, so their words
+//! are read too.
 
 use sha2::{Digest, Sha256};
 
@@ -191,9 +199,13 @@ impl<'a> Screen<'a> {
         tally.most_common().map(|t| t.0)
     }
 
-    /// The screen's text in a font (dos.read): its lines (a cell that isn't a letter reads as
-    /// a space), the cells showing a letter, and the cells showing anything but a box-drawing
-    /// character: two colours or more, or in a graphics mode one other than `back`.
+    /// The screen's text in a font `rows` tall: its lines (a cell that isn't a letter of FONT
+    /// reads as a space), the cells showing a letter, and the cells showing anything else: two
+    /// colours or more, not counting the box-drawing characters (BOX) framing a page. In text
+    /// mode (350 or 400 lines) a cell of one colour is a space on a coloured background and
+    /// counts for nothing, so a setup screen's coloured bars don't outweigh its words; in a
+    /// graphics mode one other than the screen's commonest colour is picture (SaysWho's four
+    /// flat squares). A 720 wide screen (9-dot text) is read 9 pixels a cell, its first 8.
     fn read(&self, font: &Font, back: Option<u32>) -> (Vec<String>, usize, usize) {
         let (mut lines, mut letters, mut filled) = (Vec::new(), 0, 0);
         for top in self.tops(font.rows) {
@@ -256,8 +268,9 @@ pub fn changed_words(a: &[u32], b: &[u32], width: usize, height: usize) -> (usiz
     best.map_or((0, 0), |(words, other, _)| (words, other))
 }
 
-/// The screen's text for the walker: its lines, in the font size that reads the most
-/// letters; empty when fewer than FEWEST read.
+/// The screen's text for the walker (Walk.text): its lines, in the font size that reads the most
+/// letters; empty when fewer than FEWEST read. `ram` is unused: DOSBox Pure doesn't share the
+/// machine's memory, and the BIOS font is on the screen anyway.
 pub fn text(px: &[u32], width: usize, height: usize) -> String {
     let s = Screen { px, width, height };
     let (mut best, mut most) = (String::new(), FEWEST - 1);

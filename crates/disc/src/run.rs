@@ -1,15 +1,21 @@
-//! One dump, one core, one child process (picturedisc/run.py).
+//! One dump, one core, one child process.
 //!
-//! The caller never loads a core itself: `capture` starts `picture-disc-rs child` for
-//! each dump, hands it its job as JSON on stdin and reads the JSON report it prints. The
-//! child drops to idle priority, caps its own memory and CPU, runs the game headless in a
-//! fresh temporary folder, writes the frames it was asked for as PNGs and prints the
-//! report. A core that crashes, hangs or runs out of memory costs that one dump.
+//! The caller never loads a core itself: `capture` starts `picture-disc child` for each dump,
+//! hands it its job as JSON on stdin and reads the JSON report it prints. The child drops to
+//! idle priority, caps its own memory and CPU, runs the game headless in a fresh temporary
+//! folder, writes the frames it was asked for as PNGs and prints the report. A core that
+//! crashes, hangs or runs out of memory costs that one dump: the parent records why and goes on.
 //!
-//! With frames named (`--at`) it runs to them and writes them as they are, with a script's
-//! options and presses or the boot's own. With none it picks up to two titles and four
-//! gameplay takes by rule (pick.rs) on the pad systems (GB, GBC, NES), by the pad flow or
-//! a script's presses, or on the C64 by a walk (walk.rs) through its intros and menus,
+//! With no frames named (`--at`), the child picks up to two titles and four gameplay takes by
+//! rule (pick.rs: the Start probe, 45 seconds of the pad policy, candidates that must answer the
+//! pad, the variety rule, the rule rejects) and writes them, and the best of the takes the rules
+//! turned down, each with its reason; with frames named, it runs to them and writes them as they
+//! are. A script (`--script`) is the hand-written policy for a game the rules can't yet play:
+//! core options to pin, and which buttons to hold from which frame. It goes into the recipe
+//! whole, so the same frames can be made again. A walk (`--walk`, walk.rs) presses keys by what
+//! the screen does instead, and its recipe records the presses it made as a script's inputs.
+//!
+//! On a system whose states don't hold everything (System.twice, the C64), a walk or a script is
 //! run again from power-on in a fresh process to check its takes (`again`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,6 +42,10 @@ use crate::walk;
 use crate::zx;
 use retro::{Core, CoreError, Setup};
 
+mod parent;
+pub use parent::{again, capture, children_run, supervise, twice, Started};
+pub(crate) use parent::{py_g, temp_dir};
+
 /// Raise when a change can give other frames for the same recipe.
 pub const RUNNER: i64 = 1;
 /// Measure every 6th frame: ten samples a second.
@@ -53,7 +63,7 @@ pub const STATE_CHECK: u64 = 60;
 pub const HOST: &str = concat!("rust ", env!("CARGO_PKG_VERSION"));
 
 /// A script: core options to pin, buttons to hold from which frame, and for a DOS game
-/// what to start and whether to plug in a joystick (run.read_script).
+/// what to start and whether to plug in a joystick.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Script {
     pub options: BTreeMap<String, String>,
@@ -85,8 +95,15 @@ fn truthy(v: Option<&Value>) -> bool {
     }
 }
 
-/// A script from its JSON, checked as run.read_script checks it: Err says what's wrong,
-/// so a typo fails the capture instead of quietly pressing nothing.
+/// A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}, and for a
+/// DOS game "start", the program to start ("GAMES\KILO\KILO.BAT", any arguments after it, or
+/// "D:\GAME.EXE" on its CD image; dos::start), and "joystick": true to plug in a joystick (the
+/// second pad, "2:right", "2:b"; System.joystick). A DOS input may click and move the mouse
+/// ("m:click", "m:x12"; retro::controls).
+///
+/// `frame` is the first frame (from 1) the buttons are held on and `hold` how many frames they
+/// stay down. An error on anything else, so a typo fails the capture instead of quietly
+/// pressing nothing.
 pub fn read_script(data: &Value) -> Result<Script, String> {
     let Value::Object(m) = data else { return Err("a script has only options, inputs, a start, a joystick and a note".into()) };
     if m.keys().any(|k| !["options", "inputs", "note", "start", "joystick"].contains(&k.as_str())) {
@@ -191,7 +208,7 @@ pub fn held_value(inputs: &Value) -> BTreeMap<u64, BTreeSet<String>> {
     held(&steps)
 }
 
-/// The recipe that makes a take (run.take_recipe): run from power-on with its presses, the
+/// The recipe that makes a take: run from power-on with its presses, the
 /// take is its frame `frame`. A take whose line pressed what the capture's main line did up
 /// to its frame gets the capture's recipe; any other the same recipe with its own line's
 /// presses (`lines` in the report). None when its line's presses aren't known: a report from
@@ -236,7 +253,11 @@ pub fn content_name(system: &System, name: &str) -> String {
     format!("game{ext}")
 }
 
-/// What a recipe says beyond the core's options about how the game was run (run.wiring).
+/// What a recipe says beyond the core's options about how the game was run, for the systems that
+/// need it: the ports the pad answers on, the keys held with its buttons, the name the core saw,
+/// what a DOS game started, the day its clock was pinned to (`clock`, when the core took the
+/// pin), a joystick plugged in and the sha1s of a game's disks, when it has several
+/// (library::read_disks). Nothing for the others, so their recipes keep their ids.
 pub fn wiring(
     system: &System,
     name: &str,
@@ -272,8 +293,11 @@ pub fn wiring(
     out
 }
 
-/// Write a game's disks into the run's folder, each under the name the core is told it
-/// has, and an .m3u naming them in order (run.playlist).
+/// Write a game's disks into the temporary folder, each under the name the core is told it has
+/// (content_name; a second disk of the same name gets its place in front), and an .m3u naming
+/// them in order, the first disk's name with .m3u: the core loads them all from it and swaps
+/// between them (the core's disk control). CoreError for a core that takes its games from
+/// memory, which can't be handed several.
 pub fn playlist(here: &Path, system: &System, disks: &[Dump], fullpath: bool) -> Result<PathBuf, Failure> {
     if !fullpath {
         return Err(Failure::Core(CoreError("core takes one game from memory, not several disks".into())));
@@ -345,9 +369,9 @@ pub enum Failure {
     Unreadable(String),
     Launch(String, Vec<String>),
     /// A system without a state from power-on (System.boot_state) whose game never got far
-    /// enough for one: what it says, and what the screen said (run.NeverRan).
+    /// enough for one: what it says, and what the screen said.
     NeverRan(String, String),
-    /// Python's ValueError and anything else: "core", with the type's name in front.
+    /// Anything else: "core", with the type's name in front.
     Other(String),
 }
 
@@ -378,12 +402,13 @@ impl Failure {
     }
 }
 
-/// The failure of a game that never ran long enough to save a state, by the screen's text
-/// ("" when the system reads none): DOSBox Pure saves states only while a program runs, so
-/// a game that stops at once (no DPMI host, the wrong machine) leaves nothing to pick from.
+/// A system without a state from power-on (System.boot_state) whose game never got far enough
+/// for one: DOS Box Pure saves states only while a program runs, so a game that stops at once
+/// (no DPMI host, the wrong machine) leaves nothing to pick from. What the screen said is kept,
+/// when the system reads its own font.
 fn never_ran(text: String) -> Failure {
     static PROMPT: std::sync::LazyLock<fancy_regex::Regex> =
-        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"[A-Z]:\\[^>]*>\S*$").expect("a pattern of run.py's"));
+        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"[A-Z]:\\[^>]*>\S*$").expect("the prompt's pattern"));
     let said = crate::images::py_lines(&text)
         .iter()
         .rev()
@@ -464,7 +489,7 @@ fn read_keys(path: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Run a job with frames named: run to each and write it as it is (run.boot).
+/// Run a job with frames named: run to each and write it as it is.
 pub fn boot(job: &Job) -> Result<Value, Failure> {
     let cpu0 = retro::sys::process_cpu();
     let mut dump = library::read(&job.rom, job.system.as_deref()).map_err(|e| Failure::Unreadable(e.detail))?;
@@ -768,7 +793,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     Ok(Value::Object(report))
 }
 
-/// What a child loaded and how, for a picking run's report (run.picked).
+/// What a child loaded and how, for a picking run's report.
 pub struct Ran<'a> {
     pub system: &'static System,
     pub sha1: &'a str,
@@ -905,7 +930,7 @@ fn inputs_value(presses: &[pick::Press]) -> Value {
 }
 
 /// Pick the takes by rule (pick.rs) and write them, and the rejects reported, as PNGs
-/// (run.picked).
+///.
 pub fn picked(
     job: &Job,
     core: Core,
@@ -1083,9 +1108,11 @@ pub fn picked(
     Ok(Value::Object(report))
 }
 
-/// Restore the state saved after frame `check_at` and run STATE_CHECK frames on, holding
-/// what the run held on each of them: the take id of the frame it reaches, which must be
-/// the run's own at check_at + STATE_CHECK.
+/// Restore the state saved after frame `check_at` and run STATE_CHECK frames on, holding what
+/// the run held on each of them (a script's buttons, the walker's presses): the take id of the
+/// frame it reaches, which must be the run's own at check_at + STATE_CHECK. Run with nothing
+/// held, a press inside the window made the two differ though the restore was fine (Thwaite and
+/// Nova with Start at frame 800, 2026-12-15).
 pub fn state_repeats<M: pick::Machine>(
     core: &mut M,
     state: &[u8],
@@ -1107,294 +1134,6 @@ pub fn state_repeats<M: pick::Machine>(
     }
 }
 
-// -- the parent -------------------------------------------------------------------------
-
-/// How a child ended by a signal is reported.
-fn fatal(signal: i32) -> &'static str {
-    match signal {
-        libc_signals::SIGSEGV | libc_signals::SIGBUS | libc_signals::SIGILL | libc_signals::SIGFPE | libc_signals::SIGABRT => "crashed",
-        libc_signals::SIGXCPU => "cpu limit",
-        _ => "killed",
-    }
-}
-
-mod libc_signals {
-    pub const SIGILL: i32 = 4;
-    pub const SIGABRT: i32 = 6;
-    pub const SIGBUS: i32 = 7;
-    pub const SIGFPE: i32 = 8;
-    pub const SIGKILL: i32 = 9;
-    pub const SIGSEGV: i32 = 11;
-    pub const SIGXCPU: i32 = 24;
-}
-
-fn signal_name(s: i32) -> String {
-    let names = [
-        (1, "SIGHUP"),
-        (2, "SIGINT"),
-        (3, "SIGQUIT"),
-        (4, "SIGILL"),
-        (5, "SIGTRAP"),
-        (6, "SIGABRT"),
-        (7, "SIGBUS"),
-        (8, "SIGFPE"),
-        (9, "SIGKILL"),
-        (10, "SIGUSR1"),
-        (11, "SIGSEGV"),
-        (12, "SIGUSR2"),
-        (13, "SIGPIPE"),
-        (14, "SIGALRM"),
-        (15, "SIGTERM"),
-        (24, "SIGXCPU"),
-        (25, "SIGXFSZ"),
-        (31, "SIGSYS"),
-    ];
-    names.iter().find(|(n, _)| *n == s).map_or(s.to_string(), |(_, name)| name.to_string())
-}
-
-fn failed(error: &str, detail: String, stderr: &[u8], start: Instant) -> Value {
-    let text = String::from_utf8_lossy(stderr);
-    let chars: Vec<char> = text.chars().collect();
-    let tail: String = chars[chars.len().saturating_sub(2000)..].iter().collect();
-    json!({"ok": false, "error": error, "detail": detail, "stderr": tail, "wall": float(round(start.elapsed().as_secs_f64(), 3))})
-}
-
-pub(crate) fn temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
-    let base = std::env::temp_dir();
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    for i in 0..100u128 {
-        let p = base.join(format!("{prefix}{}-{:x}", std::process::id(), (seed + i * 7919) & 0xFFFF_FFFF));
-        match std::fs::create_dir(&p) {
-            Ok(()) => return Ok(p),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::other("no temporary folder"))
-}
-
-static CHILD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-/// Start children from this build of `picture-disc` and not from the running program: the
-/// tests supervise a child from a program of their own.
-pub fn children_run(binary: &Path) {
-    let _ = CHILD.set(binary.to_path_buf());
-}
-
-/// Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn however
-/// it ended into a report. The folder is removed whatever happens. With `started`, the
-/// child gets a session of its own, so a Ctrl-C at the terminal reaches only the caller (a
-/// batch kills its children itself), and `started(pid)` is called once it runs. The child
-/// dies with the thread that started it (PR_SET_PDEATHSIG), which waits for it here.
-pub fn supervise(job: &Job, wall_seconds: f64, started: Started) -> Value {
-    let start = Instant::now();
-    let tmp = match temp_dir("picture-disc-") {
-        Ok(t) => t,
-        Err(e) => return failed("core", format!("no temporary folder: {e}"), b"", start),
-    };
-    let report = (|| {
-        // This very binary, though a build may have replaced its file since it started.
-        let exe = CHILD.get().map_or(Path::new("/proc/self/exe"), PathBuf::as_path);
-        let mut cmd = Command::new(exe);
-        cmd.arg0("picture-disc").arg("child").current_dir(&tmp).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if started.is_some() {
-            retro::sys::own_session(&mut cmd);
-        }
-        let mut child = cmd.spawn().map_err(|e| failed("core", format!("can't start the child: {e}"), b"", start))?;
-        let pid = child.id() as i32;
-        if let Some(f) = started {
-            f(pid);
-        }
-        let job_text = serde_json::to_string(job).expect("a job is JSON");
-        let mut stdin = child.stdin.take().expect("piped");
-        let mut stdout = child.stdout.take().expect("piped");
-        let mut stderr = child.stderr.take().expect("piped");
-        let feeder = std::thread::spawn(move || {
-            let _ = stdin.write_all(job_text.as_bytes());
-        });
-        let out_reader = std::thread::spawn(move || {
-            let mut b = Vec::new();
-            let _ = stdout.read_to_end(&mut b);
-            b
-        });
-        let err_reader = std::thread::spawn(move || {
-            let mut b = Vec::new();
-            let _ = stderr.read_to_end(&mut b);
-            b
-        });
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(child.wait());
-        });
-        let status = match rx.recv_timeout(Duration::from_secs_f64(wall_seconds)) {
-            Ok(s) => s,
-            Err(_) => {
-                retro::sys::kill(pid, libc_signals::SIGKILL);
-                let _ = rx.recv();
-                let err = err_reader.join().unwrap_or_default();
-                return Err(failed("timed out", format!("no report after {} s", py_g(wall_seconds)), &err, start));
-            }
-        };
-        let _ = feeder.join();
-        let out = out_reader.join().unwrap_or_default();
-        let err = err_reader.join().unwrap_or_default();
-        let status = status.map_err(|e| failed("core", e.to_string(), &err, start))?;
-        if let Some(sig) = std::os::unix::process::ExitStatusExt::signal(&status) {
-            return Err(failed(fatal(sig), format!("child ended by {}", signal_name(sig)), &err, start));
-        }
-        let code = status.code().unwrap_or(0);
-        let report: Value =
-            serde_json::from_slice(&out).map_err(|_| failed("bad report", format!("exit {code}, no JSON on stdout"), &err, start))?;
-        if !report.as_object().is_some_and(|o| o.contains_key("ok")) {
-            return Err(failed("bad report", "the report has no ok".into(), &err, start));
-        }
-        Ok(report)
-    })();
-    let _ = std::fs::remove_dir_all(&tmp);
-    match report {
-        Ok(mut r) => {
-            r["wall"] = float(round(start.elapsed().as_secs_f64(), 3));
-            r
-        }
-        Err(r) => r,
-    }
-}
-
-/// Python's `{x:g}`.
-pub(crate) fn py_g(x: f64) -> String {
-    if x.fract() == 0.0 && x.abs() < 1e16 {
-        format!("{}", x as i64)
-    } else {
-        format!("{x}")
-    }
-}
-
-/// Handed a child's pid once it runs (supervise).
-pub type Started<'a> = Option<&'a (dyn Fn(i32) + Sync)>;
-
-/// Run one dump in a child process and return its report (run.capture). `started`, when
-/// given, is handed the child's pid (supervise). A walk or a script picking takes on a
-/// system whose states don't hold what a run from power-on does (System.twice: the C64)
-/// is run again from power-on in a fresh process (`again`).
-#[allow(clippy::too_many_arguments)]
-pub fn capture(
-    core: &Path,
-    rom: &Path,
-    out: &Path,
-    system: Option<&str>,
-    seconds: f64,
-    at: &[i64],
-    script: Option<&Script>,
-    walk: bool,
-    programs: Option<&Path>,
-    screens: Option<&Path>,
-    started: Started,
-) -> Value {
-    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
-    let job = Job {
-        core: abs(core),
-        rom: abs(rom),
-        out: std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf()),
-        system: system.map(String::from),
-        seconds,
-        at: at.to_vec(),
-        script: script.cloned(),
-        memory_mb: MEMORY_MB,
-        cpu_seconds: CPU_SECONDS,
-        programs: programs.map(abs),
-        parent: Some(retro::sys::pid()),
-        timeline: None,
-        screens: screens.map(abs),
-        walk,
-        purity: None,
-    };
-    let report = supervise(&job, WALL_SECONDS, started);
-    twice(report, &job, started)
-}
-
-/// A capture's report, its walk or script run again from power-on when its system wants
-/// that (System.twice) and the job picked takes (`again`).
-pub fn twice(report: Value, job: &Job, started: Started) -> Value {
-    let (core, rom, system, programs) = (&job.core, &job.rom, job.system.as_deref(), job.programs.as_deref());
-    let twice = report["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.twice);
-    if !job.at.is_empty() || !(job.walk || job.script.is_some()) || report["ok"] != true || !twice {
-        return report;
-    }
-    again(report, &|script: &Script, seconds: f64, frames: &[i64]| {
-        let tmp = match temp_dir("picture-disc-again-") {
-            Ok(t) => t,
-            Err(e) => return json!({"ok": false, "error": "core", "detail": format!("no temporary folder: {e}")}),
-        };
-        let r = capture(core, rom, &tmp.join("frames"), system, seconds, frames, Some(script), false, programs, None, started);
-        let _ = std::fs::remove_dir_all(&tmp);
-        r
-    })
-}
-
-/// A capture's walk or script run again from power-on in a fresh process, to see that its
-/// recipe gives its takes (run.again; System.twice: VICE's states don't hold the random
-/// numbers it times keys by). `replay(script, seconds, frames)` runs the recipe's options and
-/// inputs as a script with the frames named. A kept take the second run gives otherwise
-/// stays, its facts marked `drifts`, and its recipe `may_drift`. `again` in the report says
-/// how many agreed; the second run's CPU and wall time are added to the capture's.
-pub fn again(mut first: Value, replay: &dyn Fn(&Script, f64, &[i64]) -> Value) -> Value {
-    let kept: Vec<Value> = first["takes"].as_array().cloned().unwrap_or_default();
-    if first["ok"] != true || kept.is_empty() {
-        return first;
-    }
-    let recipe = first["recipe"].clone();
-    let frames: Vec<i64> = kept.iter().filter_map(|t| t["frame"].as_i64()).collect::<BTreeSet<_>>().into_iter().collect();
-    let text = json!({"options": recipe["options"], "inputs": recipe.get("inputs").cloned().unwrap_or(json!([])), "note": "the recipe again, to check its takes"});
-    let fps = first["av"]["fps"].as_f64().unwrap_or(1.0);
-    let second = match read_script(&text) {
-        Ok(script) => replay(&script, *frames.last().expect("a take") as f64 / fps + 1.0, &frames),
-        Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
-    };
-    let total = first["cpu"]["total"].as_f64().unwrap_or(0.0) + second["cpu"]["total"].as_f64().unwrap_or(0.0);
-    first["cpu"]["total"] = float(round(total, 3));
-    if let (Some(a), Some(b)) = (first["cpu"]["emulation"].as_f64(), second["cpu"]["emulation"].as_f64()) {
-        first["cpu"]["emulation"] = float(round(a + b, 3));
-    }
-    let wall = first["wall"].as_f64().unwrap_or(0.0) + second["wall"].as_f64().unwrap_or(0.0);
-    first["wall"] = float(round(wall, 3));
-    if second["ok"] != true {
-        first["again"] = json!({"ok": false, "error": second.get("error").cloned().unwrap_or(Value::Null), "detail": second.get("detail").cloned().unwrap_or(Value::Null)});
-        return first;
-    }
-    let got: BTreeMap<i64, Value> = second["frames"]
-        .as_array()
-        .map_or(BTreeMap::new(), |a| a.iter().filter_map(|f| Some((f["frame"].as_i64()?, f["take"].clone()))).collect());
-    let drifted: BTreeSet<String> = kept
-        .iter()
-        .filter(|t| got.get(&t["frame"].as_i64().unwrap_or(-1)) != Some(&t["take"]))
-        .filter_map(|t| t["take"].as_str().map(String::from))
-        .collect();
-    let drifts = |t: &Value| t["take"].as_str().is_some_and(|id| drifted.contains(id));
-    if let Some(takes) = first["takes"].as_array_mut() {
-        for t in takes.iter_mut() {
-            if drifts(t) {
-                t["facts"]["drifts"] = true.into();
-            }
-        }
-    }
-    if let Some(rows) = first["frames"].as_array_mut() {
-        for f in rows.iter_mut() {
-            if f.get("rank").is_some() && drifts(f) {
-                f["drifts"] = true.into();
-            }
-        }
-    }
-    let agree = kept.iter().filter(|t| !drifts(t)).count();
-    first["again"] = json!({"ok": true, "frames": frames.len(), "agree": agree, "takes": kept.len()});
-    if !drifted.is_empty() {
-        first["recipe"]["may_drift"] = true.into();
-        if let Ok(id) = recipe_id(&first["recipe"]) {
-            first["recipe_id"] = id.into();
-        }
-    }
-    first
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1413,7 +1152,7 @@ mod tests {
         assert_eq!(h[&10], BTreeSet::from(["start".to_string()]));
         assert_eq!(h[&20].len(), 2);
         assert!(!h.contains_key(&15));
-        // Keys, pad 2, a disk swap, and the joystick a DOS game may ask for (test_walk.py).
+        // Keys, pad 2, a disk swap, and the joystick a DOS game may ask for.
         let s = read_script(&json!({"joystick": true, "inputs": [[10, "m:x4+m:click", 6], [20, "2:b+k:return", 6], [5000, "d:2", 25]]}));
         assert_eq!(s.as_ref().map(|s| (s.joystick, s.inputs[2].clone())), Ok((true, (5000, "d:2".to_string(), 25))));
         assert!(read_script(&json!({"joystick": "yes"})).is_err());
@@ -1422,7 +1161,7 @@ mod tests {
 
     #[test]
     fn recipe_ids() {
-        // run.recipe_id({"runner": 1, "core": "gambatte", "inputs": [[1, "a", 2]], "options": {"z": "é"}})
+        // recipe_id of {"runner": 1, "core": "gambatte", "inputs": [[1, "a", 2]], "options": {"z": "é"}}
         let r = json!({"runner": 1, "core": "gambatte", "inputs": [[1, "a", 2]], "options": {"z": "é"}});
         assert_eq!(recipe_id(&r).unwrap(), {
             let canon = "{\"core\":\"gambatte\",\"inputs\":[[1,\"a\",2]],\"options\":{\"z\":\"é\"},\"runner\":1}";
@@ -1432,7 +1171,7 @@ mod tests {
 
     #[test]
     fn a_game_that_never_ran() {
-        // test_dos.py's test_errors: what the screen said last, DOS's prompt aside
+        // What the screen said last, DOS's prompt aside
         let png = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/dos-prompt.png");
         let (w, h, px) = crate::dev::read_png(&std::fs::read(png).unwrap()).unwrap();
         let r = never_ran(crate::dos::text(&px, w, h)).report();

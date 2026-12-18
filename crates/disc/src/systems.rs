@@ -1,9 +1,10 @@
 //! The systems Picture Disc captures, the core each one runs, and the ones it never will.
 //!
-//! As picturedisc/systems.py: a system id is short and neutral, each system names its
-//! libretro core by its file stem, the extensions its dumps use and the core options
-//! pinned so the frames match libretro-thumbnails' (docs/design.md section 4). The notes
-//! on why each setting is what it is live there.
+//! A system id is short and neutral (`gb`, `nes`), never a trademark. Each system names its
+//! libretro core by the core's file stem, the extensions its dumps use, and the core options
+//! pinned so the frames match libretro-thumbnails' own pictures (docs/design.md section 4). The
+//! first value a core lists for an option is its default; a pinned value overrides it, and both
+//! end up in the recipe.
 
 use std::collections::BTreeMap;
 
@@ -11,38 +12,75 @@ use std::collections::BTreeMap;
 pub struct System {
     pub id: &'static str,
     pub name: &'static str,
+    /// File stem: <core>_libretro.so.
     pub core: &'static str,
+    /// Lower case, with the dot.
     pub extensions: &'static [&'static str],
     pub options: &'static [(&'static str, &'static str)],
+    /// Original Game Boy: snap the core's greys to libretro's.
     pub greys: bool,
+    /// Its DATs in libretro-database's metadat/<list>/ (lists.rs).
     pub lists: &'static [&'static str],
+    /// How long a capture runs when not told (run::BOOT_SECONDS).
     pub seconds: f64,
+    /// The ports the pad answers on (retro::Core).
     pub pads: &'static [u32],
+    /// Keys held with a pad button.
     pub wiring: &'static [(&'static str, &'static [&'static str])],
+    /// The core sees the dump as game.<ext>, so a file name can't change frames.
     pub plain_name: bool,
+    /// The text check: any font's glyphs (pixels::text_page), "rom" (zx::text) or "dos"
+    /// (dos::letters).
     pub font: &'static str,
+    /// A tape's loading screen is a title (zx::Watch).
     pub tapes: bool,
+    /// The measures read this much of the frame's middle, not its border.
     pub inner: Option<(usize, usize)>,
+    /// Blank is read by these square cells, not pixels (pixels::empty_cells).
     pub cells: usize,
+    /// Play may hold still waiting for a key (probe::first_play's still).
     pub waits: bool,
+    /// A state saved before the first frame restores; else samples wait for one.
     pub boot_state: bool,
+    /// The name the core is told the dump has, when it is always one (dos.rs's zip).
     pub content: Option<&'static str>,
+    /// Frames this wide or wider are measured at half size (pixels::step).
     pub halve: u32,
+    /// Every screen a press left before play is a title to look at (probe::screens_left).
     pub titles_left: bool,
+    /// Seconds a reset may run before a state restores again (Core::restore).
     pub revive: f64,
+    /// Restore each state as soon as it is saved (Core.reload).
     pub reload: bool,
+    /// Seconds after a press its effect is measured, when longer than probe::AFTER
+    /// (Session::effect).
     pub settle: f64,
+    /// The pairs a poke holds, each buttons joined by + (Session::poke).
     pub pokes: &'static [(&'static str, &'static str)],
+    /// Pairs of those that answer only when what they changed goes on changing
+    /// (Session::goes_on).
     pub goes_on: &'static [(&'static str, &'static str)],
+    /// A poke keeps the line's own presses other than the directions.
     pub poke_presses: bool,
+    /// A still screen no pair answered is poked again, held a second longer (Session::poke).
     pub poke_longer: bool,
+    /// The day the core's host clock starts at, midnight UTC (Core.clock).
     pub clock: &'static str,
+    /// Libretro-database's dat/<it>.dat names its programs by CRC32 and size (lists::programs).
     pub programs_dat: &'static str,
+    /// The device plugged into port 1 for a game that needs a joystick (a script's "joystick").
     pub joystick: u32,
+    /// Two spots near the mouse pointer a poke clicks, when no pair answered (Session::poke).
     pub clicks: &'static [(i32, i32)],
+    /// Written into the core's folder before it loads.
     pub files: &'static [(&'static str, &'static str)],
+    /// Pixels of border each side of the frame, where a crack intro's raster bars show
+    /// (pixels::bars).
     pub border: u32,
+    /// A walk or script is run again from power-on in a fresh process, to check its takes
+    /// (run::again).
     pub twice: bool,
+    /// Other cores it runs only when named (capture and batch --core).
     pub alternates: &'static [&'static str],
 }
 
@@ -87,12 +125,22 @@ const BASE: System = System {
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
 
-/// VICE leaves some things to chance on every boot; a vicerc in the core's folder turns
-/// them off (systems.py's VICE_RANDOM). x64sc reads its section, x64 the other.
+/// VICE leaves some things to chance on every boot: random bits in the RAM it powers on with, a
+/// random delay before it autostarts, and the 1541's speed wobbling at random. The same dump
+/// then ran differently from run to run, and on a true 1541 HesGames' loads hung in 2 captures
+/// of 4 (2026-12-15), so these are turned off. A vicerc in the core's folder sets them; there
+/// are no core options for them. x64sc reads its section, x64 (the fast C64, an alternate core)
+/// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
 const ALL: [System; 6] = [
     System {
+        // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
+        // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
+        // cart with colours that No-Intro lists under Game Boy, as a .gbc, 2026-12-17). 75 s,
+        // not 40: an intro Start skips may run past 40 s before the title shows by itself
+        // (Pokemon Crystal's at 55 s, Link's Awakening's at 55), and the probe takes the title
+        // the boot reaches, not the intro screen Start was held on (docs/gb.md, 2026-12-17).
         id: "gb",
         name: "Game Boy",
         core: "gambatte",
@@ -128,6 +176,9 @@ const ALL: [System; 6] = [
         core: "vice_x64sc",
         extensions: &[".prg", ".p00", ".t64", ".tap", ".d64", ".crt"],
         options: &[
+            // Not pinned: ReSID's sampling. x64sc resamples the sound nobody hears, near a third
+            // of its emulation's CPU, but "fast" changed three games' frames (Jetpac, Mr. Cool;
+            // docs/c64.md, "Speed"). x64 samples fast by default.
             ("vice_c64_model", "C64 PAL auto"),
             ("vice_autostart", "enabled"),
             ("vice_drive_true_emulation", "disabled"),
@@ -136,10 +187,20 @@ const ALL: [System; 6] = [
             ("vice_gfx_colors", "24bit"),
         ],
         lists: &["Commodore - 64"],
+        // vice_x64, VICE's fast C64, runs a dump only when named (--core vice_x64): it isn't
+        // cycle exact, so some loads and screens time otherwise (docs/c64.md, "Speed").
         alternates: &["vice_x64"],
+        // VICE's 384 by 272 picture has 32 pixels of border left and right of the screen.
         border: 32,
+        // VICE seeds its random numbers from the host's clock as it starts, and delays every key
+        // pressed by up to a frame drawn from them, which no vicerc setting turns off. Pinned, a
+        // run after a key press repeats in another process (docs/c64.md).
         clock: "1990-01-01",
+        // Its states don't hold those random numbers, so a take rendered from one may not be the
+        // frame a run from power-on gives: each walk or script is run again to see.
         twice: true,
+        // Two minutes: a walk waits out the load, then presses through intros and menus (the
+        // hand-run walks of 59 games ran this long, 2026-12-15).
         seconds: 120.0,
         files: &[("vicerc", VICERC)],
         ..BASE
@@ -150,6 +211,10 @@ const ALL: [System; 6] = [
         core: "fuse",
         extensions: &[".tap", ".tzx", ".z80", ".sna", ".szx"],
         options: &[
+            // A 48K, as most of the tapes were made for; a TZX whose hardware block names a
+            // 128K, and a 128K snapshot, get a 128K. Tapes load through the ROM's traps, in a
+            // few frames; a turbo loader runs in time. The full border, as the machine showed
+            // it.
             ("fuse_machine", "Spectrum 48K"),
             ("fuse_auto_machine", "enabled"),
             ("fuse_auto_load", "enabled"),
@@ -159,17 +224,36 @@ const ALL: [System; 6] = [
         ],
         lists: &["Sinclair - ZX Spectrum"],
         seconds: 120.0,
+        // The pad is a Kempston joystick (Fuse's port 1), and its directions also hold the keys
+        // keyboard games use for them (QAOP and WASD), so a poke reaches a game whatever it
+        // reads. Not the cursor (port 0) or Sinclair joysticks: they are number keys, and a
+        // menu's "skill level 1 to 9" answered a poke as play (Snake, 2026-12-15). Fuse picks a
+        // 128K for a tape whose name says "(128K)": the name stays out of it.
         pads: &[1],
         wiring: &[("right", &["k:p", "k:d"]), ("left", &["k:o", "k:a"]), ("up", &["k:q", "k:w"]), ("down", &["k:a", "k:s"])],
+        // A snake ignores Right and Left while it heads right: then Up and Down. Then the
+        // number-key joysticks, each on its own, right then left: the cursor keys (8 and 5) and
+        // the two Sinclair ports (7 and 6, 2 and 1). 666 reads only those (2026-12-16); a poke
+        // on them counts only when holding differs from tapping (Session::poke).
         pokes: &[("right", "left"), ("up", "down"), ("k:8", "k:5"), ("k:7", "k:6"), ("k:2", "k:1")],
+        // A poke a second back from a frame just after a walk's Enter keeps the Enter, or it
+        // compares the menu with itself, or BASIC's prompt typing P with it typing O.
         poke_presses: true,
+        // 3D Dungeon reads its keys only now and then: two of its views answered no pair held
+        // for a second, so a still screen is poked again for two (2026-12-16).
         poke_longer: true,
         plain_name: true,
         font: "rom",
         tapes: true,
+        // The measures and signatures read the screen inside the border: a third of the frame is
+        // border, one colour, and moved a snake's few cells under the motion rule.
         inner: Some((256, 192)),
         waits: true,
+        // Blank by the 8 by 8 attribute cells holding nothing: a menu of a few words on black is
+        // 2% ink and was blank by pixels (A World of One-Way's, 2026-12-16).
         cells: 8,
+        // Fuse's state before its first frame lacks the tape it is about to load, and one saved
+        // while the traps load it lacks the rest: restored, they run another way.
         boot_state: false,
         ..BASE
     },
@@ -179,11 +263,17 @@ const ALL: [System; 6] = [
         core: "dosbox_pure",
         extensions: &[".dosz"],
         options: &[
+            // A fixed speed, so the frames don't hang on how fast the machine running them is
+            // (the core's "auto" measures it): a 486 at 66 MHz, quick enough for the 1990s'
+            // games and slow enough for most of the 1980s'. A script pins another for a game
+            // that wants it. The normal CPU core, not the recompiler, for the same reason.
             ("dosbox_pure_cycles", "26800"),
             ("dosbox_pure_cpu_core", "normal"),
             ("dosbox_pure_cpu_type", "auto"),
             ("dosbox_pure_machine", "svga"),
             ("dosbox_pure_memory_size", "16"),
+            // The pad is the core's generic keyboard (arrows, Enter, Space), never a mapping the
+            // core picks per game; no on-screen keyboard, no start menu once a game is started.
             ("dosbox_pure_auto_mapping", "false"),
             ("dosbox_pure_on_screen_keyboard", "false"),
             ("dosbox_pure_menu_time", "99"),
@@ -194,27 +284,50 @@ const ALL: [System; 6] = [
         ],
         seconds: 90.0,
         plain_name: true,
+        // The game's files go in as one zip (dos.rs), and its hash is its files'
+        // (dos::manifest).
         content: Some("game.dosz"),
         font: "dos",
         waits: true,
+        // 640 by 400 text mode is 80 by 25 cells: read at half size, as 320 by 200 graphics are,
+        // so the measures cost what they do elsewhere and the two compare.
         halve: 640,
         pokes: &[("right", "left"), ("up", "down")],
+        // Up and down too, for a game played only on them (NGE Nibbles' snake), but they move a
+        // menu's cursor as well (Mirror Magic's animated menu): they answer only when what they
+        // changed goes on changing by itself (goes_on, 2026-12-16).
         goes_on: &[("up", "down")],
         poke_presses: true,
+        // A DOS game's title follows setup questions and logos and comes before menus: every
+        // screen a press left is looked at as a title, the pages of words turned down.
         titles_left: true,
+        // The core saves and restores a state only while a program runs: none from power on, and
+        // after a game quits to the prompt, a reset and the game started again.
         boot_state: false,
         revive: 30.0,
         reload: true,
+        // A DOS game reads its next screen from disk and draws it slowly: Mistral Report's menu
+        // showed its next page 1.5 s after Return, past probe::AFTER.
         settle: 2.5,
+        // The machine's real-time clock reads the host's: pinned to the day PDCLOCK.COM sets
+        // DOS's date to (dos::CLOCK), at midnight, as its tick count is.
         clock: "1990-01-01",
+        // No dump list names a DOS game's files; DOS.dat names its main program (lists.rs).
         programs_dat: "DOS",
+        // A game that needs a joystick gets DOSBox Pure's "Basic joystick 1" on port 1 (its
+        // preset 4: the second pad's directions are the stick, b and y its buttons 1 and 2),
+        // plugged in before DOS starts, as games look for one only once. Never otherwise: a game
+        // that finds a joystick may take it over the keyboard (docs/dos.md).
         joystick: (4 + 1) << 8 | 1,
+        // A game played by the mouse answers a click: below the pointer and to its left, then to
+        // its right (it starts mid-screen; about a pixel a unit at 320 by 200). Block Drop's
+        // falling blocks land there, and its panel is to the right (2026-12-16).
         clicks: &[(-48, 64), (48, 64)],
         ..BASE
     },
 ];
 
-/// Every system, by id, in systems.py's order.
+/// Every system, by id, in their order here.
 pub fn systems() -> &'static [System] {
     &ALL
 }
@@ -242,7 +355,9 @@ pub const EXCLUDED: [(&str, &str); 12] = [
     ("xseries", "current generation"),
 ];
 
-/// The ids Liner Notes and masters give the systems whose id differs from Picture Disc's.
+/// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
+/// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
+/// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
 pub const LINER_NOTES: [(&str, &str); 1] = [("zx", "zxspectrum")];
 
 /// The id Liner Notes and masters give one of these systems.

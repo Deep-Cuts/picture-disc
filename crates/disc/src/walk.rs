@@ -1,21 +1,57 @@
-//! The walker: presses its way through a computer game's intros and menus into play
-//! (picturedisc/walk.py).
+//! The walker: presses its way through a computer game's intros and menus into play.
 //!
-//! A computer game (the C64 first) waits on keys a pad's Start can't give: space past a
-//! crack intro, fire held long enough to notice, Return after a typed answer, a number from
-//! a menu, F1 or F7, N or Y to a question. The walker tries a short list of such moves, one
-//! at a time, reading the screen between them, and answers what the screen's text asks
-//! first (`prompts`). The rules, their numbers and their reasons are walk.py's; this module
-//! keeps its arithmetic and its order, so a walk presses the same keys on the same frames.
+//! A computer game (C64 first) waits on keys a pad's Start can't give: space past a crack intro,
+//! fire held long enough to notice, Return after a typed answer, a number from a menu, F1 or F7,
+//! N or Y to a question. The walker tries a short list of such moves, one at a time, reading the
+//! screen between them:
 //!
-//! The text is read from the machine's memory (`c64_text`: the C64's screen RAM, found by
-//! matching it to the picture). In Python that was the dearest part of a C64 capture; here
-//! each cell's ink is a 64-bit mask and every candidate 1 KB of memory is checked against
-//! the masks, so a read costs microseconds.
+//! - A dump the core would start wrong is started by hand (Walk.boot): a C64 disk whose first
+//!   program can't be loaded, which VICE's LOAD"*",8,1 takes, gets autostart turned off and the
+//!   load of the first program that can be typed at READY (c64_boot); a tape image whose first
+//!   program is a picture or an intro before the game gets that program stopped and the game
+//!   loaded and run (t64_boot). The walker doesn't press until that is typed.
+//! - It waits until the program runs: for EARLIEST (the screen is blank while the machine
+//!   resets), then while MACHINE of the screen is in the machine's own colours and each of them
+//!   covers EACH of it (the C64's READY and LOADING screen: blue in a light blue border; a
+//!   game's menu all in that blue is not it), or while the border is striped (a Spectrum loading
+//!   a tape: two colours or more, each on STRIPES of the border), up to LATEST. A key pressed
+//!   while a game loads is typed into the keyboard buffer and spoils the RUN that starts it, a
+//!   real 1541 load takes minutes, and Space stops a Spectrum's tape (BREAK).
+//! - It presses when the screen has settled (no more than SETTLED of the grid changes over a
+//!   second and over two), or when PATIENCE has gone by since the last press with nothing better
+//!   to go on (a crack intro scrolls for ever).
+//! - A press took when, within JUDGE of letting go, the screen came to differ from the one
+//!   before the press in TOOK of the grid or more (on a system whose screens are mostly empty,
+//!   TOOK of the cells showing something on either: a Spectrum game's first screen of play, a
+//!   score and a ship on black, changed 5% of a title of stars and a logo; there TOOK more than
+//!   the screen changed by itself in the seconds before, as a menu whose colours cycle does), or
+//!   its text (below) was REWORDED. Then the list starts over from its first move (an N or Y
+//!   that took is tried first again: a trainer asks one question after another); when it didn't,
+//!   the next move is tried.
+//! - It reads the screen's text from the machine's memory (Walk.text: the C64's screen RAM,
+//!   found by matching it to the picture) and answers what it asks before going down the list
+//!   (`prompts`): PRESS a key, F1 TO START, FIRE, Y/N, a name, a numbered menu, a START GAME
+//!   line in a menu. A typed answer is its keys one after another, then Return.
+//! - A flat screen (one colour) is waited out for LOADING before pressing: a fast loader blanks
+//!   the screen while it reads the disk.
+//! - It never decides it is in play: it stops after MOST presses. A press in play seldom does
+//!   harm, while calling a moving title play stopped the walk on Zone 7's title (2026-12-15);
+//!   telling the two apart is frame picking's job (design section 6).
+//! - It is `stuck` when the program never got going: its last read was the machine's own text
+//!   (READY, a load error), the screen stayed flat for STILL, or the picture froze for FROZEN
+//!   with IGNORED presses made into it. The capture walks a stuck disk again with Walk.retry (a
+//!   true 1541 for the C64).
 //!
-//! Python's regular expressions are kept as they are (fancy-regex: lookaheads and
-//! backtracking as Python's `re` does them). Python's `$` outside multi-line mode also
-//! matches before a newline that ends the text, so it is written `(?=\n?\z)` here.
+//! Every press is recorded as a script input (`run::Press`), so a walk is replayed by its recipe
+//! without the walker. The design's general play policy (play.rs, phase 3) is for pads; this is
+//! the per-system keyboard policy it leaves to each computer.
+//!
+//! How the text is read: each cell's ink is a 64-bit mask, and every candidate 1 KB of memory is
+//! checked against the masks (`c64_text`), so a read costs microseconds.
+//!
+//! The patterns are fancy-regex's, for their lookaheads and backtracking. The recorded walks
+//! were first made by Python's `re`, where `$` outside multi-line mode also matches before a
+//! newline that ends the text, so it is written `(?=\n?\z)` here.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -29,6 +65,9 @@ use crate::json::{float, round};
 use crate::library::Dump;
 use crate::pick::{Observer, Press};
 use crate::pixels::{Grid, Tally};
+
+mod ask;
+pub use ask::{disk_asked, prompts, side_number};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -102,7 +141,11 @@ pub type Booted = (Vec<(String, String)>, Vec<Press>);
 /// that start it.
 pub type Boot = fn(&str, &[u8]) -> Option<Booted>;
 
-/// A system's moves and how its screen is read (walk.Walk).
+/// A system's moves: (buttons, hold in frames), tried in order; the core options that make those
+/// buttons the keys they stand for; the colours of the machine's own screen, shown while it
+/// loads; how to read the screen's text from its memory; the core options to walk a dump again
+/// with when it never got going, for the kinds of dump they matter to; and `paper`, the grid
+/// cells (left, top, right, bottom) inside the border, whose border stripes while a tape loads.
 #[derive(Clone, Debug)]
 pub struct Walk {
     pub moves: Vec<Move>,
@@ -110,14 +153,23 @@ pub struct Walk {
     pub machine: Vec<u32>,
     pub text: Option<Reader>,
     pub retry: Vec<(String, String)>,
+    /// The dumps (by suffix) those options change anything for.
     pub retry_for: Vec<&'static str>,
     pub paper: Option<(usize, usize, usize, usize)>,
+    /// A press took by what changed of what shows (shown_apart), not of the grid.
     pub shown: bool,
+    /// The machine's own text (machine_text), when not the C64's.
     pub said: &'static str,
+    /// (K)EY words, best first (prompts).
     pub keyed: Vec<&'static str>,
+    /// A menu's cursor is the keyboard's, never the joystick's (prompts).
     pub keyboard: bool,
+    /// Moves tried first when a joystick is plugged in (System.joystick).
     pub joystick: Vec<Move>,
+    /// A screen asking for a click gets one (prompts).
     pub mouse: bool,
+    /// How to start a dump the core's own autostart would start wrong: given its name and bytes,
+    /// the core options to pin and the inputs that start it, or None to leave it be.
     pub boot: Option<Boot>,
 }
 
@@ -156,7 +208,7 @@ impl Walk {
     }
 }
 
-/// The walks of the systems that have one (walk.WALKS).
+/// The walks of the systems that have one.
 pub fn walk_of(system: &str) -> Option<Walk> {
     match system {
         // Fire (b) is held half a second because some games (Dirk's Escape) miss a short
@@ -165,7 +217,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
         "c64" => Some(Walk {
             machine: vec![0x4436A9, 0x8274E8], // VICE's blue screen in its light blue border
             text: Some(Reader::C64),
-            // A load that never ran or fell back to READY is walked again on a true 1541.
+            // A load that never ran or fell back to READY is walked again on a true 1541:
+            // slower (a disk load takes a minute or more), but some fast loaders need it.
             retry: vec![("vice_drive_true_emulation".into(), "enabled".into())],
             retry_for: vec![".d64", ".g64", ".d71", ".d81", ".m3u"],
             boot: Some(c64_boot),
@@ -181,8 +234,12 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("2:b", 25),
             ])
         }),
-        // Fuse's full border is 32 pixels each side and 24 above and below: grid cells 16
-        // to 144 and 12 to 108 of the whole frame's 160 by 120.
+        // The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
+        // half a second (the Kempston's, on the pad's A: Fuse makes B Up), Enter (a menu's
+        // start, RUN at BASIC's prompt), 1 (a menu's first choice, often the keyboard), 0 (a
+        // menu's start, Sinclair fire), N and Y, A, 2. Fuse's full border is 32 pixels each side
+        // and 24 above and below: grid cells 16 to 144 and 12 to 108 of the whole frame's 160 by
+        // 120.
         "zx" => Some(Walk {
             paper: Some((16, 12, 144, 108)),
             shown: true,
@@ -198,13 +255,21 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:2", 6),
             ])
         }),
-        // DOS (docs/dos.md): never Escape, which quits more games than it skips intros.
+        // DOS (docs/dos.md): Space and Enter (a title's "press any key", a menu's start), 1 (a
+        // menu's first choice: often no sound, or the keyboard), Y and N, 2, then the right
+        // arrow (ZZT starts a game paused until the player moves). Never Escape, which quits
+        // more games than it skips intros. The text is read off the screen in the VGA card's
+        // font (dos::text), and a prompt it names goes first: (C)OLOR, a menu's VGA.
         "dos" => Some(Walk {
             text: Some(Reader::Dos),
             said: DOS_SAID,
             keyed: vec!["VGA", "COLOR", "COLOUR", "KEYBOARD", "GAME", "PLAY", "START", "BEGIN"],
             keyboard: true,
             mouse: true,
+            // With a joystick plugged in (a script's "joystick"): its calibration, the stick to
+            // each corner and back to the middle, then button 1 (DOS Defender's "move joystick
+            // around its full range, then center joystick and press button A", drawn in its own
+            // font); then button 1 alone, a title's "press fire".
             joystick: moves(&[("2:up+2:left,2:down+2:right,2:b", 12), ("2:b", 12)]),
             ..Walk::new(&[("k:space", 6), ("k:return", 6), ("k:1", 6), ("k:y", 6), ("k:n", 6), ("k:2", 6), ("k:right", 6)])
         }),
@@ -274,7 +339,7 @@ fn rstrip_a0(b: &[u8]) -> &[u8] {
 }
 
 fn re(p: &str) -> Regex {
-    Regex::new(p).expect("a pattern of walk.py's")
+    Regex::new(p).expect("a pattern of the walker's")
 }
 
 fn found(r: &Regex, s: &str) -> bool {
@@ -327,7 +392,7 @@ const CODES: [u8; 128] = {
 const TOPS: [usize; 8] = [35, 36, 34, 37, 38, 39, 32, 33];
 
 /// The text on the C64's screen, read from its memory and checked against the picture
-/// (walk.c64_text). The screen can sit in any 1 KB of memory, and the VIC registers that
+/// The screen can sit in any 1 KB of memory, and the VIC registers that
 /// say which aren't in RAM, so every place is tried: the one shown is the one where each
 /// space is a plain 8x8 cell of the picture and each other character isn't, in SHOWN of
 /// the cells. Rows end in newlines. Empty when no place matches, or the frame isn't the
@@ -522,8 +587,10 @@ pub fn same(cells: &[u8], shapes: &[u64], skip: &[usize]) -> f64 {
     }
 }
 
-/// Whether a screen's text changed more than typing into it would: in REWORDED of the
-/// places either shows a character, and in a few lines' worth at least.
+/// Whether a screen's text changed more than typing into it would: in REWORDED of the places
+/// either shows a character, and in a few lines' worth at least. A text screen that moves on (a
+/// question answered, a page of an adventure) changes too few cells of the picture to count by
+/// itself.
 pub fn reworded(before: &str, after: &str) -> bool {
     let a: Vec<Vec<char>> = before.split('\n').map(|r| r.chars().collect()).collect();
     let b: Vec<Vec<char>> = after.split('\n').map(|r| r.chars().collect()).collect();
@@ -723,10 +790,15 @@ fn typeable(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ')
 }
 
-/// How to start a disk whose first program can't be loaded, which VICE's autostart takes
-/// and crashes on (walk.c64_boot): autostart off, and LOAD"<the first program that can be
-/// loaded>",8,1 typed at READY. A tape image whose game isn't its first program is started
-/// by t64_boot. None for any other dump.
+/// How to start a disk whose first program can't be loaded, which VICE's autostart (LOAD"*",8,1)
+/// takes and crashes on: one that loads above the BASIC vectors and the stack ($0400 on) and
+/// runs past the top of memory, so the load wraps round into the processor port at $0000 before
+/// anything in it could take over. The Fall Guy's first file is the game's code, which a
+/// one-block loader after it reads byte by byte; loaded, it runs from $FFA2 into page zero
+/// (2026-12-15). One that loads lower may take over on the way (Mfla's first file, 68950 bytes
+/// from $02BF, does). Autostart off, and LOAD"<the first program that can be loaded>",8,1 typed
+/// at READY. None for any other dump, or when that program's name has a key the runner can't
+/// type. A tape image whose game isn't its first program is started by t64_boot.
 pub fn c64_boot(name: &str, data: &[u8]) -> Option<Booted> {
     let lower = name.to_lowercase();
     if lower.ends_with(".t64") {
@@ -769,9 +841,16 @@ pub fn t64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
     out
 }
 
-/// How to start a tape image whose first program isn't the game (walk.t64_boot): RUN/STOP
-/// held over STOPPED stops the RUN autostart types, then LOAD (or LOAD"<its name>"), Space
-/// to end the wait on FOUND and RUN. None for any other tape.
+/// How to start a tape image whose first program isn't the game: one of several programs that
+/// each start themselves (from $0801, BASIC's start), put on one tape by a cracker, where the
+/// first program that is half the size of the biggest or more (the game, or its first part)
+/// isn't the first on the tape. The one before it is a picture, docs or an intro; Super Off
+/// Road's picture shows for ever, its processor spinning with interrupts off (2026-12-15), and a
+/// tape's owner reset the machine and loaded on. With the tape image VICE presses play only for
+/// its autostart, so that stays on: RUN/STOP held over STOPPED stops the RUN it types, then
+/// LOAD, the next program on the tape (or LOAD"<its name>" when it is further on), Space to end
+/// the wait on FOUND and RUN. None for any other tape, or when the game's name can't be typed or
+/// names an earlier program too.
 pub fn t64_boot(data: &[u8]) -> Option<Vec<Press>> {
     let programs = t64_programs(data);
     let starts: Vec<(usize, u32)> = programs.iter().enumerate().filter(|(_, p)| p.1 == 0x0801).map(|(i, p)| (i, p.2)).collect();
@@ -798,187 +877,6 @@ pub fn t64_boot(data: &[u8]) -> Option<Vec<Press>> {
     out.push(Press::new(done + 60, "k:space", 6));
     out.extend(typed(done + 120, "RUN\n"));
     Some(out)
-}
-
-// -- what the screen asks ---------------------------------------------------------------------
-
-const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|TURN TO|FLIP TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
-const DISK_TURNED: &str = r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b|\bCHANGE\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE)\s+SIDE\b|\bCHANGE\s+SIDES?\b";
-static DISK_ASKED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_ASKED}")));
-static DISK_TURNED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_TURNED}")));
-
-/// A side's or disk's name as a number: 2, B, TWO and II are 2. None for anything else.
-pub fn side_number(word: &str) -> Option<usize> {
-    let w = upper(py_strip(word));
-    if !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()) {
-        return w.parse::<usize>().ok().filter(|&n| n != 0);
-    }
-    side_word(&w.to_lowercase())
-}
-
-/// Which of a game's disk images (from 1) a screen's text asks to have put in, when it asks
-/// for one that isn't: the image whose side is the one named, else the one in that place
-/// when none of them says; for TURN THE DISK OVER, the next one. None when it asks for none,
-/// for the one in, or for one the game hasn't got.
-pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize> {
-    if disks.len() < 2 {
-        return None;
-    }
-    let t = spaced(&upper(text));
-    let want = if let Some(w) = group1(&DISK_ASKED_RE, &t) {
-        side_number(&w).and_then(|n| {
-            let named: Vec<usize> = disks.iter().enumerate().filter(|(_, s)| **s == n.to_string()).map(|(i, _)| i + 1).collect();
-            if let Some(&first) = named.first() {
-                Some(first)
-            } else if n <= disks.len() && disks[n - 1].is_empty() {
-                Some(n)
-            } else {
-                None
-            }
-        })
-    } else if found(&DISK_TURNED_RE, &t) {
-        Some(inserted % disks.len() + 1)
-    } else {
-        None
-    };
-    want.filter(|&w| w != inserted)
-}
-
-static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)"));
-static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| re(r"DISK|DRIVE|1541|SOUND|MUSIC"));
-static PRESS_KEY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r#"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
-});
-static BRACKETED: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\(([A-Z0-9])\)|\b([A-Z0-9])\))([A-Z]*)"));
-static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^[ \t]*([A-Z0-9])[ \t]{2,}([A-Z]+)\b"));
-static CARDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    ["VGA", "SOUND ?BLASTER", "AD ?LIB"].iter().map(|card| re(&format!(r"(?m)^\s*\(?([1-9A-Z])\s*[).:=-]+\s*.*\b{card}\b"))).collect()
-});
-static TO_START: LazyLock<Regex> = LazyLock::new(|| re(r"\b(F[1-8]|\d)\s*(?:TO|FOR|[-=:.)])?\s*(?:START|BEGIN|PLAY\b|COMMENCE)"));
-static FIRE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:FIRE|TRIGGER)\b"));
-static PORT_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"PORT\s*(?:1(?!\d)|ONE\b)"));
-static SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\bSPACE"));
-static RETURN: LazyLock<Regex> = LazyLock::new(|| re(r"\bRETURN\b"));
-static CLICK: LazyLock<Regex> = LazyLock::new(|| re(r"\bCLICK"));
-static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS)\b"));
-static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT"));
-static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b"));
-static ONE_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*\(?1\)"));
-static NUMBERED: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*\(?1\s*[.)]"));
-static GO: LazyLock<Regex> = LazyLock::new(|| re(r"\A(?:(?:START|BEGIN|PLAY|COMMENCE)\b.*(?:GAME|PLAY)|START(?=\n?\z))"));
-static ALNUM: LazyLock<Regex> = LazyLock::new(|| re(r"[A-Z0-9]"));
-static CURSOR: LazyLock<Regex> = LazyLock::new(|| re(r"CRSR|CURSOR|RETURN"));
-
-/// Python's str.rfind("\n", 0, end), with its reading of a negative end.
-fn rfind_newline(t: &[u8], end: i64) -> i64 {
-    let len = t.len() as i64;
-    let end = if end < 0 { (end + len).max(0) } else { end.min(len) };
-    t[..end as usize].iter().rposition(|&c| c == b'\n').map_or(-1, |i| i as i64)
-}
-
-/// The presses a screen's text asks for, in order (walk.prompts), each (buttons, hold) as in
-/// Walk.moves; a move is listed more than once when it is to be tried more than once.
-pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, disks: &[String], inserted: usize) -> Vec<Move> {
-    let t = spaced(&upper(text));
-    let mut out: Vec<Move> = Vec::new();
-    fn add(out: &mut Vec<Move>, moves: &[(&str, u64)]) {
-        for (b, h) in moves {
-            let m = (b.to_string(), *h);
-            if !out.contains(&m) {
-                out.push(m);
-            }
-        }
-    }
-    if let Some(swap) = disk_asked(text, disks, inserted) {
-        add(&mut out, &[(&format!("d:{swap}"), 6)]);
-    }
-    for m in YN.find_iter(&t).filter_map(Result::ok) {
-        let b = t.as_bytes();
-        let start = (rfind_newline(b, rfind_newline(b, rfind_newline(b, m.start() as i64))) + 1) as usize;
-        // The question's line and the two above it; "" when the rfinds overshoot, as Python's
-        // slice gives (a question on the first line: rfind's end of -1 reads to the last char).
-        let line = t.get(start..m.end()).unwrap_or("");
-        let (no, yes) = (("k:n,k:return", 6), ("k:y,k:return", 6));
-        if found(&ABOUT_DRIVE, line) {
-            add(&mut out, &[yes, no]);
-        } else {
-            add(&mut out, &[no, yes]);
-        }
-    }
-    for c in PRESS_KEY.captures_iter(&t).filter_map(Result::ok) {
-        let quoted = c.get(1).map_or("", |g| g.as_str());
-        let key = c.get(2).map_or("", |g| g.as_str());
-        let after = py_strip(c.get(3).map_or("", |g| g.as_str()));
-        if key == "A" && quoted.is_empty() && after != "TO" && after != "FOR" {
-            continue; // "press a key"
-        }
-        add(&mut out, &[(&format!("k:{}", key.to_lowercase()), 6)]);
-    }
-    // (J)OYSTICK, or as DOS games often wrote it, K)EYBOARD
-    let mut keyed: HashMap<String, String> = HashMap::new();
-    for c in BRACKETED.captures_iter(&t).filter_map(Result::ok) {
-        let k = c.get(1).or_else(|| c.get(2)).map_or("", |g| g.as_str()).to_string();
-        keyed.insert(format!("{k}{}", c.get(3).map_or("", |g| g.as_str())), k);
-    }
-    // or as a line of its own, the key set apart before the word (ZZT's "P  Play")
-    for c in KEY_LINE.captures_iter(&upper(text)).filter_map(Result::ok) {
-        keyed.entry(c[2].to_string()).or_insert_with(|| c[1].to_string());
-    }
-    for word in keyed_words {
-        if let Some(k) = keyed.get(*word) {
-            add(&mut out, &[(&format!("k:{}", k.to_lowercase()), 6)]);
-        }
-    }
-    for card in CARDS.iter() {
-        for c in card.captures_iter(&t).filter_map(Result::ok) {
-            add(&mut out, &[(&format!("k:{}", c[1].to_lowercase()), 6)]);
-        }
-    }
-    for c in TO_START.captures_iter(&t).filter_map(Result::ok) {
-        add(&mut out, &[(&format!("k:{}", c[1].to_lowercase()), 6)]);
-    }
-    if found(&FIRE, &t) {
-        // the C64's port 1 is pad 2
-        if found(&PORT_ONE, &t) {
-            add(&mut out, &[("2:b", 25), ("b", 25)]);
-        } else {
-            add(&mut out, &[("b", 25), ("2:b", 25)]);
-        }
-    }
-    if found(&SPACE, &t) {
-        add(&mut out, &[("k:space", 6)]);
-    }
-    if found(&RETURN, &t) {
-        add(&mut out, &[("k:return", 6)]);
-    }
-    if mouse && found(&CLICK, &t) {
-        add(&mut out, &[("m:click", 6)]);
-    }
-    if found(&NAME, &t) && found(&ENTER, &t) {
-        add(&mut out, &[("k:a,k:a,k:a,k:return", 6)]);
-    }
-    if found(&HOW_MANY, &t) {
-        add(&mut out, &[("k:1,k:0,k:return", 6)]);
-    }
-    if found(&ONE_PAREN, &t) {
-        add(&mut out, &[("k:1", 6)]);
-    }
-    if found(&NUMBERED, &t) {
-        add(&mut out, &[("k:1,k:return", 6)]);
-    }
-    let rows: Vec<&str> = t.split('\n').map(py_strip).collect();
-    if let Some(go) = rows.iter().position(|r| found(&GO, r)) {
-        // the menu's lines are the ones right above it, up to a gap or a rule
-        let mut above = 0;
-        while go > above && found(&ALNUM, rows[go - above - 1]) {
-            above += 1;
-        }
-        let keys = keyboard || found(&CURSOR, &t);
-        add(&mut out, &[if keys { ("k:return", 6) } else { ("b", 25) }]); // the cursor may be on it already
-        let next: Move = if keys { ("k:down,k:return".into(), 6) } else { ("down,b".into(), 6) };
-        out.extend(std::iter::repeat_n(next, above.min(8)));
-    }
-    out
 }
 
 // -- comparing grids -----------------------------------------------------------------------
@@ -1028,7 +926,7 @@ pub fn shown_apart(a: &Grid, b: &Grid) -> f64 {
 // -- the walker ------------------------------------------------------------------------------
 
 /// Fed every sample's grid in frame order by `observe`, which returns the presses to make
-/// from the next frame on (walk.Walker). `inputs` is the walk so far, as script inputs; `log`
+/// from the next frame on. `inputs` is the walk so far, as script inputs; `log`
 /// says why each press was made and whether it took; `ran` is whether the program was seen
 /// leaving the machine's own screen.
 pub struct Walker {
@@ -1043,6 +941,9 @@ pub struct Walker {
     again: u32,
     moved: u64,
     pub frozen: bool,
+    // Prompted presses that didn't take, each with the prompts it was one of: keyed by the
+    // prompts and not the text, since a typed letter changes the text (a name field filling with
+    // As). Cleared when a press takes.
     spent: HashMap<(Vec<Move>, Move), usize>,
     asked: Vec<Move>,
     machine: Vec<u32>,
@@ -1059,6 +960,8 @@ pub struct Walker {
     seen: VecDeque<(u64, Rc<Grid>)>,
     start: Option<u64>,
     pub ran: bool,
+    // The frame of the last press; the end of what the dump was started with, which the walker
+    // doesn't press into (an NTSC C64's READY isn't seen as the machine's own).
     last: Option<i64>,
     before: Option<Rc<Grid>>,
     from: i64,
@@ -1156,10 +1059,12 @@ impl Walker {
         best
     }
 
-    /// Whether the walk ended where a program that never got going would: its last read of
-    /// the screen was the machine's own text, the screen has been one flat colour for STILL
-    /// seconds, or the picture hasn't changed at all for FROZEN seconds with IGNORED presses
-    /// or more made into it.
+    /// Whether the walk ended where a program that never got going would: its last read of the
+    /// screen was the machine's own text, the screen has been one flat colour for STILL seconds
+    /// (a fast loader's blank screen, a crash), or the picture hasn't changed at all for FROZEN
+    /// seconds with IGNORED presses or more made into it (a loader hung on its picture; a still
+    /// title no key leaves looks the same, and is only walked again for nothing). A walk that
+    /// ran out of presses on a still screen isn't stuck.
     pub fn stuck(&self) -> bool {
         self.machine_said || self.blank || self.frozen
     }
@@ -1328,7 +1233,7 @@ impl Observer for Walker {
 pub const RETRY_SECONDS: f64 = 120.0;
 
 /// How far a walk got, to choose between two: not stuck first, then how many of its
-/// presses took (batch.further).
+/// presses took (batch::further).
 pub fn further(report: &Value) -> (bool, usize) {
     let w = &report["walk"];
     let ran = crate::takes::truthy(w.get("ran"));
@@ -1358,7 +1263,7 @@ fn write_pin(pin: &Path, script: &Value) -> std::io::Result<()> {
 /// For a walk that never got the program going (it never left the machine's loading screen,
 /// or ended stuck), walk the dump once more with its system's retry options pinned (a true
 /// 1541 for the C64) for RETRY_SECONDS longer, if it is a kind of dump they matter to
-/// (batch.walk_again). `capture(folder, seconds, script)` runs that capture into a folder of
+/// (batch::walk_again). `capture(folder, seconds, script)` runs that capture into a folder of
 /// its own. Returns the report of the walk that got further, its frames left in `out` and
 /// its walk noting how the other ended under "other"; a tie keeps the first.
 pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f64, capture: &dyn Fn(&Path, f64, &Path) -> Value) -> Value {
@@ -1408,7 +1313,7 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
 
 /// Whether a capture ended on a screen asking for a joystick: a game that stopped at once
 /// (`never ran`) or a walk that ended stuck there. Only for a system that can plug one in,
-/// and only once (batch.wants_joystick).
+/// and only once (batch::wants_joystick).
 pub fn wants_joystick(report: &Value) -> bool {
     let Some(system) = report["system"].as_str().and_then(crate::systems::get) else { return false };
     if system.joystick == 0 || crate::takes::truthy(report.get("recipe").and_then(|r| r.get("joystick"))) {
@@ -1431,8 +1336,10 @@ pub fn wants_joystick(report: &Value) -> bool {
     joystick_said(&text)
 }
 
-/// For a DOS game that stopped asking for a joystick, walk it once more with one plugged
-/// in, keeping that report when it got further (batch.joystick_again).
+/// For a DOS game that stopped asking for a joystick (wants_joystick), walk it once more with
+/// one plugged in (a script's "joystick", System.joystick), keeping that report when it got
+/// further: it ran, and its walk got no less far (further). `capture(folder, seconds, script)`
+/// runs that capture into a folder of its own.
 pub fn joystick_again(work: &Path, first: Value, out: &Path, seconds: f64, capture: &dyn Fn(&Path, f64, &Path) -> Value) -> Value {
     if !wants_joystick(&first) {
         return first;

@@ -1,17 +1,20 @@
-//! The reactive pad policy: play 45 seconds from the title by what the screen does
-//! (picturedisc/play.py).
+//! The reactive pad policy: play 45 seconds from the title by what the screen does.
 //!
-//! - When the screen has held still for two seconds (a menu, a dialogue, a "press A"
-//!   page, a pause), press A, then A, then Start, one every half second, and look again.
-//!   Still means the screen went nowhere over one second and two, and stood frozen in at
-//!   least half the samples of those two seconds. A press the screen answers ends the
-//!   round early.
-//! - While it moves, play: hold Right (Left one block in four, three seconds a block), tap
-//!   A every 24 frames and B every 60.
+//! For pad games (GB, GBC, NES; design section 6):
 //!
-//! Start is never pressed on a timer during play: that paused Nova and Thwaite. Fed every
-//! sample's grid in frame order by `observe`, which returns the presses to make from the
-//! next frame on.
+//! - When the screen has held still for two seconds (a menu, a dialogue, a "press A" page, a
+//!   pause), press A, then A, then Start, one every half second, and look again. Still means the
+//!   screen went nowhere over one second and two, and stood frozen in at least half the samples
+//!   of those two seconds: Thwaite's night sky changes under 3% a second while missiles creep
+//!   down it, and calling that still paused the game every few seconds (2026-12-15). A press the
+//!   screen answers ends the round early.
+//! - While it moves, play: hold Right (Left one block in four, three seconds a block), tap A
+//!   every 24 frames and B every 60.
+//!
+//! Start is never pressed on a timer during play: that paused Nova and Thwaite in the
+//! experiment. The computers' keyboard policies are their own (walk.rs for the C64). Fed every
+//! sample's grid in frame order by `observe`, like the walker, which returns the presses to make
+//! from the next frame on.
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -30,7 +33,7 @@ pub const B_EVERY: u64 = 60;
 pub const BLOCK: f64 = 3.0;
 
 /// Share of grid cells that differ between two grids of one size, 1.0 when they don't
-/// match (walk.differ).
+/// match (walk::differ).
 pub fn differ(a: &Grid, b: &Grid) -> f64 {
     let cells = a.width * a.height;
     if cells == 0 || a.height != b.height {
