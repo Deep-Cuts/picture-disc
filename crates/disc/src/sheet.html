@@ -142,6 +142,7 @@ body.quick .head h2 { font-size: 24px; }
 .board { display: flex; gap: 40px; align-items: flex-start; }
 .bucket h3, .pool h3 { margin: 0 0 8px; font: 600 13px var(--sans); color: var(--text); }
 .bucket h3 small, .pool h3 small { margin-left: 8px; font: 400 12px var(--sans); color: var(--dim); }
+.head .ai { font-size: 12px; color: var(--accent); }
 .need { margin-left: 12px; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; background: transparent;
         font: 500 12px var(--sans); color: var(--dim); }
 .need:hover { color: var(--text); border-color: var(--dim); }
@@ -528,9 +529,15 @@ function pictures(d) {
   return out;
 }
 
+// What the buckets are read from: the marks on a game, or while it has none what an agent suggested.
+const suggest = DATA.suggest || {};
+const keysOf = (d) => KINDS.flatMap((kind) => [keyOf(d, kind, "*"), ...d.takes.map((t) => keyOf(d, kind, t.take))]);
+const suggested = (d) => !keysOf(d).some((k) => marks[k]) && keysOf(d).some((k) => suggest[k]);
+
 function buckets(d) {
+  const said = suggested(d) ? suggest : marks;
   const more = KINDS.filter((kind) => d.takes.some((t) => {
-    const m = marks[keyOf(d, kind, t.take)];
+    const m = said[keyOf(d, kind, t.take)];
     return m && m.verdict !== "bad" && /(^|\s)more(\s|$)/.test(m.ref || "");
   }));
   const draft = drafts[dumpKey(d)];
@@ -538,9 +545,9 @@ function buckets(d) {
   const out = {more};
   for (const kind of KINDS) {
     const rank = new Map();
-    if (!marks[keyOf(d, kind, "*")]) {
+    if (!said[keyOf(d, kind, "*")]) {
       d.takes.forEach((t, i) => {
-        const m = marks[keyOf(d, kind, t.take)];
+        const m = said[keyOf(d, kind, t.take)];
         const own = t.kind === kind && t.rank != null;
         if (!(m ? m.verdict !== "bad" : own) || (kind === "snap" && out.title.includes(t.take))) return;
         const at = placeOf(m) * 1e6 + (own ? t.rank : 1000 + i);
@@ -671,7 +678,8 @@ function board(d, di) {
   drawn.add(d);
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
-      h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`)),
+      h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
+      suggested(d) ? h("span", {class: "ai"}, "picked by AI, not saved until Done") : null),
     h("div", {class: "board"},
       h("div", {class: "bucket"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
       h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal"), flag("snap", "Still needs gameplay", "N")),

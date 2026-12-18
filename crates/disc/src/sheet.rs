@@ -15,7 +15,9 @@
 //!
 //! The frames stay where capture wrote them; the page names them by relative path, so it opens
 //! from the work folder and stays small for a whole library. The verdicts already in
-//! verdicts.tsv are written into the page, so a sheet opens with what was marked before.
+//! verdicts.tsv are written into the page, so a sheet opens with what was marked before. So are those
+//! in suggestions.tsv (the same lines, an agent's picks: docs/suggestions.md): the quick view puts a game
+//! nobody has marked in the buckets they say, and only Done makes them marks.
 //!
 //! `--sample` draws dumps by a seed with the binary's own generator. The sheet's `# sheet:` line
 //! lists the dumps shown, so nothing depends on drawing the same ones again.
@@ -170,6 +172,16 @@ fn page_id() -> String {
     format!("{}-{}", now.as_secs(), crate::pixels::hex(&bytes))
 }
 
+/// Verdicts on the dumps shown, by "system:sha1:kind:take", as the page holds its marks.
+fn keyed(lines: &[Verdict], shown: &BTreeSet<(&str, &str)>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for v in lines.iter().filter(|v| shown.contains(&(v.system.as_str(), v.sha1.as_str()))) {
+        let key = [&v.system, &v.sha1, &v.kind, &v.take].map(String::as_str).join(":");
+        out.insert(key, json!({"verdict": v.verdict, "reason": v.reason, "ref": v.r#ref, "day": v.day}));
+    }
+    out
+}
+
 /// What the page shows: the dumps, their takes with each frame's path from the page, and the
 /// marks so far on them. `out` is the page's resolved path.
 pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample: bool) -> Value {
@@ -196,11 +208,7 @@ pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample
                           "w": or("width", 256.into()), "h": or("height", 240.into()), "fps": or("fps", 60.into()), "takes": takes}));
     }
     let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
-    let mut marked = Map::new();
-    for v in marks.iter().filter(|v| shown.contains(&(v.system.as_str(), v.sha1.as_str()))) {
-        let key = [&v.system, &v.sha1, &v.kind, &v.take].map(String::as_str).join(":");
-        marked.insert(key, json!({"verdict": v.verdict, "reason": v.reason, "ref": v.r#ref, "day": v.day}));
-    }
+    let marked = keyed(marks, &shown);
     json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked})
 }
 
@@ -261,9 +269,17 @@ pub fn build(
         Some(o) => o.to_path_buf(),
         None => work.join(format!("sheet-{}{}.html", system.unwrap_or("all"), if sample.is_some_and(|k| k > 0) { "-sample" } else { "" })),
     };
-    let path = work.join("verdicts.tsv");
-    let marks = if path.is_file() { verdicts::read(&path)? } else { Vec::new() };
-    let page = data(work, &resolve(&out), &picked, &marks, sample.is_some());
+    let lines = |name: &str| {
+        let path = work.join(name);
+        if path.is_file() {
+            verdicts::read(&path)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let mut page = data(work, &resolve(&out), &picked, &lines("verdicts.tsv")?, sample.is_some());
+    let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
+    page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
     let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
     let title = format!("Picture Disc contact sheet: {}", system.unwrap_or("every system"));
     let html = TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob);

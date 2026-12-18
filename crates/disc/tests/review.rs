@@ -223,6 +223,18 @@ fn test_the_page_opens_with_the_marks_so_far() {
     assert_eq!(marks, &json!({format!("nes:{}:snap:{}", s.a, rep("2", 16)): {"verdict": "best", "reason": "", "ref": "#4", "day": DAY}}));
 }
 
+/// An agent's picks go into the page apart from the marks.
+#[test]
+fn the_page_holds_suggestions_apart_from_marks() {
+    let s = Sheet::new("suggest");
+    let page = || s.page(&sheet::build(&s.work, Some("nes"), None, None, None, false).unwrap().0);
+    assert_eq!(page()["suggest"], json!({}));
+    verdicts::write(&s.work.join("suggestions.tsv"), &[v("nes", &s.a, "title", "*", "none", "", "")]).unwrap();
+    let page = page();
+    assert_eq!(page["marks"], json!({}));
+    assert_eq!(page["suggest"][format!("nes:{}:title:*", s.a)]["verdict"], "none");
+}
+
 #[test]
 fn test_import_replaces_the_marks_on_the_dumps_the_sheet_showed() {
     let s = Sheet::new("import");

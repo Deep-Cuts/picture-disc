@@ -227,6 +227,7 @@ tests/
 docs/design.md     this design
 docs/setup.md      how to build the tool, which core each system uses, and how to build or bring one
 docs/review.md     how to review takes on the contact sheet
+docs/suggestions.md  how an agent fills the review page first, its guide, and how often it agreed with the owner
 docs/picking.md    what picking and judging takes built and measured (phases 3 and 4)
 docs/batches.md    what batches built and measured (phase 5)
 docs/c64.md        the C64 walker and what it reached
