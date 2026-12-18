@@ -249,7 +249,11 @@ pub fn title_from_presses(
         }
     }
     if press.is_none() {
-        press = before.last().cloned();
+        let shown = |p: &&Press| best_before(samples, p.frame as i64 - 1, fps).is_some();
+        press = if first { before.iter().find(shown).or(before.last()).cloned() } else { before.last().cloned() };
+        if first {
+            how = "first press";
+        }
     }
     if let Some(p) = press {
         if let Some(i) = best_before(samples, p.frame as i64 - 1, fps) {

@@ -210,3 +210,37 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     }
     out
 }
+
+static ZX_START: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:TO\s+|PARA\s+)?(?:START|PLAY|BEGIN|COMMENCE|JUGAR|COMENZAR|EMPEZAR|INICIAR|GIOCA)\b",
+    )
+});
+static ZX_STICK: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?KEMPSTON\b"));
+static ZX_KEYS: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?(?:KEYBOARD|TECLADO|KEYS)\b"));
+static ZX_ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PRESS|HIT|PULSA|PULSE|PREMI|THEN)\b.{0,12}\bENTER\b"));
+
+/// What a Spectrum screen asks for: the key of its START line, then its Kempston's (the pad is
+/// one) or its keyboard's, then what `prompts` read, fire being the pad's A here, and ENTER.
+pub fn spectrum(text: &str, asked: Vec<Move>) -> Vec<Move> {
+    let t = spaced(&upper(text));
+    let mut out: Vec<Move> = Vec::new();
+    for r in [&ZX_START, &ZX_STICK, &ZX_KEYS] {
+        for c in r.captures_iter(&t).filter_map(Result::ok).take(1) {
+            out.push((format!("k:{}", c[1].to_lowercase()), 6));
+        }
+    }
+    out.extend(asked.into_iter().filter(|(b, _)| b != "2:b").map(|(b, h)| (if b == "b" { "a".into() } else { b }, h)));
+    if found(&ZX_ENTER, &t) {
+        out.push(("k:return".into(), 6));
+    }
+    let mut seen: Vec<Move> = Vec::new();
+    out.retain(|m| {
+        !seen.contains(m) && {
+            seen.push(m.clone());
+            true
+        }
+    });
+    out
+}

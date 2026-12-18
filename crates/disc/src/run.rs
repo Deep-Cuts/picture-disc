@@ -963,7 +963,7 @@ pub fn picked(
     let here = std::env::current_dir().map_err(Failure::io)?;
     let mut session = pick::Session::new(Timed { core, emu: 0.0 }, ran.av.fps, system, Some(pairs), retro::Spill::new(here));
     // A computer's dump may open on a crack intro (probe.rs).
-    let first = !["c64", "zx", "dos"].contains(&system.id);
+    let first = !["c64", "dos"].contains(&system.id);
     let (result, lines, width, policy, inputs) = match (walker.as_mut(), script) {
         (Some(w), _) => {
             // What it started with (Walk.boot), then what it presses as it goes.
