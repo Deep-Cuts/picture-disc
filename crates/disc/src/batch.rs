@@ -201,7 +201,7 @@ pub fn state(work: &Path, system: &str, sha1: &str, now: f64) -> (&'static str, 
 }
 
 /// One Dump per sha1 of each system among the files a scan found, with its list and
-/// state. A dump at two paths is one dump, at the first path. A game on several disks is
+/// state. A dump at two paths is one dump, at the first path. A C64 game on several disks is
 /// captured as its first side's dump, from an .m3u of its sides written under
 /// <work>/sets/<system>/<sha1>.m3u; its other sides are kept out ("side").
 pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io::Result<Vec<Dump>> {
@@ -248,6 +248,9 @@ pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io:
         let key = |f: &File| (f.system.clone().unwrap_or_default(), f.sha1.clone().unwrap_or_default());
         let first = index[&key(files[0])];
         let (fs, fh) = (out[first].system.clone(), out[first].sha1.clone());
+        if !systems::get(&fs).is_some_and(|s| s.sides) {
+            continue;
+        }
         if files[1..].iter().any(|f| f.system.as_deref() != Some(fs.as_str()) || f.sha1.as_deref() == Some(fh.as_str()))
             || out[first].path != files[0].path
         {

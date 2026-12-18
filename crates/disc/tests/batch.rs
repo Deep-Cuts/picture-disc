@@ -308,6 +308,17 @@ fn test_a_games_sides_are_captured_as_one() {
 }
 
 #[test]
+fn a_tapes_sides_are_captured_alone() {
+    // Fuse loads one file: 623 of the library's games on two sides failed as playlists.
+    let s = Set::new("tape-sides");
+    s.put("Rex/Rex (Side 1).tzx", b"ZXTape!\x1a\x01\x14one");
+    s.put("Rex/Rex (Side 2).tzx", b"ZXTape!\x1a\x01\x14two");
+    let dumps = s.plan();
+    let got: Vec<_> = dumps.iter().map(|d| (d.system.as_str(), name(&d.path), d.state)).collect();
+    assert_eq!(got, [("zx", "Rex (Side 1).tzx".into(), "missing"), ("zx", "Rex (Side 2).tzx".into(), "missing")]);
+}
+
+#[test]
 fn test_a_failure_waits_a_week_then_a_month() {
     let s = Set::new("waits");
     s.put("a.gb", b"game a");
