@@ -94,8 +94,11 @@ fn test_the_pins_patches_are_the_files_kept() {
         );
     }
     assert_eq!(kept, pinned);
-    assert!(!cores::pins()["vice_x64sc"].patches.is_empty());
-    assert!(cores::pins()["vice_x64"].patches.is_empty()); // the same source, built without
+    // The fast C64 core takes x64sc's patches in x64sc's order, but for the one to its VIC-II.
+    let files = |core: &str| cores::pins()[core].patches.iter().map(|p| p.file.clone()).collect::<Vec<_>>();
+    let shared: Vec<String> = files("vice_x64sc").into_iter().filter(|f| !f.contains("vicii")).collect();
+    assert_eq!(files("vice_x64"), shared);
+    assert!(shared.len() < files("vice_x64sc").len());
 }
 
 #[test]
