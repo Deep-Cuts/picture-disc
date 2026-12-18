@@ -366,13 +366,13 @@ struct CaptureArgs {
     /// how long to run (default: the system's)
     #[arg(long)]
     seconds: Option<f64>,
-    /// frame to keep (repeatable); the Rust host needs at least one until picking is ported
+    /// frame to keep (repeatable; default: a title and gameplay frames picked by rule)
     #[arg(long, value_name = "FRAME")]
     at: Vec<i64>,
     /// hand-written policy: core options to pin and buttons to hold (JSON)
     #[arg(long, value_name = "FILE")]
     script: Option<PathBuf>,
-    /// press through intros and menus (the C64's walk)
+    /// press through intros and menus (the C64's, Spectrum's and DOS's walks)
     #[arg(long)]
     walk: bool,
     /// write a submission of the kept takes to <work>/submissions/ for the form on Deep-Cuts/pressings
@@ -662,23 +662,6 @@ fn cmd_batch(a: BatchArgs) -> i32 {
     let mut todo = batch::todo(&dumps);
     if let Some(limit) = a.limit {
         todo.truncate(limit);
-    }
-    // Taking dumps by rule on the systems past the pads waits on their ports: say so before any runs.
-    let mut later: Vec<(&str, usize)> = Vec::new();
-    for d in todo.iter().filter(|d| !run::PICKS.contains(&d.system.as_str())) {
-        match later.iter_mut().find(|(s, _)| *s == d.system) {
-            Some(e) => e.1 += 1,
-            None => later.push((&d.system, 1)),
-        }
-    }
-    if !later.is_empty() {
-        let what: Vec<String> = later.iter().map(|(s, k)| format!("{} {s}", commas(*k as u64))).collect();
-        eprintln!(
-            "batch: the Rust build captures {} so far; {} to capture wait for ./picture-disc batch (or name --system)",
-            run::PICKS.join(", "),
-            what.join(", ")
-        );
-        return 2;
     }
     let mut gone: Vec<String> = todo
         .iter()
