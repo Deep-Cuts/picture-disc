@@ -35,7 +35,9 @@ if yard places 2>/dev/null | awk -v place="$place" '/^[^ ]/ { on = $2 == place }
   echo "error: a picture-disc batch already holds $place (yard places): one at a time" >&2
   exit 1
 fi
+before=$(git rev-parse HEAD)
 git pull --ff-only || exit 1
+[ "$(git rev-parse HEAD)" = "$before" ] || exec scripts/library-run "$@"   # bash still holds the old script
 lowprio=$(command -v lowprio)   # the first build of a fresh clone is a heavy one
 LOWPRIO_HERE=1 $lowprio ./picture-disc lists update || exit 1   # names each dump's list as it is captured
 
