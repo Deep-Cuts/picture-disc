@@ -351,6 +351,37 @@ fn test_verdicts_rerank_best_first_bad_out_none_clears_a_kind() {
     assert_eq!(firsts, ['1', '2', '3', '4']);
 }
 
+/// What the quick view's Done writes: places in order, and a gameplay take moved to the title.
+#[test]
+fn takes_in_the_order_given_and_moved_between_kinds() {
+    let a = rep("ab", 20);
+    let report = json!({"system": "nes", "sha1": a,
+        "takes": [kept("title", 1, 1), kept("snap", 2, 1), kept("snap", 3, 2), kept("snap", 4, 3)],
+        "rejects": [turned("snap", 5, &["fade"], json!({}))]});
+    let lines = [
+        v("nes", &a, "title", &rep("2", 16), "best", "", ""),
+        v("nes", &a, "title", &rep("1", 16), "bad", "", ""),
+        v("nes", &a, "snap", &rep("2", 16), "bad", "", ""),
+        v("nes", &a, "snap", &rep("5", 16), "best", "", ""),
+        v("nes", &a, "snap", &rep("4", 16), "ok", "", "@2"),
+        v("nes", &a, "snap", &rep("3", 16), "ok", "", "#7 @3"),
+    ];
+    let got: Vec<(String, char, u64)> = verdicts::ranked(&report, &lines)
+        .iter()
+        .map(|t| (t["kind"].as_str().unwrap().into(), t["take"].as_str().unwrap().chars().next().unwrap(), t["rank"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(got, [("title".into(), '2', 1), ("snap".into(), '5', 1), ("snap".into(), '4', 2), ("snap".into(), '3', 3)]);
+
+    // Left out or moved says nothing of the rules, so replay judges neither.
+    let work = tmp("moved");
+    let path = work.join("takes").join("nes").join("ab").join(format!("{a}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, report.to_string()).unwrap();
+    let r = verdicts::replay(&work, &lines[..3]);
+    assert!([&r.caught, &r.missed, &r.wrong, &r.passed, &r.gone].iter().all(|l| l.is_empty()), "{r:?}");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// test_takes.VerdictTest.test_replay_counts_catches_and_wrong_rejects.
 #[test]
 fn test_replay_counts_catches_and_wrong_rejects() {

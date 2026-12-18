@@ -23,7 +23,7 @@ use serde_json::Value;
 use crate::batch::{self, Dump};
 use crate::library::{self, File, DISKS_MOST};
 use crate::systems;
-use crate::verdicts;
+use crate::verdicts::{self, Verdict};
 
 /// One file to play, in its place in the order.
 #[derive(Clone, Debug, PartialEq)]
@@ -91,29 +91,31 @@ fn folders(dumps: &[Dump], system: &str, paths: &Paths, root: &Path) -> Vec<Play
     rows.into_iter().map(|(game, _, _, sha1)| Play { known: true, name: game.clone(), game, sha1s: vec![sha1.into()] }).collect()
 }
 
-/// What the work folder's verdicts turn down: (system, sha1, kind, take), the take `*` when none of
-/// the kind's is good.
-type Bad = HashSet<(String, String, String, String)>;
+/// The work folder's verdicts, by dump: (system, sha1).
+type Marks = HashMap<(String, String), Vec<Verdict>>;
 
-fn bad(work: &Path) -> Result<Bad, String> {
+fn marks(work: &Path) -> Result<Marks, String> {
     let path = work.join("verdicts.tsv");
-    if !path.is_file() {
-        return Ok(Bad::new());
+    let mut out = Marks::new();
+    if path.is_file() {
+        for v in verdicts::read(&path)? {
+            out.entry((v.system.clone(), v.sha1.clone())).or_default().push(v);
+        }
     }
-    Ok(verdicts::read(&path)?.into_iter().filter(|v| ["bad", "none"].contains(&v.verdict.as_str())).map(|v| v.key()).collect())
+    Ok(out)
 }
 
-/// Whether a report kept a take of this kind that nobody has marked bad.
-fn kept(report: &Value, kind: &str, bad: &Bad) -> bool {
+/// Whether a report has a take of this kind after the marks on it (verdicts::ranked): one the rules
+/// kept that nobody marked bad, or one a person brought back or moved from the other kind.
+fn kept(report: &Value, kind: &str, marks: &Marks) -> bool {
     let word = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let says = |take: String| bad.contains(&(word(&report["system"]), word(&report["sha1"]), kind.to_string(), take));
-    let marked = |t: &Value| !bad.is_empty() && (says("*".into()) || says(word(&t["take"])));
-    report["ok"] == true && report["takes"].as_array().is_some_and(|t| t.iter().any(|t| t["kind"] == kind && !marked(t)))
+    let mine = marks.get(&(word(&report["system"]), word(&report["sha1"]))).map_or(&[][..], Vec::as_slice);
+    report["ok"] == true && verdicts::ranked(report, mine).iter().any(|t| t["kind"] == kind)
 }
 
-/// Whether a report kept a title and gameplay both.
-fn both(report: &Value, bad: &Bad) -> bool {
-    kept(report, "title", bad) && kept(report, "snap", bad)
+/// Whether a report has a title and gameplay both.
+fn both(report: &Value, marks: &Marks) -> bool {
+    kept(report, "title", marks) && kept(report, "snap", marks)
 }
 
 /// The reports to look at for each game, in its list's order and by its name there: the copy that
@@ -122,7 +124,7 @@ fn both(report: &Value, bad: &Bad) -> bool {
 /// list doesn't name is left out.
 pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String> {
     let systems: BTreeSet<String> = reports.iter().filter_map(|r| r["system"].as_str().map(String::from)).collect();
-    let bad = bad(work)?;
+    let marks = marks(work)?;
     let mut out = Vec::new();
     let mut left = reports;
     for system in systems {
@@ -151,8 +153,8 @@ pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String
             }
         }
         for (p, copies) in games {
-            let first = |kind: &str| copies.iter().position(|r| kept(r, kind, &bad));
-            let show: BTreeSet<usize> = match copies.iter().position(|r| both(r, &bad)) {
+            let first = |kind: &str| copies.iter().position(|r| kept(r, kind, &marks));
+            let show: BTreeSet<usize> = match copies.iter().position(|r| both(r, &marks)) {
                 Some(i) => [i].into(),
                 None => first("title").into_iter().chain(first("snap")).collect(),
             };
@@ -180,7 +182,7 @@ pub struct Games {
     at: HashMap<(String, String), usize>,
     /// Dumps that gave a title and gameplay both.
     both: HashSet<usize>,
-    bad: Bad,
+    marks: Marks,
     /// Dumps this batch has played: none is played twice, whatever became of it.
     played: HashSet<usize>,
 }
@@ -218,7 +220,7 @@ impl Games {
                 }
             }
         }
-        let mut out = Games { games, at, both: HashSet::new(), bad: bad(work)?, played: HashSet::new() };
+        let mut out = Games { games, at, both: HashSet::new(), marks: marks(work)?, played: HashSet::new() };
         for (i, d) in dumps.iter().enumerate() {
             out.look(i, d, work);
         }
@@ -226,7 +228,7 @@ impl Games {
     }
 
     fn look(&mut self, i: usize, d: &Dump, work: &Path) {
-        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r, &self.bad)) {
+        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r, &self.marks)) {
             self.both.insert(i);
         }
     }
