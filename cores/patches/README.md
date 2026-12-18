@@ -4,7 +4,7 @@ Patches to the pinned cores (`cores/cores.toml`), in a folder per source
 repository: `vice/` is libretro/vice-libretro, which both `vice_x64sc` and
 `vice_x64` are built from. A core is built with the patches its table in
 `cores.toml` lists, in that order, and no others: `vice_x64sc` with all of
-`vice/`, `vice_x64` with all but `0003`, which is x64sc's VIC-II.
+`vice/`, `vice_x64` with all but `0003` and `0005`, which are x64sc's.
 
 **Licence.** Each patch changes a core's source, so it carries that core's
 licence, not this repository's MIT licence: everything under `vice/` is
@@ -20,7 +20,9 @@ them out.
 **Adding one.** `changes_frames = false` means a capture gives the same
 frames with the patch and without, shown by `picture-disc dev purity`
 between the two builds on the system's proof set. A patch that changes frames
-makes another pin. A patch a recipe has named is never edited, since its
+makes another pin. `whole_states = true` means every state the core saves
+repeats the run from power-on with the patch, shown by `picture-disc dev
+repeats`; a capture then skips its second run. A patch a recipe has named is never edited, since its
 sha256 is in the recipe: a fix to it is a new patch on top.
 [docs/vice-patches.md](../../docs/vice-patches.md) says how each was checked
 and what it saves.
@@ -38,3 +40,7 @@ and what it saves.
   them, on the lines of a frame nobody reads.
 - `vice/0004-autostart-double-free.patch`: a dump autostart refuses no longer
   ends the process.
+- `vice/0005-whole-states.patch`: a key event reaches the keyboard matrix
+  before the frame runs, with no random delay, and on Linux a state of x64sc
+  is the core's whole memory, so it repeats the run it was saved in. It
+  changes frames. The states load only in the process that saved them.

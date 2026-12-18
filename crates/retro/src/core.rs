@@ -117,6 +117,9 @@ pub struct Core {
     /// Restore each state as soon as it is saved, and save, restore or send a key only
     /// once the core's own thread has finished its frame (DOSBox Pure).
     pub reload: bool,
+    /// Its states are whole (the patched VICE's): one takes pad 2 back to unplugged as well, so
+    /// each says whether it was plugged in. Other cores leave the port as it last was.
+    pub whole: bool,
     game: Option<(CString, Vec<u8>, GameInfo)>,
 }
 
@@ -240,6 +243,7 @@ impl Core {
             clock_rate: 60.0,
             revive: 0,
             reload: false,
+            whole: false,
             game: None,
         })
     }
@@ -561,6 +565,9 @@ impl Core {
             if self.reload && !(self.api.unserialize)(buf.as_ptr() as *const c_void, size) {
                 return err("core couldn't restore the state it saved");
             }
+            if self.whole {
+                buf.push(self.second.into());
+            }
             if self.clock.is_some() {
                 buf.extend_from_slice(&self.line.to_le_bytes());
             }
@@ -604,6 +611,10 @@ impl Core {
         } else {
             (state, None)
         };
+        let (state, second) = match state.split_last() {
+            Some((&second, s)) if self.whole => (s, second != 0),
+            _ => (state, self.second),
+        };
         if self.reload {
             self.quiet();
         }
@@ -624,6 +635,7 @@ impl Core {
         if !restored {
             return err("core couldn't restore a state");
         }
+        self.second = second;
         if let (Some(line), Some(clock)) = (line, self.clock) {
             self.line = line;
             NOW.store(clock + (line.saturating_sub(1) as f64 / self.clock_rate) as i64, Ordering::SeqCst);
@@ -822,6 +834,7 @@ mod tests {
             clock_rate: 60.0,
             revive: 0,
             reload: false,
+            whole: false,
             game: None,
         }
     }
@@ -838,6 +851,29 @@ mod tests {
         let mut c = core(1);
         c.reload = true;
         assert!(c.save().is_err(), "a state that won't restore isn't kept");
+    }
+
+    #[test]
+    fn a_whole_state_knows_whether_pad_2_was_plugged_in() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        for (whole, plugs) in [(true, 2), (false, 1)] {
+            let mut c = core(0);
+            c.whole = whole;
+            let before = c.save().unwrap();
+            c.run(1, &pressed(&["2:b"])).unwrap();
+            let after = c.save().unwrap();
+            c.run(1, &pressed(&[])).unwrap();
+            c.restore(&after).unwrap();
+            c.run(1, &pressed(&["2:b"])).unwrap();
+            c.run(1, &pressed(&[])).unwrap();
+            c.restore(&before).unwrap();
+            c.run(1, &pressed(&["2:b"])).unwrap();
+            CALLS.with_borrow(|x| {
+                assert_eq!(x.order.iter().filter(|o| **o == "plug").count(), plugs);
+                assert_eq!(x.restores, [4, 4], "the core gets its own bytes alone");
+            });
+            publish(&BTreeSet::new());
+        }
     }
 
     #[test]

@@ -63,6 +63,9 @@ pub struct Patch {
     pub sha256: String,
     /// Whether a recipe can give other frames with it. Such a patch makes another pin.
     pub changes_frames: bool,
+    /// Whether the core's states hold everything with it, so that each repeats the run it was
+    /// saved in (`dev repeats`) and a capture needs no second run (System::twice).
+    pub whole_states: bool,
 }
 
 impl Patch {
@@ -133,16 +136,26 @@ pub fn recipe_patches(so: &Path, digest: &str) -> Option<Value> {
     Some(built.into_iter().map(|(name, sha)| serde_json::json!({"name": name, "sha256": sha.get(..SHORT).unwrap_or(sha)})).collect())
 }
 
+/// Whether a core with these patches (a recipe's `core_patches`) saves whole states: one of
+/// them is one cores.toml says does that.
+pub fn whole_states(pins: &std::collections::BTreeMap<String, Pin>, core_patches: &Value) -> bool {
+    let built = applied(Some(core_patches)).unwrap_or_default();
+    let whole =
+        |p: &Patch| p.whole_states && built.iter().any(|(name, sha)| *name == p.name() && sha.len() >= SHORT && p.sha256.starts_with(sha));
+    pins.values().flat_map(|pin| &pin.patches).any(whole)
+}
+
 /// cores.toml's `patches`: None when they aren't well formed, each under a name of its own.
 fn patches_of(pin: &toml::Table) -> Option<Vec<Patch>> {
     let Some(list) = pin.get("patches") else { return Some(Vec::new()) };
     let mut out: Vec<Patch> = Vec::new();
     for p in list.as_array()? {
-        let p = p.as_table().filter(|t| t.len() == 3)?;
+        let p = p.as_table().filter(|t| t.len() == 3 + usize::from(t.contains_key("whole_states")))?;
         let patch = Patch {
             file: p.get("file")?.as_str().filter(|f| f.ends_with(".patch"))?.to_string(),
             sha256: p.get("sha256")?.as_str().filter(|s| crate::verify::is_hex(s, 64))?.to_string(),
             changes_frames: p.get("changes_frames")?.as_bool()?,
+            whole_states: p.get("whole_states").map_or(Some(false), toml::Value::as_bool)?,
         };
         if out.iter().any(|q| q.name() == patch.name()) {
             return None;
@@ -179,7 +192,9 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
             return Err(format!("{name}: make is a list of strings"));
         }
         let Some(patches) = patches_of(&pin) else {
-            return Err(format!("{name}: a patch is its file (<folder>/<name>.patch), sha256 and changes_frames"));
+            return Err(format!(
+                "{name}: a patch is its file (<folder>/<name>.patch), sha256 and changes_frames, and whole_states if it makes them"
+            ));
         };
         out.insert(name, Pin { commit: commit.to_string(), patches, table: pin });
     }

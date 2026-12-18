@@ -15,7 +15,8 @@
 //! whole, so the same frames can be made again. A walk (`--walk`, walk.rs) presses keys by what
 //! the screen does instead, and its recipe records the presses it made as a script's inputs.
 //!
-//! On a system whose states don't hold everything (System.twice, the C64), a walk or a script is
+//! On a system whose states don't hold everything (System.twice: the C64, on a core built
+//! without the patch that makes them whole, cores::whole_states), a walk or a script is
 //! run again from power-on in a fresh process to check its takes (`again`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -606,6 +607,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let av = core.av_info();
     core.revive = (system.revive * av.fps).round_ties_even() as u32;
     core.reload = system.reload;
+    core.whole = system.twice && {
+        let digest = crate::cores::sha256(&job.core).map_err(Failure::io)?;
+        crate::cores::recipe_patches(&job.core, &digest).is_some_and(|p| crate::cores::whole_states(&crate::cores::pins(), &p))
+    };
     core.clock_rate = av.fps;
     if let Some(ask) = &job.purity {
         return crate::purity::child(&mut core, &pressed, ask);
