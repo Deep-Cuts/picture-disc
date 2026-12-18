@@ -1,0 +1,22 @@
+Don't free a program's name twice when it can't be started.
+
+For libretro/vice-libretro at cd72607de795d70fee50b77b8ada053c7847ef55, on
+top of 0001-audio-video-enable.patch. GPL-2.0-or-later, as VICE.
+
+When autostart refuses a dump (a damaged or empty image), VICE frees the
+dump's name and leaves the process; the libretro port stays, and its cleanup
+frees the name again. glibc ends the process there ("double free detected"),
+so the capture came out as a crash. The machine now stays at BASIC's prompt.
+
+diff --git a/vice/src/initcmdline.c b/vice/src/initcmdline.c
+index 8d58c1cca..aab13b9bd 100644
+--- a/vice/src/initcmdline.c
++++ b/vice/src/initcmdline.c
+@@ -584,6 +584,7 @@ void initcmdline_check_attach(void)
+                         "Failed to autostart '%s'", autostart_string);
+                 if (autostart_string != NULL) {
+                     lib_free(autostart_string);
++                    autostart_string = NULL;  /* initcmdline_cleanup() frees it again */
+                 }
+                 archdep_vice_exit(1);
+             }
