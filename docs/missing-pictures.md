@@ -3,8 +3,13 @@
 Waybill 5c1bd7eb, 2026-12-18. The whole library had been captured (43,988
 dumps), and too many games had no title, no gameplay, or the wrong picture.
 This note says why, what change fixes each cause, and what each change gained
-and lost when it was tried. Nothing here is on main yet: the changes are
-prototypes on the branch `t3/missing-pictures-assessment`.
+and lost when it was tried. The changes went in on 2026-12-18, all but the DOS
+one, after a second look at 235 other dumps, the C64's and Spectrum's marked
+without knowing which rules made which picture: 70 Spectrum games had 17 better
+titles and 2 worse, and gameplay gained on 6 and lost on 3; 70 C64 games 8 better
+titles and none worse, and gameplay gained on 9 and lost on none; 95 pad games 2
+better titles and gameplay gained on 3. What they did is in the section of each
+cause below.
 
 ## In short
 

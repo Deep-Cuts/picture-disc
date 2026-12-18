@@ -92,6 +92,15 @@ freely licensed homebrew. No owner's dump was run.
 
 ## Titles
 
+- **The walk's first screen left is the title** (2026-12-18), where it was the
+  last: the last is often a menu, a key page or a game over
+  ([missing-pictures.md](missing-pictures.md), cause 1). It costs the games that
+  open on a splash of someone else's: One Way's title is now its contest's, not
+  its menu.
+- **The walk reads menus in the ROM's font** (`zx::read`, `walk::ask::spectrum`,
+  2026-12-18) and presses the key of the START line, then the Kempston's or the
+  keyboard's. What only BASIC writes (`zx::BASIC_SAID`) tells its screens from
+  a game's menu.
 - **The loading screen is the first title.** A tape block of exactly 6912
   bytes is a screen. Every frame up to the walk's first press is compared
   with the tape's screens (every 4th pixel, 99% agreeing, FLASH cells left
