@@ -25,6 +25,8 @@ pub trait Oracle {
         Err(missing(format!("effect {}", press.frame)))
     }
     fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error>;
+    /// What the frames run from here on are for (Session::phase).
+    fn phase(&mut self, _name: &'static str) {}
 }
 
 /// Lines by name, in the order they were made.
@@ -377,6 +379,7 @@ pub fn gameplay(
     let ranked: Vec<&Candidate> = every.iter().filter(|c| c.reasons.is_empty()).collect();
     let mut walk = Walk::new(lines, fps, screens, pictures);
     walk.titles(oracle, found)?;
+    oracle.phase("poke");
     walk.snaps(oracle, &every)?;
     let (kept, rejects) = walk.result();
     let snap = kept
@@ -496,6 +499,7 @@ pub fn decide_line(
     left: bool,
     pictures: bool,
 ) -> Result<Picked, Error> {
+    oracle.phase("find play");
     let play = probe::first_play(&samples, presses, fps, &mut |i| oracle.poke(name, i), still)?;
     let mut title = probe::title_from_presses(&samples, presses, fps, play, &mut |p| oracle.effect(p), first)?;
     let after = match (play, &title) {

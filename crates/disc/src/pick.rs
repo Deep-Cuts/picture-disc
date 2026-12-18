@@ -321,6 +321,9 @@ pub struct Session<M: Machine> {
     pub pixels: HashMap<(String, u64), Render>,
     spill: Spill,
     sampler: Sampler,
+    /// Frames emulated so far by what they were for (`phase`): the report's `cpu.frames`.
+    pub spent: BTreeMap<&'static str, u64>,
+    phase: &'static str,
 }
 
 impl<M: Machine> Session<M> {
@@ -339,18 +342,31 @@ impl<M: Machine> Session<M> {
             pixels: HashMap::new(),
             spill,
             sampler: Sampler::default(),
+            spent: BTreeMap::new(),
+            phase: "line",
         }
+    }
+
+    /// Count the frames from here on under `name`; returns what they were counted under.
+    pub fn phase(&mut self, name: &'static str) -> &'static str {
+        std::mem::replace(&mut self.phase, name)
+    }
+
+    fn count(&mut self, frames: u64) {
+        *self.spent.entry(self.phase).or_insert(0) += frames;
     }
 
     // -- running -------------------------------------------------------------------------
 
     fn run(&mut self, frames: u64, pressed: &BTreeSet<String>) -> Result<(), Error> {
+        self.count(frames);
         Ok(self.core.run(frames as u32, pressed)?)
     }
 
     /// One frame holding `pressed`, to be read when `read` says so: a patched core doesn't
     /// draw the others (docs/vice-patches.md).
     fn step(&mut self, pressed: &BTreeSet<String>, read: bool) -> Result<(), Error> {
+        self.count(1);
         Ok(if read { self.core.run(1, pressed) } else { self.core.pass(1, pressed) }?)
     }
 
@@ -546,6 +562,7 @@ impl<M: Machine> Session<M> {
     pub fn probe(&mut self, boot: &Line, t: u64) -> Result<Vec<u32>, Error> {
         let state = boot.states.get(&t).ok_or_else(|| missing(t))?;
         self.restore_state(state)?;
+        self.count(PRESS);
         self.core.pass(PRESS as u32, &keys("start"))?;
         self.run(AFTER, &BTreeSet::new())?;
         let sig = self.sig()?;
@@ -1076,13 +1093,27 @@ impl<M: Machine> Oracle for Live<'_, M> {
         self.with_line(line, |s, l| s.poke(l, index))
     }
 
+    fn phase(&mut self, name: &'static str) {
+        self.session.phase(name);
+    }
+
     fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
         let main = self.main.clone();
-        self.with_line(&main, |s, l| s.effect(l, press))
+        self.with_line(&main, |s, l| {
+            let was = s.phase("effect");
+            let e = s.effect(l, press);
+            s.phase(was);
+            e
+        })
     }
 
     fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error> {
-        self.with_line(line, |s, l| s.look(l, frame))
+        self.with_line(line, |s, l| {
+            let was = s.phase("look");
+            let facts = s.look(l, frame);
+            s.phase(was);
+            facts
+        })
     }
 }
 

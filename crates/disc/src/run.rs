@@ -1098,7 +1098,10 @@ pub fn picked(
     if let Some(w) = &walker {
         report.insert("walk".into(), w.report());
     }
-    report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - ran.cpu0, 3)), "emulation": float(round(emu, 3))}));
+    report.insert(
+        "cpu".into(),
+        json!({"total": float(round(retro::sys::process_cpu() - ran.cpu0, 3)), "emulation": float(round(emu, 3)), "frames": session.spent}),
+    );
     report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
     Ok(Value::Object(report))
 }

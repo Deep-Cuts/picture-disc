@@ -1308,6 +1308,10 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
         "options": opts,
     });
     keep["walk"]["other"] = note;
+    // What the walk not kept cost, beside the kept one's own.
+    if other["cpu"].is_object() && keep["cpu"].is_object() {
+        keep["cpu"]["other"] = other["cpu"].clone();
+    }
     keep
 }
 

@@ -249,6 +249,9 @@ pub fn again(mut first: Value, replay: &dyn Fn(&Script, f64, &[i64]) -> Value) -
     if let (Some(a), Some(b)) = (first["cpu"]["emulation"].as_f64(), second["cpu"]["emulation"].as_f64()) {
         first["cpu"]["emulation"] = float(round(a + b, 3));
     }
+    if let (Some(f), true) = (first["cpu"]["frames"].as_object_mut(), second["ok"] == true) {
+        f.insert("again".into(), second["recipe"]["frames"].as_u64().map_or(Value::Null, |n| (n + super::STATE_CHECK).into()));
+    }
     let wall = first["wall"].as_f64().unwrap_or(0.0) + second["wall"].as_f64().unwrap_or(0.0);
     first["wall"] = float(round(wall, 3));
     if second["ok"] != true {
