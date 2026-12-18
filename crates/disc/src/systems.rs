@@ -80,6 +80,9 @@ pub struct System {
     /// A walk or script is run again from power-on in a fresh process, to check its takes
     /// (run::again), on a core whose patches don't make its states whole (cores::whole_states).
     pub twice: bool,
+    /// A game on several disks is captured as one, its sides swapped in as it asks
+    /// (batch::plan). Elsewhere each side is a dump of its own: Fuse loads one tape.
+    pub sides: bool,
     /// Other cores it runs only when named (capture and batch --core).
     pub alternates: &'static [&'static str],
 }
@@ -119,6 +122,7 @@ const BASE: System = System {
     files: &[],
     border: 0,
     twice: false,
+    sides: false,
     alternates: &[],
 };
 
@@ -200,6 +204,7 @@ const ALL: [System; 6] = [
         // frame a run from power-on gives: each walk or script is run again to see, on a build
         // whose patches don't make its states whole (cores.toml's whole_states).
         twice: true,
+        sides: true,
         // Two minutes: a walk waits out the load, then presses through intros and menus (the
         // hand-run walks of 59 games ran this long, 2026-12-15).
         seconds: 120.0,
