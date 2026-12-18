@@ -351,7 +351,10 @@ to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
 1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Since the states
 of a megabyte or more went to a temporary file (`core.Spill`), Mirror Magic
 II peaks at 300 MB and Liquid War, with 11 MB states, at 240 to 320 MB. Takes are 1 to 34 KB. Not measured on the owner's
-library. The clicks and the reading of what a poke changed cost little: the six
+library. The Rust build runs the same games at 17.8 s at the median against
+Python's 33.0 s that day, for the same reports and takes ([rust.md](rust.md)).
+Emeritus Pong passed the 120 s CPU limit in both on 2026-12-17 and keeps
+nothing now. The clicks and the reading of what a poke changed cost little: the six
 fixtures' runs took within 2 s of the CPU they did, and ZZT's 8 s less, as
 its play is found sooner.
 
