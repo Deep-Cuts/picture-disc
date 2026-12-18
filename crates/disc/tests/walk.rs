@@ -985,9 +985,25 @@ fn test_the_machines_own_screen_is_its_words_in_its_colours() {
     let (blue, light) = (walk.machine[0], walk.machine[1]);
     let basic = [light, light, blue, blue, light, blue];
     // Streets of London's BASIC screen was kept as its title (2026-12-17)
-    assert!(walk.machine_screen("SEARCHING\nFOUND STREETS O'LONDON\nLOADING\nREADY.", &basic));
-    assert!(!walk.machine_screen("WHAT IS YOUR NAME?", &basic)); // a game played in BASIC's colours
-    assert!(!walk.machine_screen("READY.", &[light, blue, 0xFFFFFF])); // a game's own picture
+    assert!(walk.machine_screen("SEARCHING\nFOUND STREETS O'LONDON\nLOADING\nREADY.", 4, &basic));
+    assert!(!walk.machine_screen("WHAT IS YOUR NAME?", 4, &basic)); // a game played in BASIC's colours
+    assert!(!walk.machine_screen("READY.", 4, &[light, blue, 0xFFFFFF])); // a game's own picture
     let dos = walk::walk_of("dos").unwrap(); // no machine colours: never one
-    assert!(!dos.machine_screen("C:\\>", &[0, 0xAAAAAA]));
+    assert!(!dos.machine_screen("C:\\>", 4, &[0, 0xAAAAAA]));
+    // A READY is too little to read: next to nothing drawn in those colours is the machine's, and
+    // nothing drawn at all in any; a page of words in them, or a word in another, is the game's.
+    let screen = |border: u32, back: u32, ink: u32, cells: usize| {
+        let mut rgb = vec![border; 384 * 272];
+        for y in 35..235 {
+            rgb[y * 384 + 32..y * 384 + 352].fill(back);
+        }
+        for k in 0..cells {
+            rgb[(35 + 8 * (2 + k / 30) + 3) * 384 + 32 + 8 * (2 + k % 30) + 3] = ink;
+        }
+        rgb
+    };
+    assert!(walk.machine_screen("", 384, &screen(light, blue, light, 6)));
+    assert!(walk.machine_screen("", 384, &screen(0xFFFFFF, 0, 0, 0)));
+    assert!(!walk.machine_screen("", 384, &screen(light, blue, light, 90)));
+    assert!(!walk.machine_screen("", 384, &screen(light, blue, 0xFFFFFF, 6)));
 }
