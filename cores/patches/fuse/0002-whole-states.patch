@@ -1,0 +1,673 @@
+Savestates that hold the whole machine, in fuse-libretro.
+
+For libretro/fuse-libretro at 17dc5532aa29448a764a922a1b99f57d5e308dde, on top
+of 0001. GPL-2.0-or-later, as Fuse. How it was measured:
+docs/missing-pictures.md.
+
+A savestate was a .szx snapshot, which leaves out where the tape stands, the
+loader detection, the flash phase and more. A run carried on from one flashed
+out of step or loaded on from another block, and its pictures were turned down
+as unstable. On Linux a savestate is now the core's whole memory, its static
+data and its heap, as the pages that changed since the first state
+(wholestate.c, the same way as vice/0005). Saving one runs nothing.
+
+Such a state loads only in the process that saved it, and is refused anywhere
+else: this build is for a frontend that keeps its states to itself.
+
+diff --git a/build/Makefile.common b/build/Makefile.common
+index b3cbb92..001c32b 100644
+--- a/build/Makefile.common
++++ b/build/Makefile.common
+@@ -8,7 +8,7 @@ INCLUDES += -I$(CORE_DIR)/deps/libretro-common/include \
+             -I$(CORE_DIR)/zlib \
+             -I$(CORE_DIR)/bzip2
+ 
+-SOURCES_C += $(CORE_DIR)/src/libretro.c
++SOURCES_C += $(CORE_DIR)/src/libretro.c $(CORE_DIR)/src/wholestate.c
+ SOURCES_C += $(CORE_DIR)/src/coreopt.c
+ SOURCES_C += $(CORE_DIR)/src/missing.c
+ SOURCES_C += $(CORE_DIR)/src/version.c
+diff --git a/src/libretro.c b/src/libretro.c
+index bc28113..c0adf1c 100644
+--- a/src/libretro.c
++++ b/src/libretro.c
+@@ -12,6 +12,7 @@
+ // Fuse includes
+ #include <libspectrum.h>
+ #include <externs.h>
++#include "wholestate.h"
+ #include <utils.h>
+ #include <spectrum.h>
+ #include <keyboard.h>
+@@ -2639,6 +2640,9 @@ static void render_video(void)
+ 
+ void retro_run(void)
+ {
++#ifdef WHOLESTATE
++   wholestate_stale();
++#endif
+    bool updated = false;
+ 
+    if (periph_needs_update)
+@@ -3007,6 +3011,9 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
+ 
+ void retro_reset(void)
+ {
++#ifdef WHOLESTATE
++   wholestate_stale();
++#endif
+    const char* ext;
+    libspectrum_id_t type;
+    char filename[32];
+@@ -3055,6 +3062,9 @@ void retro_reset(void)
+ 
+ size_t retro_serialize_size(void)
+ {
++#ifdef WHOLESTATE
++   return wholestate_size();
++#endif
+    if (auto_size_savestate) {
+       if (snapshot_update())
+       {
+@@ -3106,6 +3116,9 @@ size_t retro_serialize_size(void)
+ 
+ bool retro_serialize(void *data, size_t size)
+ {
++#ifdef WHOLESTATE
++   return wholestate_save(data, size);
++#endif
+    // snapshot_update() frees the buffer and zeroes the size when it cannot
+    // allocate or the SZX write fails. Ignoring that produced a state that
+    // was nothing but 0xFF padding and still reported success.
+@@ -3144,6 +3157,9 @@ bool retro_serialize(void *data, size_t size)
+ 
+ bool retro_unserialize(const void *data, size_t size)
+ {
++#ifdef WHOLESTATE
++   return wholestate_load(data, size);
++#endif
+    bool ok = snapshot_read_buffer(data, size, LIBSPECTRUM_ID_SNAPSHOT_SZX) == 0;
+ 
+    // Loading a snapshot re-derives settings_current.kempston_mouse from
+diff --git a/src/wholestate.c b/src/wholestate.c
+new file mode 100644
+index 0000000..2c4e5c9
+--- /dev/null
++++ b/src/wholestate.c
+@@ -0,0 +1,512 @@
++/*
++ * wholestate.c - Savestates that are the core's whole memory.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++
++#include "wholestate.h"
++
++#ifdef WHOLESTATE
++
++#include <errno.h>
++#include <fcntl.h>
++#include <link.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <time.h>
++#include <unistd.h>
++
++#define PAGE 4096
++#define ROUND(n) (((n) + PAGE - 1) & ~(size_t)(PAGE - 1))
++
++/* ------------------------------------------------------------------------- */
++/* The heap: the core's own malloc, bound only inside it (build/link.T exports retro_* alone). */
++
++/* Address space, not memory: pages cost something once written. Picture Disc gives a core 768 MB
++ * of it; the Spectrum writes a few here. */
++#define HEAP_SPACE ((size_t)128 << 20)
++#define MINIMUM 16
++/* Sizes go up in quarters of a power of two. */
++#define CLASSES 112
++
++typedef struct chunk_s {
++   size_t size;                 /* bytes after this header, rounded up to its class */
++   struct chunk_s *next;        /* the next free one of its class */
++} chunk_t;
++
++typedef struct heap_s {
++   size_t top;                  /* bytes handed out, this struct among them */
++   chunk_t *bins[CLASSES];
++} heap_t;
++
++static heap_t *heap = NULL;
++
++extern void *__libc_realloc(void *ptr, size_t size);
++extern void __libc_free(void *ptr);
++
++#define USED __attribute__((used, noinline))
++
++static void *map(size_t size)
++{
++   void *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
++         MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++   return p == MAP_FAILED ? NULL : p;
++}
++
++static unsigned class_of(size_t size, size_t *rounded)
++{
++   unsigned power;
++   size_t step;
++   unsigned quarter;
++
++   if (size <= MINIMUM * 4)
++   {
++      size = (size + MINIMUM - 1) / MINIMUM;
++      size = size ? size : 1;
++      *rounded = size * MINIMUM;
++      return (unsigned)size - 1;
++   }
++   power    = 63 - __builtin_clzll(size - 1);     /* 2^power < size <= 2^(power + 1) */
++   step     = (size_t)1 << (power - 2);
++   quarter  = (unsigned)((size - 1 - ((size_t)1 << power)) / step);
++   *rounded = ((size_t)1 << power) + (quarter + 1) * step;
++   return 4 + (power - 6) * 4 + quarter;
++}
++
++static bool in_heap(const void *ptr)
++{
++   return heap && (const char *)ptr >= (const char *)heap && (const char *)ptr < (const char *)heap + HEAP_SPACE;
++}
++
++/* `fresh` says the memory has never been used, so is all zeros. */
++static void *take(size_t size, bool *fresh)
++{
++   size_t rounded;
++   unsigned class;
++   chunk_t *c;
++
++   if (!heap)
++   {
++      heap_t *h = map(HEAP_SPACE);
++      if (!h)
++         return NULL;
++      h->top = (sizeof(heap_t) + 15) & ~(size_t)15;
++      heap   = h;
++   }
++   if (size >= HEAP_SPACE)
++   {
++      errno = ENOMEM;
++      return NULL;
++   }
++   class = class_of(size, &rounded);
++   c     = heap->bins[class];
++   if (c)
++   {
++      heap->bins[class] = c->next;
++      *fresh = false;
++   }
++   else
++   {
++      if (heap->top + sizeof(chunk_t) + rounded > HEAP_SPACE)
++      {
++         errno = ENOMEM;
++         return NULL;
++      }
++      c          = (chunk_t *)((char *)heap + heap->top);
++      c->size    = rounded;
++      heap->top += sizeof(chunk_t) + rounded;
++      *fresh     = true;
++   }
++   return c + 1;
++}
++
++USED void *malloc(size_t size)
++{
++   bool fresh;
++   return take(size, &fresh);
++}
++
++USED void free(void *ptr)
++{
++   chunk_t *c;
++   size_t rounded;
++   unsigned class;
++
++   if (!ptr)
++      return;
++   /* realpath() and the like hand out the C library's own */
++   if (!in_heap(ptr))
++   {
++      __libc_free(ptr);
++      return;
++   }
++   c       = (chunk_t *)ptr - 1;
++   class   = class_of(c->size, &rounded);
++   c->next = heap->bins[class];
++   heap->bins[class] = c;
++}
++
++USED void *calloc(size_t n, size_t size)
++{
++   bool fresh;
++   size_t total;
++   void *p;
++
++   if (__builtin_mul_overflow(n, size, &total))
++      return NULL;
++   p = take(total, &fresh);
++   if (p && !fresh)
++      memset(p, 0, total);
++   return p;
++}
++
++USED void *realloc(void *ptr, size_t size)
++{
++   chunk_t *c;
++   void *p;
++
++   if (!ptr)
++      return malloc(size);
++   if (!in_heap(ptr))
++      return __libc_realloc(ptr, size);
++   if (!size)
++   {
++      free(ptr);
++      return NULL;
++   }
++   c = (chunk_t *)ptr - 1;
++   if (size <= c->size)
++      return ptr;
++   p = malloc(size);
++   if (p)
++   {
++      memcpy(p, ptr, c->size);
++      free(ptr);
++   }
++   return p;
++}
++
++#undef strdup
++#undef strndup
++
++USED char *strdup(const char *s)
++{
++   size_t n = strlen(s) + 1;
++   char *p  = malloc(n);
++   return p ? memcpy(p, s, n) : NULL;
++}
++
++USED char *strndup(const char *s, size_t n)
++{
++   size_t len = strnlen(s, n);
++   char *p    = malloc(len + 1);
++   if (!p)
++      return NULL;
++   p[len] = 0;
++   return memcpy(p, s, len);
++}
++
++/* new and delete, for blipbuffer */
++USED void *_Znwm(size_t size)
++{
++   void *p = malloc(size);
++   if (!p)
++      abort();
++   return p;
++}
++USED void *_Znam(size_t size) { return _Znwm(size); }
++USED void _ZdlPv(void *p) { free(p); }
++USED void _ZdaPv(void *p) { free(p); }
++USED void _ZdlPvm(void *p, size_t size) { free(p); }
++USED void _ZdaPvm(void *p, size_t size) { free(p); }
++
++/* ------------------------------------------------------------------------- */
++/* The states. A state holds the pages that differ from the base: the memory as it was when the
++ * first state was saved, and zeros where the heap hadn't reached yet. */
++
++static const char zeros[PAGE];
++
++/* A build made with -fprofile-generate keeps its counts in the memory a state holds, some of them
++ * as linked lists. Code that saves or loads a state must not count: it would add to a list it has
++ * half wound back, and then follow it round for ever. */
++#define UNCOUNTED __attribute__((no_profile_instrument_function))
++
++typedef struct region_s {
++   char *live;
++   char *base;
++   size_t size;
++   size_t based;                /* how far the base goes */
++   size_t blank;                /* from here it was zeros until written, not read from a file */
++} region_t;
++
++/* A state: this, then the number of each page, then (from a page's multiple) the pages. */
++typedef struct head_s {
++   uint64_t token;              /* this process */
++   size_t sizes[2];
++   size_t pages;
++} head_t;
++
++/* What the states need that mustn't be in them. */
++typedef struct book_s {
++   uint64_t token;
++   region_t regions[2];         /* static data, heap */
++   bool fresh;                  /* `head` and `number` say how the core stands */
++   head_t head;
++   uint32_t *number;            /* region << 31 | page */
++   int pagemap;                 /* /proc/self/pagemap, or -1 */
++   uint64_t *map;               /* a region's part of it */
++} book_t;
++
++static book_t *book = NULL;
++
++static struct { const char *from, *to; } constant;
++
++void wholestate_constant(const void *data, size_t size)
++{
++   constant.from = data;
++   constant.to   = constant.from + size;
++}
++
++/* The core's writable segment, less what the loader made read-only. */
++UNCOUNTED static int find_statics(struct dl_phdr_info *info, size_t size, void *data)
++{
++   region_t *r   = data;
++   uintptr_t own = (uintptr_t)&book;
++   uintptr_t start = 0, end = 0, sealed = 0, blank = 0;
++   int i;
++
++   for (i = 0; i < info->dlpi_phnum; i++)
++   {
++      const ElfW(Phdr) *p = &info->dlpi_phdr[i];
++      uintptr_t at        = info->dlpi_addr + p->p_vaddr;
++      if (p->p_type == PT_LOAD && own >= at && own < at + p->p_memsz)
++      {
++         start = at;
++         end   = at + p->p_memsz;
++         blank = at + p->p_filesz;
++      }
++      else if (p->p_type == PT_GNU_RELRO)
++         sealed = at + p->p_memsz;
++   }
++   if (!start)
++      return 0;
++   if (sealed > start && sealed < end)
++      start = sealed;
++   r->live = (char *)ROUND(start);
++   r->size = end - (uintptr_t)r->live;
++   r->blank = ROUND(blank) - (uintptr_t)r->live;
++   return 1;
++}
++
++UNCOUNTED static size_t page_size(size_t at, size_t end)
++{
++   return end - at < PAGE ? end - at : PAGE;
++}
++
++UNCOUNTED static const char *base_page(const region_t *r, size_t at)
++{
++   return at < r->based ? r->base + at : zeros;
++}
++
++/* Where a state's pages start. */
++UNCOUNTED static size_t first_page(const head_t *head)
++{
++   return ROUND(sizeof(head_t) + head->pages * sizeof(uint32_t));
++}
++
++/* Ask the kernel which pages of a region were ever written: much of the static data never is
++ * (tables for cartridges and models this run has none of), and reading it costs more than the
++ * rest of a save. */
++UNCOUNTED static void look_up(const region_t *r, size_t size)
++{
++   size_t pages = ROUND(size) / PAGE;
++   size_t want  = pages * sizeof(uint64_t);
++   off_t at     = (uintptr_t)r->live / PAGE * sizeof(uint64_t);
++   size_t got   = 0;
++
++   while (book->pagemap >= 0 && got < want)
++   {
++      ssize_t n = pread(book->pagemap, (char *)book->map + got, want - got, at + got);
++      if (n <= 0)
++         break;
++      got += n;
++   }
++   /* what it wouldn't say counts as written */
++   memset((char *)book->map + got, 0xff, want - got);
++}
++
++/* Whether no state needs a page look_up() read about: it is constant, or still the zeros it began
++ * as. */
++UNCOUNTED static bool needless(const region_t *r, size_t at)
++{
++   const char *page = r->live + at;
++   if (page >= constant.from && page + PAGE <= constant.to)
++      return true;
++   return at >= r->blank && !(book->map[at / PAGE] >> 62);      /* present, swapped */
++}
++
++UNCOUNTED static bool open_book(void)
++{
++   struct timespec now;
++   book_t *b;
++   int i;
++
++   if (book)
++      return true;
++   b = map(sizeof(*b));
++   if (!b || !heap || !dl_iterate_phdr(find_statics, &b->regions[0]))
++      return false;
++   b->regions[1].live = (char *)heap;
++   b->regions[1].size = heap->top;
++   b->number          = map((ROUND(b->regions[0].size) + HEAP_SPACE) / PAGE * sizeof(uint32_t));
++   b->map             = map((ROUND(b->regions[0].size) + HEAP_SPACE) / PAGE * sizeof(uint64_t));
++   if (!b->number || !b->map)
++      return false;
++   b->pagemap = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
++   clock_gettime(CLOCK_REALTIME, &now);
++   b->token = ((uint64_t)now.tv_sec * 1000000000u + now.tv_nsec) ^ (uintptr_t)b;
++   /* set before the base is taken, so a state never takes it away */
++   book     = b;
++   for (i = 0; i < 2; i++)
++   {
++      region_t *r = &b->regions[i];
++      size_t at;
++      r->based = ROUND(r->size);
++      r->base  = map(r->based);
++      if (!r->base)
++      {
++         book = NULL;
++         return false;
++      }
++      look_up(r, r->size);
++      for (at = 0; at < r->size; at += PAGE)
++      {
++         size_t n = page_size(at, r->size);
++         if (needless(r, at))
++            continue;
++         if (memcmp(zeros, r->live + at, n))
++            memcpy(r->base + at, r->live + at, n);
++         /* Most of the heap was only ever cleared. Given back, such a page reads as zeros
++          * still, and counts as never written until something is. */
++         else if (n == PAGE && at >= r->blank)
++            madvise(r->live + at, PAGE, MADV_DONTNEED);
++      }
++   }
++   return true;
++}
++
++UNCOUNTED size_t wholestate_size(void)
++{
++   size_t pages = 0;
++   book_t *b;
++   int i;
++
++   if (!open_book())
++      return 0;
++   b = book;
++   if (!b->fresh)
++   {
++      b->regions[1].size = heap->top;
++      for (i = 0; i < 2; i++)
++      {
++         const region_t *r = &b->regions[i];
++         size_t at;
++         b->head.sizes[i] = r->size;
++         look_up(r, r->size);
++         for (at = 0; at < r->size; at += PAGE)
++            if (!needless(r, at) && memcmp(r->live + at, base_page(r, at), page_size(at, r->size)))
++               b->number[pages++] = (uint32_t)i << 31 | (uint32_t)(at / PAGE);
++      }
++      b->head.token = b->token;
++      b->head.pages = pages;
++      b->fresh      = true;
++   }
++   return first_page(&b->head) + b->head.pages * PAGE;
++}
++
++UNCOUNTED void wholestate_stale(void)
++{
++   if (book)
++      book->fresh = false;
++}
++
++UNCOUNTED bool wholestate_save(void *data, size_t size)
++{
++   size_t needs = wholestate_size();
++   char *out;
++   size_t k;
++
++   if (!needs || size < needs)
++      return false;
++   memcpy(data, &book->head, sizeof(head_t));
++   memcpy((char *)data + sizeof(head_t), book->number, book->head.pages * sizeof(uint32_t));
++   out = (char *)data + first_page(&book->head);
++   for (k = 0; k < book->head.pages; k++, out += PAGE)
++   {
++      const region_t *r = &book->regions[book->number[k] >> 31];
++      size_t at         = (size_t)(book->number[k] & 0x7fffffff) * PAGE;
++      size_t n          = page_size(at, r->size);
++      memcpy(out, r->live + at, n);
++      memset(out + n, 0, PAGE - n);
++   }
++   return true;
++}
++
++UNCOUNTED bool wholestate_load(const void *data, size_t size)
++{
++   book_t *b = book;
++   size_t next = 0;
++   head_t head;
++   const uint32_t *number;
++   const char *in;
++   int i;
++
++   if (!b || size < sizeof(head_t))
++      return false;
++   memcpy(&head, data, sizeof(head));
++   if (head.token != b->token || size < first_page(&head) + head.pages * PAGE)
++      return false;
++   number = (const uint32_t *)((const char *)data + sizeof(head_t));
++   in     = (const char *)data + first_page(&head);
++   b->fresh = false;
++   for (i = 0; i < 2; i++)
++   {
++      region_t *r = &b->regions[i];
++      /* what the heap has grown by since goes back to zeros */
++      size_t end  = i && heap->top > head.sizes[i] ? heap->top : head.sizes[i];
++      size_t at;
++      look_up(r, end);
++      for (at = 0; at < end; at += PAGE)
++      {
++         size_t n = page_size(at, end);
++         if (next < head.pages && number[next] == ((uint32_t)i << 31 | (uint32_t)(at / PAGE)))
++         {
++            memcpy(r->live + at, in, n);
++            in += PAGE;
++            next++;
++         }
++         else if (!needless(r, at) && memcmp(r->live + at, base_page(r, at), n))
++            memcpy(r->live + at, base_page(r, at), n);
++      }
++   }
++   return true;
++}
++
++#endif
+diff --git a/src/wholestate.h b/src/wholestate.h
+new file mode 100644
+index 0000000..342c4a1
+--- /dev/null
++++ b/src/wholestate.h
+@@ -0,0 +1,58 @@
++/*
++ * wholestate.h - Savestates that are the core's whole memory.
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; either version 2 of the License, or
++ * (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <https://www.gnu.org/licenses/>.
++ */
++
++#ifndef WHOLESTATE_H
++#define WHOLESTATE_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++/* An SZX snapshot leaves a lot out: where a tape stands and what loads it, the phase FLASH
++ * cells are in, the frame the picture was last drawn for. A run carried on from one can differ from
++ * the run it was saved in, and one saved while a tape loads doesn't go on loading. Here a state
++ * is instead every byte the core has written: its static data and its heap, which this file
++ * hands out from one block of its own. Nothing runs to save one, so saving can't change the run
++ * either.
++ *
++ * Such a state holds pointers: it loads only in the process that saved it, and is refused in any
++ * other. */
++#if defined(__linux__)
++#define WHOLESTATE
++#endif
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#ifdef WHOLESTATE
++/* Build the state of the core as it stands and return its size. */
++size_t wholestate_size(void);
++/* The state wholestate_size() built, if nothing has run since, or one built now. */
++bool wholestate_save(void *data, size_t size);
++bool wholestate_load(const void *data, size_t size);
++/* The core is about to run: a state built before is out of date. */
++void wholestate_stale(void);
++
++/* Static data that is filled in once, before any state, and never changes: left out of them. */
++void wholestate_constant(const void *data, size_t size);
++#endif
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
