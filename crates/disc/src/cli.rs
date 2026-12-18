@@ -251,6 +251,12 @@ enum CoresCmd {
         /// build from the pinned commits alone
         #[arg(long, conflicts_with = "patches")]
         unpatched: bool,
+        /// the folder of the games cores are trained on (default: this repository's tests)
+        #[arg(long, value_name = "DIR")]
+        tests: Option<PathBuf>,
+        /// build with the cores' own makefile flags alone: the same frames, slower
+        #[arg(long, conflicts_with = "tests")]
+        untuned: bool,
     },
     /// say which cores are built at their pins; fails when one a system runs isn't
     Check {
@@ -1119,11 +1125,14 @@ fn cmd_cores(c: CoresCmd) -> i32 {
     let folder = |out: Option<PathBuf>| out.map_or_else(|| cores_folder(None, &work_folder(None)), |o| expand(&o));
     match c {
         CoresCmd::Check { out } => cores::check(&folder(out)),
-        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches, unpatched } => {
+        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches, unpatched, tests, untuned } => {
             let out = folder(out);
             let mut pins = cores::pins();
             if unpatched {
                 pins.values_mut().for_each(|p| p.patches.clear());
+            }
+            if untuned {
+                pins.values_mut().for_each(cores::Pin::untune);
             }
             let names = if names.is_empty() { cores::used() } else { names };
             let unknown: Vec<&str> = names.iter().map(String::as_str).filter(|n| !pins.contains_key(*n) && *n != cores::CWSDPMI).collect();
@@ -1137,7 +1146,6 @@ fn cmd_cores(c: CoresCmd) -> i32 {
                 );
                 return 2;
             }
-            let patch_root = patches.unwrap_or_else(|| PathBuf::from(cores::PATCHES));
             let (root, temporary) = match build {
                 Some(b) => (b, false),
                 None => {
@@ -1145,19 +1153,26 @@ fn cmd_cores(c: CoresCmd) -> i32 {
                     (std::env::temp_dir().join(format!("picture-disc-cores-{}-{stamp}", std::process::id())), true)
                 }
             };
+            let paths = cores::Paths {
+                root,
+                out,
+                patches: patches.unwrap_or_else(|| PathBuf::from(cores::PATCHES)),
+                tests: tests.unwrap_or_else(|| PathBuf::from(cores::TESTS)),
+                jobs,
+            };
             let mut result = Ok(());
             for name in names.iter().filter(|n| *n != cores::CWSDPMI) {
-                result = cores::build(name, &pins[name], &root, &out, jobs, &patch_root).map(|_| ());
+                result = cores::build(name, &pins[name], &paths).map(|_| ());
                 if result.is_err() {
                     break;
                 }
             }
             let wants_dpmi = names.iter().any(|n| n == cores::CWSDPMI) || (names.iter().any(|n| n == "dosbox_pure") && !no_cwsdpmi);
             if result.is_ok() && wants_dpmi {
-                result = cores::fetch_cwsdpmi(&out);
+                result = cores::fetch_cwsdpmi(&paths.out);
             }
             if temporary {
-                let _ = std::fs::remove_dir_all(&root);
+                let _ = std::fs::remove_dir_all(&paths.root);
             }
             match result {
                 Ok(()) => 0,
@@ -1221,7 +1236,7 @@ fn cmd_dev(d: Dev) -> i32 {
             };
             let sys = systems::get(&system).expect("a system's name");
             let core = core_path(&cores_folder(cores.as_deref(), &work_folder(None)), sys, core.as_deref());
-            let ask = purity::Ask { frames, out: PathBuf::new(), every, after };
+            let ask = purity::Ask { frames, out: PathBuf::new(), every, after, profile: false };
             let script = |rom: &Path| {
                 let none = fire.then(|| purity::fire(frames));
                 let Some(dir) = &scripts else { return Ok(none) };

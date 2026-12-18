@@ -43,6 +43,10 @@ pub struct Ask {
     /// the frames run from each. `after` is 0 for a purity check.
     pub every: u64,
     pub after: u64,
+    /// An instrumented build (train.rs): the child ends by exit, not at once, so the core
+    /// writes what it counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub profile: bool,
 }
 
 /// The presses of `--fire`.
@@ -142,6 +146,17 @@ pub fn job(core: &Path, rom: &Path, system: Option<&str>, script: Option<&Script
     }
 }
 
+/// One dump on one build, in a child: what `record` wrote, and the CPU spent in the core.
+pub fn one(core: &Path, rom: &Path, system: Option<&str>, script: Option<&Script>, ask: Ask, tmp: &Path) -> Result<(String, f64), String> {
+    let out = ask.out.clone();
+    let r = run::supervise(&job(core, rom, system, script, tmp, ask), run::WALL_SECONDS, None);
+    if r["ok"] != true {
+        return Err(format!("{}: {} ({})", core.display(), r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
+    }
+    let list = std::fs::read_to_string(&out).map_err(|e| e.to_string())?;
+    Ok((list, r["emulation"].as_f64().unwrap_or(0.0)))
+}
+
 /// One dump on both builds: what differs, and the CPU each spent in the core.
 fn dump(
     cores: [&Path; 2],
@@ -151,20 +166,9 @@ fn dump(
     script: Option<&Script>,
     tmp: &Path,
 ) -> Result<(Vec<String>, [f64; 2]), String> {
-    let mut lists = Vec::new();
-    let mut cpu = [0.0; 2];
-    for (k, core) in cores.into_iter().enumerate() {
-        let out = tmp.join(format!("{k}.txt"));
-        let ask = Ask { frames, out: out.clone(), every: 0, after: 0 };
-        let job = job(core, rom, system, script, tmp, ask);
-        let r = run::supervise(&job, run::WALL_SECONDS, None);
-        if r["ok"] != true {
-            return Err(format!("{}: {} ({})", core.display(), r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
-        }
-        cpu[k] = r["emulation"].as_f64().unwrap_or(0.0);
-        lists.push(std::fs::read_to_string(&out).map_err(|e| e.to_string())?);
-    }
-    Ok((apart(&lists[0], &lists[1]), cpu))
+    let ask = |k: usize| Ask { frames, out: tmp.join(format!("{k}.txt")), every: 0, after: 0, profile: false };
+    let ((a, first), (b, second)) = (one(cores[0], rom, system, script, ask(0), tmp)?, one(cores[1], rom, system, script, ask(1), tmp)?);
+    Ok((apart(&a, &b), [first, second]))
 }
 
 /// Each dump on both builds, `jobs` at once: a line each, then how many were the same and

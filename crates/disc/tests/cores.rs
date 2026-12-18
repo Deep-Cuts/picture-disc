@@ -68,6 +68,12 @@ fn test_a_bad_pin_is_refused() {
         format!("{GOOD}patches = [{0}, {0}]\n", listed("s/a.patch", &"b".repeat(64), false)),
         format!("{GOOD}patches = [{}]\n", listed("s/a.patch", &"b".repeat(64), true).replace(" }", ", whole_states = 1 }")),
         format!("{GOOD}patches = [{}]\n", listed("s/a.patch", &"b".repeat(64), true).replace(" }", ", whole = true }")),
+        format!("{GOOD}flags = \"-O3\"\n"),
+        format!("{GOOD}flags = [\"-O3; true\"]\n"),
+        format!("{GOOD}flags = [\"core.c\"]\n"),
+        format!("{GOOD}train = [\"libbet\"]\n"),
+        format!("{GOOD}train = [{{ game = \"tetris\", frames = 60 }}]\n"),
+        format!("{GOOD}train = [{{ game = \"libbet\", frames = 0 }}]\n"),
     ] {
         assert!(cores::pins_from(&bad).is_err(), "{bad}");
     }
@@ -210,7 +216,14 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     );
     let pin = cores::pins_from(&toml).unwrap().remove("x").unwrap();
     let out = dir.join("cores");
-    let rec = cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("patches")).unwrap();
+    let paths = |patches: &str| cores::Paths {
+        root: dir.join("work"),
+        out: out.clone(),
+        patches: dir.join(patches),
+        tests: cores::TESTS.into(),
+        jobs: 2,
+    };
+    let rec = cores::build("x", &pin, &paths("patches")).unwrap();
     let so = out.join("x_libretro.so");
     assert_eq!(std::fs::read_to_string(&so).unwrap(), format!("core {when}"));
     assert_eq!(std::fs::read_to_string(out.join("x_libretro.LICENSE")).unwrap(), "GPL\nfirst\nsecond\n");
@@ -232,14 +245,14 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     assert!(pin.built(&rec) && pin.at(Some(&commit), Some(&said)));
     // A patch changed since it was pinned, or missing, stops the build.
     std::fs::write(patches.join("0002-second.patch"), "--- a/COPYING\n+++ b/COPYING\n@@ -1 +1,2 @@\n GPL\n+other\n").unwrap();
-    assert!(cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("patches")).unwrap_err().contains("isn't the patch"));
-    assert!(cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("nowhere")).is_err());
+    assert!(cores::build("x", &pin, &paths("patches")).unwrap_err().contains("isn't the patch"));
+    assert!(cores::build("x", &pin, &paths("nowhere")).is_err());
     // Without patches (--unpatched): as pinned, its record and a recipe say nothing of patches,
     // and it isn't this pin, whose second patch changes frames.
     let mut pin = pin;
     let patched = pin.clone();
     pin.patches.clear();
-    let rec = cores::build("x", &pin, &dir.join("work"), &out, 2, &dir.join("nowhere")).unwrap();
+    let rec = cores::build("x", &pin, &paths("nowhere")).unwrap();
     assert!(rec.get("patches").is_none());
     assert_eq!(cores::recipe_patches(&so, &cores::sha256(&so).unwrap()), None);
     assert!(pin.built(&rec) && !patched.built(&rec));
@@ -247,7 +260,62 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     // A pin that names another commit than the one fetched stops the build.
     let mut wrong = pin.clone();
     wrong.commit = "b".repeat(40);
-    assert!(cores::build("x", &wrong, &dir.join("work"), &out, 2, &dir.join("nowhere")).is_err());
+    assert!(cores::build("x", &wrong, &paths("nowhere")).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The made-up core of fakecore/core.c as an upstream of its own, with this makefile.
+fn upstream(dir: &Path, makefile: &str) -> cores::Pin {
+    let core = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fakecore/core.c")).unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("Makefile"), makefile).unwrap();
+    std::fs::write(dir.join("core.c"), &core).unwrap();
+    std::fs::write(dir.join("other.c"), core.replace("#define W 96", "#define W 88")).unwrap();
+    std::fs::write(dir.join("COPYING"), "GPL\n").unwrap();
+    git(dir, &["init", "-q"]);
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-q", "-m", "one"]);
+    let toml = GOOD.replace(&"a".repeat(40), &git(dir, &["rev-parse", "HEAD"]));
+    let toml = toml.replace("https://example.org/x", &format!("file://{}", dir.display()));
+    let tuned = "flags = [\"-O2\", \"-ffp-contract=off\"]\ntrain = [{ game = \"libbet\", frames = 120 }]\n";
+    cores::pins_from(&(toml + tuned)).unwrap().remove("x").unwrap()
+}
+
+#[test]
+fn test_a_tuned_core_is_trained_and_gives_the_same_frames() {
+    disc::run::children_run(Path::new(env!("CARGO_BIN_EXE_picture-disc")));
+    let dir = tmp("tuned");
+    let paths = |out: &str| cores::Paths {
+        root: dir.join(format!("{out}-work")),
+        out: dir.join(out),
+        patches: dir.join("patches"),
+        tests: cores::TESTS.into(),
+        jobs: 2,
+    };
+    let mut pin = upstream(&dir.join("good"), "x_libretro.so: core.c added.h\n\t$(CC) -O0 -shared -fPIC -o $@ $<\n");
+    // A file its patch adds is there for both builds.
+    std::fs::create_dir_all(dir.join("patches")).unwrap();
+    let patch = dir.join("patches/0001-added.patch");
+    std::fs::write(&patch, "--- /dev/null\n+++ b/added.h\n@@ -0,0 +1 @@\n+/* added */\n").unwrap();
+    let sha256 = cores::sha256(&patch).unwrap();
+    pin.patches = vec![cores::Patch { file: "0001-added.patch".into(), sha256, changes_frames: false, whole_states: false }];
+    let rec = cores::build("x", &pin, &paths("cores")).unwrap();
+    assert_eq!(rec["flags"], serde_json::json!(["-O2", "-ffp-contract=off"]));
+    assert_eq!(rec["train"], serde_json::json!([{"game": "libbet", "frames": 120}]));
+    assert!(pin.built(&rec) && pin.tuned(&rec));
+    // Trained again somewhere else, the same file.
+    assert_eq!(cores::build("x", &pin, &paths("again")).unwrap()["sha256"], rec["sha256"]);
+    // The makefile's flags alone: the same pin, another file, and a record that says neither.
+    let mut plain = pin.clone();
+    plain.untune();
+    let slow = cores::build("x", &plain, &paths("plain")).unwrap();
+    assert!(slow.get("flags").is_none() && slow.get("train").is_none() && slow["sha256"] != rec["sha256"]);
+    assert!(pin.built(&slow) && !pin.tuned(&slow) && plain.tuned(&slow));
+    // A core that comes out another machine the second time stops the build, and nothing is left.
+    let other = "x_libretro.so:\n\t$(CC) -O0 -shared -fPIC -o $@ $(if $(wildcard *.gcda),other.c,core.c)\n";
+    let wrong = cores::build("x", &upstream(&dir.join("bad"), other), &paths("bad-cores")).unwrap_err();
+    assert!(wrong.contains("isn't the same machine on libbet: picture from frame 6"), "{wrong}");
+    assert!(!dir.join("bad-cores").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
