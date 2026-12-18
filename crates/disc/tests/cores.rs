@@ -66,6 +66,8 @@ fn test_a_bad_pin_is_refused() {
         format!("{GOOD}patches = [{{ file = \"s/a.patch\", sha256 = \"abc\", changes_frames = false }}]\n"),
         format!("{GOOD}patches = [{{ file = \"s/a.patch\", sha256 = \"{}\" }}]\n", "b".repeat(64)),
         format!("{GOOD}patches = [{0}, {0}]\n", listed("s/a.patch", &"b".repeat(64), false)),
+        format!("{GOOD}patches = [{}]\n", listed("s/a.patch", &"b".repeat(64), true).replace(" }", ", whole_states = 1 }")),
+        format!("{GOOD}patches = [{}]\n", listed("s/a.patch", &"b".repeat(64), true).replace(" }", ", whole = true }")),
     ] {
         assert!(cores::pins_from(&bad).is_err(), "{bad}");
     }
@@ -94,9 +96,10 @@ fn test_the_pins_patches_are_the_files_kept() {
         );
     }
     assert_eq!(kept, pinned);
-    // The fast C64 core takes x64sc's patches in x64sc's order, but for the one to its VIC-II.
+    // The fast C64 core takes x64sc's patches in x64sc's order, but for its VIC-II's and the
+    // whole states.
     let files = |core: &str| cores::pins()[core].patches.iter().map(|p| p.file.clone()).collect::<Vec<_>>();
-    let shared: Vec<String> = files("vice_x64sc").into_iter().filter(|f| !f.contains("vicii")).collect();
+    let shared: Vec<String> = files("vice_x64sc").into_iter().filter(|f| !f.contains("vicii") && !f.contains("whole-states")).collect();
     assert_eq!(files("vice_x64"), shared);
     assert!(shared.len() < files("vice_x64sc").len());
 }
@@ -120,10 +123,25 @@ fn test_only_patches_that_change_frames_make_another_pin() {
     assert!(!at(serde_json::json!([k, one("1-pure.patch", "b")]))); // too short to name one
     assert!(!at(serde_json::json!("patched")));
     assert!(!pin.at(Some(&"d".repeat(40)), Some(&serde_json::json!([p, k]))));
-    // A pin with only a pure patch takes a recipe from before it, as C64 captures so far are.
+    // The C64's whole states change frames: a capture from before them is another pin's.
     let vice = &cores::pins()["vice_x64sc"];
-    assert!(vice.made(&serde_json::json!({"core_commit": vice.commit})));
-    assert!(vice.patches.iter().all(|p| !p.changes_frames));
+    assert!(!vice.made(&serde_json::json!({"core_commit": vice.commit})));
+    let all: Vec<_> = vice.patches.iter().map(|p| one(p.file.rsplit('/').next().unwrap(), &p.sha256[..12])).collect();
+    assert!(vice.made(&serde_json::json!({"core_commit": vice.commit, "core_patches": all})));
+    assert!(cores::whole_states(&cores::pins(), &serde_json::json!(all)));
+}
+
+#[test]
+fn test_a_core_with_whole_states_is_known_by_its_patches() {
+    let (pure, whole) = ("b".repeat(64), "c".repeat(64));
+    let says = listed("s/2-whole.patch", &whole, true).replace(" }", ", whole_states = true }");
+    let pins = cores::pins_from(&format!("{GOOD}patches = [{}, {says}]\n", listed("s/1-pure.patch", &pure, false))).unwrap();
+    let one = |name: &str, sha: &str| serde_json::json!({"name": name, "sha256": sha});
+    let (p, w) = (one("1-pure.patch", &pure[..12]), one("2-whole.patch", &whole[..12]));
+    assert!(cores::whole_states(&pins, &serde_json::json!([p, w])));
+    assert!(!cores::whole_states(&pins, &serde_json::json!([p])));
+    assert!(!cores::whole_states(&pins, &serde_json::json!([one("2-whole.patch", &pure[..12])]))); // another version
+    assert!(!cores::whole_states(&pins, &serde_json::Value::Null)); // a core built without patches
 }
 
 #[test]

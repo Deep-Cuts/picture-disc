@@ -126,7 +126,8 @@ fn test_x64_is_an_alternate_with_x64scs_pictures() {
 #[test]
 fn test_runs_repeat() {
     // VICE seeds its random numbers (autostart's delay, every key's) from time(): pinned. Its
-    // states don't hold them, so a walk or script is run twice (run::again).
+    // own states don't hold them, so a walk or script is run twice (run::again) on a build
+    // whose patches don't make them whole (cores::whole_states).
     assert!(!system("c64").clock.is_empty());
     assert!(system("c64").twice);
 }

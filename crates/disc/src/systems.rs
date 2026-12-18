@@ -78,7 +78,7 @@ pub struct System {
     /// (pixels::bars).
     pub border: u32,
     /// A walk or script is run again from power-on in a fresh process, to check its takes
-    /// (run::again).
+    /// (run::again), on a core whose patches don't make its states whole (cores::whole_states).
     pub twice: bool,
     /// Other cores it runs only when named (capture and batch --core).
     pub alternates: &'static [&'static str],
@@ -197,7 +197,8 @@ const ALL: [System; 6] = [
         // run after a key press repeats in another process (docs/c64.md).
         clock: "1990-01-01",
         // Its states don't hold those random numbers, so a take rendered from one may not be the
-        // frame a run from power-on gives: each walk or script is run again to see.
+        // frame a run from power-on gives: each walk or script is run again to see, on a build
+        // whose patches don't make its states whole (cores.toml's whole_states).
         twice: true,
         // Two minutes: a walk waits out the load, then presses through intros and menus (the
         // hand-run walks of 59 games ran this long, 2026-12-15).

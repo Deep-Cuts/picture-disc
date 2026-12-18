@@ -207,10 +207,12 @@ pub fn capture(
 }
 
 /// A capture's report, its walk or script run again from power-on when its system wants
-/// that (System.twice) and the job picked takes (`again`).
+/// that (System.twice), the job picked takes and the core's states aren't whole
+/// (cores::whole_states) (`again`).
 pub fn twice(report: Value, job: &Job, started: Started) -> Value {
     let (core, rom, system, programs) = (&job.core, &job.rom, job.system.as_deref(), job.programs.as_deref());
-    let twice = report["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.twice);
+    let twice = report["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.twice)
+        && !crate::cores::whole_states(&crate::cores::pins(), &report["recipe"]["core_patches"]);
     if !job.at.is_empty() || !(job.walk || job.script.is_some()) || report["ok"] != true || !twice {
         return report;
     }

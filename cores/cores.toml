@@ -61,6 +61,7 @@ patches = [
   { file = "vice/0002-silent-sid-keeps-vices-count.patch", sha256 = "2dd144d5cefa1449971ca0cc7050b6e9ecfb1b44676eeab59475f857d7be520d", changes_frames = false },
   { file = "vice/0003-vicii-unseen-pixels.patch", sha256 = "9c8a638b9d66fd801bd6842a707504cc499bbea9b2baccc969a3b73f4760d276", changes_frames = false },
   { file = "vice/0004-autostart-double-free.patch", sha256 = "4703c7ed1dda31702918111d959c15b2335c32a5980f53f1f565e5fca87eb3ee", changes_frames = false },
+  { file = "vice/0005-whole-states.patch", sha256 = "1156815cccc6a1a66e8b148b3289c21a10936b4f79dd64c69859a48a09e6c417", changes_frames = true, whole_states = true },
 ]
 note = "Carries the C64's own KERNAL, BASIC and character ROMs inside the core."
 

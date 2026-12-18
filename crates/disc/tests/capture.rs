@@ -170,8 +170,8 @@ fn the_made_up_c64_game_is_pythons() {
 
 #[test]
 fn pinned_cores_walk_the_made_up_c64_game() {
-    // The walk reaches the fixture's takes, and run
-    // again from power-on in another process the recipe gives every one.
+    // The walk reaches the fixture's takes. Its core's states are whole, so the walk isn't run
+    // again from power-on to check them (cores::whole_states).
     if pinned("vice_x64sc").is_none() {
         return;
     }
@@ -189,7 +189,7 @@ fn pinned_cores_walk_the_made_up_c64_game() {
         assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{name}: the takes the fixture was recorded with");
         assert_eq!(first(&r, "title"), title.map(|(f, t)| (f, t.to_string())), "{name}");
         assert_eq!(first(&r, "snap"), Some((snap.0, snap.1.to_string())), "{name}");
-        assert_eq!(r["again"]["agree"], r["takes"].as_array().unwrap().len(), "{name}: {}", r["again"]);
+        assert!(r.get("again").is_none(), "{name}: {}", r["again"]);
         assert!(r["recipe"].get("may_drift").is_none(), "{name}");
         assert_eq!(r["walk"]["stuck"], false, "{name}");
     }
