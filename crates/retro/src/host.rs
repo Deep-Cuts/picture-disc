@@ -294,9 +294,11 @@ pub unsafe extern "C" fn pinned_time(out: *mut i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::tests::ONE; // the tests of core.rs set the same host
 
     #[test]
     fn a_frame_not_drawn_is_not_read() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut asked = -1i32;
         let px = [0u8; 8];
         let mut frame = |unread: bool, ask: bool, draws: bool| {
@@ -335,6 +337,7 @@ mod tests {
 
     #[test]
     fn test_assets_directory_is_the_system_directory() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         host().directory = CString::new("/tmp/somewhere").unwrap();
         for cmd in [ENV_GET_CORE_ASSETS_DIRECTORY, ENV_GET_SYSTEM_DIRECTORY] {
             assert_eq!(text(asked(cmd, std::ptr::null::<c_char>())).as_deref(), Some("/tmp/somewhere"));
