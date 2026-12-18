@@ -307,6 +307,18 @@ enum Dev {
         #[arg(long, value_name = "FILE")]
         timeline: PathBuf,
     },
+    /// record the pickers' test fixtures (tests/fixtures) from the test ROMs, with the cores
+    /// built at their pins; run it from the repo
+    RecordFixtures {
+        /// fixtures to record (all of them by default)
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+        #[arg(long, value_name = "DIR")]
+        cores: Option<PathBuf>,
+        /// where they go
+        #[arg(long, value_name = "DIR", default_value = "tests/fixtures")]
+        out: PathBuf,
+    },
     /// run dumps on two builds of their core and compare memory and pictures (purity.rs)
     Purity {
         #[arg(required = true, value_name = "FILE")]
@@ -425,7 +437,7 @@ pub fn core_path(cores: &Path, system: &systems::System, core: Option<&str>) -> 
 }
 
 /// --core checked: a core some system (the one named, when one is) runs as an alternate.
-fn alternate(name: Option<&str>, system: Option<&str>) -> Result<Option<String>, String> {
+pub fn alternate(name: Option<&str>, system: Option<&str>) -> Result<Option<String>, String> {
     let Some(name) = name else { return Ok(None) };
     let among: Vec<&systems::System> = systems::systems().iter().filter(|s| system.is_none_or(|id| s.id == id)).collect();
     if among.iter().any(|s| s.core == name || s.alternates.contains(&name)) {
@@ -1195,6 +1207,20 @@ fn cmd_dev(d: Dev) -> i32 {
             let r = dev::timeline(&core, &rom, &out, system.as_deref(), seconds, &at, script.as_deref(), walk, &timeline);
             println!("{}", crate::json::dumps(&r, None));
             i32::from(r["ok"] != true)
+        }
+        Dev::RecordFixtures { names, cores, out } => {
+            let tests = Path::new("tests");
+            if !tests.join("roms").is_dir() {
+                eprintln!("dev record-fixtures: no tests/roms here; run it from the repo");
+                return 2;
+            }
+            match dev::record_fixtures(tests, &cores_folder(cores.as_deref(), &work_folder(None)), &names, &out) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("dev record-fixtures: {e}");
+                    1
+                }
+            }
         }
         Dev::Purity { files, cores, with, system, core, frames, fire, script, jobs } => {
             let script = match script.as_deref().map(run::read_script_file).transpose() {
