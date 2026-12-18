@@ -11,6 +11,8 @@ use std::time::Instant;
 
 use serde_json::json;
 
+pub mod c64prog;
+
 use crate::pixels::{self, Grid, Palette, Sampler, View};
 use crate::run::{self, Job};
 use crate::systems::{self, System};
@@ -55,6 +57,105 @@ pub fn timeline(
     };
     let report = run::supervise(&job, run::WALL_SECONDS, None);
     run::twice(report, &job, None)
+}
+
+/// The fixtures `dev record-fixtures` makes (tests/fixtures) and what each is recorded on:
+/// a game under tests/roms, walked or run by its per-dump script in tests/scripts; one made
+/// up here (the C64's, c64prog.rs); or Thwaite run on the pad policy's own presses.
+pub const FIXTURES: [(&str, &str); 18] = [
+    ("libbet", "libbet/libbet.gb"),
+    ("ucity", "ucity/ucity.gbc"),
+    ("thwaite", "thwaite/thwaite.nes"),
+    ("nova", "nova/nova.nes"),
+    ("thwaite-script", "thwaite/thwaite.nes"),
+    ("snake", "snake/snake-1.01.tzx"),
+    ("oneway", "oneway/Wow.tap"),
+    ("666", "666/sixsixsixsix.tap"),
+    ("snakez80", "snakez80/snake-1.01.z80"),
+    ("zzt", "zzt/RecOfZZT.zip"),
+    ("sayswho", "sayswho/sayswho.zip"),
+    ("smiley", "smiley/smiley.zip"),
+    ("mistral", "mistral/mistral.zip"),
+    ("senet", "senet/senet.zip"),
+    ("zmiy", "zmiy/zmiy.zip"),
+    ("blkdrop", "blkdrop/blkdrop.zip"),
+    ("c64-hop", "hop.prg"),
+    ("c64-hopcut", "hopcut.prg"),
+];
+
+/// Record the pickers' test fixtures from the test ROMs in `tests`: each is one capture's
+/// `timeline`, every sample's measures and signature and every answer the core gave the
+/// pickers (probes, pokes, effects), with the picks made from them. crates/disc/tests/pick.rs
+/// decides the picks again with no core and checks them, so a change to a rule is judged on
+/// real runs. Run it after a change that alters what a run samples or asks the core (a new
+/// policy, a new signature), with the cores built at their pins, then look at the new picks
+/// before updating the test's expectations.
+pub fn record_fixtures(tests: &Path, cores: &Path, names: &[String], to: &Path) -> Result<(), String> {
+    if let Some(bad) = names.iter().find(|n| !FIXTURES.iter().any(|f| f.0 == *n)) {
+        return Err(format!("no fixture {bad}"));
+    }
+    let tmp = std::env::temp_dir().join(format!("pd-fixtures-{}", std::process::id()));
+    let done = (|| {
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+        for (name, file) in FIXTURES.iter().filter(|f| names.is_empty() || names.iter().any(|n| n == f.0)) {
+            println!("{}", record(name, file, tests, cores, &tmp, to).map_err(|e| format!("{name}: {e}"))?);
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    done
+}
+
+/// Record one fixture: the line that says what it kept and turned down.
+fn record(name: &str, file: &str, tests: &Path, cores: &Path, tmp: &Path, to: &Path) -> Result<String, String> {
+    let made = name.starts_with("c64-");
+    let rom = if made { tmp.join(file) } else { tests.join("roms").join(file) };
+    if made {
+        std::fs::write(&rom, c64prog::prg(name == "c64-hop")).map_err(|e| e.to_string())?;
+    }
+    let dump = crate::library::read(&rom, None).map_err(|e| format!("{e:?}"))?;
+    let system = dump.system.ok_or("no system reads it")?;
+    let core = crate::cli::core_path(cores, system, None);
+    let run = |script: Option<&Path>, walk: bool, seconds: f64, out: &Path| {
+        let r = timeline(&core, &rom, &tmp.join(name), None, seconds, &[], script, walk, out);
+        if r["ok"] == true {
+            Ok(r)
+        } else {
+            Err(format!("{} ({})", r["error"], r["detail"]))
+        }
+    };
+    let out = to.join(format!("{name}.json"));
+    let pad = crate::walk::walk_of(system.id).is_none();
+    let r = if name == "thwaite-script" {
+        // Thwaite's pad-policy presses as a script, so the picking for a walk or a script runs
+        // on a pad game's line too.
+        let r = run(None, false, run::BOOT_SECONDS, &tmp.join("thwaite.json"))?;
+        let script = tmp.join("thwaite-script.json");
+        let inputs = json!({"note": "Thwaite's pad-policy presses", "inputs": r["recipe"]["inputs"]});
+        std::fs::write(&script, inputs.to_string()).map_err(|e| e.to_string())?;
+        let frames = r["recipe"]["frames"].as_f64().ok_or("a recipe with no frames")?;
+        run(Some(&script), false, (frames + 30.0) / r["av"]["fps"].as_f64().ok_or("no frame rate")?, &out)?
+    } else if pad {
+        run(None, false, run::BOOT_SECONDS, &out)?
+    } else {
+        let script = tests.join("scripts").join(system.id).join(format!("{}.json", dump.sha1));
+        let script = script.is_file().then_some(script);
+        run(script.as_deref(), script.is_none(), system.seconds, &out)?
+    };
+    let list = |key: &str, say: &dyn Fn(&serde_json::Value) -> String, none: &str| {
+        let said: Vec<String> = r[key].as_array().into_iter().flatten().map(say).collect();
+        if said.is_empty() {
+            none.to_string()
+        } else {
+            said.join(", ")
+        }
+    };
+    let text = |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+    let kept = list("takes", &|t| ["kind", "rank", "line", "frame", "take"].map(|k| text(&t[k])).join(" "), "no takes");
+    let reasons = |t: &serde_json::Value| t["reasons"].as_array().into_iter().flatten().map(&text).collect::<Vec<_>>().join("+");
+    let turned = list("rejects", &|t| format!("{} {}", ["kind", "line", "frame"].map(|k| text(&t[k])).join(" "), reasons(t)), "none");
+    Ok(format!("{name}: {kept}; turned down: {turned}; {:.2} s CPU", r["cpu"]["total"].as_f64().unwrap_or(0.0)))
 }
 
 /// A PNG as Picture Disc writes it (8-bit RGB, or indexed at 1, 2, 4 or 8 bits, every
