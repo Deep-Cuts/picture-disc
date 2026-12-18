@@ -220,6 +220,12 @@ impl Walk {
         w.moves = self.joystick.iter().cloned().chain(self.moves.iter().cloned()).collect();
         w
     }
+
+    /// Whether a screen is the machine's own: its text, with nothing on the screen outside the
+    /// machine's colours (the C64's READY, a load's lines). No title, however still it stands.
+    pub fn machine_screen(&self, text: &str, rgb: &[u32]) -> bool {
+        rgb.chunk_by(|a, b| a == b).all(|run| self.machine.contains(&run[0])) && machine_text(text, self.said)
+    }
 }
 
 /// The walks of the systems that have one.

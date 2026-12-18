@@ -303,6 +303,8 @@ pub struct Render {
     pub pixels: Vec<u32>,
     pub repeats: bool,
     pub words: Vec<String>,
+    /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
+    pub machine: bool,
 }
 
 /// The frame as the measures read it (`px`, `size`), and when asked the whole frame.
@@ -965,7 +967,7 @@ impl<M: Machine> Session<M> {
         let font = self.system.font;
         let r = &self.pixels[&key];
         let (px, w, h) = (&r.pixels, r.width as usize, r.height as usize);
-        let mut machine = false;
+        let mut machine = r.machine;
         let (glyphs, filled) = match font {
             "rom" => {
                 let text = zx::text(px, w, h, zx::Font::rom());
@@ -1010,14 +1012,17 @@ impl<M: Machine> Session<M> {
             full = pixels::snap_greys(full, 8);
         }
         // The crack intro's words in the text on the screen just rendered, on a system whose
-        // walk reads it (the C64's from its memory).
-        let words = match crate::walk::walk_of(self.system.id).and_then(|w| w.text) {
-            Some(reader) => {
-                takes::intro_words(&crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full))
-            }
-            None => Vec::new(),
-        };
-        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words })
+        // walk reads it (the C64's from its memory), and whether the text is the machine's own
+        // on a screen in nothing but its colours. Bluemoon's and Streets of London's BASIC
+        // screens were their titles once every render repeated: the cursor's blink, out of step
+        // in a second run, had turned them down as unstable (2026-12-17).
+        let (mut words, mut machine) = (Vec::new(), false);
+        if let Some((walk, reader)) = crate::walk::walk_of(self.system.id).and_then(|w| w.text.map(|r| (w, r))) {
+            let text = crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full);
+            words = takes::intro_words(&text);
+            machine = walk.machine_screen(&text, &full);
+        }
+        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words, machine })
     }
 }
 
