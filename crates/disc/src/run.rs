@@ -457,6 +457,7 @@ pub fn child_main() -> ! {
         Ok(f) => f,
         Err(_) => retro::sys::exit_now(3),
     };
+    let profile = job.as_ref().is_ok_and(|j| j.purity.as_ref().is_some_and(|a| a.profile));
     let (report, code) = match job {
         Err(e) => (json!({"ok": false, "error": "core", "detail": format!("bad job: {e}")}), 2),
         Ok(job) => {
@@ -487,6 +488,11 @@ pub fn child_main() -> ! {
     report["host"] = HOST.into();
     let _ = out.write_all(dumps(&report, None).as_bytes());
     let _ = out.flush();
+    // Only once the core has shut down (Core::close): DOSBox Pure's destructors wait for ever
+    // on a thread still in a game.
+    if profile && code == 0 {
+        retro::sys::exit_written(code)
+    }
     retro::sys::exit_now(code)
 }
 

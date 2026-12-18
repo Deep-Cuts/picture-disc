@@ -5,8 +5,13 @@
 //! lists for it, in that order (`git apply`, each file's sha256 checked), built with the repo's
 //! own makefile, and left in the cores folder as `<core>_libretro.so` with its licence
 //! (`.LICENSE`) and its build record (`.json`: repo, commit, licence, the .so's sha256,
-//! compiler, and each patch's name and sha256 when it has any). With dosbox_pure it also fetches
-//! CWSDPMI, checked against its pinned hashes, with its terms (`CWSDPMI.DOC`).
+//! compiler, and each patch's name and sha256, its flags and training when it has any). With
+//! dosbox_pure it also fetches CWSDPMI, checked against its pinned hashes, with its terms
+//! (`CWSDPMI.DOC`).
+//!
+//! cores.toml's `flags` are added to the makefile's own, and a core with games to `train` on is
+//! built twice, the second time by what ran in the first (docs/core-flags.md). Both change how
+//! fast a core is and never a frame, which each such build checks before it is kept.
 //!
 //! A core from anywhere else (a RetroArch install, the buildbot) has no record, so its commit is
 //! unknown and the recipe says so; the .so's sha256 is in the recipe either way.
@@ -18,6 +23,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::pixels::hex;
+use crate::train::Game;
 
 pub fn sha256(path: &Path) -> std::io::Result<String> {
     let mut f = std::fs::File::open(path)?;
@@ -52,8 +58,14 @@ pub fn commit(so: &Path, digest: &str) -> Option<String> {
 
 /// cores/cores.toml, as this binary was built with it.
 pub const PINS: &str = include_str!("../../../cores/cores.toml");
-const FIELDS: [&str; 10] = ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note", "patches"];
-const OPTIONAL: [&str; 2] = ["note", "patches"];
+const FIELDS: [&str; 12] =
+    ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note", "patches", "flags", "train"];
+const OPTIONAL: [&str; 4] = ["note", "patches", "flags", "train"];
+
+/// What GCC is given to count what runs, and to build by the counts (docs/core-flags.md).
+/// Code the training never reached keeps the optimisation it would have had, not size's.
+const COUNT: [&str; 2] = ["-fprofile-generate", "-fprofile-update=single"];
+const BY_COUNTS: [&str; 4] = ["-fprofile-use", "-fprofile-correction", "-fprofile-partial-training", "-Wno-missing-profile"];
 
 /// A patch a core is built with, as cores.toml lists it.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +92,10 @@ impl Patch {
 pub struct Pin {
     pub commit: String,
     pub patches: Vec<Patch>,
+    /// Compiler flags added after the makefile's own.
+    pub flags: Vec<String>,
+    /// The games it is trained on, for a profile guided build; none for a plain one.
+    pub train: Vec<Game>,
     pub table: toml::Table,
 }
 
@@ -106,6 +122,20 @@ impl Pin {
     /// `at` for a recipe's core_commit and core_patches.
     pub fn made(&self, recipe: &Value) -> bool {
         self.at(recipe.get("core_commit").and_then(Value::as_str), recipe.get("core_patches"))
+    }
+
+    /// Leave the compiler to the makefile's own flags (`cores build --untuned`).
+    pub fn untune(&mut self) {
+        self.flags.clear();
+        self.train.clear();
+    }
+
+    /// Whether a build record's flags and training are the pin's. They change the speed and
+    /// the .so's sha256, never the frames, so a core built otherwise is still at the pin.
+    pub fn tuned(&self, record: &Value) -> bool {
+        let flags: Value = self.flags.iter().map(String::as_str).collect();
+        let none = serde_json::json!([]);
+        record.get("flags").unwrap_or(&none) == &flags && record.get("train").unwrap_or(&none) == &trained(&self.train)
     }
 
     /// `at` for a build record.
@@ -165,6 +195,30 @@ fn patches_of(pin: &toml::Table) -> Option<Vec<Patch>> {
     Some(out)
 }
 
+/// cores.toml's `flags`: None unless strings a shell reads as they stand.
+fn flags_of(pin: &toml::Table) -> Option<Vec<String>> {
+    let Some(list) = pin.get("flags") else { return Some(Vec::new()) };
+    let plain = |f: &&str| f.starts_with('-') && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=,.".contains(&b));
+    list.as_array()?.iter().map(|f| f.as_str().filter(plain).map(String::from)).collect()
+}
+
+/// cores.toml's `train`: None when a game isn't one of dev::FIXTURES, or is given no frames.
+fn train_of(pin: &toml::Table) -> Option<Vec<Game>> {
+    let Some(list) = pin.get("train") else { return Some(Vec::new()) };
+    let game = |g: &toml::Value| {
+        let g = g.as_table().filter(|t| t.len() == 2)?;
+        let name = g.get("game")?.as_str().filter(|n| crate::dev::FIXTURES.iter().any(|f| f.0 == *n))?;
+        let frames = u64::try_from(g.get("frames")?.as_integer()?).ok().filter(|&f| f > 0)?;
+        Some(Game { name: name.into(), frames })
+    };
+    list.as_array()?.iter().map(game).collect()
+}
+
+/// The games trained on, as a build record lists them.
+fn trained(games: &[Game]) -> Value {
+    games.iter().map(|g| serde_json::json!({"game": g.name, "frames": g.frames})).collect()
+}
+
 /// Core name -> its pin, from cores.toml's text. Err on a malformed table, so a typo can't
 /// quietly build or record the wrong thing.
 pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, String> {
@@ -196,7 +250,13 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
                 "{name}: a patch is its file (<folder>/<name>.patch), sha256 and changes_frames, and whole_states if it makes them"
             ));
         };
-        out.insert(name, Pin { commit: commit.to_string(), patches, table: pin });
+        let Some(flags) = flags_of(&pin) else {
+            return Err(format!("{name}: flags is a list of compiler flags"));
+        };
+        let Some(train) = train_of(&pin) else {
+            return Err(format!("{name}: train is a list of a test game's name and frames"));
+        };
+        out.insert(name, Pin { commit: commit.to_string(), patches, flags, train, table: pin });
     }
     Ok(out)
 }
@@ -222,6 +282,9 @@ pub fn used() -> Vec<String> {
 /// Where the patches are: `cores/patches/` of the repository this binary was built from.
 pub const PATCHES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cores/patches");
 
+/// Where the games a core is trained on are: `tests/` of the same repository.
+pub const TESTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests");
+
 /// Why a build stopped, said as `error: ...`.
 pub type Failed = String;
 
@@ -246,13 +309,121 @@ fn libc_version() -> Option<String> {
     (!v.is_empty()).then_some(v)
 }
 
-/// Build one core at its pin into `out`, in `build_root/<name>`, with the pin's patches from
-/// `patch_root`; returns its build record.
-pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, patch_root: &Path) -> Result<Value, Failed> {
+/// Where a build finds what it needs, and how wide it runs.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// Sources are fetched and built in `root/<core>`.
+    pub root: PathBuf,
+    /// The cores folder.
+    pub out: PathBuf,
+    /// cores.toml's patches (PATCHES).
+    pub patches: PathBuf,
+    /// The training games (TESTS).
+    pub tests: PathBuf,
+    /// make -j.
+    pub jobs: usize,
+}
+
+/// Stand-ins for the C and C++ compilers in `dir`: the real ones (CC, CXX), with `flags`
+/// after whatever the makefile gives, so they win over its own and reach every call, the
+/// link's too, whatever variables the makefile reads. The make arguments that name them.
+fn compilers(dir: &Path, flags: &[&str]) -> std::io::Result<Vec<String>> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir)?;
+    let mut out = Vec::new();
+    for (var, real) in [("CC", "cc"), ("CXX", "c++")] {
+        let path = std::path::absolute(dir.join(real))?;
+        let real = std::env::var(var).unwrap_or_else(|_| real.into());
+        std::fs::write(&path, format!("#!/bin/sh\nexec {real} \"$@\" {}\n", flags.join(" ")))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        out.push(format!("{var}={}", path.display()));
+    }
+    Ok(out)
+}
+
+/// Run a core's make in its source tree; the end of what it said when it fails.
+fn run_make(name: &str, make: &[String], src: &Path, jobs: usize, epoch: &str) -> Result<(), Failed> {
+    let made = std::process::Command::new(&make[0])
+        .args(&make[1..])
+        .arg(format!("-j{jobs}"))
+        .current_dir(src)
+        .env("SOURCE_DATE_EPOCH", epoch)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|e| format!("error: {name}: the build failed ({e})"))?;
+    if !made.status.success() {
+        let err = String::from_utf8_lossy(&made.stderr);
+        let tail: String = err.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+        eprint!("{tail}");
+        return Err(format!("error: {name}: the build failed (exit {})", made.status.code().unwrap_or(-1)));
+    }
+    Ok(())
+}
+
+/// make with the pin's flags. With games to train on, twice: a build that counts what runs,
+/// the games on it, then the build arranged by the counts, which must leave what the first
+/// did on every frame (train.rs).
+fn tuned_make(name: &str, pin: &Pin, make: &[String], src: &Path, paths: &Paths, epoch: &str) -> Result<(), Failed> {
+    if pin.flags.is_empty() && pin.train.is_empty() {
+        return run_make(name, make, src, paths.jobs, epoch);
+    }
+    let wrap = paths.root.join(format!("{name}-cc"));
+    let flags: Vec<&str> = pin.flags.iter().map(String::as_str).collect();
+    let pass = |more: &[&str]| {
+        let cc = compilers(&wrap, &[&flags, more].concat()).map_err(|e| format!("error: {name}: {e}"))?;
+        run_make(name, &[make, &cc].concat(), src, paths.jobs, epoch)
+    };
+    if pin.train.is_empty() {
+        return pass(&[]);
+    }
+    pass(&COUNT)?;
+    let games: Vec<String> = pin.train.iter().map(|g| g.name.clone()).collect();
+    println!("{name}: training on {}", games.join(", "));
+    let so = src.join(format!("{name}_libretro.so"));
+    let play =
+        |profile: bool| crate::train::run(&so, &pin.train, &paths.tests, profile).map_err(|e| format!("error: {name}: training: {e}"));
+    let first = play(true)?;
+    // Everything built goes but the counts, which GCC looks for beside each object.
+    git(&["clean", "-fdxq", "-e", "*.gcda"], src)?;
+    if !holds(src, "gcda") {
+        return Err(format!(
+            "error: {name}: the training left no counts (is {} GCC? cores build --untuned needs none)",
+            compiler("cc").unwrap_or("cc".into())
+        ));
+    }
+    println!("{name}: building by what ran");
+    pass(&BY_COUNTS)?;
+    for ((game, a), b) in games.iter().zip(&first).zip(&play(false)?) {
+        let differs = crate::purity::apart(a, b);
+        if !differs.is_empty() {
+            return Err(format!(
+                "error: {name}: the tuned core isn't the same machine on {game}: {}; cores build --untuned leaves the compiler flags out",
+                differs.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a file of this extension is anywhere under `dir`.
+fn holds(dir: &Path, extension: &str) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let is = |f: fn(&std::fs::FileType) -> bool| e.file_type().is_ok_and(|t| f(&t));
+        let p = e.path();
+        (is(std::fs::FileType::is_file) && p.extension().is_some_and(|x| x == extension))
+            || (is(std::fs::FileType::is_dir) && holds(&p, extension))
+    })
+}
+
+/// Build one core at its pin into the cores folder, with the pin's patches, flags and
+/// training; returns its build record.
+pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
+    let Paths { root, out, patches: patch_root, jobs, .. } = paths;
     let t = &pin.table;
     let text = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
     let make: Vec<String> = t["make"].as_array().expect("checked").iter().filter_map(|a| a.as_str().map(String::from)).collect();
-    let src = build_root.join(name);
+    let src = root.join(name);
     let _ = std::fs::remove_dir_all(&src);
     std::fs::create_dir_all(&src).map_err(|e| format!("error: {name}: {e}"))?;
     git(&["init", "-q"], &src)?;
@@ -275,24 +446,12 @@ pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, 
         git(&["apply", &abs.to_string_lossy()], &src).map_err(|e| format!("{e} (patch {})", p.file))?;
         applied.push(serde_json::json!({"name": p.name(), "sha256": digest}));
     }
+    // A file a patch adds is the source's too, when tuned_make clears a build out.
+    git(&["add", "-A"], &src)?;
     // The commit's own time stands in for "now" wherever a build stamps one.
     let epoch = git(&["log", "-1", "--format=%ct"], &src)?;
     println!("{name}: {} -j{jobs}", make.join(" "));
-    let made = std::process::Command::new(&make[0])
-        .args(&make[1..])
-        .arg(format!("-j{jobs}"))
-        .current_dir(&src)
-        .env("SOURCE_DATE_EPOCH", epoch)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .map_err(|e| format!("error: {name}: the build failed ({e})"))?;
-    if !made.status.success() {
-        let err = String::from_utf8_lossy(&made.stderr);
-        let tail: String = err.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
-        eprint!("{tail}");
-        return Err(format!("error: {name}: the build failed (exit {})", made.status.code().unwrap_or(-1)));
-    }
+    tuned_make(name, pin, &make, &src, paths, &epoch)?;
     let output = text("output");
     let built = src.join(&output);
     if !built.is_file() {
@@ -321,6 +480,12 @@ pub fn build(name: &str, pin: &Pin, build_root: &Path, out: &Path, jobs: usize, 
     });
     if !applied.is_empty() {
         rec["patches"] = applied.into();
+    }
+    if !pin.flags.is_empty() {
+        rec["flags"] = pin.flags.clone().into();
+    }
+    if !pin.train.is_empty() {
+        rec["train"] = trained(&pin.train);
     }
     std::fs::write(record_path(&so), crate::json::dumps(&rec, Some(1)) + "\n").map_err(io)?;
     println!("{name}: {} sha256 {}, {} bytes", so.display(), &digest[..16], crate::cli::commas(bytes));
@@ -400,7 +565,8 @@ pub fn check(out: &Path) -> i32 {
             match rec.get("commit").and_then(Value::as_str) {
                 Some(c) if c == pin.commit => {
                     good = pin.built(&rec);
-                    patched(&pin, &rec, good)
+                    let slow = if good && !pin.tuned(&rec) { ", not with its compiler flags (the same frames, slower)" } else { "" };
+                    patched(&pin, &rec, good) + slow
                 }
                 Some(c) => format!("built from {}, not the pinned {}", c.get(..12).unwrap_or(c), &pin.commit[..12]),
                 None => format!("no build record (sha256 {}): commit unknown", digest.get(..16).unwrap_or(&digest)),

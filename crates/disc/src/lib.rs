@@ -22,6 +22,7 @@ pub mod sheet;
 pub mod systems;
 pub mod takedowns;
 pub mod takes;
+pub mod train;
 pub mod verdicts;
 pub mod verify;
 pub mod walk;

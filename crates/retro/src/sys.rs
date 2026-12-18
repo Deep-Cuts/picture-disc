@@ -122,6 +122,13 @@ pub fn exit_now(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
 
+/// Leave through the exit handlers, for a core built to count what runs (GCC's
+/// -fprofile-generate): its destructor writes the counts. Call Core::close first.
+pub fn exit_written(code: i32) -> ! {
+    // SAFETY: called once, from the main thread, after the core's deinit ended its own thread.
+    unsafe { libc::exit(code) }
+}
+
 /// An unnamed file in this folder (O_TMPFILE): gone with the process.
 pub fn unnamed_file(folder: &std::path::Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
