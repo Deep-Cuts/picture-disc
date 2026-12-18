@@ -113,9 +113,11 @@ fn kept(report: &Value, kind: &str, marks: &Marks) -> bool {
     report["ok"] == true && verdicts::ranked(report, mine).iter().any(|t| t["kind"] == kind)
 }
 
-/// Whether a report has a title and gameplay both.
+/// Whether a report has a title and gameplay both, and no mark says it still needs a real one.
 fn both(report: &Value, marks: &Marks) -> bool {
-    kept(report, "title", marks) && kept(report, "snap", marks)
+    let word = |k: &str| report[k].as_str().unwrap_or("").to_string();
+    let more = marks.get(&(word("system"), word("sha1"))).is_some_and(|m| m.iter().any(Verdict::more));
+    !more && kept(report, "title", marks) && kept(report, "snap", marks)
 }
 
 /// The reports to look at for each game, in its list's order and by its name there: the copy that

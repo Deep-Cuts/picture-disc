@@ -451,6 +451,12 @@ fn a_games_next_copy_is_played_only_while_a_picture_is_missing() {
     let moved = format!("{mark}c64\t{}\ttitle\t{}\tbest\t\t\t2026-12-18\n", sha(b"moth"), "b".repeat(16));
     std::fs::write(s.work.join("verdicts.tsv"), moved).unwrap();
     assert_eq!(rounds(&s, &mut s.plan(), &make).unwrap(), Vec::<Vec<&str>>::new());
+    // Or said the picture kept as gameplay only stands in for it.
+    let more = format!("{}\nc64\t{}\tsnap\t{}\tbest\t\tmore\t2026-12-18\n", disc::verdicts::HEADER, sha(b"moth"), "b".repeat(16));
+    std::fs::write(s.work.join("verdicts.tsv"), more).unwrap();
+    let mut dumps = s.plan();
+    let next = Games::new(&s.scan(None), &mut dumps, &s.lib, &s.work, batch::now()).unwrap().next(&dumps);
+    assert_eq!(next.iter().map(|d| Path::new(&d.path).file_name().unwrap()).collect::<Vec<_>>(), ["moth-2.prg"]);
     std::fs::write(s.work.join("verdicts.tsv"), mark).unwrap();
     assert_eq!(rounds(&s, &mut s.plan(), &make).unwrap(), [vec!["moth-2.prg"]]);
     std::fs::remove_file(s.work.join("verdicts.tsv")).unwrap();
