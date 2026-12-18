@@ -29,6 +29,13 @@ person. Nothing was published: the takes wait for the owner's review.
   the 0.08 that tells two screens apart, and the storm was kept. Every
   screen Start really left a title for was 0.37 or more from all the boot
   showed later (Kirby 0.377, Metroid II 0.52, Fastest Lap 0.62).
+- **But a screen Start goes back to is the title** (`probe::went_back`,
+  2026-12-18). Start on Bomberman's title leads to stage 1, and so does its
+  demo, so the rule above passed the title over and kept the demo. Start in
+  the demo goes back to the title: when Start lands on a screen the game showed
+  before, that screen is the title. It fixed 12 titles of 231 dumps and lost
+  Rodland's and Ghosts'n Goblins', whose Start leads to a story page the boot
+  showed before the title: known misses.
 - **The screen Start leads to is a spare title** (`pick.found_titles`,
   2026-12-17): it, and the still fallback beside a probe's pick, is looked
   at only while no picture title has passed. Beside a title the probe found
