@@ -69,13 +69,15 @@ You need `git`, `make` and a C and C++ compiler (`gcc` and `g++`, or
 ```
 
 It fetches each core a system runs at its pinned commit (only that commit,
-no history), applies the patches `cores.toml` lists for it, builds it with the core's own makefile, and leaves three files
-per core in the cores folder:
+no history), applies the patches `cores.toml` lists for it, builds it with
+the core's own makefile and the compiler flags `cores.toml` adds, and leaves
+three files per core in the cores folder:
 
 - `<core>_libretro.so`, the core
 - `<core>_libretro.LICENSE`, its licence
 - `<core>_libretro.json`, the build record: repo, commit, licence, the
-  `.so`'s sha256, the compiler, the day and the patches
+  `.so`'s sha256, the compiler, the day, the patches, the flags and the
+  games it was trained on
 
 The cores folder is `--out DIR`, else `PICTURE_DISC_CORES`, else `cores/`
 in the work folder (`PICTURE_DISC_WORK`, by default
@@ -94,12 +96,22 @@ is at https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip.
 `--no-cwsdpmi` builds `dosbox_pure` without it, and `cores build cwsdpmi`
 fetches it alone.
 
+Each core but DOSBox Pure is built twice: once to count what it spends its
+time on while it runs the repository's own test games, and once arranged by
+those counts, which makes it 9 to 25% faster with the same frames
+([core-flags.md](core-flags.md)). That takes GCC. With another compiler, or
+when the time matters more, `--untuned` builds each core once with its
+makefile's own flags. A newer GCC matters most to DOSBox Pure: 14 makes it a
+third slower than 16. `--tests DIR` says where the test games are when the
+binary has left its checkout.
+
 A build is a heavy job. Give it idle priority on a machine you're using:
 on the owner's desktop that is `LOWPRIO_HERE=1 lowprio ./picture-disc cores build`
 (a plain `lowprio` from this repo runs on a Switchyard place,
-[batches.md](batches.md)). With four
-jobs on a Ryzen 7 9800X3D all five pinned cores built in under a minute
-(measured 2026-12-15).
+[batches.md](batches.md)). With eight
+jobs on a Ryzen 7 9800X3D the five cores a system runs took about two and a
+quarter minutes (measured 2026-12-18); with four jobs and `--untuned`, under
+a minute (2026-12-15).
 
 To see what you have:
 
@@ -108,9 +120,10 @@ To see what you have:
 ```
 
 It says, for each pinned core, whether the folder's copy was built at its
-pin with its patches, at another commit, or came from elsewhere, and whether CWSDPMI is
-there, and fails when a core a system runs isn't at its pin or CWSDPMI is
-missing.
+pin with its patches, at another commit, or came from elsewhere, and whether
+CWSDPMI is there, and fails when a core a system runs isn't at its pin or
+CWSDPMI is missing. A core at its pin without `cores.toml`'s compiler flags
+gives the same frames, only slower, so it says that and doesn't fail.
 
 ### The patched VICE
 
