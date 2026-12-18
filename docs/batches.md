@@ -114,7 +114,7 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   the checkout. Run it from a clone of its own in a folder named
   `picture-disc`, under `systemd-run --user` so it outlives the shell;
   its header has the lines. It refuses while another picture-disc batch
-  holds a place. The Game Boys and the NES come to about 5 hours of CPU,
+  holds the same place (`PLACE=rime` runs on the other box). The Game Boys and the NES come to about 5 hours of CPU,
   half an hour on twelve jobs ([gb.md](gb.md), [nes.md](nes.md)).
 - **Reading a failure.** `yard exec` writes `===== sync =====`,
   `===== image =====` and `===== output =====` to stderr and leaves stdout
