@@ -683,15 +683,24 @@ function act(i, verdict, anchor) {
   const {d, t, el} = tiles[i];
   const m = marks[keyOf(d, t.kind, t.take)];
   if (verdict === "clear") return setMark(d, t.kind, t.take, null);
-  if (verdict !== "bad") return setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict);
-  pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.reasons ? t.reasons[0] : null, false,
-       (r) => setMark(d, t.kind, t.take, "bad", r));
+  // In the quick view a second good means the whole game, not "take the mark off": C does that.
+  if (quick && verdict === "ok" && m && m.verdict === "ok") return allGood(d.di);
+  if (verdict !== "bad") return finishing(d, () => setMark(d, t.kind, t.take, m && m.verdict === verdict ? null : verdict));
+  pick(anchor || el.querySelector(".frame"), "Bad: what's wrong with it?", t.reasons ? t.reasons[0] : null, !t.reasons,
+       (r) => finishing(d, () => setMark(d, t.kind, t.take, "bad", r)));
+}
+
+// The quick view goes on once the last unmarked take has its mark; a change to a finished game stays.
+function finishing(d, mark) {
+  const before = reviewed(d);
+  mark();
+  if (quick && !before && reviewed(d)) next();
 }
 
 function noneFit(d, kind, anchor) {
   if (marks[keyOf(d, kind, "*")]) return setMark(d, kind, "*", null);
   pick(anchor, `None of these fit as the ${kindName(kind).toLowerCase()}. Why?`, null, true,
-       (r) => setMark(d, kind, "*", "none", r));
+       (r) => finishing(d, () => setMark(d, kind, "*", "none", r)));
 }
 
 function applyFilter() {
