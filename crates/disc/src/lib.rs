@@ -16,6 +16,7 @@ pub mod play;
 pub mod probe;
 pub mod publish;
 pub mod purity;
+pub mod repeats;
 pub mod run;
 pub mod sheet;
 pub mod systems;

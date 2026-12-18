@@ -39,6 +39,10 @@ const TAP: u64 = 6;
 pub struct Ask {
     pub frames: u64,
     pub out: PathBuf,
+    /// For `dev repeats` (repeats.rs): the frames between two saved states (0 saves none), and
+    /// the frames run from each. `after` is 0 for a purity check.
+    pub every: u64,
+    pub after: u64,
 }
 
 /// The presses of `--fire`.
@@ -57,7 +61,7 @@ fn digest(parts: &[&[u8]]) -> String {
 
 /// The last frame run: its number and the hashes of the memory and, when it was read, the
 /// picture ("-" where there is none).
-fn line(core: &Core, frame: &str, read: bool) -> String {
+pub fn line(core: &Core, frame: &str, read: bool) -> String {
     let ram = core.ram().map_or("-".into(), |r| digest(&[r]));
     let picture = read
         .then(|| core.with_frame(|fr| digest(&[&fr.width.to_le_bytes(), &fr.height.to_le_bytes(), fr.data])))
@@ -116,6 +120,28 @@ pub fn apart(a: &str, b: &str) -> Vec<String> {
     out
 }
 
+/// The job of a child that hashes what it runs.
+pub fn job(core: &Path, rom: &Path, system: Option<&str>, script: Option<&Script>, tmp: &Path, ask: Ask) -> Job {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    Job {
+        core: abs(core),
+        rom: abs(rom),
+        out: tmp.to_path_buf(),
+        system: system.map(String::from),
+        seconds: 1.0,
+        at: vec![1],
+        script: script.cloned(),
+        memory_mb: run::MEMORY_MB,
+        cpu_seconds: run::CPU_SECONDS,
+        programs: None,
+        parent: Some(retro::sys::pid()),
+        timeline: None,
+        screens: None,
+        walk: false,
+        purity: Some(ask),
+    }
+}
+
 /// One dump on both builds: what differs, and the CPU each spent in the core.
 fn dump(
     cores: [&Path; 2],
@@ -128,25 +154,9 @@ fn dump(
     let mut lists = Vec::new();
     let mut cpu = [0.0; 2];
     for (k, core) in cores.into_iter().enumerate() {
-        let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
         let out = tmp.join(format!("{k}.txt"));
-        let job = Job {
-            core: abs(core),
-            rom: abs(rom),
-            out: tmp.to_path_buf(),
-            system: system.map(String::from),
-            seconds: 1.0,
-            at: vec![1],
-            script: script.cloned(),
-            memory_mb: run::MEMORY_MB,
-            cpu_seconds: run::CPU_SECONDS,
-            programs: None,
-            parent: Some(retro::sys::pid()),
-            timeline: None,
-            screens: None,
-            walk: false,
-            purity: Some(Ask { frames, out: out.clone() }),
-        };
+        let ask = Ask { frames, out: out.clone(), every: 0, after: 0 };
+        let job = job(core, rom, system, script, tmp, ask);
         let r = run::supervise(&job, run::WALL_SECONDS, None);
         if r["ok"] != true {
             return Err(format!("{}: {} ({})", core.display(), r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
@@ -208,7 +218,8 @@ pub fn purity(cores: [&Path; 2], roms: &[PathBuf], system: Option<&str>, frames:
 
 /// For boot's result: a core that stopped mid-way fails as a capture's does.
 pub fn child(core: &mut Core, pressed: &BTreeMap<u64, BTreeSet<String>>, ask: &Ask) -> Result<Value, Failure> {
-    let r = record(core, pressed, ask).map_err(Failure::Core)?;
+    let r = if ask.after > 0 { crate::repeats::record(core, pressed, ask) } else { record(core, pressed, ask) };
+    let r = r.map_err(Failure::Core)?;
     core.close();
     Ok(r)
 }

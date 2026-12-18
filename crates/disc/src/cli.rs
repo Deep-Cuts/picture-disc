@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, library, lists, publish, purity, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc", about = "Picture Disc: the suite's command line")]
@@ -318,6 +318,34 @@ enum Dev {
         fire: bool,
         #[arg(long, value_name = "FILE")]
         script: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
+    },
+    /// check that every state a core saves repeats the run it was saved in (repeats.rs)
+    Repeats {
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        cores: Option<PathBuf>,
+        #[arg(long, default_value = "c64", value_parser = system_names())]
+        system: String,
+        /// a system's alternate core instead of its own
+        #[arg(long, value_name = "CORE")]
+        core: Option<String>,
+        #[arg(long, default_value_t = 6000)]
+        frames: u64,
+        /// frames between two saved states
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u64).range(1..))]
+        every: u64,
+        /// frames run from each restored state (ten times as many from one in ten)
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+        after: u64,
+        /// press fire for 6 frames every 300 from frame 600, in a dump with no script
+        #[arg(long)]
+        fire: bool,
+        /// a folder of scripts, each <the dump's sha1>.json
+        #[arg(long, value_name = "DIR")]
+        scripts: Option<PathBuf>,
         #[arg(long, default_value_t = 1)]
         jobs: usize,
     },
@@ -1182,6 +1210,30 @@ fn cmd_dev(d: Dev) -> i32 {
             let sys = systems::get(&system).expect("a system's name");
             let (a, b) = (core_path(&cores, sys, core.as_deref()), core_path(&with, sys, core.as_deref()));
             purity::purity([&a, &b], &files, Some(&system), frames, script.as_ref(), jobs)
+        }
+        Dev::Repeats { files, cores, system, core, frames, every, after, fire, scripts, jobs } => {
+            let core = match alternate(core.as_deref(), Some(&system)) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("dev repeats: {e}");
+                    return 2;
+                }
+            };
+            let sys = systems::get(&system).expect("a system's name");
+            let core = core_path(&cores_folder(cores.as_deref(), &work_folder(None)), sys, core.as_deref());
+            let ask = purity::Ask { frames, out: PathBuf::new(), every, after };
+            let script = |rom: &Path| {
+                let none = fire.then(|| purity::fire(frames));
+                let Some(dir) = &scripts else { return Ok(none) };
+                let sha1 = library::read(rom, Some(&system)).map_err(|e| e.detail)?.sha1;
+                let file = dir.join(format!("{sha1}.json"));
+                if file.is_file() {
+                    run::read_script_file(&file).map(Some)
+                } else {
+                    Ok(none)
+                }
+            };
+            repeats::repeats(&core, &files, Some(&system), &ask, &script, jobs)
         }
         Dev::Bench { files, system, format, seconds } => {
             let Some(fmt) = dev::format_named(&format) else {
