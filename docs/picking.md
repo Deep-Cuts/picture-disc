@@ -114,6 +114,17 @@ known screen and a made-up render. CPU went
 up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
 4.8 s).
 
+## Changed 2026-12-18
+
+From the pictures of the whole library
+([missing-pictures.md](missing-pictures.md) has the causes and what each change
+gained and lost):
+
+- **Tiles aren't words.** A frame that answered the pad is turned down as `text`
+  only when four of its rows hold three or more different shapes running: a
+  maze or a wall is made of cells that could be letters, but they repeat.
+- **The pads' title is the screen Start goes back to**, not the demo it left.
+
 ## Changed 2026-12-16
 
 Three rules changed on every system, for the Spectrum's misses
