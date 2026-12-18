@@ -377,10 +377,11 @@ VRAM) is a patch each, measured after cutover (task da448e8c).
 ### VICE patches, in order
 
 1. **Silent SID and drawn frames only** (vice-patches.md patches 3 and 1,
-   prototype in `cores/patches/vice/`; task e2669192). The host answers
+   in `cores/patches/vice/`; task e2669192, done: "What the silent SID
+   measured"). The host answers
    `GET_AUDIO_VIDEO_ENABLE`: video on the frames it will read (it knows
    them before each `retro_run`: sample frames, renders, the state check),
-   never audio. Pure (49 of 49 games the same RAM every frame), about 30%
+   never audio. Pure (59 of 59 games the same RAM every frame), about 30%
    of the emulation. It goes in before cutover, after the C64's parity,
    since parity still holds with it.
 2. **Keys into the matrix, one run a walk** (patch 4; task d646ccf3). The
@@ -751,6 +752,45 @@ check and what a poke changed, with the walker's Spectrum keys and the
 - **Batch:** 14.9 s of wall at 6 jobs against 74.4 s, 12,848 dumps an hour
   against 2,565. `scripts/library-run` now batches the Spectrum with
   `picture-disc-rs`.
+
+## What the silent SID measured (2026-12-17)
+
+Task e2669192 finished vice-patches.md's patches 1 and 3: the host answers
+`GET_AUDIO_VIDEO_ENABLE` (a picture only on the frames something reads, never
+sound), `cores build` applies the patch `cores.toml` lists for `vice_x64sc`,
+and the recipe names it (section 4, "How a patched core is named"). Of the
+pinned cores only the patched VICE makes the call, so nothing else changes.
+
+- **Purity:** `picture-disc-rs dev purity` on the 59 walk games (the study's
+  49 among them), the pin against the patched core: 59 of 59 the same over
+  6,000 frames from power-on, and 59 of 59 over 4,500 with fire every 6 s.
+  Compared are the RAM after every frame, the picture on every 6th, and both
+  again for 60 frames from each of six states saved on the way. The states'
+  own bytes do differ, in the old picture VICE keeps in them (vice-patches.md,
+  "States").
+- **Captures:** the same 59 walked on both cores (the hand scripts where there
+  are any, walks again and second runs included): 0 of 59 reports differ but
+  for timing, `core_sha256`, `core_patches` and the ids of the recipes that
+  hold them; 76 takes, and every PNG the same bytes. On the pin the reports
+  are also those of the build before this change, ids included.
+- **Emulation,** the two cores one after the other on each game: median 1.14
+  ms a frame on the pin, 0.80 patched; 30.4% saved (26.7 to 34.5%), 30.5%
+  with fire.
+- **CPU a dump** on the desktop under `LOWPRIO_HERE=1 lowprio`, 4 at once:
+
+| Core | Median | Mean | 90th percentile | All 59 | Emulation, median | Emulation share |
+|---|---|---|---|---|---|---|
+| The pin | 15.2 s | 16.7 s | 22.4 s | 16 min 28 s | 14.7 s | 96.6% |
+| Patched | 9.9 s | 11.2 s | 14.7 s | 11 min 4 s | 9.4 s | 95.1% |
+
+  A third less for the whole set. The 7 s target (section 6) assumed 11 s of
+  emulation before the patch, where this set takes 14.7; what is left is the
+  second run, which the key patch (task d646ccf3) takes away.
+- **Python** walks the patched core as it did the pin, at the same speed and
+  with the same frames: it refuses the call. The live C64 tests pass on both.
+- **Places** build their cores with `scripts/build-cores` in
+  `docker/yard.Dockerfile`, so a library run gets none of this until the
+  image builds the patched core.
 
 ## What the pixel port measured (2026-12-17)
 
