@@ -839,6 +839,43 @@ pub fn text_page(pixels: &[u32], width: usize, height: usize) -> (usize, usize) 
 
 /// text_page through a reused tally.
 pub fn text_page_with(pixels: &[u32], width: usize, height: usize, tally: &mut Tally) -> (usize, usize) {
+    let page = page(pixels, width, height, tally);
+    (page.glyphs, page.filled)
+}
+
+/// What a screen's 8 by 8 cells show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Page {
+    /// Cells one colour's ink fills as a font's glyph would.
+    pub glyphs: usize,
+    /// Cells with anything in them.
+    pub filled: usize,
+    /// Cells that stand in words: WORD or more letter shapes side by side, WORD of them
+    /// different. A tile repeated along a row is a glyph by its ink, never a word.
+    pub letters: usize,
+    /// Rows of cells with a word in them.
+    pub lines: usize,
+}
+
+/// A word's least cells, and its least different ones.
+const WORD: usize = 3;
+
+/// The cells of one row that stand in words, from each cell's letter shape (None for a cell
+/// that isn't one).
+pub fn words_in(row: &[Option<u64>]) -> usize {
+    row.split(Option::is_none)
+        .filter(|run| {
+            let mut seen: Vec<&Option<u64>> = run.iter().collect();
+            seen.sort_unstable();
+            seen.dedup();
+            seen.len() >= WORD
+        })
+        .map(<[_]>::len)
+        .sum()
+}
+
+/// text_page's two counts, and how much of the screen stands in words.
+pub fn page(pixels: &[u32], width: usize, height: usize, tally: &mut Tally) -> Page {
     tally.clear();
     tally.add_all(pixels);
     let bg = tally.most_common().map_or(0, |t| t.0);
@@ -868,16 +905,18 @@ pub fn text_page_with(pixels: &[u32], width: usize, height: usize, tally: &mut T
     let ox = (least(&cols) + 1) % TILE;
     let first_y = oy + (TEXT_MARGIN - oy).div_ceil(TILE) * TILE;
     let first_x = ox + (TEXT_MARGIN - ox).div_ceil(TILE) * TILE;
-    let (mut glyphs, mut filled) = (0, 0);
+    let mut out = Page::default();
+    let mut row: Vec<Option<u64>> = Vec::new();
     let mut ty = first_y;
     while ty + TEXT_MARGIN + TILE <= height {
         let mut tx = first_x;
+        row.clear();
         while tx + TEXT_MARGIN + TILE <= width {
-            let (mut ink, mut other, mut many) = (0usize, None, false);
+            let (mut mask, mut other, mut many) = (0u64, None, false);
             for y in ty..ty + TILE {
                 for &c in &pixels[y * width + tx..y * width + tx + TILE] {
+                    mask = mask << 1 | u64::from(c != bg);
                     if c != bg {
-                        ink += 1;
                         match other {
                             None => other = Some(c),
                             Some(o) if o != c => many = true,
@@ -886,17 +925,21 @@ pub fn text_page_with(pixels: &[u32], width: usize, height: usize, tally: &mut T
                     }
                 }
             }
-            if ink > 0 {
-                filled += 1;
-                if !many && (4..=40).contains(&ink) {
-                    glyphs += 1;
+            if mask != 0 {
+                out.filled += 1;
+                if !many && (4..=40).contains(&mask.count_ones()) {
+                    out.glyphs += 1;
                 }
             }
+            row.push((!many && crate::zx::letter(mask)).then_some(mask));
             tx += TILE;
         }
+        let words = words_in(&row);
+        out.letters += words;
+        out.lines += usize::from(words > 0);
         ty += TILE;
     }
-    (glyphs, filled)
+    out
 }
 
 /// How many colours stripe the border: the colours that fill STRIPE rows or more of the `side`
@@ -1290,6 +1333,16 @@ mod tests {
         let (glyphs, filled) = text_page(&px, 256, 240);
         assert_eq!(glyphs, filled);
         assert!(glyphs > 100);
+    }
+
+    #[test]
+    fn test_tiles_in_a_row_are_no_word() {
+        let words = page(&text_screen(256, 240, &["BEAT A BAT TEA BET"; 10], (16, 24)), 256, 240, &mut Tally::default());
+        assert_eq!(words.lines, 10);
+        assert!(words.letters as f64 > 0.8 * words.filled as f64);
+        let tiles = page(&text_screen(256, 240, &["AAAAAAAAA BABABABA"; 10], (16, 24)), 256, 240, &mut Tally::default());
+        assert_eq!((tiles.glyphs, tiles.letters, tiles.lines), (tiles.filled, 0, 0));
+        assert_eq!(words_in(&[Some(1), Some(2), Some(3), None, Some(1), Some(1), Some(1), None, Some(4)]), 3);
     }
 
     #[test]
