@@ -21,7 +21,7 @@
 use std::collections::BTreeSet;
 
 use crate::pick::{Error, Press};
-use crate::takes::{differ, most_detailed, near, still_title, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
+use crate::takes::{apart, differ, most_detailed, near, still_title, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
 
 /// Frames Start is held for.
 pub const PRESS: u64 = 6;
@@ -89,9 +89,21 @@ pub fn start_probe(
         if boot[j + 1..].iter().any(|s| differ(&sig, &s.sig) < REACHED) {
             continue;
         }
-        return Ok(Some(Title { state: Some(t), ..Title::at(boot, title, "probe") }));
+        let index = went_back(boot, &sig, t, fps).unwrap_or(title);
+        return Ok(Some(Title { state: Some(t), ..Title::at(boot, index, "probe") }));
     }
     Ok(None)
+}
+
+/// The title Start went back to from state t: the screen it landed on (`sig`), when the boot
+/// showed it more than a second before t. A title whose Start leads to the first level, which
+/// the demo after it shows as well, is passed over as a screen that skips ahead; then Start in
+/// the demo goes back to the title, and the demo was kept as one (Fist of the North Star,
+/// Bomberman, 2026-12-18). Read by what is drawn (takes::apart): a fade all but empty is like
+/// every other sparse page (Pokemon's copyright). The most detailed sample that shows it.
+fn went_back(boot: &[Sample], sig: &[u32], t: u64, fps: u32) -> Option<usize> {
+    let before = boot.iter().take_while(|s| s.frame + (fps as u64) < t).count();
+    most_detailed(boot, (0..before).filter(|&i| !boot[i].blank_title() && apart(sig, &boot[i].sig) < REACHED))
 }
 
 /// Non-blank with no blank sample within a second, and moving in half of them.
@@ -347,6 +359,22 @@ mod tests {
             .unwrap();
         assert_eq!(title.state, Some(180));
         assert!(title.frame > 120);
+    }
+
+    #[test]
+    fn test_start_in_a_demo_that_goes_back_to_the_title() {
+        let (title, demo) = (cells(&[(1, 50), (0, 50)]), cells(&[(2, 50), (0, 50)]));
+        let boot: Vec<Sample> =
+            (6..2401).step_by(6).map(|f| sample(f, if f <= 1200 { title.clone() } else { demo.clone() }, 0.0)).collect();
+        // Start on the title leads to the level the demo shows, and in the demo to the title.
+        let found = start_probe(&boot, &states(), FPS, &mut |t| Ok(if t <= 1200 { demo.clone() } else { title.clone() })).unwrap().unwrap();
+        assert!(found.frame <= 1200);
+        assert!(found.state.unwrap() > 1200);
+        // A fade all but empty isn't the sparse page that came before the title.
+        let (page, full, fade) = (cells(&[(3, 6), (0, 94)]), cells(&[(1, 50), (0, 50)]), cells(&[(4, 2), (0, 98)]));
+        let boot: Vec<Sample> = (6..2401).step_by(6).map(|f| sample(f, if f <= 120 { page.clone() } else { full.clone() }, 0.0)).collect();
+        let found = start_probe(&boot, &states(), FPS, &mut |t| Ok(if t <= 120 { full.clone() } else { fade.clone() })).unwrap().unwrap();
+        assert!(found.frame > 120);
     }
 
     #[test]
