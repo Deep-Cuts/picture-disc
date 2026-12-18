@@ -408,9 +408,11 @@ pub fn program_keys(files: &Files) -> Result<Vec<String>, Error> {
     let mounts = drives(files)?;
     let mut keys: Vec<String> = Vec::new();
     for found in std::iter::once(files).chain(mounts.iter().map(|m| &m.files)) {
+        // As Python writes them: a key an earlier drive has is left out, one twice on a drive isn't.
+        let before = keys.len();
         for p in programs(found)? {
             let k = key(&found[&p])?;
-            if !keys.contains(&k) {
+            if !keys[..before].contains(&k) {
                 keys.push(k);
             }
         }

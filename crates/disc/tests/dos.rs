@@ -455,6 +455,16 @@ fn a_program_on_the_cd() {
 }
 
 #[test]
+fn program_keys_are_listed_as_python_lists_them() {
+    // A program twice on one drive is there twice, one the game's own files have isn't again.
+    let (e, other) = (exe(), [exe(), b"x".to_vec()].concat());
+    let cd = diskimages::iso(&[("A.EXE", &e), ("C.EXE", &other)]);
+    let f = files(&[("A.EXE", &e), ("BIN/B.EXE", &e), ("GAME.ISO", &cd)]);
+    let key = |d: &[u8]| dos::key(&Data::Bytes(d.to_vec())).unwrap();
+    assert_eq!(dos::program_keys(&f).unwrap(), [key(&e), key(&e), key(&other)]);
+}
+
+#[test]
 fn the_games_own_files_first() {
     // An install beside its CD: the installed program starts, the CD mounted for it.
     let f = files(&[
@@ -955,7 +965,7 @@ fn poke(snake: bool) -> bool {
     let mut session: Session<Upright> =
         Session::new(Upright::new(snake), 60.0, systems::get("dos").unwrap(), None, retro::Spill::new(&tmp.0));
     let mut line = Line::new("walk");
-    session.extend(&mut line, 300, None).unwrap();
+    session.extend(&mut line, 300, None, None).unwrap();
     let last = line.samples.len() - 1;
     session.poke(&line, last).unwrap_or_else(|e: pick::Error| panic!("{e}"))
 }
