@@ -602,6 +602,9 @@ and `verdicts.ranked` (for phase 7) lets `ok` or `best` bring back a take
 the rules turned down. Since the owner looks at every take, about a second
 a game, the page opens in a quick view (3cf91512): one game at a time, G or
 B marks it and moves on, frames load for that game and the next few only.
+Since 2026-12-18 that view is buckets the owner drags pictures between (one
+title, up to four gameplay pictures in order) and a Done button; marking take
+by take was confusing ([review.md](review.md)).
 
 ## 9. Dump lists and what may be published
 
