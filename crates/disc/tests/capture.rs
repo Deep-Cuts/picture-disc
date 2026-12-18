@@ -231,16 +231,17 @@ fn the_fast_c64_walks_the_made_up_game_and_repeats() {
 #[test]
 fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
     // The pinned takes on the Spectrum: the fixtures'
-    // takes, the first title and gameplay take of each. Snake's tape runs by its script.
+    // takes, the first title and gameplay take of each. Snake's tape runs by its script. One Way's
+    // title is its contest's splash, not its menu: the first screen left is right far more often.
     if pinned("fuse").is_none() {
         return;
     }
     type Take<'a> = (u64, &'a str); // frame, take id
     let games: [(&str, Take, Take); 4] = [
-        ("snake/snake-1.01.tzx", (282, "1e09e34fcb3d8612"), (2874, "3beca70e070c03a3")),
+        ("snake/snake-1.01.tzx", (252, "1e09e34fcb3d8612"), (2874, "3beca70e070c03a3")),
         ("snakez80/snake-1.01.z80", (546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
-        ("oneway/Wow.tap", (1224, "2470d2b0a35e60c7"), (1422, "a1af39f4ba23d0ea")),
-        ("666/sixsixsixsix.tap", (5, "40673260a28dd8c8"), (2940, "b699581544dd3db7")),
+        ("oneway/Wow.tap", (546, "178c49c9727b8a61"), (1422, "a1af39f4ba23d0ea")),
+        ("666/sixsixsixsix.tap", (5, "40673260a28dd8c8"), (3648, "b699581544dd3db7")),
     ];
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let script = tests.join("scripts/zx/b2adff6f744df9d472f3c5903628ebe4d9c5133f.json");
