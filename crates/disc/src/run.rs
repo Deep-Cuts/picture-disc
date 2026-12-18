@@ -580,12 +580,18 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let mut core = Core::new(&job.core, setup)?;
     let mut name = content_name(system, &dump.name);
     let mut fullpath: Option<PathBuf> = None;
+    // In a folder below the core's own: VICE takes a path beginning with its save folder's
+    // TEMP for a file of its own there, in either case, so Temple.d64 beside it crashed.
+    let there = here.join("content");
+    if core.need_fullpath {
+        std::fs::create_dir_all(&there).map_err(Failure::io)?;
+    }
     if let Some(disks) = &dump.disks {
-        let m3u = playlist(&here, system, disks, core.need_fullpath)?;
+        let m3u = playlist(&there, system, disks, core.need_fullpath)?;
         name = m3u.to_string_lossy().into_owned();
         fullpath = Some(m3u);
     } else if core.need_fullpath {
-        let p = here.join(&name);
+        let p = there.join(&name);
         if let Some(z) = &zipped {
             let mut f = std::fs::File::create(&p).map_err(Failure::io)?;
             dos::write_dosz(z, &mut f).map_err(Failure::io)?;
