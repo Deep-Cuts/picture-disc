@@ -246,6 +246,12 @@ enum Seen {
     Machine,
 }
 
+/// Whether a C64 waits at BASIC's prompt, by its memory: the cursor is on ($CC) and no line of a
+/// program is being run ($3A).
+fn at_prompt(ram: &[u8]) -> bool {
+    ram.get(0xCC) == Some(&0) && ram.get(0x3A) == Some(&0xFF)
+}
+
 /// What may stand at a prompt that isn't an adventure's: a question with an answer of its own.
 static ASKED: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
     fancy_regex::Regex::new(r"HOW MANY|Y/N|\(J|NAME|NUMBER|PLAYER|TEAM|PASSWORD|CODE|LEVEL|CHOICE|REDO|READY|DISK|ERROR|\d")
@@ -561,8 +567,7 @@ impl<M: Machine> Session<M> {
             }
             p.text = text;
         }
-        // A program that answers with BASIC's READY is at a prompt, whatever a joystick types there.
-        if p.found || p.text.lines().any(|l| l.trim() == "READY.") {
+        if p.found {
             return Ok(None);
         }
         if wordy || ROOM.is_match(&p.text.to_uppercase()).unwrap_or(false) {
@@ -582,10 +587,15 @@ impl<M: Machine> Session<M> {
         if any && !wordy && hand.is_none() && (p.board.is_none() && p.tried.is_multiple_of(5)) {
             p.board = self.boards(&bytes(&at.state)?)?;
         }
-        if wordy || hand.is_none() {
+        if wordy || hand.is_none() || p.text.lines().any(|l| l.trim() == "READY.") {
             return Ok(None);
         }
-        p.found = true;
+        // Port 1 types at BASIC's prompt, whatever letters that is drawn in.
+        self.back(&at.state)?;
+        if self.core.ram().is_some_and(at_prompt) {
+            return Ok(None);
+        }
+        quest.places[k].found = true;
         Ok(Some((at.clone(), hand)))
     }
 
