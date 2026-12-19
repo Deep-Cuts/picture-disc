@@ -3,7 +3,8 @@
 The rules pick takes and turn bad ones down, but no rule catches every crack
 intro or wrong screen, so every take is looked at before it goes out
 ([design.md](design.md) section 8). You review on a contact sheet: a page
-you open in a browser straight from the work folder. Nothing runs a server.
+you open in a browser straight from the work folder, or on a phone from the
+address `picture-disc review` serves.
 
 ## Write a sheet
 
@@ -19,6 +20,33 @@ It prints the sheet's `file://` address. The sheet is
 `--system`, `-sample` added for a sample), or `--out FILE`. It names the
 frames by their path from the sheet, so keep it beside the `frames` folder
 or write it with `--out` where you want it.
+
+## On a phone
+
+```
+./picture-disc review --system gb --by-game --listen 192.168.1.2:8450
+```
+
+This serves the page on your own network until you stop it (Ctrl+C). Give it
+this machine's address on that network; without `--listen` only this machine
+can open it. The page at `/` is the system you named, and the others are at
+`/nes`, `/c64` and so on.
+
+Each Done goes straight into the work folder's `verdicts.tsv`, so there is no
+Save and nothing to import, and you can go on from any device: the page opens
+at the first game left to review. The corner says **Saved**. When the machine
+can't be reached the marks wait in the browser, the corner counts them, and
+they go when it is back.
+
+On a narrow screen everything fits without scrolling. Drag with a finger; the
+turned-down strip scrolls sideways and a picture leaves it when you pull it
+up. Tap a picture to see it large, with buttons that do what a drag does. The
+arrow that turns back is undo.
+
+There is no login: anyone on your network can open the page and mark. Only the
+page and its frames are served, and other web sites can't reach it through your
+browser. Don't import a file saved from a sheet after marking here: an import
+replaces the marks on every game that sheet showed.
 
 ## The quick view
 

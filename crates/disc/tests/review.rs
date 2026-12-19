@@ -9,6 +9,7 @@ use std::process::Command;
 use serde_json::{json, Value};
 
 use disc::publish::{self, Error, Published};
+use disc::review::{Ask, Reply, Site};
 use disc::takedowns::{self, Gone};
 use disc::verdicts::{self, Verdict};
 use disc::{batch, cores, lists, pixels, run, sheet, systems, takes};
@@ -233,6 +234,100 @@ fn the_page_holds_suggestions_apart_from_marks() {
     let page = page();
     assert_eq!(page["marks"], json!({}));
     assert_eq!(page["suggest"][format!("nes:{}:title:*", s.a)]["verdict"], "none");
+}
+
+// -- the page served (picture-disc review) -------------------------------------------------------
+
+const HOST: &str = "192.168.1.2:8450";
+
+fn ask(site: &Site, method: &str, url: &str, body: &str) -> Reply {
+    site.answer(&Ask { method, url, host: HOST, asked: method == "POST", body })
+}
+
+#[test]
+fn the_served_page_takes_a_games_marks_as_they_are_made() {
+    let s = Sheet::new("served");
+    let site = Site::new(&s.work, "nes", HOST, false);
+    assert_eq!((ask(&site, "GET", "/", "").status, ask(&site, "GET", "/", "").what.as_str()), (302, "/nes"));
+    let page = || sheet::page_data(&String::from_utf8(ask(&site, "GET", "/nes", "").body).unwrap()).unwrap();
+    assert_eq!((page()["live"].clone(), page()["id"].clone(), page()["marks"].clone()), (json!(true), json!("live-nes"), json!({})));
+    let other = v("gb", &rep("d", 40), "title", "*", "none", "", "");
+    let was = v("nes", &s.a, "snap", &rep("2", 16), "bad", "", "");
+    verdicts::write(&s.work.join("verdicts.tsv"), &[other.clone(), was]).unwrap();
+    let new = v("nes", &s.a, "title", "*", "none", "", "");
+    let sent = format!("{}\n# sheet: nes:{}\n{}\n", verdicts::HEADER, s.a, new.line());
+    assert_eq!(ask(&site, "POST", "/marks", &sent).status, 200);
+    assert_eq!(verdicts::read(&s.work.join("verdicts.tsv")).unwrap(), [other.clone(), new]); // the game's old mark went, the other game's stayed
+    assert_eq!(page()["marks"][format!("nes:{}:title:*", s.a)]["verdict"], "none");
+    let marks: Value = serde_json::from_slice(&ask(&site, "GET", "/nes/marks", "").body).unwrap();
+    assert_eq!(marks, page()["marks"]);
+    assert_eq!(ask(&site, "POST", "/marks", &format!("# sheet: nes:{}\n", s.a)).status, 200); // and undone
+    assert_eq!(verdicts::read(&s.work.join("verdicts.tsv")).unwrap(), [other]);
+}
+
+#[test]
+fn the_server_gives_out_frames_and_nothing_else() {
+    let s = Sheet::new("served-only");
+    let site = Site::new(&s.work, "nes", HOST, false);
+    let folder = s.work.join("frames/nes").join(&s.a);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("abc1.png"), b"png").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"no").unwrap();
+    let frame = format!("/frames/nes/{}/abc1.png", s.a);
+    assert_eq!(ask(&site, "GET", &frame, ""), Reply { status: 200, what: "image/png".into(), body: b"png".to_vec() });
+    let (text, up) = (format!("/frames/nes/{}/notes.txt", s.a), format!("/frames/nes/{}/../../x.png", s.a));
+    for url in [text.as_str(), up.as_str(), "/verdicts.tsv", "/frames/nes/../abc1.png", "/frames/../x/abc1.png", "/nosuch", "/marks"] {
+        assert_eq!(ask(&site, "GET", url, "").status, 404, "{url}");
+    }
+    let sent = format!("# sheet: nes:{}\n", s.a);
+    let from = |host, asked, body| site.answer(&Ask { method: "POST", url: "/marks", host, asked, body }).status;
+    assert_eq!(from("elsewhere.example", true, sent.as_str()), 403);
+    assert_eq!(from(HOST, false, sent.as_str()), 403);
+    let unnamed = v("nes", &s.a, "title", "*", "none", "", "").line();
+    let missing = format!("# sheet: nes:{}\n", rep("e", 40));
+    for bad in ["", "nonsense", unnamed.as_str(), missing.as_str(), "# sheet: ../x:0000000000000000000000000000000000000000\n"] {
+        assert_eq!(from(HOST, true, bad), 400, "{bad}");
+    }
+    assert!(!s.work.join("verdicts.tsv").exists());
+}
+
+#[test]
+fn the_server_answers_over_a_connection_kept_open() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let s = Sheet::new("served-tcp");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let site = Site::new(&s.work, "nes", &at.to_string(), false);
+    std::thread::spawn(move || disc::review::serve(site, &listener));
+    let idle: Vec<_> = (0..12).map(|_| std::net::TcpStream::connect(at).unwrap()).collect(); // as a browser opens ahead
+    let mut to = std::net::TcpStream::connect(at).unwrap();
+    to.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    let mut from = BufReader::new(to.try_clone().unwrap());
+    let body = format!("# sheet: nes:{}\n{}\n", s.a, v("nes", &s.a, "title", "*", "none", "", "").line());
+    let post = format!("POST /marks HTTP/1.1\r\nhost: {at}\r\nx-picture-disc: 1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    for (request, want) in [
+        (post, "200"),
+        (format!("GET /nes HTTP/1.1\r\nHost: {at}\r\nAccept-Encoding: gzip\r\n\r\n"), "200"),
+        ("GET / HTTP/1.1\r\n\r\n".into(), "403"),
+    ] {
+        to.write_all(request.as_bytes()).unwrap();
+        let (mut first, mut length) = (String::new(), 0);
+        from.read_line(&mut first).unwrap();
+        assert_eq!(first.split(' ').nth(1).unwrap().trim(), want);
+        loop {
+            let mut l = String::new();
+            from.read_line(&mut l).unwrap();
+            if l == "\r\n" {
+                break;
+            }
+            if let Some(n) = l.strip_prefix("Content-Length: ") {
+                length = n.trim().parse().unwrap();
+            }
+        }
+        from.read_exact(&mut vec![0; length]).unwrap();
+    }
+    assert_eq!(verdicts::read(&s.work.join("verdicts.tsv")).unwrap().len(), 1);
+    drop(idle);
 }
 
 #[test]

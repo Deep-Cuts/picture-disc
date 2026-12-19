@@ -173,7 +173,7 @@ fn page_id() -> String {
 }
 
 /// Verdicts on the dumps shown, by "system:sha1:kind:take", as the page holds its marks.
-fn keyed(lines: &[Verdict], shown: &BTreeSet<(&str, &str)>) -> Map<String, Value> {
+pub fn keyed(lines: &[Verdict], shown: &BTreeSet<(&str, &str)>) -> Map<String, Value> {
     let mut out = Map::new();
     for v in lines.iter().filter(|v| shown.contains(&(v.system.as_str(), v.sha1.as_str()))) {
         let key = [&v.system, &v.sha1, &v.kind, &v.take].map(String::as_str).join(":");
@@ -246,6 +246,29 @@ impl Rng {
     }
 }
 
+/// The page itself. `live` is one picture-disc review serves: it sends each game's marks back as they
+/// are made, so its id is its system's and stays the same each time it is loaded.
+pub fn html(work: &Path, out: &Path, system: Option<&str>, picked: &[Value], sample: bool, live: bool) -> Result<String, String> {
+    let lines = |name: &str| {
+        let path = work.join(name);
+        if path.is_file() {
+            verdicts::read(&path)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let mut page = data(work, out, picked, &lines("verdicts.tsv")?, sample);
+    let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
+    page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
+    if live {
+        page["id"] = format!("live-{}", system.unwrap_or("all")).into();
+        page["live"] = true.into();
+    }
+    let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
+    let title = format!("Picture Disc contact sheet: {}", system.unwrap_or("every system"));
+    Ok(TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob))
+}
+
 /// Write the contact sheet; returns its path and how many dumps it shows. `sample` picks
 /// that many dumps at random (the 200-take check before a first release); `by_game` shows a game's
 /// best copy, not every file (games::one_a_game). Err for a verdicts.tsv or games list it can't read.
@@ -269,20 +292,7 @@ pub fn build(
         Some(o) => o.to_path_buf(),
         None => work.join(format!("sheet-{}{}.html", system.unwrap_or("all"), if sample.is_some_and(|k| k > 0) { "-sample" } else { "" })),
     };
-    let lines = |name: &str| {
-        let path = work.join(name);
-        if path.is_file() {
-            verdicts::read(&path)
-        } else {
-            Ok(Vec::new())
-        }
-    };
-    let mut page = data(work, &resolve(&out), &picked, &lines("verdicts.tsv")?, sample.is_some());
-    let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
-    page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
-    let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
-    let title = format!("Picture Disc contact sheet: {}", system.unwrap_or("every system"));
-    let html = TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob);
+    let html = html(work, &resolve(&out), system, &picked, sample.is_some(), false)?;
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
