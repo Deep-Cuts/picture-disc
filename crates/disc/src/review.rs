@@ -1,0 +1,239 @@
+//! The review page over your own network (`picture-disc review`), so a phone can open it.
+//!
+//! It is the contact sheet (sheet.rs) written fresh on every load, with marks that come back by
+//! themselves: the page sends a game's marks as they are made, in the file Save would have written,
+//! and they join the work folder's verdicts.tsv as `verdicts import` joins them.
+//!
+//! - `/<system>` is a system's page, `/` goes to the one named at the start.
+//! - `/frames/<system>/<sha1>/<take>.png` is a frame. Nothing else in the work folder is served.
+//! - `GET /<system>/marks` is the marks so far, for a page that was left open; `POST /marks` adds to them.
+//!
+//! There is no login: whoever is on the network can see the page and mark. Pages of other sites can't,
+//! even in a browser here: a request must name this server as its host, and a post must carry a header
+//! that a browser won't send to another site unasked.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::{games, sheet, systems, verdicts};
+
+/// The header a post must carry.
+const ASKED: &str = "x-picture-disc";
+const HEAD: u64 = 32 << 10; // bytes in a request's headers
+const MOST: usize = 8 << 20; // bytes in a post
+const IDLE: Duration = Duration::from_secs(60);
+const CONNECTIONS: usize = 64; // a browser opens six
+
+pub struct Site {
+    work: PathBuf,
+    first: String,
+    host: String,
+    by_game: bool,
+    marks: Mutex<()>, // held while verdicts.tsv is read and written back
+}
+
+/// What was asked, apart from the connection it came on.
+pub struct Ask<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub host: &'a str,
+    pub asked: bool,
+    pub body: &'a str,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Reply {
+    pub status: u16,
+    /// its content type, or for a 302 where to go
+    pub what: String,
+    pub body: Vec<u8>,
+}
+
+fn reply(status: u16, what: &str, body: impl Into<Vec<u8>>) -> Reply {
+    Reply { status, what: what.into(), body: body.into() }
+}
+
+fn plain(status: u16, body: &str) -> Reply {
+    reply(status, "text/plain; charset=utf-8", format!("{body}\n"))
+}
+
+fn is_sha1(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn known(system: &str) -> bool {
+    systems::systems().iter().any(|s| s.id == system)
+}
+
+impl Site {
+    pub fn new(work: &Path, first: &str, host: &str, by_game: bool) -> Site {
+        Site { work: work.into(), first: first.into(), host: host.into(), by_game, marks: Mutex::new(()) }
+    }
+
+    pub fn answer(&self, ask: &Ask) -> Reply {
+        if ask.host != self.host {
+            return plain(403, "This page is served under another address.");
+        }
+        let path = ask.url.split('?').next().unwrap_or("");
+        let parts: Vec<&str> = path.split('/').skip(1).collect();
+        let done = match (ask.method, parts.as_slice()) {
+            ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "")),
+            ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
+            ("GET", [system]) if known(system) => self.page(system),
+            ("GET", [system, "marks"]) if known(system) => self.so_far(system),
+            ("POST", ["marks"]) if ask.asked => return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
+            ("POST", ["marks"]) => Ok(plain(403, "Not from this page.")),
+            _ => Ok(plain(404, "Nothing here.")),
+        };
+        done.unwrap_or_else(|e| plain(500, &e))
+    }
+
+    fn frame(&self, system: &str, sha1: &str, name: &str) -> Reply {
+        let take = name.strip_suffix(".png").unwrap_or("");
+        if !known(system) || !is_sha1(sha1) || take.is_empty() || !take.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return plain(404, "No such frame.");
+        }
+        match std::fs::read(self.work.join("frames").join(system).join(sha1).join(name)) {
+            Ok(png) => reply(200, "image/png", png),
+            Err(_) => plain(404, "No such frame."),
+        }
+    }
+
+    fn page(&self, system: &str) -> Result<Reply, String> {
+        let mut picked = sheet::reports(&self.work, Some(system));
+        if self.by_game {
+            picked = games::one_a_game(picked, &self.work)?;
+        }
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let out = sheet::resolve(&self.work).join(system);
+        Ok(reply(200, "text/html; charset=utf-8", sheet::html(&self.work, &out, Some(system), &picked, false, true)?))
+    }
+
+    fn read(&self) -> Result<Vec<verdicts::Verdict>, String> {
+        let path = self.work.join("verdicts.tsv");
+        if path.is_file() {
+            verdicts::read(&path)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    fn so_far(&self, system: &str) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let lines = self.read()?;
+        let of = lines.iter().filter(|v| v.system == system).map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
+        Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
+    }
+
+    /// Join what the page sent to verdicts.tsv: the file Save writes, naming only the games it is about.
+    fn mark(&self, body: &str) -> Result<(), String> {
+        let new = verdicts::parse(body, "marks")?;
+        let shown = verdicts::sheet_dumps(body);
+        if shown.is_empty() || new.iter().any(|v| !shown.contains(&(v.system.clone(), v.sha1.clone()))) {
+            return Err("marks on a game the sheet line doesn't name".into());
+        }
+        if let Some((system, sha1)) = shown.iter().find(|(system, sha1)| {
+            !known(system)
+                || !is_sha1(sha1)
+                || !self.work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json")).is_file()
+        }) {
+            return Err(format!("no captures of {system} {sha1} here"));
+        }
+        let problems = verdicts::check(&new, None);
+        if !problems.is_empty() {
+            return Err(problems.join("\n"));
+        }
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        verdicts::write(&self.work.join("verdicts.tsv"), &verdicts::merge(&self.read()?, &new, &shown)).map_err(|e| e.to_string())
+    }
+}
+
+/// One request off a connection: None when it closed, or sent what isn't a request.
+struct Request {
+    method: String,
+    url: String,
+    heads: HashMap<String, String>, // names in lower case
+    body: String,
+}
+
+fn request(from: &mut impl BufRead) -> Option<Request> {
+    let mut head = from.by_ref().take(HEAD);
+    let mut line = || {
+        let mut l = String::new();
+        head.read_line(&mut l).ok()?;
+        l.ends_with('\n').then(|| l.trim_end().to_string())
+    };
+    let first = line()?;
+    let mut words = first.split(' ');
+    let (method, url) = (words.next()?.to_string(), words.next()?.to_string());
+    words.next().filter(|v| *v == "HTTP/1.1")?;
+    let mut heads = HashMap::new();
+    loop {
+        let l = line()?;
+        if l.is_empty() {
+            break;
+        }
+        let (name, value) = l.split_once(':')?;
+        heads.insert(name.to_ascii_lowercase(), value.trim().to_string());
+    }
+    if heads.contains_key("transfer-encoding") {
+        return None; // a browser sends a text whole, with its length
+    }
+    let n: usize = heads.get("content-length").map_or(Some(0), |n| n.parse().ok()).filter(|n| *n <= MOST)?;
+    let mut body = vec![0; n];
+    from.read_exact(&mut body).ok()?;
+    Some(Request { method, url, heads, body: String::from_utf8(body).ok()? })
+}
+
+fn respond(to: &mut impl Write, mut r: Reply, gzip: bool) -> std::io::Result<()> {
+    let mut heads = format!("HTTP/1.1 {}\r\nX-Content-Type-Options: nosniff\r\n", r.status);
+    heads += &format!("{}: {}\r\n", if r.status == 302 { "Location" } else { "Content-Type" }, r.what);
+    // A take's id is its picture's own, so a frame never changes.
+    let png = r.what == "image/png";
+    heads += if png { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: no-store\r\n" };
+    if gzip && !png && r.body.len() > 1000 {
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&r.body)?;
+        r.body = z.finish()?;
+        heads += "Content-Encoding: gzip\r\n";
+    }
+    heads += &format!("Content-Length: {}\r\n\r\n", r.body.len());
+    to.write_all(&[heads.as_bytes(), &r.body].concat())
+}
+
+/// Answer what comes on one connection until it closes or is quiet for IDLE.
+fn talk(site: &Site, stream: TcpStream) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(IDLE))?;
+    stream.set_write_timeout(Some(IDLE))?;
+    stream.set_nodelay(true)?;
+    let mut to = stream.try_clone()?;
+    let mut from = BufReader::new(stream);
+    while let Some(r) = request(&mut from) {
+        let head = |name: &str| r.heads.get(name).map_or("", String::as_str);
+        let ask = Ask { method: &r.method, url: &r.url, host: head("host"), asked: r.heads.contains_key(ASKED), body: &r.body };
+        respond(&mut to, site.answer(&ask), head("accept-encoding").contains("gzip"))?;
+    }
+    Ok(())
+}
+
+/// Serve until stopped, each connection on a thread of its own.
+pub fn serve(site: Site, listener: &TcpListener) {
+    let site = Arc::new(site);
+    let open = Arc::new(());
+    for stream in listener.incoming().flatten() {
+        if Arc::strong_count(&open) > CONNECTIONS {
+            continue; // dropped, so closed
+        }
+        let (site, open) = (site.clone(), open.clone());
+        std::thread::spawn(move || {
+            let _open = open;
+            let _ = talk(&site, stream); // the phone went away
+        });
+    }
+}

@@ -29,6 +29,8 @@ enum Cmd {
     Batch(BatchArgs),
     /// write a contact sheet of takes to review (static HTML)
     Sheet(SheetArgs),
+    /// serve the review page, so a phone on your network can open it and its marks save as you go
+    Review(ReviewArgs),
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
     #[command(subcommand)]
     Verdicts(VerdictsCmd),
@@ -155,6 +157,22 @@ struct SheetArgs {
     /// where to write it (default sheet-<system>.html in the work folder)
     #[arg(long, value_name = "FILE")]
     out: Option<PathBuf>,
+    /// work folder (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    work: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct ReviewArgs {
+    /// the system / opens on; the others are at /<system>
+    #[arg(long, value_parser = system_names())]
+    system: String,
+    /// the address to serve on: this machine's own on your network, or nothing but this machine can reach it
+    #[arg(long, value_name = "IP:PORT", default_value = "127.0.0.1:8450")]
+    listen: std::net::SocketAddr,
+    /// one card a game, its best copy's, by the games lists in <work>/games
+    #[arg(long)]
+    by_game: bool,
     /// work folder (or PICTURE_DISC_WORK)
     #[arg(long)]
     work: Option<PathBuf>,
@@ -867,6 +885,20 @@ fn cmd_sheet(a: SheetArgs) -> i32 {
     0
 }
 
+fn cmd_review(a: ReviewArgs) -> i32 {
+    let work = work_folder(a.work.as_deref());
+    let listener = match std::net::TcpListener::bind(a.listen) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("review: {}: {e}", a.listen);
+            return 1;
+        }
+    };
+    println!("review: http://{}/ (marks go to {})", a.listen, work.join("verdicts.tsv").display());
+    crate::review::serve(crate::review::Site::new(&work, &a.system, &a.listen.to_string(), a.by_game), &listener);
+    1
+}
+
 fn ask(question: &str) -> bool {
     use std::io::Write;
     print!("{question} [y/N] ");
@@ -1308,6 +1340,7 @@ pub fn main() -> i32 {
         Cmd::Batch(a) => cmd_batch(a),
         Cmd::Cost(a) => cmd_cost(a),
         Cmd::Sheet(a) => cmd_sheet(a),
+        Cmd::Review(a) => cmd_review(a),
         Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
         Cmd::Verdicts(VerdictsCmd::Check { files }) => cmd_verdicts_check(&files),
         Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),

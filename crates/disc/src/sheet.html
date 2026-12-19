@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__TITLE__</title>
 <style>
 /* A contact sheet: Liner Notes' dark sleeve and amber accent, frames at whole-pixel sizes. */
@@ -171,10 +171,25 @@ body.quick .head h2 { font-size: 24px; }
 .lifted { opacity: .35; }
 .over { outline: 3px solid var(--accent) !important; outline-offset: 1px; }
 body.dragging .slot .x, body.dragging .card .to { opacity: 0; }
+body.dragging, body.dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; border-radius: 4px; opacity: .92;
+         box-shadow: 0 0 0 2px var(--accent), 0 14px 34px rgba(0, 0, 0, .6); }
+/* A finger on a placed picture drags it; on a turned-down one it drags up and scrolls the strip sideways. */
+.slot.full { touch-action: none; }
+.card { touch-action: pan-x; }
+.slot, .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.viewer { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          gap: 18px; padding: 16px; background: rgba(8, 7, 5, .93); }
+.viewer[hidden] { display: none; }
+.viewer img { border-radius: 4px; image-rendering: pixelated; }
+.viewer .acts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.viewer .acts button { border: 1px solid var(--line2); border-radius: 999px; padding: 13px 20px; background: var(--panel2); font-size: 15px; }
 body.quick main { padding-bottom: 130px; }
 .done-bar { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; align-items: center; gap: 12px; padding: 12px 28px;
             background: rgba(14, 12, 10, .96); border-top: 1px solid var(--line); }
 body.quick .done-bar { display: flex; }
+.done-bar .short { display: none; }
 .done-bar .tip { flex: 1; text-align: center; font-size: 13px; color: var(--dim); }
 .done-bar .chip-btn { padding: 11px 18px; font-size: 14px; }
 .done-bar .big { border: 0; border-radius: 10px; padding: 15px 64px; font: 700 19px/1 var(--sans); background: var(--good); color: #0f1a0e; }
@@ -184,6 +199,57 @@ body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden;
 .end h2 { font: 600 22px var(--serif); color: var(--text); }
 .end .act { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
 .more { height: 1px; }
+.save.waiting { background: var(--bad); color: #220a0a; }
+body.live .save.clean { background: transparent; }
+body.live .save b { display: none; }
+@media (hover: none) {
+  .slot .x { opacity: 1; }
+  .slot .x::after { content: ""; position: absolute; inset: -8px; }
+  .card .to { display: none; }
+}
+/* A phone: everything on one screen, so a drag never has to scroll. fit() picks the sizes. */
+@media (max-width: 700px), (max-height: 500px) {
+  html, body { overscroll-behavior: none; }
+  .brand, .meta, #mode, #filter, body.quick .where, .done-bar .tip, .done-bar .long, .bucket h3 small, .pool h3 small, .head .id,
+  .head .ai i { display: none; }
+  .bar { gap: 10px; padding: 7px 12px; padding-top: max(7px, env(safe-area-inset-top)); }
+  .meter { width: 70px; }
+  .done-bar .short { display: inline; }
+  .save { padding: 5px 10px; font-size: 12px; }
+  body.quick main { padding: 0 12px calc(72px + env(safe-area-inset-bottom)); }
+  body.quick .dump { padding: 6px 0 0; }
+  .head { gap: 8px; margin-bottom: 6px; align-items: center; }
+  body.quick .head h2 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .head .ai { flex: none; margin-left: auto; }
+  .board { gap: 8px; }
+  .bucket h3 { display: flex; align-items: center; min-height: 28px; margin: 0 0 5px; }
+  .need { margin-left: auto; padding: 6px 12px; }
+  .slots { gap: 8px; justify-content: start; }
+  .slot { font-size: 12px; }
+  .pool { margin-top: 8px; padding: 7px 10px 9px; min-height: 0; }
+  .pool h3 { margin-bottom: 5px; font-size: 12px; }
+  .cards { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; min-height: 40px; scrollbar-width: none; }
+  .card { flex: none; }
+  .done-bar { gap: 8px; padding: 9px 12px calc(9px + env(safe-area-inset-bottom)); }
+  .done-bar .chip-btn { padding: 0 13px; height: 50px; font-size: 14px; color: var(--text); }
+  .done-bar .big { flex: 1; height: 50px; padding: 0; }
+  .toast { bottom: calc(80px + env(safe-area-inset-bottom)); width: max-content; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  body.quick .dump { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: stretch; }
+  .head { grid-column: 1 / -1; }
+  .bucket .need { margin-left: 8px; padding: 6px 9px; font-size: 11px; }
+  .pool { margin-top: 0; position: relative; }
+  .cards { position: absolute; inset: 30px 10px 8px; flex-wrap: wrap; align-content: flex-start; overflow: hidden auto; }
+  .card { touch-action: pan-y; }
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .board { flex-direction: column; }
+  .bucket { width: 100%; }
+  .bucket.title { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 12px; }
+  .bucket.title h3 { flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; }
+  .bucket.title .need { margin-left: 0; }
+}
 </style>
 </head>
 <body>
@@ -199,11 +265,13 @@ body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden;
 <main id="sheet"></main>
 <div class="picker" id="picker" hidden></div>
 <div class="toast" id="toast"></div>
+<div class="viewer" id="viewer" hidden></div>
 <footer class="done-bar">
-  <button class="chip-btn" id="back" title="Left arrow">&larr; Back</button>
-  <button class="chip-btn nothing" id="nothing" title="B">Nothing usable here</button>
+  <button class="chip-btn" id="back" title="Left arrow" aria-label="Back">&larr;<span class="long"> Back</span></button>
+  <button class="chip-btn" id="undo" title="U" aria-label="Undo">&#8630;<span class="long"> Undo</span></button>
+  <button class="chip-btn nothing" id="nothing" title="B" aria-label="Nothing usable here"><span class="long">Nothing usable here</span><span class="short">None</span></button>
   <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>U</kbd> undoes.</span>
-  <button class="chip-btn" id="skip" title="Right arrow">Skip &rarr;</button>
+  <button class="chip-btn" id="skip" title="Right arrow">Skip<span class="long"> &rarr;</span></button>
   <button class="big" id="finish">Done</button>
 </footer>
 <footer class="keys sheet-keys">
@@ -251,18 +319,22 @@ const h = (tag, attrs = {}, ...kids) => {
 // marks: "system:sha1:kind:take" -> {verdict, reason, ref, day}; the file's verdicts first, then this sheet's own.
 // The view (quick or whole sheet, the game it is at, sizes, the filter) is remembered beside them.
 const saved = JSON.parse(localStorage.getItem(STORE) || "null") || {};
-const marks = saved.marks || {...DATA.marks};
+// A page picture-disc review serves (LIVE) holds the file's marks as they were when it loaded, and
+// remembers only the games whose marks haven't reached it: waiting is "system:sha1" -> {mark key: mark}.
+const LIVE = !!DATA.live;
+const waiting = LIVE && saved.waiting || {};
+const marks = LIVE ? {...DATA.marks} : saved.marks || {...DATA.marks};
 let unsaved = saved.unsaved || 0;
 let zoom = saved.zoom || 1;           // the whole sheet's size
 let qzoom = saved.qzoom || 1;         // the quick view's, on top of fitting the window
 let quick = saved.quick !== false;
 let at = Number.isInteger(saved.at) ? Math.min(Math.max(saved.at, 0), N) : -1;   // the quick view's game; N is the end
-let filtering = !!saved.filtering;
+let filtering = saved.filtering ?? LIVE;
 function persist() {
   try {
-    localStorage.setItem(STORE, JSON.stringify({marks, unsaved, zoom, qzoom, quick, at, filtering, drafts}));
+    localStorage.setItem(STORE, JSON.stringify({...(LIVE ? {waiting} : {marks, unsaved}), zoom, qzoom, quick, at, filtering, drafts}));
   } catch (e) {   // the browser's storage is full: the marks live on in this tab until saved
-    if (!persist.warned) note("The browser can't remember more marks for this page. Save now and import them.");
+    if (!persist.warned) note(LIVE ? "The browser can't remember this page's place." : "The browser can't remember more marks for this page. Save now and import them.");
     persist.warned = true;
   }
 }
@@ -297,9 +369,66 @@ function change(d, edits) {
   delete drafts[dumpKey(d)];
   if (undos.length > 2000) undos.shift();
   unsaved += n;
+  send(d);
   persist();
   paint(d);
   return n;
+}
+
+// A game's marks to the file, at once. While the PC can't be reached they wait in the browser, and go when it can.
+let sending = false, stuck = false, again;
+function marksOf(d) {
+  return Object.fromEntries(keysOf(d).filter((k) => marks[k]).map((k) => [k, marks[k]]));
+}
+function send(d) {
+  if (!LIVE) return;
+  waiting[dumpKey(d)] = marksOf(d);
+  persist();
+  flush();
+}
+async function flush() {
+  clearTimeout(again);
+  const keys = Object.keys(waiting).slice(0, 200);
+  if (!LIVE || sending || !keys.length) return status();
+  sending = true;
+  const sent = keys.map((k) => waiting[k]);
+  const lines = sent.flatMap((m) => Object.entries(m).map(lineOf));
+  let wrong = "";
+  try {
+    const body = [DATA.header, `# sheet: ${keys.join(" ")}`, ...lines].join("\n") + "\n";
+    const r = await fetch("marks", {method: "POST", headers: {"X-Picture-Disc": "1"}, body, signal: AbortSignal.timeout(10000)});
+    if (!r.ok) wrong = `The PC refused the last marks: ${await r.text()}`;
+    else keys.forEach((k, i) => { if (waiting[k] === sent[i]) delete waiting[k]; });   // marked again meanwhile: goes next
+    stuck = !r.ok;
+  } catch (e) {
+    stuck = true;
+  }
+  sending = false;
+  persist();
+  status();
+  if (wrong) note(wrong);
+  if (stuck) again = setTimeout(flush, 5000);
+  else if (Object.keys(waiting).length) flush();
+}
+
+// Back on a page left open: what was marked elsewhere since.
+async function refresh() {
+  await flush();
+  if (Object.keys(waiting).length) return;
+  let now;
+  try {
+    const r = await fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)});
+    if (!r.ok) return;
+    now = await r.json();
+  } catch (e) { return; }
+  if (Object.keys(waiting).length || carried || picking) return;
+  if (JSON.stringify(Object.entries(now).sort()) === JSON.stringify(Object.entries(marks).sort())) return;
+  for (const k of Object.keys(marks)) delete marks[k];
+  Object.assign(marks, now);
+  undos.length = 0;
+  for (const d of DATA.dumps) paint(d, true);
+  relayout();
+  status();
 }
 
 function undo() {
@@ -313,6 +442,7 @@ function undo() {
   if (u.draft) drafts[key] = u.draft;
   else delete drafts[key];
   unsaved += Object.keys(u.before).length;
+  if (Object.keys(u.before).length) send(DATA.dumps[u.di]);
   persist();
   paint(DATA.dumps[u.di]);
   if (quick) show(u.di);
@@ -477,8 +607,16 @@ document.getElementById("meta").textContent =
 function status() {
   document.getElementById("meter").style.width = N ? `${(100 * doneCount) / N}%` : "0";
   document.getElementById("done").textContent = `${doneCount} of ${N} reviewed`;
+  const btn = document.getElementById("save");
+  if (LIVE) {
+    const n = Object.keys(waiting).length;
+    btn.textContent = !n ? "Saved" : stuck ? `${n} waiting for the PC` : "Saving";
+    btn.classList.toggle("waiting", stuck && n > 0);
+    btn.classList.toggle("clean", !stuck || !n);
+    return;
+  }
   document.getElementById("unsaved").textContent = unsaved;
-  document.getElementById("save").classList.toggle("clean", !unsaved);
+  btn.classList.toggle("clean", !unsaved);
 }
 
 function setFocus(i, scroll = true) {
@@ -612,65 +750,109 @@ function finish(b) {
 }
 const nothing = () => finish({title: [], snap: [], more: []});
 
-let lifted = null;   // the take being dragged
-function lift(el, take) {
-  el.setAttribute("draggable", "true");
-  el.addEventListener("dragstart", (e) => {
-    lifted = take;
-    e.dataTransfer.setData("text/plain", take);
-    e.dataTransfer.effectAllowed = "move";
+// Dragging, with a mouse or a finger: a picture follows the pointer once it has moved a little, and lands in
+// the place under it (data-drop: "title:0", "snap:2", "pool"). Let go without moving and it opens large.
+let carried = null;   // the take being dragged
+function lift(el, d, take) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button || !e.isPrimary || e.target.closest("button")) return;
     const img = el.querySelector("img");
-    e.dataTransfer.setDragImage(img, img.width / 2, img.height / 2);
-    setTimeout(() => { el.classList.add("lifted"); document.body.classList.add("dragging"); });
+    let ghost = null, over = null;
+    const stop = new AbortController();
+    const on = (name, go) => window.addEventListener(name, (m) => { if (m.pointerId === e.pointerId) go(m); }, {signal: stop.signal});
+    const end = () => {
+      stop.abort();
+      if (ghost) ghost.remove();
+      if (over) over.classList.remove("over");
+      el.classList.remove("lifted");
+      document.body.classList.remove("dragging");
+      carried = null;
+    };
+    on("pointermove", (m) => {
+      if (!ghost) {
+        const x = Math.abs(m.clientX - e.clientX), y = Math.abs(m.clientY - e.clientY);
+        if (Math.hypot(x, y) < 7) return;
+        if (e.pointerType === "touch" && (x > y ? "pan-x" : "pan-y") === getComputedStyle(el).touchAction) return end();   // scrolling
+        carried = take;
+        ghost = img.cloneNode();
+        ghost.className = "ghost";
+        const grow = Math.max(1, 110 / img.width);
+        ghost.width = img.width * grow;
+        ghost.height = img.height * grow;
+        document.body.append(ghost);
+        el.classList.add("lifted");
+        document.body.classList.add("dragging");
+      }
+      ghost.style.transform = `translate(${m.clientX - ghost.width / 2}px, ${m.clientY - ghost.height / 2}px)`;
+      const at = document.elementFromPoint(m.clientX, m.clientY);
+      const to = at && at.closest("[data-drop]");
+      if (to === over) return;
+      if (over) over.classList.remove("over");
+      if (to) to.classList.add("over");
+      over = to;
+    });
+    on("pointerup", () => {
+      const to = over;
+      end();
+      if (!to) return;
+      const [kind, i] = to.dataset.drop.split(":");
+      // Not before the touch is over: with its picture redrawn away under it, the browser eats the next tap.
+      setTimeout(() => move(d, take, kind === "pool" ? null : kind, Number(i)));
+    });
+    on("pointercancel", end);
+    // Or a quick drag counts as a flicked scroll, and the next tap only stops it.
+    el.addEventListener("touchmove", (m) => { if (ghost && m.cancelable) m.preventDefault(); }, {signal: stop.signal, passive: false});
   });
-  el.addEventListener("dragend", () => { lifted = null; el.classList.remove("lifted"); document.body.classList.remove("dragging"); });
+  el.addEventListener("click", (e) => { if (!e.target.closest("button")) view(d, take); });
   return el;
 }
 
-function drop(el, d, kind, i) {
-  el.addEventListener("dragover", (e) => {
-    if (!lifted) return;
-    e.preventDefault();
-    e.stopPropagation();
-    for (const o of main.querySelectorAll(".over")) if (o !== el) o.classList.remove("over");
-    el.classList.add("over");
-  });
-  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); });
-  el.addEventListener("drop", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const take = lifted;
-    lifted = null;
-    document.body.classList.remove("dragging");
-    el.classList.remove("over");
-    if (take) move(d, take, kind, i);
-  });
-  return el;
+// One picture as large as fits, with what a drag does as buttons.
+const viewer = document.getElementById("viewer");
+function view(d, take) {
+  const t = pictures(d).get(take);
+  const b = buckets(d);
+  const s = Math.min((innerWidth - 32) / d.w, (innerHeight - 170) / d.h);
+  const go = (word, kind) => h("button", {type: "button", onclick: () => move(d, take, kind)}, word);
+  viewer.replaceChildren(
+    h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "", draggable: "false"}),
+    h("div", {class: "acts"}, b.title.includes(take) ? null : go("Use as title", "title"), b.snap.includes(take) ? null : go("Use as gameplay", "snap"),
+      b.title.includes(take) || b.snap.includes(take) ? go("Take it out", null) : null, h("button", {type: "button"}, "Close")));
+  viewer.hidden = false;
+}
+viewer.addEventListener("click", () => { viewer.hidden = true; });
+
+// The height of the title's place. On a phone held upright that is one of three rows with gameplay's two;
+// anywhere else it is as tall as both rows of gameplay, and they fill the window above the rest.
+const small = matchMedia("(max-width: 700px), (max-height: 500px)");
+function fit(d) {
+  const ar = d.w / d.h;
+  const W = document.documentElement.clientWidth;
+  if (small.matches && W <= innerHeight) return {title: Math.max(84, Math.min((innerHeight - 318) / 3, (W - 32) / (2 * ar))), gap: 8, card: 76, upright: true};
+  if (small.matches) return {title: Math.max(130, Math.min(innerHeight - 192, (W * .7 - 44) / (2 * ar))), gap: 8, card: 66};
+  return {title: Math.max(220, Math.min(innerHeight - 450, (W - 56 - 40 - 12) / (2 * ar))) * qzoom, gap: 12, card: Math.min(130, d.h) * qzoom};
 }
 
-// The title's place is as tall as two rows of gameplay, and both fill the window above the rest.
 function board(d, di) {
   const b = buckets(d);
   const all = pictures(d);
   const ar = d.w / d.h;
-  const wide = document.documentElement.clientWidth - 56 - 40 - 12;
-  const tall = Math.max(220, Math.min(innerHeight - 450, wide / (2 * ar))) * qzoom;
+  const {title: tall, gap, card: low, upright} = fit(d);
   const img = (t, height) => h("img", {src: t.src, width: Math.round(height * ar), height: Math.round(height), alt: "", decoding: "async",
                                        draggable: "false", class: height >= d.h ? "px" : null});
   const slot = (kind, i, height, empty) => {
     const t = all.get(b[kind][i]);
     const size = `width:${Math.round(height * ar)}px;height:${Math.round(height)}px`;
-    const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`}, t ? img(t, height) : empty,
+    const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`, "data-drop": `${kind}:${i}`}, t ? img(t, height) : empty,
       kind === "snap" ? h("span", {class: "n"}, i + 1) : null,
       t ? h("button", {type: "button", class: "x", title: "Take it out", onclick: () => move(d, t.take)}, "\u00d7") : null);
-    return drop(t ? lift(el, t.take) : el, d, kind, i);
+    return t ? lift(el, d, t.take) : el;
   };
-  const half = (tall - 12) / 2;
+  const half = upright ? tall : (tall - gap) / 2;
   const left = [...all.values()].filter((t) => !b.title.includes(t.take) && !b.snap.includes(t.take));
-  const small = Math.min(130, d.h) * qzoom;
-  const card = (t) => lift(h("div", {class: "card", "data-take": t.take}, img(t, small),
+  const card = (t) => lift(h("div", {class: "card", "data-take": t.take}, img(t, low),
     t.reasons ? h("span", {class: "why"}, t.reasons[0]) : t.by ? h("span", {class: "why by"}, `by ${t.by}`) : null,
-    h("span", {class: "to"}, KINDS.map((kind) => h("button", {type: "button", onclick: () => move(d, t.take, kind)}, kindName(kind))))), t.take);
+    h("span", {class: "to"}, KINDS.map((kind) => h("button", {type: "button", onclick: () => move(d, t.take, kind)}, kindName(kind))))), d, t.take);
   // An empty bucket needs one whatever the button says.
   const flag = (kind, word, key) => h("button", {type: "button", class: "need", title: key, onclick: () => need(d, kind),
     "aria-pressed": String(!b[kind].length || b.more.includes(kind))}, word);
@@ -679,13 +861,13 @@ function board(d, di) {
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
-      suggested(d) ? h("span", {class: "ai"}, "picked by AI, not saved until Done") : null),
+      suggested(d) ? h("span", {class: "ai"}, "picked by AI", h("i", {}, ", not saved until Done")) : null),
     h("div", {class: "board"},
-      h("div", {class: "bucket"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
+      h("div", {class: "bucket title"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
       h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal"), flag("snap", "Still needs gameplay", "N")),
         h("div", {class: "slots", style: "grid-template-columns:auto auto"}, [0, 1, 2, 3].map((i) => slot("snap", i, half, "Drop gameplay here"))))),
-    drop(h("div", {class: "pool"}, h("h3", {}, "Turned down", h("small", {}, left.length ? "drag one up to use it" : "nothing here")),
-      h("div", {class: "cards"}, left.map(card))), d, null));
+    h("div", {class: "pool", "data-drop": "pool"}, h("h3", {}, "Turned down", h("small", {}, left.length ? "drag one up to use it" : "nothing here")),
+      h("div", {class: "cards"}, left.map(card))));
   paint(d);
   return d.el;
 }
@@ -716,9 +898,10 @@ function show(i, top = true) {
   if (at >= N) {
     main.replaceChildren(h("div", {class: "end"},
       h("h2", {}, filtering ? "Nothing left to review" : "That was the last game"),
-      h("p", {}, `${doneCount} of ${N} games reviewed${unsaved ? `, ${unsaved} marks not saved yet` : ""}.`),
+      h("p", {}, `${doneCount} of ${N} games reviewed${unsaved && !LIVE ? `, ${unsaved} marks not saved yet` : ""}.`),
       h("div", {class: "act"}, h("button", {type: "button", class: "chip-btn", onclick: back}, "Back a game (\u2190)"),
-        h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
+        doneCount < N ? h("button", {type: "button", class: "chip-btn", onclick: () => show(firstLeft(0))}, `Go to the ${N - doneCount} left`) : null,
+        LIVE ? null : h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
     return;
   }
   const d = DATA.dumps[at];
@@ -834,10 +1017,14 @@ function setMode(q) {
   }
 }
 
+function firstLeft(none) {
+  const i = DATA.dumps.findIndex((d) => !reviewed(d));
+  return i < 0 ? none : i;
+}
+
 function start() {
-  if (at >= 0 && at < N) return at;
-  for (let i = 0; i < N; i++) if (!reviewed(DATA.dumps[i])) return i;
-  return 0;
+  if (at >= 0 && at < N && !(LIVE && reviewed(DATA.dumps[at]))) return at;   // done from another device since
+  return firstLeft(0);
 }
 
 // The reason picker, for bad and for none fit.
@@ -899,7 +1086,7 @@ filterBtn.addEventListener("click", () => {
   if (di >= 0) goGrid(di);
 });
 document.getElementById("mode").addEventListener("click", () => setMode(!quick));
-for (const [id, go] of [["finish", () => finish()], ["nothing", nothing], ["back", back], ["skip", next]]) {
+for (const [id, go] of [["finish", () => finish()], ["nothing", nothing], ["back", back], ["skip", next], ["undo", undo]]) {
   document.getElementById(id).addEventListener("click", (e) => { e.currentTarget.blur(); go(); });
 }
 
@@ -911,11 +1098,9 @@ function relayout() {
   if (di >= 0) goGrid(di);
 }
 
+const lineOf = ([k, m]) => [...k.split(":"), m.verdict, m.reason || "", m.ref || "", m.day].join("\t");
 function tsv() {
-  const lines = Object.entries(marks).map(([k, m]) => {
-    const [system, sha1, kind, take] = k.split(":");
-    return [system, sha1, kind, take, m.verdict, m.reason || "", m.ref || "", m.day].join("\t");
-  }).sort();
+  const lines = Object.entries(marks).map(lineOf).sort();
   const shown = DATA.dumps.map((d) => `${d.system}:${d.sha1}`).join(" ");
   return [DATA.header, `# sheet: ${shown}`, ...lines].join("\n") + "\n";
 }
@@ -929,6 +1114,7 @@ function note(...kids) {
 }
 
 function save() {
+  if (LIVE) return flush();
   const name = `verdicts-${DATA.systems.length === 1 ? DATA.systems[0] : "all"}-${today()}.tsv`;
   const a = h("a", {href: URL.createObjectURL(new Blob([tsv()], {type: "text/tab-separated-values"})), download: name});
   document.body.append(a);
@@ -951,6 +1137,10 @@ document.addEventListener("keydown", (e) => {
     return undo();
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!viewer.hidden) {
+    viewer.hidden = true;
+    return e.preventDefault();
+  }
   if (picking) {
     if (k === "escape") picking.close(null);
     else if (k === "enter" && (picking.hot || picking.optional)) picking.close(picking.hot || "");
@@ -990,13 +1180,24 @@ document.addEventListener("keydown", (e) => {
   keys[k]();
 });
 document.addEventListener("click", (e) => { if (picking && !picker.contains(e.target)) picking.close(null); }, true);
-window.addEventListener("beforeunload", (e) => { if (unsaved) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (LIVE ? Object.keys(waiting).length : unsaved) e.preventDefault(); });
 let resized;
-window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (quick) show(at); }, 150); });
+window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (quick && !carried) show(at); }, 150); });
 
+if (LIVE) {
+  document.body.classList.add("live");
+  for (const d of DATA.dumps) {
+    const m = waiting[dumpKey(d)];
+    if (!m) continue;
+    for (const k of keysOf(d)) delete marks[k];
+    Object.assign(marks, m);
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+}
 for (const d of DATA.dumps) paint(d, true);
-setMode(quick);
+setMode(quick || small.matches);
 status();
+flush();
 </script>
 </body>
 </html>
