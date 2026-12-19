@@ -433,6 +433,98 @@ fn test_an_animated_title_it_cant_leave_is_the_title_and_not_play() {
     assert_eq!((r.play, title, snap), (None, Some(Scene::Title), None));
 }
 
+/// A Game Boy Color game behind a menu of languages: a publisher's logo fades in, the menu waits
+/// for Start for ever, the title fades in behind it, and Start leaves that for play.
+struct Menus {
+    scene: i64,
+    t: i64,
+    /// The core can save a state.
+    saves: bool,
+    shown: Vec<u8>,
+}
+
+impl Menus {
+    fn new(saves: bool) -> Menus {
+        Menus { scene: 0, t: 0, saves, shown: Vec::new() }
+    }
+}
+
+impl pick::Machine for Menus {
+    fn run(&mut self, frames: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
+        for _ in 0..frames {
+            self.t += 1;
+            let start = pressed.contains("start");
+            if self.scene == 0 && self.t > 180 || self.t > 30 && start && (1..3).contains(&self.scene) {
+                (self.scene, self.t) = (self.scene + 1, 0);
+            }
+        }
+        let mut px = vec![0xF0F0F0u32; 160 * 144];
+        // Colours come up from white over 48 frames, a step every 12.
+        let faded = |c: u32| {
+            (0..3).fold(0, |out, k| out | ((0xF0 - (0xF0 - (c >> (8 * k) & 0xFF)) * (self.t / 12 + 1).min(5) as u32 / 5) << (8 * k)))
+        };
+        let mut fill = |x: usize, y: usize, w: usize, h: usize, c: u32| (y..y + h).for_each(|y| px[y * 160 + x..y * 160 + x + w].fill(c));
+        match self.scene {
+            0 => fill(60, 60, 40, 20, faded(0xC00000)),
+            1 => (0..4).for_each(|k| fill(20, 20 + 28 * k, 60, 12, [0x2040C0, 0x202020, 0x202020, 0x202020][k])),
+            2 => {
+                for k in 0..12 {
+                    fill(10 + 12 * k, 16 + 3 * (k % 4), 9, 50, faded([0xE04040, 0x40A040, 0x4040E0][k % 3]));
+                    fill(10 + 12 * k, 90, 6, 40, faded([0x806020, 0x208080][k % 2]));
+                }
+            }
+            _ => {
+                fill(0, 0, 160, 100, 0x60A0F0);
+                fill(0, 100, 160, 44, 0x208020);
+                fill((self.t % 140) as usize, 84, 16, 16, 0xE02020);
+            }
+        }
+        self.shown = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, retro::CoreError> {
+        if !self.saves {
+            return Err(retro::CoreError("core couldn't save a state".into()));
+        }
+        Ok([self.scene, self.t].iter().flat_map(|v| v.to_le_bytes()).collect())
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), retro::CoreError> {
+        let v: Vec<i64> = state.chunks(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect();
+        (self.scene, self.t) = (v[0], v[1]);
+        self.run(0, &Default::default())
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, data: &self.shown }))
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+fn pad(system: &str, saves: bool) -> Result<(pick::Picked, Vec<pick::Line>, pick::Session<Menus>), Error> {
+    let system = disc::systems::get(system).expect("a system");
+    let mut session = pick::Session::new(Menus::new(saves), 60.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let (r, lines) = pick::pad(&mut session, 20 * 60, &[])?;
+    Ok((r, lines, session))
+}
+
+#[test]
+fn test_a_title_behind_a_menu_of_languages() {
+    let (r, lines, mut session) = pad("gbc", true).expect("picked");
+    let mut scenes = Vec::new();
+    for t in r.takes.iter().filter(|t| t.kind == "title") {
+        session.goto(lines.iter().find(|l| l.name == t.line).expect("its line"), t.frame).expect("gone to");
+        scenes.push((session.core.scene, session.core.t >= 48));
+    }
+    assert!(scenes.contains(&(2, true)), "the title, faded in: {scenes:?}");
+    assert!(scenes.iter().all(|s| s.1 || s.0 == 1 || s.0 == 3), "nothing half faded: {scenes:?}");
+    assert!(scenes.len() <= takes::TITLES_SHOWN);
+}
+
 #[test]
 fn test_a_title_moving_all_over_still_doesnt_answer() {
     // No fixed logo for the logo rule to catch: only the poke tells it from play.

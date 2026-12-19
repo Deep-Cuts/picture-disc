@@ -45,6 +45,10 @@ person. Nothing was published: the takes wait for the owner's review.
   games of the three systems. Two good ones were lost with them: Metal
   Gear Solid's and R-Type DX's real titles, behind an intro screen and a
   menu the probe took.
+- **A Game Boy Color game keeps up to eight titles** (2026-12-19): its menus
+  are pressed through, and every screen held for a second is one to look at
+  ([missing-pictures.md](missing-pictures.md), cause 9). Metal Gear Solid's
+  and R-Type DX's titles come back with it.
 - **Unreadable files.** 70 of rime's 604 gb files and 100 of 555 gbc files
   (and 231 of 956 nes) belong to uid 568, which the place's user can't
   read; 126 of the 401 are "(Japan)" dumps. `scan` and `batch` report each

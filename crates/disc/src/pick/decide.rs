@@ -20,6 +20,11 @@ pub trait Oracle {
     fn land(&mut self, t: u64) -> Result<Samples, Error> {
         Err(missing(format!("land from {t}")))
     }
+    /// The samples of the line pressed through the menus from state t (Session::menus), on a
+    /// system whose titles may be behind one (System.menus).
+    fn menus(&mut self, _t: u64) -> Result<Option<Samples>, Error> {
+        Ok(None)
+    }
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error>;
     /// Poke with System.play_pokes too from here on: the title is settled.
     fn widen(&mut self) {}
@@ -66,6 +71,9 @@ impl Take {
     }
 }
 
+/// How a title was found that a line held for a second or more (probe::shown).
+pub const SHOWN: &str = "shown";
+
 /// A place a title may be: the line, the sample, how it was found, and whether it is a
 /// spare (looked at only while no picture passed before it).
 #[derive(Clone, Debug)]
@@ -74,6 +82,8 @@ pub struct Found {
     pub index: usize,
     pub how: String,
     pub spare: bool,
+    /// What is known of it before it is rendered (menu_titles).
+    pub facts: Facts,
 }
 
 /// Down the candidates best first, keeping takes by the rules and the variety rule (design
@@ -87,6 +97,8 @@ pub struct Walk<'a> {
     screens: &'a [(String, String)],
     /// A poke that answers found what changed wasn't words (decide_line).
     pictures: bool,
+    /// Titles kept at most.
+    most: usize,
     pub titles: Vec<Take>,
     pub snaps: Vec<Take>,
     pub rejects: Vec<Take>,
@@ -103,6 +115,7 @@ impl<'a> Walk<'a> {
             fps,
             screens,
             pictures,
+            most: takes::TITLES,
             titles: Vec::new(),
             snaps: Vec::new(),
             rejects: Vec::new(),
@@ -269,7 +282,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let s = &line_of(self.lines, &f.line)[f.index];
-            let mut facts = Facts::new();
+            let mut facts = f.facts.clone();
             facts.insert("bg".into(), float(s.bg));
             facts.insert("detail".into(), float(s.detail));
             facts.insert("colours".into(), s.colours.into());
@@ -291,8 +304,12 @@ impl<'a> Walk<'a> {
                 rank: 0,
                 reasons: Vec::new(),
             };
-            if passed.iter().any(|k| self.close(&t, k)) {
-                self.reject(oracle, t, vec!["duplicate".into()])?;
+            // Screens held one after another may follow in under GAP: only the same one is close.
+            let same = |k: &Take| if f.how == SHOWN { apart(self.sig(&t), self.sig(k)) < takes::VARIETY } else { self.close(&t, k) };
+            if passed.iter().any(same) {
+                if f.how != SHOWN {
+                    self.reject(oracle, t, vec!["duplicate".into()])?;
+                }
                 continue;
             }
             let seen = oracle.look(&t.line, t.frame)?;
@@ -306,12 +323,15 @@ impl<'a> Walk<'a> {
             }
             passed.push(t);
         }
+        if self.most > takes::TITLES {
+            passed.sort_by(|a, b| takes::title_score(&b.facts).total_cmp(&takes::title_score(&a.facts)));
+        }
         let words: Vec<bool> = passed.iter().map(|t| is_text(&t.facts, "title")).collect();
         let pictures: Vec<usize> = (0..passed.len()).filter(|&i| !words[i]).collect();
         let keep: Vec<usize> = if pictures.is_empty() {
             (0..passed.len()).filter(|&i| words[i]).take(1).collect()
         } else {
-            pictures.iter().copied().take(takes::TITLES).collect()
+            pictures.iter().copied().take(self.most).collect()
         };
         for (i, mut t) in passed.into_iter().enumerate() {
             t.facts.insert("alone".into(), pictures.is_empty().into());
@@ -380,6 +400,9 @@ pub fn gameplay(
     let every = takes::judged(tsample, &cells, &gameplay_lines, fps, after);
     let ranked: Vec<&Candidate> = every.iter().filter(|c| c.reasons.is_empty()).collect();
     let mut walk = Walk::new(lines, fps, screens, pictures);
+    if lines.iter().any(|(n, _)| n == "menus") {
+        walk.most = takes::TITLES_SHOWN;
+    }
     walk.titles(oracle, found)?;
     oracle.phase("poke");
     oracle.widen();
@@ -424,7 +447,8 @@ pub fn found_titles(
     left: &[Title],
 ) -> Vec<Found> {
     let mut out = Vec::new();
-    let found = |line: &str, index: usize, how: &str, spare: bool| Found { line: line.into(), index, how: how.into(), spare };
+    let found =
+        |line: &str, index: usize, how: &str, spare: bool| Found { line: line.into(), index, how: how.into(), spare, facts: Facts::new() };
     if lines.iter().any(|(n, s)| n == "loading" && !s.is_empty()) {
         out.push(found("loading", 0, "loading screen", false));
     }
@@ -447,11 +471,65 @@ pub fn found_titles(
     out
 }
 
+/// The titles of a pad game whose menus were pressed through (System.menus): the probe's pick, and
+/// every screen the boot or the `menus` line held, each with what takes::title_score ranks them
+/// by: the seconds and the `times` the boot held it, its place on the `menus` line, and whether
+/// Start `left` it.
+fn menu_titles(lines: &Lines, fps: u32, title: Option<&Title>, on_boot: &[(usize, u64)]) -> Vec<Found> {
+    struct Screen {
+        found: Found,
+        held: u64,
+        times: usize,
+        menu: Option<usize>,
+        start: bool,
+    }
+    let menus = line_of(lines, "menus");
+    let mut screens: Vec<Screen> = Vec::new();
+    let mut add = |line: &str, index: usize, how: &str, held: u64, menu: Option<usize>| {
+        let sig = &line_of(lines, line)[index].sig;
+        let same = |s: &&mut Screen| apart(sig, &line_of(lines, &s.found.line)[s.found.index].sig) < takes::VARIETY;
+        if let Some(s) = screens.iter_mut().find(same) {
+            s.held += held;
+            s.times += (held > 0) as usize;
+            s.menu = s.menu.or(menu);
+            return;
+        }
+        let found = Found { line: line.into(), index, how: how.into(), spare: false, facts: Facts::new() };
+        screens.push(Screen { found, held, times: (held > 0) as usize, menu, start: how == "probe" });
+    };
+    if let Some(t) = title {
+        add("boot", t.index, &t.how, 0, None);
+    }
+    for &(i, held) in on_boot {
+        add("boot", i, SHOWN, held, None);
+    }
+    for (n, (i, _)) in probe::shown(menus, fps).into_iter().enumerate() {
+        add("menus", i, SHOWN, 0, Some(n));
+    }
+    screens
+        .into_iter()
+        .map(|s| {
+            let mut f = s.found;
+            f.facts.insert("held".into(), float(s.held as f64 / fps as f64));
+            f.facts.insert("times".into(), s.times.into());
+            f.facts.insert("menu".into(), s.menu.map_or(Value::Null, Value::from));
+            f.facts.insert("left".into(), s.start.into());
+            f
+        })
+        .collect()
+}
+
 /// A pad game's takes: the Start probe, play from the title's state, the screen Start leads
 /// to, then the walk over the candidates.
 pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Oracle, screens: &[(String, String)]) -> Result<Picked, Error> {
-    let title = probe::pad_title(&boot, states, fps, &mut |t| oracle.probe(t))?;
+    let mut title = probe::pad_title(&boot, states, fps, &mut |t| oracle.probe(t))?;
     let branch = title.as_ref().and_then(|t| t.state).unwrap_or(*states.last().expect("a boot has states"));
+    let menus = oracle.menus(branch)?;
+    let on_boot = if menus.is_some() { probe::shown(&boot, fps) } else { Vec::new() };
+    if let Some(t) = &mut title {
+        t.index = probe::settled(&boot, &on_boot, t.index, fps);
+        t.frame = boot[t.index].frame;
+    }
     let played = oracle.play_from(branch)?;
     let mut lines: Lines = vec![("boot".into(), boot.clone()), ("played".into(), played)];
     let (mut landing, mut answers) = (None, None);
@@ -465,7 +543,11 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
             landing = (!a).then_some("landing");
         }
     }
-    let found = found_titles(&lines, fps, title.as_ref(), "boot", landing, None, &[]);
+    let mut found = found_titles(&lines, fps, title.as_ref(), "boot", landing, None, &[]);
+    if let Some(menus) = menus {
+        lines.push(("menus".into(), menus));
+        found = menu_titles(&lines, fps, title.as_ref(), &on_boot);
+    }
     let after = BTreeMap::from([
         ("boot".to_string(), title.as_ref().map_or(boot.last().map_or(0, |s| s.frame), |t| t.frame)),
         ("played".to_string(), branch + PRESS),

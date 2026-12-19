@@ -67,6 +67,8 @@ pub const BLINKS: f64 = 0.25;
 pub const POKES: usize = 24;
 /// Takes kept per dump: titles, gameplay.
 pub const TITLES: usize = 2;
+/// ... and where every screen the menus led to is looked at (System.menus).
+pub const TITLES_SHOWN: usize = 8;
 pub const SNAPS: usize = 4;
 /// A kept take differs from every other of its kind in this share of what shows (apart),
 pub const VARIETY: f64 = 0.20;
@@ -308,6 +310,36 @@ impl Fields for Value {
 impl Fields for Facts {
     fn field(&self, key: &str) -> Option<&Value> {
         self.get(key)
+    }
+}
+
+/// How likely a screen a pad game held is its title (System.menus), from what menu_titles and
+/// its render say of it: Start left it, the untouched boot came back to it or held it five
+/// seconds, it came right behind the first screen's menu and not after the game's own, it is
+/// busy, and it isn't words. The weights are set by hand near a fit to 88 Game Boy Color games
+/// marked by eye (2026-12-19): the title came first in 50 of them, where the Start probe's pick
+/// was right in 41, and was among the first TITLES_SHOWN in every one.
+pub fn title_score(facts: &Facts) -> f64 {
+    let n = |key: &str| num(facts, key);
+    let mut score = 4.0 * n("detail").unwrap_or(0.0);
+    score -= 2.5 * (n("glyphs").unwrap_or(0.0) / n("filled").unwrap_or(0.0).max(1.0)).min(1.0);
+    let (left, times) = (truthy(facts.get("left")), n("times").unwrap_or(0.0));
+    if left {
+        score += 2.0;
+    }
+    if times > 1.0 {
+        score += 1.5;
+    }
+    if n("held").unwrap_or(0.0) >= 5.0 {
+        score += 0.5;
+    }
+    if !left && times == 0.0 {
+        score += 1.2;
+    }
+    match n("menu") {
+        Some(0.0) => score + 0.6,
+        Some(m) if m > 1.0 => score - 0.8,
+        _ => score,
     }
 }
 

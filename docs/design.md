@@ -408,7 +408,9 @@ two titles and four gameplay takes (section 7, phase 4).
   state, and the first second where Start leads somewhere the untouched
   boot never goes is the title (8% apart from the boot then, 15% from all
   it shows later). The
-  still-run fallback when Start never acts.
+  still-run fallback when Start never acts. On a Game Boy Color, whose title
+  is often behind a menu of languages, the menus are pressed through too and
+  up to eight titles kept ([missing-pictures.md](missing-pictures.md), cause 9).
 - **Gameplay** from the attract demo and from 45 s of a reactive policy (A,
   A, Start through still screens; walk and jump while it moves): not blank,
   no fade on either side, 30% or more away from the title, the title's

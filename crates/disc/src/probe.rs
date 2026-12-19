@@ -18,7 +18,7 @@
 //! (`probe`, `poke`, `effect`), so the same decisions can be replayed from a fixture with no
 //! core.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::pick::{Error, Press};
 use crate::takes::{apart, differ, most_detailed, near, still_title, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
@@ -113,6 +113,79 @@ pub fn moving(samples: &[Sample], i: usize, fps: u32) -> bool {
         return false;
     }
     2 * around.iter().filter(|n| (MOVE_LOW..=MOVE_HIGH).contains(&n.diff)).count() >= around.len()
+}
+
+/// Seconds between the presses that go through a game's menus, and how many (Session::menus).
+pub const MENU_SECONDS: u64 = 4;
+pub const MENU_PRESSES: u64 = 8;
+/// Two samples this far apart or less, one after the other, show one screen (shown).
+pub const SAME: f64 = 0.15;
+/// A faded screen settles within this many seconds, if it does (settled),
+pub const FADES: u64 = 4;
+/// ... to one whose colours stand where its own do, in this share of what shows (redrawn).
+pub const REDRAWN: f64 = 0.85;
+
+/// Every screen a line held for a second or more, in order: its best sample. A screen is a run
+/// of samples each SAME or less from the one before, so a title that blinks or twinkles is one
+/// screen, and a fade, whose every step recolours it, none. The best sample is the most detailed
+/// of those the screen came back to most (half as often as its commonest or more): the end of a
+/// fade that changed little a step, and a blinking PRESS START while it shows.
+pub fn shown(samples: &[Sample], fps: u32) -> Vec<(usize, u64)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < samples.len() {
+        let mut j = i;
+        while j + 1 < samples.len() && differ(&samples[j].sig, &samples[j + 1].sig) <= SAME {
+            j += 1;
+        }
+        if samples[j].frame - samples[i].frame >= fps as u64 {
+            let mut counts: HashMap<&[u32], usize> = HashMap::new();
+            for s in samples[i..=j].iter().filter(|s| !s.blank_title()) {
+                *counts.entry(&s.sig).or_default() += 1;
+            }
+            let most = counts.values().copied().max().unwrap_or(0);
+            let often = |k: &usize| !samples[*k].blank_title() && 2 * counts[samples[*k].sig.as_slice()] >= most;
+            out.extend(most_detailed(samples, (i..=j).filter(often)).map(|k| (k, samples[j].frame - samples[i].frame)));
+        }
+        i = j + 1;
+    }
+    out
+}
+
+/// Whether two screens draw the same thing in other colours, as the steps of a fade do: each
+/// colour of one stands where one colour of the other does. A fade merges colours near its end,
+/// so either may be the one with more. Counted over what isn't the other's most common colour,
+/// or an empty screen would be every screen faded out.
+pub fn redrawn(a: &[u32], b: &[u32]) -> bool {
+    let explains = |from: &[u32], to: &[u32]| {
+        let mut pairs: HashMap<(u32, u32), usize> = HashMap::new();
+        let mut each: HashMap<u32, usize> = HashMap::new();
+        for (&x, &y) in from.iter().zip(to) {
+            *pairs.entry((x, y)).or_default() += 1;
+            *each.entry(y).or_default() += 1;
+        }
+        let mut best: HashMap<u32, usize> = HashMap::new();
+        for (&(x, _), &n) in &pairs {
+            let b = best.entry(x).or_default();
+            *b = n.max(*b);
+        }
+        let (right, common) = (best.values().sum::<usize>(), each.values().copied().max().unwrap_or(0));
+        let shows = to.len() - common;
+        // Under LOGO_MIN of the screen shown is too little to tell by.
+        shows as f64 >= crate::takes::LOGO_MIN * to.len() as f64 && (right - common) as f64 >= REDRAWN * shows as f64
+    };
+    a.len() == b.len() && (explains(b, a) || explains(a, b))
+}
+
+/// Where the screen at sample i settled: the next screen the line held (`shown`), when it
+/// begins within FADES seconds and is this one faded in (redrawn).
+pub fn settled(samples: &[Sample], shown: &[(usize, u64)], i: usize, fps: u32) -> usize {
+    let until = samples[i].frame + FADES * fps as u64;
+    let next = shown.iter().map(|&(k, _)| k).find(|&k| k > i && samples[k].frame <= until && redrawn(&samples[i].sig, &samples[k].sig));
+    match next {
+        Some(k) if !shown.iter().any(|&(k, _)| k == i) => k,
+        _ => i,
+    }
 }
 
 /// The first sample of play on a line with input: the earliest moving sample that answers a poke
@@ -403,6 +476,33 @@ mod tests {
         assert!((1140..=1200).contains(&title.frame));
         assert_eq!(title.how, "last before play");
         assert!(machines(&samples[60], &[7]) && !machines(&samples[0], &[7]) && !machines(&samples[60], &[]));
+    }
+
+    #[test]
+    fn test_a_screen_caught_fading_settles() {
+        // Four steps of a fade from black, two colours merged in its first, then the title with
+        // a line of it blinking.
+        let step = |k: u32, blink: bool| {
+            cells(&[(if k == 1 { 12 } else { 10 * k + 1 }, 30), (10 * k + 2, 20), (if blink { 0 } else { 10 * k + 2 }, 6), (0, 44)])
+        };
+        let boot: Vec<Sample> = (1..101)
+            .map(|i| {
+                let k = (i / 2 + 1).min(4) as u32;
+                let blinks = i > 20 && i / 10 % 2 == 1;
+                sample(6 * i, step(k, blinks), 0.0)
+            })
+            .map(|s| Sample { detail: if s.sig[52] == 0 { 0.2 } else { 0.3 }, ..s })
+            .collect();
+        let held = shown(&boot, FPS);
+        assert_eq!(held.len(), 1);
+        let k = settled(&boot, &held, 1, FPS);
+        assert_eq!(boot[k].sig, step(4, false));
+        assert_eq!(settled(&boot, &held, k, FPS), k);
+        assert!(redrawn(&boot[1].sig, &boot[k].sig));
+        // Another picture after it isn't it, nor is anything an empty screen faded out.
+        let other = cells(&[(0, 25), (7, 25), (0, 10), (8, 40)]);
+        assert!(!redrawn(&boot[1].sig, &other));
+        assert!(!redrawn(&cells(&[(0, 100)]), &boot[k].sig) && !redrawn(&boot[k].sig, &cells(&[(0, 100)])));
     }
 
     #[test]
