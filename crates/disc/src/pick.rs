@@ -46,7 +46,7 @@ pub const MOVED: f64 = 0.25;
 /// Share of pixels that differ between two screens that aren't one (Session::poke).
 pub const OTHER_SCREEN: f64 = 0.5;
 /// Lines that only hold titles, never gameplay: the screen Start led to, a tape's loading screen.
-pub const TITLE_LINES: [&str; 2] = ["landing", "loading"];
+pub const TITLE_LINES: [&str; 3] = ["landing", "loading", "menus"];
 const DIRECTIONS: [&str; 4] = ["up", "down", "left", "right"];
 
 /// Why picking stopped: an answer a fixture lacks, the core, or
@@ -960,6 +960,18 @@ impl<M: Machine> Session<M> {
         Ok(line)
     }
 
+    /// The screens behind the first one: Start from state t, then A and Start in turn, one every
+    /// MENU_SECONDS, so a menu of languages or a publisher's page gives way to the title.
+    pub fn menus(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
+        let mut line = self.fork(boot, t, "menus")?;
+        let every = probe::MENU_SECONDS * self.fps as u64;
+        for k in 0..probe::MENU_PRESSES {
+            line.press(t + 1 + k * every, if k % 2 == 0 { "start" } else { "a" }, PRESS);
+        }
+        self.extend(&mut line, t + probe::MENU_PRESSES * every, None, None)?;
+        Ok(line)
+    }
+
     /// Render a frame as a take and measure what the pixel rules read: its id, whether it
     /// rendered the same as its sample (`repeats`), its glyph cells, its coarse signature
     /// and the colours striping its border (`bars`, when more than one).
@@ -1116,6 +1128,16 @@ impl<M: Machine> Oracle for Live<'_, M> {
         let samples = line.samples.clone();
         self.lines.push(line);
         Ok(samples)
+    }
+
+    fn menus(&mut self, t: u64) -> Result<Option<Samples>, Error> {
+        if !self.session.system.menus {
+            return Ok(None);
+        }
+        let line = self.with_line("boot", |s, l| s.menus(l, t))?;
+        let samples = line.samples.clone();
+        self.lines.push(line);
+        Ok(Some(samples))
     }
 
     fn widen(&mut self) {
@@ -1323,6 +1345,14 @@ impl Oracle for Replay<'_> {
             return Err(missing(format!("landed from {start} then, {t} now")));
         }
         Ok(line_of(self.lines, "landing").clone())
+    }
+
+    fn menus(&mut self, t: u64) -> Result<Option<Samples>, Error> {
+        match self.start("menus") {
+            None => Ok(None),
+            Some(start) if start == t => Ok(Some(line_of(self.lines, "menus").clone())),
+            Some(start) => Err(missing(format!("menus from {start} then, {t} now"))),
+        }
     }
 
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {

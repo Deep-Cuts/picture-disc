@@ -209,6 +209,32 @@ walk has already answered a setup page, and no order of the list helps with that
 prototype was taken out again. For 263 games, picking the title by eye in review is
 cheaper than another rule.
 
+### 9. Game Boy Color: fades, languages and logos
+
+All 541 titles kept were looked at (2026-12-19). About 35 were caught partway through a
+fade, 70 were a menu of languages and 80 a publisher's logo or a legal page. A Game Boy
+Color fades its screens in by changing their colours, which the older machines can't, and
+a European cart opens on its languages, which the untouched boot never gets past.
+
+Three changes, on for `gbc` only (`System.menus`):
+
+- **A faded pick moves on to where the fade settles** (`probe::settled`): the next screen
+  held for a second, within four, whose colours stand where the faded one's do.
+- **The menus are pressed through** on a line of their own: Start, then A and Start in turn,
+  one every four seconds for half a minute. Every screen that line or the untouched boot
+  held for a second (`probe::shown`) is a title to look at, and up to eight are kept, the
+  likeliest first (`takes::title_score`).
+- **Logos go in the known bad screens.** A title screen two differently named games share
+  is a logo, a language menu or a legal page: all 179 found were (but for screens all
+  but blank, left out), so they are in the work folder's `screens/gbc.tsv`.
+
+The rules still can't tell a title from a busy logo well: of 88 games marked by eye the
+first title is right in 50, where it was in 41. But the title is among the eight in every
+one, so picking it is a glance in review, or the suggested picks' job
+([suggestions.md](suggestions.md)): they found one for 531 of the 542 games. A capture
+takes the same time to within a second, and nothing changes on the other systems (45 Game
+Boy and 45 NES games came out the same, take for take).
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:

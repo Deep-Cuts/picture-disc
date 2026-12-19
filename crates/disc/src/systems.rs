@@ -48,6 +48,9 @@ pub struct System {
     pub halve: u32,
     /// Every screen a press left before play is a title to look at (probe::screens_left).
     pub titles_left: bool,
+    /// A pad game's menus are pressed through on a line of their own, and every screen it or the
+    /// boot held is a title to look at (probe::shown).
+    pub menus: bool,
     /// Seconds a reset may run before a state restores again (Core::restore).
     pub revive: f64,
     /// Restore each state as soon as it is saved (Core.reload).
@@ -110,6 +113,7 @@ const BASE: System = System {
     content: None,
     halve: 0,
     titles_left: false,
+    menus: false,
     revive: 0.0,
     reload: false,
     settle: 0.0,
@@ -166,6 +170,7 @@ const ALL: [System; 6] = [
         options: GAMBATTE,
         seconds: 75.0,
         lists: &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
+        menus: true,
         ..BASE
     },
     System {
