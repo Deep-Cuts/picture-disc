@@ -878,8 +878,14 @@ function board(d, di) {
   return d.el;
 }
 
+// Past the last game, on to the first one left: the place can start past games still to review.
 function next() {
-  const i = qMove(at, 1);
+  let i = qMove(at, 1);
+  if (i < 0 && filtering && at < N) {
+    i = qMove(-1, 1);
+    if (i === at) i = -1;
+    if (i >= 0) note("Back to the first game left.");
+  }
   show(i < 0 ? N : i);
 }
 
@@ -902,11 +908,12 @@ function show(i, top = true) {
   document.body.classList.toggle("at-end", at >= N);
   if (!N) return empty();
   if (at >= N) {
+    const left = DATA.dumps.filter((d) => !reviewed(d)).length, bare = N - doneCount - left;   // bare: no picture to mark
     main.replaceChildren(h("div", {class: "end"},
-      h("h2", {}, filtering ? "Nothing left to review" : "That was the last game"),
-      h("p", {}, `${doneCount} of ${N} games reviewed${unsaved && !LIVE ? `, ${unsaved} marks not saved yet` : ""}.`),
+      h("h2", {}, !left ? "Nothing left to review" : "That was the last game"),
+      h("p", {}, `${doneCount} of ${N} games reviewed${unsaved && !LIVE ? `, ${unsaved} marks not saved yet` : ""}.${bare ? ` ${bare} with no pictures yet.` : ""}`),
       h("div", {class: "act"}, h("button", {type: "button", class: "chip-btn", onclick: back}, "Back a game (\u2190)"),
-        doneCount < N ? h("button", {type: "button", class: "chip-btn", onclick: () => show(firstLeft(0))}, `Go to the ${N - doneCount} left`) : null,
+        left ? h("button", {type: "button", class: "chip-btn", onclick: () => show(firstLeft(0))}, `Go to the ${left} left`) : null,
         LIVE ? h("a", {class: "chip-btn", href: "/"}, "All systems") : h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
     return;
   }
@@ -1201,6 +1208,7 @@ if (LIVE) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 }
 for (const d of DATA.dumps) paint(d, true);
+if (at >= N || LIVE && at >= 0 && reviewed(DATA.dumps[at])) at = firstLeft(at);   // the place kept, done since
 setMode(quick || small.matches);
 status();
 flush();

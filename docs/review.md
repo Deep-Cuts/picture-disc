@@ -127,7 +127,8 @@ picture moved to the other bucket, against the rules.
 Only that game's frames load, with the next four games' fetched behind it,
 so a sheet of a whole system (13,000 games) opens at once and the next game
 is there when you press a key. With **To review only** on, the next game is
-the next one not yet reviewed (stepping back still goes one game back). The
+the next one not yet reviewed (stepping back still goes one game back), and past the
+last game it goes round to the first one left. The
 page remembers which game you were at and what you dragged before Done; a new
 sheet starts at the first game left to review. `-` and `=` change the size, S
 saves. Q (or the **Whole sheet** button) switches to the whole sheet at the
