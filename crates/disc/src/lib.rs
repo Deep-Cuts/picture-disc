@@ -3,6 +3,7 @@
 pub mod batch;
 pub mod cli;
 pub mod cores;
+pub mod crack;
 pub mod dat;
 pub mod dev;
 pub mod dos;

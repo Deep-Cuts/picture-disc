@@ -241,6 +241,25 @@ fn a_crack_intro_is_never_kept_as_a_title() {
 }
 
 #[test]
+fn a_title_the_crackers_words_came_with_is_an_intro() {
+    let mut data = fixture("c64-hop");
+    let titles = |d: &Value| {
+        let r = pick::summary(&replay(d));
+        let of = |k: &str| r[k].as_array().expect("a list").iter().filter(|t| t[0] == "title").cloned().collect::<Vec<_>>();
+        (of("takes"), of("rejects"))
+    };
+    assert_eq!(titles(&data).0[0][3], 576);
+    let facts = data["looks"]["walk"]["576"].as_object_mut().expect("facts");
+    let words = json!({"cracked": ["CRACKED", "TRAINED"], "cracked_for": 96, "cracked_before": 0, "cracked_shown": ""});
+    facts.extend(words.as_object().expect("facts").clone());
+    let (kept, down) = titles(&data);
+    assert!(kept.is_empty() && down[0][2] == 576 && down[0][3] == json!(["wrong"]), "{kept:?} {down:?}");
+    // With a picture that had the words before it, it is the game's own.
+    data["looks"]["walk"]["576"]["cracked_before"] = json!(9);
+    assert_eq!(titles(&data).0[0][3], 576);
+}
+
+#[test]
 fn a_story_panel_doesnt_answer_the_pad() {
     // Thwaite's tutorial panel scores above the missiles; held Right and Left run it the same.
     let r = replay(&fixture("thwaite"));

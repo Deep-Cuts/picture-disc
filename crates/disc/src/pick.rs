@@ -213,6 +213,8 @@ pub struct Line {
     pub prev: Option<Rc<Grid>>,
     pub samples: Rc<Vec<Sample>>,
     pub index: HashMap<u64, usize>,
+    /// The crackers' words memory held as it ran (crack.rs), on a system they are listened for.
+    pub heard: crate::crack::Heard,
 }
 
 impl Line {
@@ -227,6 +229,7 @@ impl Line {
             prev: None,
             samples: Rc::new(Vec::new()),
             index: HashMap::new(),
+            heard: Vec::new(),
         }
     }
 
@@ -305,6 +308,14 @@ pub struct Render {
     pub words: Vec<String>,
     /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
     pub machine: bool,
+    pub intro: Option<Intro>,
+}
+
+/// What a screen has of a crack intro (crack.rs).
+pub struct Intro {
+    pub came: crate::crack::Came,
+    pub shown: String,
+    pub offered: Option<&'static str>,
 }
 
 /// The frame as the measures read it (`px`, `size`), and when asked the whole frame.
@@ -448,6 +459,35 @@ impl<M: Machine> Session<M> {
         colours.into_iter().map(|c| self.palette.number(c)).collect()
     }
 
+    /// Whether crackers' words are listened for in memory (crack.rs): the C64's, whose text
+    /// is in memory as letters.
+    fn listens(&self) -> bool {
+        crate::walk::walk_of(self.system.id).is_some_and(|w| w.text == Some(crate::walk::Reader::C64))
+    }
+
+    /// Whether the screen at sample `i` of a line was a program of its own, written over when it
+    /// was left (crack::emptied).
+    pub fn emptied(&mut self, line: &Line, i: usize) -> Option<crate::crack::Emptied> {
+        let machine = self.machine_numbers();
+        crate::crack::emptied(&line.samples, &line.heard, i, &machine)
+    }
+
+    /// How the crackers' words there at sample `i` of a line came, and what of their text is
+    /// on the picture (crack::came, crack::shown).
+    fn intro(&mut self, line: &Line, i: usize, ram: &[u8], px: &[u32], w: usize, h: usize) -> Option<Intro> {
+        let words = crate::crack::said(ram);
+        let offered = crate::crack::offered(px, w, h);
+        if words == 0 && offered.is_none() {
+            return None;
+        }
+        let machine = self.machine_numbers();
+        Some(Intro {
+            came: crate::crack::came(&line.samples, &line.heard, i, words, &machine),
+            shown: crate::crack::shown(ram, px, w, h),
+            offered,
+        })
+    }
+
     /// How many cells across a signature is.
     pub fn sig_width(&self) -> Option<usize> {
         self.size.map(|(w, _)| (SIG / 2..w).step_by(SIG).len())
@@ -471,6 +511,7 @@ impl<M: Machine> Session<M> {
         let cells = self.system.cells;
         let wants_whole = observer.as_ref().is_some_and(|o| o.wants_whole());
         let reader = if observer.is_some() { crate::walk::walk_of(self.system.id).and_then(|w| w.text) } else { None };
+        let listens = self.listens();
         for f in line.at + 1..=upto {
             line.at = f;
             let watched = watch.as_ref().is_some_and(|w| !w.done(f)) && line.pressed.keys().next().is_none_or(|&first| f < first);
@@ -506,6 +547,11 @@ impl<M: Machine> Session<M> {
                     let samples = Rc::make_mut(&mut line.samples);
                     line.index.insert(f, samples.len());
                     samples.push(Sample { frame: f, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig });
+                    if listens && f % crate::crack::LISTEN == 0 {
+                        if let Some(ram) = self.core.ram() {
+                            line.heard.push(crate::crack::Look::at(f, ram));
+                        }
+                    }
                     if let Some(o) = observer.as_deref_mut() {
                         let core = &self.core;
                         let mut text = || screen_text(core, reader);
@@ -566,6 +612,7 @@ impl<M: Machine> Session<M> {
             prev: line.grids.get(&at).cloned().flatten(),
             samples: Rc::new(Vec::new()),
             index: HashMap::new(),
+            heard: Vec::new(),
         };
         let state = line.states.get(&at).ok_or_else(|| missing(at))?;
         self.restore_state(state)?;
@@ -1019,6 +1066,15 @@ impl<M: Machine> Session<M> {
         if !r.words.is_empty() {
             facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
         }
+        if let Some(Intro { came, shown, offered }) = &r.intro {
+            if let Some(w) = offered {
+                facts.insert("offered".into(), (*w).into());
+            }
+            facts.insert("cracked".into(), crate::crack::names(came.words).into_iter().map(Value::from).collect());
+            facts.insert("cracked_for".into(), came.since.into());
+            facts.insert("cracked_before".into(), came.other.into());
+            facts.insert("cracked_shown".into(), shown.as_str().into());
+        }
         let striped = pixels::bars(px, w, h, border);
         if striped > 1 {
             facts.insert("bars".into(), striped.into());
@@ -1050,7 +1106,9 @@ impl<M: Machine> Session<M> {
             words = takes::intro_words(&text);
             machine = walk.machine_screen(&text, s.width as usize, &full);
         }
-        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words, machine })
+        let ram = if self.listens() { self.core.ram().map(<[u8]>::to_vec) } else { None };
+        let intro = ram.and_then(|ram| self.intro(line, k, &ram, &full, s.width as usize, s.height as usize));
+        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words, machine, intro })
     }
 }
 
@@ -1170,6 +1228,14 @@ impl<M: Machine> Oracle for Live<'_, M> {
             s.phase(was);
             facts
         })
+    }
+
+    fn intro(&mut self, line: &str, frame: u64) -> Result<bool, Error> {
+        Ok(takes::crack_intro(&self.look(line, frame)?))
+    }
+
+    fn emptied(&mut self, line: &str, index: usize) -> Option<crate::crack::Emptied> {
+        self.with_line(line, |s, l| s.emptied(l, index))
     }
 }
 
@@ -1375,6 +1441,14 @@ impl Oracle for Replay<'_> {
 
     fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error> {
         self.answer("looks", line, frame)?.as_object().cloned().ok_or_else(|| Error::Other(format!("look {line} {frame} isn't facts")))
+    }
+
+    /// A frame never looked at is no intro: the fixtures recorded before it was asked.
+    fn intro(&mut self, line: &str, frame: u64) -> Result<bool, Error> {
+        match self.look(line, frame) {
+            Err(Error::Missing(_)) => Ok(false),
+            facts => Ok(takes::crack_intro(&facts?)),
+        }
     }
 }
 

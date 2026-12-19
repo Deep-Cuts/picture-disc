@@ -335,6 +335,77 @@ pub fn title_unplayed(samples: &[Sample], presses: &[Press], fps: u32, machine: 
     last
 }
 
+/// Whether a sample shows a program unpacking: stripes down the border, the same on both sides
+/// in most rows. `width` is the signature's.
+fn unpacking(sample: &Sample, width: usize) -> bool {
+    let rows: Vec<&[u32]> = sample.sig.chunks_exact(width).collect();
+    let alike = rows.iter().filter(|r| r[0] == r[width - 1]).count();
+    let stripes: BTreeSet<u32> = rows.iter().map(|r| r[0]).collect();
+    stripes.len() >= STRIPES && 2 * alike >= rows.len()
+}
+
+/// Colours down the border that make it stripes.
+const STRIPES: usize = 6;
+/// The share of the screen that changed by a sample, at least, in a load's noise: no screen a
+/// press finds is as new as this.
+const NOISE: f64 = 0.5;
+
+/// The title on a walk past a crack intro (sample `intro`, crack.rs), up to play when there was
+/// any. The presses made on it, and on the machine's screen after it, are put aside and the
+/// title is chosen from the rest: as title_unplayed does, or, before play, the screen they
+/// didn't leave. With no such press the game came on by itself, or went to play at the press
+/// that left its title: the screen that held still in between.
+pub fn title_past(
+    samples: &[Sample],
+    presses: &[Press],
+    fps: u32,
+    play: Option<usize>,
+    intro: usize,
+    machine: &[u32],
+    width: Option<usize>,
+) -> Option<Title> {
+    let upto = play.unwrap_or(samples.len());
+    // Less the border's sides: the next program may start on the intro's own picture.
+    let inside = |sig: &[u32]| match width {
+        Some(w) => sig.chunks_exact(w).flat_map(|r| &r[w / 6..w - w / 6]).copied().collect(),
+        None => sig.to_vec(),
+    };
+    let before: Vec<u32> = inside(&samples[intro].sig);
+    let game = |i: usize| {
+        let s = &samples[i];
+        let own = !machines(s, machine) && !width.is_some_and(|w| unpacking(s, w));
+        let playing = play.is_some_and(|p| differ(&s.sig, &samples[p].sig) < APART);
+        i > intro && i < upto && s.colours >= 3 && s.diff < NOISE && own && !playing && differ(&inside(&s.sig), &before) >= REACHED
+    };
+    let shown = |p: &Press| best_before(samples, p.frame as i64 - 1, fps);
+    let mut rest: Vec<Press> = presses.iter().filter(|p| shown(p).is_some_and(game)).cloned().collect();
+    rest.sort();
+    let title = match play {
+        None => title_unplayed(samples, &rest, fps, machine),
+        Some(_) => rest.first().and_then(|p| Some(Title { press: Some(p.frame), ..Title::at(samples, shown(p)?, "screen that stayed") })),
+    };
+    title.or_else(|| {
+        let own: Vec<usize> = (0..samples.len()).filter(|&i| game(i)).collect();
+        let held: Vec<Sample> = own.iter().map(|&i| samples[i].clone()).collect();
+        still_title(&held, fps, 0).map(|k| Title::at(samples, own[k], "still past an intro"))
+    })
+}
+
+/// The title that was taken for play, on a walk past a crack intro with no other title: a title
+/// that moves answers a poke, as fire leaves it. It is the screen of the first press made after
+/// `play`, when that press left it for good; play is then to be found after it. Returns the
+/// title and that press.
+pub fn title_played(samples: &[Sample], presses: &[Press], fps: u32, play: usize) -> Option<(Title, Press)> {
+    let press = presses.iter().filter(|p| p.frame > samples[play].frame).min()?;
+    let i = best_before(samples, press.frame as i64 - 1, fps)?;
+    let like = |s: &Sample| differ(&s.sig, &samples[i].sig) < APART;
+    // Gone once the walk has judged the press, and for as long again.
+    let judged = press.frame + press.hold + (crate::walk::JUDGE * fps as f64) as u64;
+    let mut after = samples.iter().filter(|s| judged <= s.frame && s.frame <= 2 * judged - press.frame).peekable();
+    let left = after.peek().is_some() && !after.any(like);
+    (like(&samples[play]) && left).then(|| (Title { press: Some(press.frame), ..Title::at(samples, i, "screen left") }, press.clone()))
+}
+
 /// The title on a line with input: the screen in the second before a press that left it
 /// (`effect(press)`, the share of the screen that press changed, LEFT or more). A console
 /// opens on its title, so `first`: the first screen a press left. A computer's dump often
@@ -503,6 +574,46 @@ mod tests {
         let other = cells(&[(0, 25), (7, 25), (0, 10), (8, 40)]);
         assert!(!redrawn(&boot[1].sig, &other));
         assert!(!redrawn(&cells(&[(0, 100)]), &boot[k].sig) && !redrawn(&boot[k].sig, &cells(&[(0, 100)])));
+    }
+
+    #[test]
+    fn the_title_past_an_intro() {
+        // An intro a key leaves, the machine's screen, the title, then play.
+        let screens = [cells(&[(1, 50), (0, 50)]), cells(&[(7, 90), (0, 10)]), cells(&[(2, 50), (0, 50)]), cells(&[(3, 50), (0, 50)])];
+        let at = |f: u64| usize::from(f > 300) + usize::from(f > 600) + usize::from(f > 1200);
+        let samples: Vec<Sample> = (6..1801).step_by(6).map(|f| sample(f, screens[at(f)].clone(), 0.0)).collect();
+        let index = |f: u64| (f / 6 - 1) as usize;
+        let past = |frames: &[u64], play: Option<u64>| {
+            let presses: Vec<Press> = frames.iter().map(|&f| Press::new(f, "k:space", 6)).collect();
+            title_past(&samples, &presses, FPS, play.map(index), index(240), &[7], None)
+        };
+        // The title ignored the press made on it.
+        let title = past(&[300, 450, 900], Some(1260)).unwrap();
+        assert!((840..=900).contains(&title.frame));
+        assert_eq!((title.press, title.how.as_str()), (Some(900), "screen that stayed"));
+        // No press on it: the screen that held still before play came on.
+        let title = past(&[300], Some(1260)).unwrap();
+        assert!((606..=1200).contains(&title.frame));
+        assert_eq!(title.how, "still past an intro");
+        // Play came straight after the intro and the machine's screen: no title was shown.
+        assert!(past(&[300], Some(606)).is_none());
+        // No play found: as for any walk without it.
+        assert!((606..=1200).contains(&past(&[300, 900, 1500], None).unwrap().frame));
+    }
+
+    #[test]
+    fn a_title_past_an_intro_that_was_taken_for_play() {
+        // A title from 300, then a game from 900.
+        let (title, game) = (cells(&[(2, 50), (0, 50)]), cells(&[(3, 50), (0, 50)]));
+        let samples: Vec<Sample> =
+            (6..1801).step_by(6).map(|f| sample(f, if f <= 900 { title.clone() } else { game.clone() }, 0.1)).collect();
+        let presses = [300, 890, 1300].map(|f| Press::new(f, "b", 6));
+        let found = |play: usize| title_played(&samples, &presses, FPS, play).map(|(t, p)| (t.frame, p.frame));
+        // Play was found at 480: the press at 890 left that screen for good.
+        let (shown, press) = found(79).unwrap();
+        assert!((831..=889).contains(&shown) && press == 890);
+        // In the game, the press at 1300 left nothing.
+        assert!(found(160).is_none());
     }
 
     #[test]

@@ -383,10 +383,14 @@ pub fn intro_words(text: &str) -> Vec<String> {
 }
 
 /// Whether a take is a crack intro: its text says a word of CRACKED, or one of PRESENTED
-/// over raster bars of BARS colours or more in the border.
+/// over raster bars of BARS colours or more in the border, or what the machine's memory says
+/// makes it one (crack::intro).
 pub fn crack_intro<F: Fields + ?Sized>(facts: &F) -> bool {
     let words: Vec<&str> =
         facts.field("words").and_then(Value::as_array).map_or(Vec::new(), |a| a.iter().filter_map(Value::as_str).collect());
+    if crate::crack::intro(facts) {
+        return true;
+    }
     words.iter().any(|w| CRACKED.contains(w)) || (num(facts, "bars").unwrap_or(0.0) >= BARS && words.iter().any(|w| PRESENTED.contains(w)))
 }
 
@@ -404,8 +408,9 @@ pub fn known_screen<'a, F: Fields + ?Sized>(facts: &F, screens: &'a [(String, St
 /// text (Libbet's). A gameplay take that answered a poke by something other than words moving
 /// (`plays`, DOS: Session::words) isn't a page of words, however many it shows: ZZT plays on a
 /// board of them. A title that is a crack intro (crack_intro) is `wrong`, even when it is the
-/// only one: a cracked dump's intro is never the game's title. A gameplay take can't be one, as
-/// an intro ignores the pad.
+/// only one: a cracked dump's intro is never the game's title. A gameplay take is one only by
+/// what memory says (crack::intro): a game may say such words, but an intro left running
+/// answers the pad in its menu or by its scroller.
 pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, String)]) -> Vec<&'static str> {
     let mut out = Vec::new();
     let bg = num(facts, "bg").unwrap_or(0.0);
@@ -448,7 +453,7 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
     if kind == "snap" && facts.field("answers") == Some(&Value::Bool(false)) {
         out.push("story");
     }
-    if kind == "title" && crack_intro(facts) {
+    if kind == "title" && crack_intro(facts) || kind == "snap" && crate::crack::intro(facts) {
         out.push("wrong");
     }
     out

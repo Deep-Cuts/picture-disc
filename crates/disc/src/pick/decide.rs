@@ -2,6 +2,7 @@
 //! which is a live session or a fixture (pick.rs).
 
 use super::*;
+use crate::crack::Emptied;
 
 /// A line's samples, shared between the line and the pickers.
 pub type Samples = Rc<Vec<Sample>>;
@@ -32,6 +33,15 @@ pub trait Oracle {
         Err(missing(format!("effect {}", press.frame)))
     }
     fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error>;
+    /// Whether a frame shows a crack intro (takes::crack_intro).
+    fn intro(&mut self, _line: &str, _frame: u64) -> Result<bool, Error> {
+        Ok(false)
+    }
+    /// Whether a sample's screen was a program of its own, written over when it was left
+    /// (crack::emptied).
+    fn emptied(&mut self, _line: &str, _index: usize) -> Option<crate::crack::Emptied> {
+        None
+    }
     /// What the frames run from here on are for (Session::phase).
     fn phase(&mut self, _name: &'static str) {}
 }
@@ -42,6 +52,14 @@ pub type Lines = Vec<(String, Samples)>;
 pub(super) fn line_of<'a>(lines: &'a Lines, name: &str) -> &'a Samples {
     &lines.iter().find(|(n, _)| n == name).expect("a line the pickers made").1
 }
+
+/// How a title was found that another program was unpacked over (crack::emptied).
+const EMPTIED: &str = "unpacked over";
+/// How a title was found that is an intro passed over before, come round again.
+const AGAIN: &str = "intro again";
+/// Screens of crack intros passed over on the way to a title, at most: a dump has one or two and
+/// a trainer's menu, but one that moves comes round again until a key leaves it.
+const INTROS: usize = 8;
 
 /// A take, kept or turned down: where it is, how it was found or scored, its facts, and
 /// its rank (kept) or reasons (turned down).
@@ -287,6 +305,12 @@ impl<'a> Walk<'a> {
             facts.insert("detail".into(), float(s.detail));
             facts.insert("colours".into(), s.colours.into());
             facts.insert("diff".into(), float(s.diff));
+            if f.how == EMPTIED {
+                facts.insert("emptied".into(), true.into());
+            }
+            if f.how == AGAIN {
+                facts.insert("again".into(), true.into());
+            }
             if f.how == "probe" {
                 facts.insert("start".into(), true.into()); // Start left it: a title, whatever its words
             }
@@ -588,16 +612,69 @@ pub fn decide_line(
     oracle.phase("find play");
     // Port 1 of a C64 shares its wires with the keyboard, so a poke there types at the machine's
     // prompt, and that is no answer.
-    let mut poke = |i: usize| if probe::machines(&samples[i], machine) { Ok(false) } else { oracle.poke(name, i) };
-    let play = probe::first_play(&samples, presses, fps, &mut poke, still)?;
+    // A crack intro answers too, as a press leaves it, and is no play either.
+    let cracks = !machine.is_empty();
+    let mut poke = |i: usize| {
+        if probe::machines(&samples[i], machine) {
+            return Ok(false);
+        }
+        Ok(oracle.poke(name, i)? && !(cracks && oracle.intro(name, samples[i].frame)?))
+    };
+    let mut play = probe::first_play(&samples, presses, fps, &mut poke, still)?;
     let mut title = match play {
-        None if !machine.is_empty() => probe::title_unplayed(&samples, presses, fps, machine),
+        None if cracks => probe::title_unplayed(&samples, presses, fps, machine),
         _ => None,
     };
     if title.is_none() {
         title = probe::title_from_presses(&samples, presses, fps, play, &mut |p| oracle.effect(p), first)?;
     }
-    let after = match (play, &title) {
+    let mut intros: Vec<Title> = Vec::new();
+    // An intro passed over that moved on and came round again, long after its words came: the
+    // same line of the crackers' text is on it.
+    let came_back = |oracle: &mut dyn Oracle, intros: &[Title], frame: u64| -> Result<bool, Error> {
+        let mut line = |f: u64| -> Result<Option<String>, Error> {
+            Ok(oracle.look(name, f)?.get("cracked_shown").and_then(Value::as_str).filter(|t| !t.is_empty()).map(String::from))
+        };
+        let Some(shown) = intros.last().map(|_| line(frame)).transpose()?.flatten() else { return Ok(false) };
+        for i in intros {
+            if line(i.frame)?.as_ref() == Some(&shown) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    while let Some(t) = title.take_if(|_| cracks) {
+        let next = probe::title_past(&samples, presses, fps, play, t.index, machine, width);
+        let emptied = oracle.emptied(name, t.index);
+        // A picture many dumps open on, on the list of known bad screens.
+        let known = !screens.is_empty() && takes::known_screen(&oracle.look(name, t.frame)?, screens).is_some();
+        if emptied == Some(Emptied::Worded) || known || oracle.intro(name, t.frame)? {
+            intros.push(Title { how: if emptied.is_some() { EMPTIED.into() } else { t.how.clone() }, ..t });
+        } else if came_back(oracle, &intros, t.frame)? {
+            intros.push(Title { how: AGAIN.into(), ..t });
+        } else if next.is_some() && emptied.is_some() {
+            // A program of its own, passed over for the screen that followed.
+            intros.push(Title { how: EMPTIED.into(), ..t });
+        } else {
+            title = Some(t);
+            break;
+        }
+        title = next.filter(|_| intros.len() < INTROS);
+    }
+    if let (Some(p), None, false) = (play, &title, intros.is_empty()) {
+        if let Some((t, press)) = probe::title_played(&samples, presses, fps, p) {
+            let from = samples.partition_point(|s| s.frame <= press.frame);
+            let later: Vec<Press> = presses.iter().filter(|p| **p >= press).cloned().collect();
+            let mut poke = |i: usize| Ok(!probe::machines(&samples[from + i], machine) && oracle.poke(name, from + i)?);
+            if let Some(q) = probe::first_play(&samples[from..], &later, fps, &mut poke, still)? {
+                (title, play) = (Some(t), Some(from + q));
+            }
+        }
+    }
+    // Where there is no title, play comes after the last intro and mustn't look like it.
+    let intro = intros.last().cloned();
+    let past = intro.is_some();
+    let after = match (play, title.as_ref().or(intro.as_ref())) {
         (Some(p), _) => samples[p].frame - 1,
         (None, Some(t)) => t.frame,
         _ => 0,
@@ -606,7 +683,8 @@ pub fn decide_line(
     if let Some(l) = loading.filter(|l| !l.is_empty()) {
         lines.push(("loading".into(), l));
     }
-    let mut others: Vec<Title> = Vec::new();
+    // Told as turned down, with the picture each was.
+    let mut others: Vec<Title> = intros;
     if left {
         // The screen that held still before the first key, first: a DOS game's own title.
         let start = presses.iter().map(|p| p.frame).min();
@@ -620,6 +698,10 @@ pub fn decide_line(
         others.extend(left_screens.into_iter().filter(|f| Some(f.index) != i));
     }
     let mut found = found_titles(&lines, fps, title.as_ref(), name, None, play, &others);
+    if past {
+        // The screens that held still were looked at (probe::title_past).
+        found.retain(|f| f.how != "still");
+    }
     if let (true, Some(play)) = (still, play) {
         // A game with no title page (Smiley, Senet, Zmiy) opens on its play: the screen the
         // title rules pick is play standing still, and every later frame of play was turned down
@@ -654,7 +736,18 @@ pub fn decide_line(
         }
     }
     let after = BTreeMap::from([(name.to_string(), after)]);
-    let mut result = gameplay(&lines, fps, title, name, &after, oracle, &found, screens, width, pictures)?;
+    let mut result = gameplay(&lines, fps, title.clone().or(intro.clone()), name, &after, oracle, &found, screens, width, pictures)?;
+    let snaps = |r: &Picked| r.takes.iter().any(|t| t.kind == "snap");
+    if title.is_some() && past && !snaps(&result) {
+        // The screen past an intro may share its frame with play, or be play (Exolon's first
+        // screen), and then all of play was turned down as looking like it.
+        let mut again = gameplay(&lines, fps, intro, name, &after, oracle, &found, screens, width, pictures)?;
+        let kept: Vec<String> = again.takes.iter().filter(|t| t.kind == "title").map(|t| t.id().to_string()).collect();
+        again.takes.retain(|t| t.kind == "title" || !kept.iter().any(|k| k == t.id()));
+        if snaps(&again) {
+            result = Picked { title, title_line: result.title_line, logo_cells: result.logo_cells, ..again };
+        }
+    }
     result.play = play.map(|p| samples[p].frame);
     Ok(result)
 }
