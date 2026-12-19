@@ -1,0 +1,551 @@
+//! Looking for play behind menus, name entry and story pages (System.search): a pad game whose
+//! takes show no play is searched from its title's state for presses that lead to a screen that
+//! answers the pad as play does (docs/gb.md).
+//!
+//! What tells play from a menu is how a held direction goes on (`Session::answer`): from one
+//! state the screen is run on with nothing held and with each direction held. A menu's cursor
+//! jumps and stays; a player, a sight or a scrolling level moves nearly every frame.
+//!
+//! The search (`Hunt`) keeps the screens it has reached, each with a state, and presses on from
+//! the one tried least, newest first: A, Start, then the ways out of a menu of options or a name
+//! entry. A press that stays on a screen goes on from where it left it, so a name fills up and a
+//! cursor moves along. Everything is drawn from the game's own answers and fixed numbers, so a
+//! search runs the same way each time, and what it found is a line with presses like any other.
+
+use super::decide::Asks;
+use super::*;
+
+/// Frames a direction is held for while the screen is watched.
+pub const WATCH: u64 = 96;
+
+/// How a screen goes on with a direction held, against nothing held from the same state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Moved {
+    /// Frames on which something the key changed changed again.
+    pub steps: usize,
+    /// Different places (the box round all the key changed) over those frames.
+    pub places: usize,
+    /// The share of the screen the key changed, at its most.
+    pub area: f64,
+}
+
+/// What each of right, left, down and up does from a state, and how much moves with none held.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Answer {
+    pub moved: [Moved; 4],
+    /// Frames that differ from the one before with nothing held.
+    pub alone: usize,
+}
+
+/// A key moves something when this many frames of WATCH change what it changed,
+const STEPS: usize = 16;
+/// ... over this many places,
+const PLACES: usize = 16;
+/// ... or with this share of the screen changed, a scroll's.
+const SCROLLS: f64 = 0.25;
+
+impl Moved {
+    fn plays(&self) -> bool {
+        self.steps >= STEPS && (self.places >= PLACES || self.area >= SCROLLS)
+    }
+}
+
+impl Answer {
+    /// Whether a held direction goes on moving something, as it does in play. Where all four do
+    /// just the same, any key moves a page of credits or a story on.
+    pub fn plays(&self) -> bool {
+        self.moved.iter().any(Moved::plays) && self.moved.iter().any(|m| *m != self.moved[0])
+    }
+
+    pub fn value(&self) -> Value {
+        let m: Vec<Value> = self.moved.iter().map(|m| json!([m.steps, m.places, float(round(m.area, 3))])).collect();
+        json!({"moved": m, "alone": self.alone})
+    }
+}
+
+/// A frame's pixels, row after row with nothing between, and the bytes of one.
+struct Picture {
+    data: Vec<u8>,
+    row: usize,
+    pixel: usize,
+}
+
+impl Picture {
+    fn of(fr: &Frame) -> Picture {
+        let pixel = if fr.format == retro::PIXEL_XRGB8888 { 4 } else { 2 };
+        let row = fr.width as usize * pixel;
+        let data = (0..fr.height as usize).flat_map(|y| fr.data[y * fr.pitch..y * fr.pitch + row].iter().copied()).collect();
+        Picture { data, row, pixel }
+    }
+
+    /// The box round the pixels that differ from another picture, and how many do.
+    fn apart(&self, other: &Picture) -> Option<([usize; 4], usize)> {
+        if self.data.len() != other.data.len() {
+            return Some(([0, 0, usize::MAX, usize::MAX], self.data.len() / self.pixel));
+        }
+        let (mut at, mut n) = (None::<[usize; 4]>, 0);
+        for (y, (a, b)) in self.data.chunks_exact(self.row).zip(other.data.chunks_exact(self.row)).enumerate() {
+            if a == b {
+                continue;
+            }
+            for (x, (p, q)) in a.chunks_exact(self.pixel).zip(b.chunks_exact(self.pixel)).enumerate() {
+                if p != q {
+                    n += 1;
+                    let [x0, y0, x1, y1] = at.unwrap_or([x, y, x, y]);
+                    at = Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)]);
+                }
+            }
+        }
+        at.map(|b| (b, n))
+    }
+
+    /// Whether a pixel that differs from `before` differs from `alone` too.
+    fn moved(&self, before: &Picture, alone: &Picture) -> bool {
+        if self.data.len() != before.data.len() || self.data.len() != alone.data.len() {
+            return true;
+        }
+        let rows = self.data.chunks_exact(self.row).zip(before.data.chunks_exact(self.row)).zip(alone.data.chunks_exact(self.row));
+        rows.filter(|((a, b), c)| a != b && a != c).any(|((a, b), c)| {
+            let k = self.pixel;
+            a.chunks_exact(k).zip(b.chunks_exact(k)).zip(c.chunks_exact(k)).any(|((p, q), r)| p != q && p != r)
+        })
+    }
+}
+
+impl<M: Machine> Session<M> {
+    fn picture(&self) -> Result<Picture, Error> {
+        self.core.with_frame(Picture::of).ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))
+    }
+
+    /// The pictures of `frames` frames from a state with `held` held.
+    fn watch(&mut self, state: &[u8], held: &str, frames: u64) -> Result<Vec<Picture>, Error> {
+        self.core.restore(state)?;
+        let held = if held.is_empty() { BTreeSet::new() } else { keys(held) };
+        (0..frames)
+            .map(|_| {
+                self.step(&held, true)?;
+                self.picture()
+            })
+            .collect()
+    }
+
+    /// What the pad does to the screen from a state.
+    pub fn answer(&mut self, state: &[u8], frames: u64) -> Result<Answer, Error> {
+        let none = self.watch(state, "", frames)?;
+        let mut out = Answer { alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
+        for (held, m) in ["right", "left", "down", "up"].iter().zip(&mut out.moved) {
+            let with = self.watch(state, held, frames)?;
+            let mut places = BTreeSet::new();
+            let mut most = 0;
+            for f in 1..with.len() {
+                if with[f].moved(&with[f - 1], &none[f]) {
+                    m.steps += 1;
+                }
+                if let Some((at, n)) = with[f].apart(&none[f]) {
+                    places.insert(at);
+                    most = most.max(n);
+                }
+            }
+            m.places = places.len();
+            m.area = most as f64 / (with[0].data.len() / with[0].pixel).max(1) as f64;
+        }
+        Ok(out)
+    }
+
+    /// What the pad does from a frame on a line.
+    pub fn answer_at(&mut self, line: &Line, frame: u64) -> Result<Value, Error> {
+        let was = self.phase("search");
+        self.goto(line, frame)?;
+        let state = self.core.save()?;
+        let answer = self.answer(&state, WATCH)?;
+        self.phase(was);
+        Ok(answer.value())
+    }
+}
+
+/// A press of a round: the buttons, the frames they are held and the frames let go after.
+type Step = (&'static str, u64, u64);
+
+const TAP_A: Step = ("a", 6, 14);
+const TAP_START: Step = ("start", 6, 14);
+
+/// What is pressed on a screen, in turn: on through pages and menus, then past a menu whose way
+/// on is another line or button, or a name entry's END, most often at the bottom right.
+const ROUNDS: [&[Step]; 17] = [
+    &[TAP_A],
+    &[TAP_START],
+    &[("down", 6, 14), TAP_A],
+    &[TAP_A, TAP_A, TAP_A, TAP_A, TAP_A, TAP_A],
+    &[TAP_START, TAP_START, TAP_START, TAP_START],
+    &[("down", 90, 6), ("right", 90, 6), TAP_A],
+    &[("right", 6, 14), TAP_A],
+    &[("", 0, 180)],
+    &[("up", 6, 14), TAP_A],
+    &[("down", 90, 6), TAP_A, TAP_START],
+    &[("select", 6, 14), TAP_A],
+    &[("down", 6, 14), ("down", 6, 14), TAP_A],
+    &[("left", 6, 14), TAP_A],
+    &[("b", 6, 14)],
+    &[("right", 90, 6), TAP_A, TAP_START],
+    &[("down", 6, 14), TAP_START],
+    &[("up", 6, 14), ("left", 6, 14), TAP_A, TAP_A],
+];
+
+/// Frames a screen is given to settle after a press: at least, and at most.
+const SETTLE: (u64, u64) = (30, 240);
+/// ... which it has when this many samples running are alike.
+const ALIKE: usize = 3;
+/// Two screens this far apart or more are two places in the game's menus.
+const ELSEWHERE: f64 = 0.20;
+/// Frames a search runs at most, over all its finds.
+const BUDGET: u64 = 150_000;
+/// ... and once it has found something.
+const MORE: u64 = 30_000;
+/// A screen that led to others waits this many turns for each, so a story's pages aren't all
+/// tried again,
+const LED: usize = 8;
+/// ... and one come back to is tried from the start again this many times.
+const BACK: usize = 3;
+/// Finds followed at most, and the seconds each is played.
+pub const FINDS: usize = 8;
+pub const FOLLOW: u64 = 30;
+/// Furthest screens followed at most, when none plays.
+const REACH: usize = 4;
+/// A screen is words with this share of what it shows in words.
+const WORDY: f64 = 0.15;
+/// Seconds between the looks at whether it plays on, and the share of them that must for the
+/// search to be near its end.
+const LOOKS: usize = 3;
+const GOOD: f64 = 0.2;
+/// Frames of the first look at whether the pad does anything.
+const GLANCE: u64 = 24;
+
+/// Where a search stands: the state, its frame, the presses to it from the title's state, and
+/// the places they went through.
+#[derive(Clone)]
+struct At {
+    state: Rc<Vec<u8>>,
+    frame: u64,
+    presses: Vec<Press>,
+    through: BTreeSet<usize>,
+}
+
+/// A screen the search reached: what it looked like, and its state after the presses to it.
+struct Place {
+    sig: Vec<u32>,
+    /// The state and frame it was first reached in, and those after the presses made on it.
+    first: At,
+    last: At,
+    tried: usize,
+    /// New screens found from it, and the times it was come back to.
+    led: usize,
+    back: usize,
+    /// It was found to play, and isn't looked at again.
+    found: bool,
+    /// It is a page of words: a menu, a name entry, a story.
+    wordy: bool,
+    /// The pad changes something on it.
+    shows: bool,
+}
+
+impl Place {
+    fn new(sig: Vec<u32>, at: At) -> Place {
+        Place { sig, first: at.clone(), last: at, tried: 0, led: 0, back: 0, found: false, wordy: true, shows: false }
+    }
+}
+
+/// A search from a title's state, kept between finds.
+pub struct Hunt {
+    from: u64,
+    places: Vec<Place>,
+    spent: u64,
+    found: usize,
+    /// Finds that are only the furthest screens it got to.
+    reached: usize,
+    /// The frames it stops at.
+    pub until: u64,
+}
+
+impl Hunt {
+    pub fn new(from: u64) -> Hunt {
+        Hunt { from, places: Vec::new(), spent: 0, found: 0, reached: 0, until: BUDGET }
+    }
+}
+
+impl<M: Machine> Session<M> {
+    /// Run on until the screen holds still or SETTLE is up: its signature and the frames run.
+    fn settle(&mut self) -> Result<(Vec<u32>, u64), Error> {
+        let none = BTreeSet::new();
+        let (mut n, mut alike) = (0, 0);
+        let mut sig: Vec<u32> = Vec::new();
+        while n < SETTLE.1 && (n < SETTLE.0 || alike < ALIKE) {
+            for k in 1..=SAMPLE {
+                self.step(&none, k == SAMPLE)?;
+            }
+            n += SAMPLE;
+            let now = self.sig()?;
+            // A screen of one colour is between two screens.
+            let empty = now.iter().all(|c| *c == now[0]);
+            alike = if now == sig && !empty { alike + 1 } else { 0 };
+            sig = now;
+        }
+        Ok((sig, n))
+    }
+
+    /// Whether the screen of a state is play: what the pad does to it goes on as play does.
+    /// First whether the pad does anything.
+    fn plays(&mut self, state: &[u8]) -> Result<(bool, bool), Error> {
+        let none = self.watch(state, "", GLANCE)?.pop();
+        let mut any = false;
+        for held in ["right", "down"] {
+            let with = self.watch(state, held, GLANCE)?.pop();
+            any |= with.zip(none.as_ref()).is_some_and(|(a, b)| a.data != b.data);
+        }
+        Ok((any, any && self.answer(state, WATCH)?.plays()))
+    }
+
+    /// Search on from the boot's state for the next screen of play and play on from it (`follow`).
+    /// With `reach`, once the search is over, the furthest screen the pad changed instead: a
+    /// board or a table, which answers a step at a time as a menu does.
+    pub fn hunt(&mut self, boot: &Line, hunt: &mut Hunt, reach: bool) -> Result<Option<Find>, Error> {
+        let was = self.phase("search");
+        let before = self.spent.get("search").copied().unwrap_or(0);
+        let at = if reach {
+            let left = |p: &&mut Place| !p.wordy && !p.found;
+            let k = hunt.places.iter_mut().rev().filter(left).max_by_key(|p| p.shows).filter(|_| hunt.reached < REACH);
+            k.map(|place| {
+                hunt.reached += 1;
+                place.found = true;
+                place.last.clone()
+            })
+        } else if hunt.found < FINDS {
+            self.seek(boot, hunt)?
+        } else {
+            None
+        };
+        let find = match at {
+            Some(at) => {
+                hunt.found += 1;
+                let find = self.follow(boot, hunt, at)?;
+                hunt.spent += self.spent.get("search").copied().unwrap_or(0) - before;
+                if find.share >= GOOD {
+                    hunt.until = hunt.until.min(hunt.spent + MORE);
+                }
+                Some(find)
+            }
+            None => None,
+        };
+        self.phase(was);
+        Ok(find)
+    }
+
+    /// The next screen of play, or None when the budget is spent.
+    fn seek(&mut self, boot: &Line, hunt: &mut Hunt) -> Result<Option<At>, Error> {
+        let before = self.spent.get("search").copied().unwrap_or(0);
+        if hunt.places.is_empty() {
+            let state = boot.states.get(&hunt.from).ok_or_else(|| missing(hunt.from))?;
+            let state = Rc::new(state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?.to_vec());
+            self.core.restore(&state)?;
+            let (sig, _) = self.settle()?;
+            hunt.places.push(Place::new(sig, At { state, frame: hunt.from, presses: Vec::new(), through: BTreeSet::new() }));
+        }
+        while hunt.spent + self.spent.get("search").copied().unwrap_or(0) - before < hunt.until {
+            let wait = |p: &Place| p.tried + LED * p.led;
+            let k = (0..hunt.places.len()).min_by_key(|&k| (wait(&hunt.places[k]), std::cmp::Reverse(k))).expect("a place");
+            let place = &mut hunt.places[k];
+            let turn = place.tried;
+            place.tried += 1;
+            // Once all the rounds were tried, again from where the screen was first reached.
+            let At { state, frame: mut at, mut presses, mut through } =
+                if turn > 0 && turn.is_multiple_of(ROUNDS.len()) { place.first.clone() } else { place.last.clone() };
+            // The title wants Start first.
+            let round = ROUNDS[(if k == 0 { turn + 1 } else { turn }) % ROUNDS.len()];
+            self.core.restore(&state)?;
+            for &(buttons, hold, then) in round {
+                if hold > 0 {
+                    presses.push(Press::new(at + 1, buttons, hold));
+                    let held = keys(buttons);
+                    for _ in 0..hold {
+                        self.step(&held, false)?;
+                    }
+                }
+                for _ in 0..then {
+                    self.step(&BTreeSet::new(), false)?;
+                }
+                at += hold + then;
+            }
+            let (sig, n) = self.settle()?;
+            through.insert(k);
+            let known = hunt.places.iter().position(|p| apart(&p.sig, &sig) < ELSEWHERE);
+            let back = known.is_some_and(|j| through.contains(&j));
+            let now = At { state: Rc::new(self.core.save()?), frame: at + n, presses, through };
+            let here = match known {
+                Some(j) if j != k => {
+                    // Come back to with something done: a name entered, a mode chosen.
+                    let p = &mut hunt.places[j];
+                    if back && p.back < BACK {
+                        p.back += 1;
+                        p.tried = 0;
+                        p.last = now;
+                    }
+                    continue;
+                }
+                Some(_) => {
+                    hunt.places[k].last = now.clone();
+                    k
+                }
+                None => {
+                    hunt.places[k].led += 1;
+                    hunt.places.push(Place::new(sig, now.clone()));
+                    hunt.places.len() - 1
+                }
+            };
+            hunt.places[here].wordy = self.wordy()?;
+            if hunt.places[here].wordy || hunt.places[here].found {
+                continue;
+            }
+            let (any, plays) = self.plays(&now.state)?;
+            let p = &mut hunt.places[here];
+            p.shows |= any;
+            if plays {
+                p.found = true;
+                return Ok(Some(now));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The line of a search's presses, played on from there for FOLLOW seconds.
+    fn follow(&mut self, boot: &Line, hunt: &Hunt, At { frame: at, presses, .. }: At) -> Result<Find, Error> {
+        let mut line = self.fork(boot, hunt.from, &format!("{SEARCHED}{}", hunt.found))?;
+        for p in &presses {
+            line.press(p.frame, &p.buttons, p.hold);
+        }
+        self.extend(&mut line, at, None, None)?;
+        let mut policy = Policy::new(self.fps, at + 1, SAMPLE);
+        self.extend(&mut line, at + FOLLOW * self.fps as u64, Some(&mut policy), None)?;
+        let looks: Vec<State> = line.states.range(at + 1..).map(|(_, s)| s.clone()).step_by(LOOKS).collect();
+        let mut played = 0;
+        for state in &looks {
+            let state = state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?;
+            played += usize::from(self.plays(&state)?.1);
+        }
+        Ok(Find { line, from: at, share: played as f64 / looks.len().max(1) as f64 })
+    }
+
+    /// Whether the screen is words: a menu, a name entry, a story page.
+    fn wordy(&mut self) -> Result<bool, Error> {
+        let shot = self.shot()?;
+        let page = pixels::page(&shot.rgb(1)?, shot.width as usize, shot.height as usize, self.sampler.tally());
+        Ok(words(page.letters as f64, page.filled as f64, page.lines as f64))
+    }
+}
+
+/// Whether letters in this many of the filled cells, on this many lines, make a page of words.
+fn words(letters: f64, filled: f64, lines: f64) -> bool {
+    letters >= WORDY * filled && lines >= 3.0
+}
+
+/// The same of a take's facts.
+fn wordy(facts: &Facts) -> bool {
+    let n = |key: &str| takes::num(facts, key).unwrap_or(0.0);
+    words(n("letters"), n("filled"), n("lines"))
+}
+
+/// What a search found: the line that gets there and on, the frame it got there, and the share
+/// of the looks at it since that answered as play does.
+pub struct Find {
+    pub line: Line,
+    pub from: u64,
+    pub share: f64,
+}
+
+/// The lines a search found are named this and a number.
+pub const SEARCHED: &str = "searched";
+
+/// What a frame's `moved` fact says: whether it answered the pad as play does.
+pub fn played(moved: &Value) -> bool {
+    let of =
+        |m: &Value| Some(Moved { steps: m.get(0)?.as_u64()? as usize, places: m.get(1)?.as_u64()? as usize, area: m.get(2)?.as_f64()? });
+    let said: Vec<Moved> = moved["moved"].as_array().into_iter().flatten().filter_map(of).collect();
+    <[Moved; 4]>::try_from(said).is_ok_and(|moved| Answer { moved, alone: 0 }.plays())
+}
+
+/// Look for play in a pad game (System.search) whose takes show none: the screens of play a
+/// search finds, their takes before the ones there were.
+pub(super) fn searched(
+    result: &mut Picked,
+    mut lines: Lines,
+    fps: u32,
+    branch: u64,
+    oracle: &mut dyn Oracle,
+    screens: &[(String, String)],
+) -> Result<(), Error> {
+    let (mut snaps, mut plays) = (0, 0);
+    for t in result.takes.iter_mut().filter(|t| t.kind == "snap") {
+        let Some(moved) = oracle.answer(&t.line, t.frame)? else { return Ok(()) };
+        snaps += 1;
+        plays += usize::from(played(&moved) && !wordy(&t.facts));
+        t.facts.insert("moved".into(), moved);
+    }
+    // One of four may be a menu whose cursor runs on, so half must play.
+    if plays > 0 && plays * 2 >= snaps {
+        return Ok(());
+    }
+    let title = result.title.as_ref().map(|t| {
+        let of = line_of(&lines, result.title_line.as_deref().unwrap_or("boot"));
+        (of[t.index].clone(), takes::logo(of, t.index, fps, None, t.press))
+    });
+    let (tsample, cells) = title.map_or((None, Vec::new()), |(t, c)| (Some(t), c));
+    let (mut found, mut rejects): (Vec<Take>, Vec<Take>) = (Vec::new(), Vec::new());
+    let mut reach = false;
+    let none = !result.takes.iter().any(|t| t.kind == "snap");
+    loop {
+        let Some((name, samples, from, share)) = oracle.search(branch, reach)? else {
+            if reach || !found.is_empty() {
+                break;
+            }
+            reach = true;
+            continue;
+        };
+        lines.push((name.clone(), samples.clone()));
+        let every = takes::judged(tsample.as_ref(), &cells, &[(&name, &samples)], fps, &BTreeMap::from([(name.clone(), from)]));
+        let mut walk = Walk::new(&lines, fps, screens, false);
+        walk.asks = match reach {
+            false => Asks::Play,
+            true if none => Asks::Nothing,
+            true => Asks::Differ,
+        };
+        walk.most_snaps = found.len() + takes::PER_SOURCE;
+        walk.snaps = found;
+        walk.snaps(oracle, &every)?;
+        for t in walk.snaps.iter_mut().filter(|t| t.line == name) {
+            t.facts.insert("plays_on".into(), float(round(share, 2)));
+            if let Some(moved) = oracle.answer(&t.line, t.frame)? {
+                t.facts.insert("moved".into(), moved);
+            }
+        }
+        (found, rejects) = (walk.snaps, [rejects, walk.rejects].concat());
+    }
+    // A menu leads on to play, not back, so what was found last comes first; what didn't go on
+    // as play, and the furthest screens, may be menus and come after the takes there were.
+    let on = |t: &Take| t.facts.get("plays_on").and_then(Value::as_f64).unwrap_or(0.0);
+    let kept: BTreeSet<String> = result.takes.iter().map(|t| t.id().to_string()).collect();
+    found.retain(|t| !kept.contains(t.id()));
+    if reach {
+        found.truncate(takes::SNAPS);
+    } else {
+        found.sort_by(|a, b| (on(b) > 0.0, &b.line).cmp(&(on(a) > 0.0, &a.line)));
+        found.truncate(takes::SNAPS);
+    }
+    let (front, back): (Vec<Take>, Vec<Take>) = found.into_iter().partition(|t| !reach && on(t) > 0.0);
+    let first = result.takes.iter().position(|t| t.kind == "snap").unwrap_or(result.takes.len());
+    result.takes.splice(first..first, front);
+    result.takes.extend(back);
+    for (rank, t) in result.takes.iter_mut().filter(|t| t.kind == "snap").enumerate() {
+        t.rank = rank + 1;
+    }
+    let told: BTreeSet<String> = result.takes.iter().chain(&result.rejects).map(|t| t.id().to_string()).collect();
+    result.rejects.extend(rejects.into_iter().filter(|t| !told.contains(t.id())));
+    Ok(())
+}

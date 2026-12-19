@@ -65,6 +65,9 @@ pub fn limits(seconds: f64) -> (u64, f64) {
     let more = (seconds - CPU_SECONDS as f64).max(0.0).ceil();
     (CPU_SECONDS + more as u64, WALL_SECONDS + more)
 }
+/// Seconds more of the machine's time a search for play may run (System.search): 150,000 frames at
+/// the 0.5 ms the slowest Game Boy Color games take, with room for a busy machine.
+pub const SEARCH_SECONDS: f64 = 165.0;
 /// Frames run twice from one state to check restores repeat.
 pub const STATE_CHECK: u64 = 60;
 /// What a report's `host` says.

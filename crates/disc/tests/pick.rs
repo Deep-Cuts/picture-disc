@@ -36,8 +36,17 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
         (
             "libbet",
             json!({"title": {"line": "boot", "frame": 408, "how": "probe"}, "snap": {"line": "played", "frame": 588}}),
-            json!({"takes": [["title", 1, "boot", 408, "fa741a1d6fa17351"], ["snap", 1, "played", 588, "d1137061b7b6a731"]],
-                   "rejects": [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"]]}),
+            json!({"takes": [["title", 1, "boot", 408, "fa741a1d6fa17351"],
+                             ["title", 2, "menus", 462, "8b7144b4a09ab259"],
+                             ["title", 3, "boot", 60, "a1564160c8367d0c"],
+                             ["snap", 1, "played", 588, "d1137061b7b6a731"],
+                             ["snap", 2, "searched1", 1674, "13dbeee735b4aa7a"],
+                             ["snap", 3, "searched2", 5670, "e04d99c2ab6d46f2"]],
+                   "rejects": [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"],
+                               ["snap", "searched2", 5160, ["fade", "still"], "576b82df669fb704"],
+                               ["snap", "searched2", 5340, ["duplicate"], "6eaa7e237898b32b"],
+                               ["snap", "searched3", 3450, ["story"], "50a4d6b009538ad1"],
+                               ["snap", "searched3", 3870, ["still"], "5bbcd54935da4b3e"]]}),
         ),
         (
             "ucity",
@@ -198,8 +207,10 @@ fn up_to_two_titles_and_four_gameplay_takes() {
     for name in names() {
         let r = replay(&fixture(&name));
         let count = |k: &str| r.takes.iter().filter(|t| t.kind == k).count();
-        assert!(count("title") <= takes::TITLES, "{name}");
-        assert!(count("snap") <= takes::SNAPS, "{name}");
+        // A Game Boy game has the screens its menus led to and what a search found besides.
+        let gb = name == "libbet";
+        assert!(count("title") <= if gb { takes::TITLES_SHOWN } else { takes::TITLES }, "{name}");
+        assert!(count("snap") <= if gb { 2 * takes::SNAPS } else { takes::SNAPS }, "{name}");
         let ids: std::collections::BTreeSet<&str> = r.takes.iter().map(|t| t.id()).collect();
         assert_eq!(ids.len(), r.takes.len(), "{name}");
         for t in &r.rejects {
@@ -459,24 +470,14 @@ struct Menus {
     t: i64,
     /// The core can save a state.
     saves: bool,
-    shown: Vec<u8>,
 }
 
 impl Menus {
     fn new(saves: bool) -> Menus {
-        Menus { scene: 0, t: 0, saves, shown: Vec::new() }
+        Menus { scene: 0, t: 0, saves }
     }
-}
 
-impl pick::Machine for Menus {
-    fn run(&mut self, frames: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
-        for _ in 0..frames {
-            self.t += 1;
-            let start = pressed.contains("start");
-            if self.scene == 0 && self.t > 180 || self.t > 30 && start && (1..3).contains(&self.scene) {
-                (self.scene, self.t) = (self.scene + 1, 0);
-            }
-        }
+    fn shown(&self) -> Vec<u8> {
         let mut px = vec![0xF0F0F0u32; 160 * 144];
         // Colours come up from white over 48 frames, a step every 12.
         let faded = |c: u32| {
@@ -498,7 +499,19 @@ impl pick::Machine for Menus {
                 fill((self.t % 140) as usize, 84, 16, 16, 0xE02020);
             }
         }
-        self.shown = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+        px.iter().flat_map(|p| p.to_le_bytes()).collect()
+    }
+}
+
+impl pick::Machine for Menus {
+    fn run(&mut self, frames: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
+        for _ in 0..frames {
+            self.t += 1;
+            let start = pressed.contains("start");
+            if self.scene == 0 && self.t > 180 || self.t > 30 && start && (1..3).contains(&self.scene) {
+                (self.scene, self.t) = (self.scene + 1, 0);
+            }
+        }
         Ok(())
     }
 
@@ -512,11 +525,11 @@ impl pick::Machine for Menus {
     fn restore(&mut self, state: &[u8]) -> Result<(), retro::CoreError> {
         let v: Vec<i64> = state.chunks(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect();
         (self.scene, self.t) = (v[0], v[1]);
-        self.run(0, &Default::default())
+        Ok(())
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
-        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, data: &self.shown }))
+        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, data: &self.shown() }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

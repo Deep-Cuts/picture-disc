@@ -51,6 +51,10 @@ pub struct System {
     /// A pad game's menus are pressed through on a line of their own, and every screen it or the
     /// boot held is a title to look at (probe::shown).
     pub menus: bool,
+    /// ... and the Start probe's pick stays the first title, whatever the others score.
+    pub title_first: bool,
+    /// A pad game whose takes show no play is searched for it (pick/search.rs).
+    pub search: bool,
     /// Seconds a reset may run before a state restores again (Core::restore).
     pub revive: f64,
     /// Restore each state as soon as it is saved (Core.reload).
@@ -114,6 +118,8 @@ const BASE: System = System {
     halve: 0,
     titles_left: false,
     menus: false,
+    title_first: false,
+    search: false,
     revive: 0.0,
     reload: false,
     settle: 0.0,
@@ -160,6 +166,9 @@ const ALL: [System; 6] = [
         greys: true,
         seconds: 75.0,
         lists: &["Nintendo - Game Boy", "Nintendo - Game Boy Color"],
+        menus: true,
+        title_first: true,
+        search: true,
         ..BASE
     },
     System {
@@ -171,6 +180,7 @@ const ALL: [System; 6] = [
         seconds: 75.0,
         lists: &["Nintendo - Game Boy Color", "Nintendo - Game Boy"],
         menus: true,
+        search: true,
         ..BASE
     },
     System {

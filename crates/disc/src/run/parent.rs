@@ -185,6 +185,8 @@ pub fn capture(
     started: Started,
 ) -> Value {
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
+    let long = seconds + system.and_then(crate::systems::get).filter(|s| s.search).map_or(0.0, |_| SEARCH_SECONDS);
+    let (cpu_seconds, wall) = limits(long);
     let job = Job {
         core: abs(core),
         rom: abs(rom),
@@ -194,7 +196,7 @@ pub fn capture(
         at: at.to_vec(),
         script: script.cloned(),
         memory_mb: MEMORY_MB,
-        cpu_seconds: limits(seconds).0,
+        cpu_seconds,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
         timeline: None,
@@ -203,7 +205,7 @@ pub fn capture(
         purity: None,
         title: None,
     };
-    let report = supervise(&job, limits(seconds).1, started);
+    let report = supervise(&job, wall, started);
     twice(report, &job, started)
 }
 

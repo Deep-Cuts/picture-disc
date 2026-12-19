@@ -193,7 +193,8 @@ crates/retro/  the libretro host: cores loaded, callbacks, controls, save states
 crates/disc/   everything else, a library and the `picture-disc` binary
   src/run.rs       the child process: one dump, one recipe, a JSON report on stdout
   src/pixels.rs    frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
-  src/pick.rs      runs the lines of play, asks the core for probes, pokes and renders; pick/decide.rs decides the takes
+  src/pick.rs      runs the lines of play, asks the core for probes, pokes and renders; pick/decide.rs decides the takes,
+                   pick/search.rs looks for play behind menus, pick/replay.rs decides again from a fixture
   src/probe.rs     the title's Start probe and its still-run fallback; the title on a walk
   src/play.rs      the pad's reactive input policy
   src/walk.rs      the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
@@ -408,14 +409,15 @@ two titles and four gameplay takes (section 7, phase 4).
   state, and the first second where Start leads somewhere the untouched
   boot never goes is the title (8% apart from the boot then, 15% from all
   it shows later). The
-  still-run fallback when Start never acts. On a Game Boy Color, whose title
+  still-run fallback when Start never acts. On a Game Boy, whose title
   is often behind a menu of languages, the menus are pressed through too and
-  up to eight titles kept ([missing-pictures.md](missing-pictures.md), cause 9).
+  up to eight titles kept ([missing-pictures.md](missing-pictures.md), causes 9 and 11).
 - **Gameplay** from the attract demo and from 45 s of a reactive policy (A,
   A, Start through still screens; walk and jump while it moves): not blank,
   no fade on either side, 30% or more away from the title, the title's
   fixed logo gone (under 70% of its cells), moving in half the surrounding
-  samples. A still fallback for puzzles and board games. The title's fixed
+  samples. A still fallback for puzzles and board games. A Game Boy game whose
+  takes show no play is searched for it, from saved states ([gb.md](gb.md)). The title's fixed
   part is the cells that keep its colour through 3 s of the title's own
   screen (forward from the title frame up to a cut or a blank, then back
   for the rest), less its most common colour.
@@ -506,7 +508,7 @@ the contact sheet, the issue form and the verdict list:
 | `fade` | a blank sample within a second either side | local-capture.md |
 | `title` | a gameplay take still showing the title's fixed part (70% of its cells), or apart from the title in under 30% of the cells either shows something (`takes.apart`: mostly black play against a mostly black title, NGE Nibbles', isn't close for sharing its black) | local-capture.md |
 | `still` | a gameplay take that doesn't move, outside the still fallback | local-capture.md |
-| `duplicate` | under 20% of the grid from a better take | local-capture.md |
+| `duplicate` | under 20% of the grid from a better take, or a spare title beside one ([gb.md](gb.md)) | local-capture.md |
 | `unstable` | rendering again gives another frame | new, section 4 |
 | `boot` | matches a known screen of the core or machine (below) | new |
 | `text` | a computer screen of mostly font glyphs: a BASIC listing, an error, a loader | the 2026-12-11 ZX run's ROM-font check, per system |

@@ -60,6 +60,8 @@ pub fn timeline(
 /// The fixtures `dev record-fixtures` makes (tests/fixtures) and what each is recorded on:
 /// a game under tests/roms, walked or run by its per-dump script in tests/scripts; one made
 /// up here (the C64's, c64prog.rs); or Thwaite run on the pad policy's own presses.
+/// ucity.json is from before its menus were pressed through and play searched for: with them it
+/// is over the 64 KB a file here may be, and libbet.json has both.
 pub const FIXTURES: [(&str, &str); 18] = [
     ("libbet", "libbet/libbet.gb"),
     ("ucity", "ucity/ucity.gbc"),

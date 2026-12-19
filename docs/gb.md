@@ -45,17 +45,59 @@ person. Nothing was published: the takes wait for the owner's review.
   games of the three systems. Two good ones were lost with them: Metal
   Gear Solid's and R-Type DX's real titles, behind an intro screen and a
   menu the probe took.
-- **A Game Boy Color game keeps up to eight titles** (2026-12-19): its menus
-  are pressed through, and every screen held for a second is one to look at
-  ([missing-pictures.md](missing-pictures.md), cause 9). Metal Gear Solid's
-  and R-Type DX's titles come back with it.
+- **A game keeps up to eight titles** (2026-12-19): its menus are pressed
+  through, and every screen held for a second is one to look at
+  ([missing-pictures.md](missing-pictures.md), causes 9 and 11). Metal Gear
+  Solid's and R-Type DX's titles come back with it. On a Game Boy Color the
+  likeliest comes first. On a Game Boy the title it had before stays first
+  (`System.title_first`): there it was right more often than the score.
+- **A game whose takes show no play is searched for it** (2026-12-19, next
+  section).
 - **Unreadable files.** 70 of rime's 604 gb files and 100 of 555 gbc files
   (and 231 of 956 nes) belong to uid 568, which the place's user can't
   read; 126 of the 401 are "(Japan)" dumps. `scan` and `batch` report each
   as `can't read: Permission denied` and go on, and try it again next time
   (61fe6d2). Fixing the permissions is homelab task 03eaf5e7.
 
+## Looking for play behind the menus
+
+Name entry, a choice of language or team, a password page and a long story
+stop the played line: it presses A and Start, and the way on is another line
+or another button. `pick/search.rs` (`System.search`, both Game Boys) does
+what a script written by hand did, for any game:
+
+- **What play is.** From one state the game runs 96 frames with nothing held,
+  then again with each direction held (`Session::answer`). A menu's cursor
+  jumps once and stays. A player, a sight or a scrolling level goes on moving.
+  So a screen plays when some direction changes what it shows on 16 frames or
+  more, in 16 places or over a quarter of the screen. If all four directions
+  do exactly the same, any key turns the page (credits, a story) and it isn't
+  play. On gameplay marked by eye this passes 148 of 175 and 8 of 60 that
+  aren't play.
+- **When it runs.** Only when fewer than half of a game's gameplay takes play.
+- **The search.** It starts at the state the title left from and keeps every
+  screen it reaches, each with a state. It presses on from the screen tried
+  least, newest first, with 17 rounds of presses in turn: A, Start, down and
+  A, the bottom right corner and A (a name entry's END), Select and A, and so
+  on. A press that stays on a screen goes on from there, so a name fills up.
+  A screen come back to with something done (a name saved) is tried again.
+- **What it keeps.** A screen that plays is played on for 30 s by the pad
+  policy, as a line named `searched1` and up, and its takes are picked by the
+  same rules, but a frame must play, not only differ. They come before the
+  takes there were, the last find first. Finds that don't go on playing come
+  after them.
+- **When nothing plays** (a board, a pinball table, a quiz), the furthest
+  screens that aren't pages of words are played on instead, and come last.
+- **It repeats.** A find is a list of presses from power-on in the report's
+  `lines`, like the other lines, so a take is made again the same way.
+
+It runs 150,000 frames at most, 30,000 more once it has found play. A searched
+game takes about 10 s of CPU more, and the limits are raised to match
+(`run::SEARCH_SECONDS`).
+
 ## What the set showed
+
+These are the rules of 2026-12-17, before the two changes of 2026-12-19 above.
 
 Captured at 75 s, two jobs on hoarfrost, the rules of 2026-12-17. A real
 title and real play is the bar the owner reviews by.
@@ -100,11 +142,11 @@ stillest screen, and the attract demo holds still longer.
 - **Name entry and menus answer a poke.** A name entry's cursor and a
   menu's highlight move with the pad, so a poke reads them as play: Final
   Fantasy Adventure's, Tetris DX's and Fastest Lap's. Their motion is
-  play's motion; nothing measured tells them apart. A per-dump script that
-  presses through them (`work/scripts/<system>/<sha1>.json`) is the way.
+  play's motion in one poke. Held for 96 frames they differ, which is how the
+  search above tells them. A menu kept as play before it still stays, behind.
 - **Games that start with talk** (Pokemon, Wario Land 3, Link's
   Awakening) give no gameplay in 45 s of the reactive policy: the policy
-  presses A and Start, but a name entry wants END chosen. A script, again.
+  presses A and Start, but a name entry wants END chosen. The search gets past most of them.
 - **Intros longer than 75 s** (Dragon Warrior III, Metal Gear Solid) keep
   an intro screen as the title. Longer boots cost little on a Game Boy (a
   125 s boot is 3 to 4 s of CPU), but Metal Gear Solid's ran past 120 s.

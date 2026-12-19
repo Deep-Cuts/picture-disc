@@ -110,7 +110,17 @@ fn libbet_picks_its_fixtures_takes() {
         .iter()
         .map(|t| (t["kind"].as_str().unwrap(), t["frame"].as_u64().unwrap(), t["take"].as_str().unwrap()))
         .collect();
-    assert_eq!(kept, [("title", 408, "fa741a1d6fa17351"), ("snap", 588, "d1137061b7b6a731")]);
+    assert_eq!(
+        kept,
+        [
+            ("title", 408, "fa741a1d6fa17351"),
+            ("title", 462, "8b7144b4a09ab259"),
+            ("title", 60, "a1564160c8367d0c"),
+            ("snap", 588, "d1137061b7b6a731"),
+            ("snap", 1674, "13dbeee735b4aa7a"),
+            ("snap", 5670, "e04d99c2ab6d46f2")
+        ]
+    );
     assert_eq!(r["picks"]["found"], serde_json::json!({"line": "boot", "frame": 408, "how": "probe"}));
     assert_eq!(r["rejects"][0]["reasons"], serde_json::json!(["fade", "still"]));
     assert_eq!(r["state"]["repeats"], true);
@@ -560,7 +570,7 @@ fn test_pinned_cores_pick_the_pinned_takes() {
     type Pick = Option<(u64, &'static str)>;
     let picks: [(Pick, Pick); 4] = [
         (Some((408, "fa741a1d6fa17351")), Some((588, "d1137061b7b6a731"))),
-        (Some((60, "f2d186eafe5b0a40")), None),
+        (Some((60, "f2d186eafe5b0a40")), Some((4812, "aa84ca3fb63c7987"))),
         (Some((210, "49db4e2819688d5d")), Some((318, "f98d3090caf063a6"))),
         (Some((18, "d6ee6bf875df716c")), Some((2364, "9caa0223fc2484a4"))),
     ];
@@ -582,7 +592,10 @@ fn test_pinned_cores_pick_the_pinned_takes() {
         let name = rom.split('/').next().unwrap();
         let fixture = std::fs::read(roms().join(format!("../fixtures/{name}.json"))).unwrap();
         let fixture: Value = serde_json::from_slice(&fixture).unwrap();
-        assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{rom}: the takes the fixture was recorded with");
+        // µCity's was recorded before its menus were pressed through and play searched for (dev::FIXTURES).
+        let (now, then) = (takes_of(&r), fixture["takes"]["takes"].as_array().unwrap());
+        assert!(now.len() == then.len() || name == "ucity" && now.len() > then.len(), "{rom}: {now:?}");
+        assert!(then.iter().all(|t| now.contains(t)), "{rom}: the takes the fixture was recorded with: {now:?}");
         let picked = |kind: &str| r["picks"][kind].as_object().map(|p| (p["frame"].as_u64().unwrap(), p["take"].as_str().unwrap()));
         assert_eq!((picked("title"), picked("snap")), (title, snap), "{rom}");
         assert!(frames.iter().filter(|f| f.get("rank").is_some()).all(|f| f["repeats"] == true), "{rom}: rendered again, the same frame");

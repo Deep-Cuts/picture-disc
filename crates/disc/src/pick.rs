@@ -292,6 +292,10 @@ pub struct Record {
     pub pokes: Map<String, Value>,
     pub effects: Map<String, Value>,
     pub looks: Map<String, Value>,
+    /// What the pad does (Session::answer_at), and of each search's line the frame it was found
+    /// on, the share that plays, and whether only the furthest screen was asked for.
+    pub moved: Map<String, Value>,
+    pub found: Map<String, Value>,
 }
 
 fn keep(kind: &mut Map<String, Value>, line: &str, frame: u64, value: Value) {
@@ -1124,6 +1128,12 @@ fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
 mod decide;
 pub use decide::*;
 
+mod replay;
+pub use replay::{fixture, picked, replay, summary};
+
+mod search;
+pub use search::{played, Answer, Find, Hunt, FINDS, SEARCHED, WATCH};
+
 // -- running the pickers on a core --------------------------------------------------------
 
 /// The live oracle: a session and the lines it ran.
@@ -1132,6 +1142,7 @@ pub struct Live<'s, M: Machine> {
     pub lines: Vec<Line>,
     /// The line effects are measured on (a walk's or a script's).
     pub main: String,
+    pub hunt: Option<Hunt>,
 }
 
 impl<M: Machine> Live<'_, M> {
@@ -1183,6 +1194,34 @@ impl<M: Machine> Oracle for Live<'_, M> {
         let samples = line.samples.clone();
         self.lines.push(line);
         Ok(Some(samples))
+    }
+
+    fn title_first(&self) -> bool {
+        self.session.system.title_first
+    }
+
+    fn answer(&mut self, line: &str, frame: u64) -> Result<Option<Value>, Error> {
+        if !self.session.system.search {
+            return Ok(None);
+        }
+        let moved = self.with_line(line, |s, l| s.answer_at(l, frame))?;
+        keep(&mut self.session.record.moved, line, frame, moved.clone());
+        Ok(Some(moved))
+    }
+
+    fn search(&mut self, t: u64, reach: bool) -> Result<Option<(String, Samples, u64, f64)>, Error> {
+        if !self.session.system.search {
+            return Ok(None);
+        }
+        let mut hunt = self.hunt.take().unwrap_or_else(|| Hunt::new(t));
+        let found = self.with_line("boot", |s, l| s.hunt(l, &mut hunt, reach));
+        self.hunt = Some(hunt);
+        Ok(found?.map(|Find { line, from, share }| {
+            self.session.record.found.insert(line.name.clone(), json!([from, float(share), reach]));
+            let out = (line.name.clone(), line.samples.clone(), from, share);
+            self.lines.push(line);
+            out
+        }))
     }
 
     fn widen(&mut self) {
@@ -1241,7 +1280,7 @@ pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(S
         return Err(Error::Core(CoreError("core couldn't save a state".into())));
     }
     let fps = session.fps;
-    let mut live = Live { session, lines: vec![boot], main: "boot".into() };
+    let mut live = Live { session, lines: vec![boot], main: "boot".into(), hunt: None };
     let result = decide_pad(samples, &states, fps, &mut live, screens)?;
     Ok((result, live.lines))
 }
@@ -1283,7 +1322,7 @@ pub fn walked<M: Machine>(
     let (fps, system) = (session.fps, session.system);
     let machine = session.machine_numbers();
     let lines = std::iter::once(line).chain(loading).collect();
-    let mut live = Live { session, lines, main: name.clone() };
+    let mut live = Live { session, lines, main: name.clone(), hunt: None };
     let result = decide_line(
         &name,
         samples,
@@ -1300,184 +1339,4 @@ pub fn walked<M: Machine>(
         &machine,
     )?;
     Ok((result, live.lines, width))
-}
-
-// -- fixtures ---------------------------------------------------------------------------
-
-/// The decisions in a result, as plain data.
-pub fn picked(result: &Picked) -> Value {
-    json!({
-        "title": result.title.as_ref().map_or(Value::Null, |t| json!({"line": result.title_line, "frame": t.frame, "how": t.how})),
-        "snap": result.snap.as_ref().map_or(Value::Null, |c| json!({"line": c.line, "frame": c.frame})),
-    })
-}
-
-/// The takes and rejects in a result as short rows: [kind, rank, line, frame, take] and
-/// [kind, line, frame, reasons, take].
-pub fn summary(result: &Picked) -> Value {
-    json!({
-        "takes": result.takes.iter().map(|t| json!([t.kind, t.rank, t.line, t.frame, t.id()])).collect::<Vec<_>>(),
-        "rejects": result.rejects.iter().map(|t| json!([t.kind, t.line, t.frame, t.reasons, t.id()])).collect::<Vec<_>>(),
-    })
-}
-
-/// What the pickers read and what the core told them (`--timeline`): a test fixture, which
-/// `replay` decides again with no core.
-#[allow(clippy::too_many_arguments)]
-pub fn fixture<M: Machine>(
-    session: &mut Session<M>,
-    lines: &[Line],
-    result: &Picked,
-    policy: &str,
-    inputs: &[Press],
-    first: bool,
-    width: Option<usize>,
-) -> Value {
-    let mut out = Map::new();
-    out.insert("system".into(), session.system.id.into());
-    out.insert("fps".into(), session.fps.into());
-    out.insert("policy".into(), policy.into());
-    out.insert("first".into(), first.into());
-    if policy != "play" {
-        out.insert("width".into(), width.map_or(Value::Null, Value::from));
-        let machine = session.machine_numbers();
-        if !machine.is_empty() {
-            out.insert("machine".into(), machine.into());
-        }
-    }
-    out.insert("inputs".into(), inputs.iter().map(Press::to_value).collect());
-    let mut ls = Map::new();
-    for l in lines {
-        ls.insert(
-            l.name.clone(),
-            json!({"start": l.start, "states": l.states.keys().collect::<Vec<_>>(), "samples": takes::pack(&l.samples, false)}),
-        );
-    }
-    out.insert("lines".into(), Value::Object(ls));
-    let probes: Vec<Sample> = session
-        .record
-        .probes
-        .iter()
-        .map(|(&t, sig)| Sample { frame: t, bg: 0.0, detail: 0.0, colours: 0, diff: 0.0, sig: sig.clone() })
-        .collect();
-    out.insert("probes".into(), takes::pack(&probes, true));
-    out.insert("pokes".into(), Value::Object(session.record.pokes.clone()));
-    out.insert("effects".into(), Value::Object(session.record.effects.clone()));
-    out.insert("looks".into(), Value::Object(session.record.looks.clone()));
-    out.insert("picked".into(), picked(result));
-    out.insert("takes".into(), summary(result));
-    Value::Object(out)
-}
-
-/// The oracle `replay` asks: every answer read back from a fixture.
-struct Replay<'a> {
-    data: &'a Value,
-    lines: &'a Lines,
-    probes: BTreeMap<u64, Vec<u32>>,
-    main: String,
-}
-
-impl Replay<'_> {
-    fn answer(&self, kind: &str, line: &str, frame: u64) -> Result<&Value, Error> {
-        self.data[kind].get(line).and_then(|m| m.get(frame.to_string())).ok_or_else(|| missing(format!("{kind} {line} {frame}")))
-    }
-
-    fn start(&self, line: &str) -> Option<u64> {
-        self.data["lines"].get(line).and_then(|l| l["start"].as_u64())
-    }
-}
-
-impl Oracle for Replay<'_> {
-    fn probe(&mut self, t: u64) -> Result<Vec<u32>, Error> {
-        self.probes.get(&t).cloned().ok_or_else(|| missing(t))
-    }
-
-    fn play_from(&mut self, branch: u64) -> Result<Samples, Error> {
-        let start = self.start("played").ok_or_else(|| missing("played"))?;
-        if branch != start {
-            return Err(missing(format!("played from {start} then, {branch} now")));
-        }
-        Ok(line_of(self.lines, "played").clone())
-    }
-
-    fn land(&mut self, t: u64) -> Result<Samples, Error> {
-        let start = self.start("landing").ok_or_else(|| missing("landing"))?;
-        if start != t {
-            return Err(missing(format!("landed from {start} then, {t} now")));
-        }
-        Ok(line_of(self.lines, "landing").clone())
-    }
-
-    fn menus(&mut self, t: u64) -> Result<Option<Samples>, Error> {
-        match self.start("menus") {
-            None => Ok(None),
-            Some(start) if start == t => Ok(Some(line_of(self.lines, "menus").clone())),
-            Some(start) => Err(missing(format!("menus from {start} then, {t} now"))),
-        }
-    }
-
-    fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {
-        let frame = self.lines.iter().find(|(n, _)| n == line).ok_or_else(|| missing(line))?.1[index].frame;
-        self.answer("pokes", line, frame)?.as_bool().ok_or_else(|| Error::Other(format!("poke {line} {frame} isn't true or false")))
-    }
-
-    fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
-        let main = self.main.clone();
-        Ok(self.answer("effects", &main, press.frame)?.as_f64())
-    }
-
-    fn look(&mut self, line: &str, frame: u64) -> Result<Facts, Error> {
-        self.answer("looks", line, frame)?.as_object().cloned().ok_or_else(|| Error::Other(format!("look {line} {frame} isn't facts")))
-    }
-
-    /// A frame never looked at is no intro: the fixtures recorded before it was asked.
-    fn intro(&mut self, line: &str, frame: u64) -> Result<bool, Error> {
-        match self.look(line, frame) {
-            Err(Error::Missing(_)) => Ok(false),
-            facts => Ok(takes::crack_intro(&facts?)),
-        }
-    }
-}
-
-/// Decide again from a fixture: the same code as a capture, the core's answers read back
-/// from what it said then. An answer the fixture lacks is Error::Missing: the decisions
-/// asked the core something new.
-pub fn replay(data: &Value, screens: &[(String, String)]) -> Result<Picked, Error> {
-    let fps = data["fps"].as_u64().ok_or_else(|| missing("fps"))? as u32;
-    let mut lines: Lines = Vec::new();
-    for (n, l) in data["lines"].as_object().ok_or_else(|| missing("lines"))? {
-        lines.push((n.clone(), Rc::new(takes::unpack(&l["samples"]).map_err(Error::Other)?)));
-    }
-    let probes = takes::unpack(&data["probes"]).map_err(Error::Other)?.into_iter().map(|s| (s.frame, s.sig)).collect();
-    if data["policy"] == "play" {
-        let states: Vec<u64> =
-            data["lines"]["boot"]["states"].as_array().ok_or_else(|| missing("boot states"))?.iter().filter_map(Value::as_u64).collect();
-        let boot = line_of(&lines, "boot").clone();
-        let mut oracle = Replay { data, lines: &lines, probes, main: "boot".into() };
-        return decide_pad(boot, &states, fps, &mut oracle, screens);
-    }
-    let system = data["system"].as_str().and_then(crate::systems::get).ok_or_else(|| missing("system"))?;
-    let name = lines.iter().map(|(n, _)| n.clone()).find(|n| !TITLE_LINES.contains(&n.as_str())).ok_or_else(|| missing("a line"))?;
-    let presses: Vec<Press> = data["inputs"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(Press::of_value).collect());
-    let samples = line_of(&lines, &name).clone();
-    let loading = lines.iter().find(|(n, _)| n == "loading").map(|(_, s)| s.clone());
-    let width = data.get("width").and_then(Value::as_u64).map(|w| w as usize);
-    let first = data["first"].as_bool().unwrap_or(true);
-    let machine: Vec<u32> = data["machine"].as_array().map_or(Vec::new(), |a| a.iter().filter_map(|v| Some(v.as_u64()? as u32)).collect());
-    let mut oracle = Replay { data, lines: &lines, probes, main: name.clone() };
-    decide_line(
-        &name,
-        samples,
-        &presses,
-        fps,
-        first,
-        &mut oracle,
-        screens,
-        loading,
-        system.waits,
-        width,
-        system.titles_left,
-        system.font == "dos",
-        &machine,
-    )
 }

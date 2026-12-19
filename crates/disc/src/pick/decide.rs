@@ -26,7 +26,21 @@ pub trait Oracle {
     fn menus(&mut self, _t: u64) -> Result<Option<Samples>, Error> {
         Ok(None)
     }
+    /// Whether the Start probe's pick stays the first title (System.title_first).
+    fn title_first(&self) -> bool {
+        false
+    }
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error>;
+    /// What the pad does from a frame (Session::answer_at), on a system searched for play
+    /// (System.search).
+    fn answer(&mut self, _line: &str, _frame: u64) -> Result<Option<Value>, Error> {
+        Ok(None)
+    }
+    /// The next screen of play a search from state t finds (Session::hunt): its line, the
+    /// line's samples, the frame it was found on, and how much of it goes on as play.
+    fn search(&mut self, _t: u64, _reach: bool) -> Result<Option<(String, Samples, u64, f64)>, Error> {
+        Ok(None)
+    }
     /// Poke with System.play_pokes too from here on: the title is settled.
     fn widen(&mut self) {}
     fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
@@ -115,15 +129,32 @@ pub struct Walk<'a> {
     screens: &'a [(String, String)],
     /// A poke that answers found what changed wasn't words (decide_line).
     pictures: bool,
+    /// What a gameplay frame must do for the pad.
+    pub(super) asks: Asks,
+    /// Gameplay takes kept at most.
+    pub(super) most_snaps: usize,
     /// Titles kept at most.
     most: usize,
     pub titles: Vec<Take>,
     pub snaps: Vec<Take>,
     pub rejects: Vec<Take>,
+    /// Rejects whose picture a title from a line of menus already is.
+    told: Vec<Take>,
     pub tried: Vec<Value>,
     failed: Vec<(String, u64)>,
     /// Renders spent on rejects, by kind and reason.
     looked: HashMap<(&'static str, String), usize>,
+}
+
+/// What a gameplay frame must do for the pad to be kept.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Asks {
+    /// Differ from the frame with nothing pressed.
+    Differ,
+    /// Answer as play does, not only differ (search::played).
+    Play,
+    /// Nothing.
+    Nothing,
 }
 
 impl<'a> Walk<'a> {
@@ -133,10 +164,13 @@ impl<'a> Walk<'a> {
             fps,
             screens,
             pictures,
+            asks: Asks::Differ,
+            most_snaps: takes::SNAPS,
             most: takes::TITLES,
             titles: Vec::new(),
             snaps: Vec::new(),
             rejects: Vec::new(),
+            told: Vec::new(),
             tried: Vec::new(),
             failed: Vec::new(),
             looked: HashMap::new(),
@@ -159,7 +193,7 @@ impl<'a> Walk<'a> {
     /// Report a turned-down take, at most REJECTS of each kind and reason, none close to one
     /// reported already.
     fn reject(&mut self, oracle: &mut dyn Oracle, mut t: Take, mut reasons: Vec<String>) -> Result<(), Error> {
-        let same: Vec<&Take> = self.rejects.iter().filter(|r| r.kind == t.kind).collect();
+        let same: Vec<&Take> = self.rejects.iter().chain(&self.told).filter(|r| r.kind == t.kind).collect();
         if same.iter().filter(|r| r.reason() == reasons[0]).count() >= takes::REJECTS || same.iter().any(|r| self.close(&t, r)) {
             return Ok(());
         }
@@ -177,7 +211,15 @@ impl<'a> Walk<'a> {
             reasons.extend(extra);
         }
         if self.ids(false).contains(t.id()) {
-            return Ok(()); // the very picture is in the report already
+            // The very picture is in the report already. Where only a line of menus put it there,
+            // and the titles are else as with none, it still takes the place it had as a reject,
+            // so the others are the same.
+            let shown = |k: &Take| k.kind == "title" && k.how.as_deref() == Some(SHOWN) && k.id() == t.id();
+            if oracle.title_first() && t.kind == "snap" && self.titles.iter().chain(&self.rejects).any(shown) {
+                t.reasons = reasons;
+                self.told.push(t);
+            }
+            return Ok(());
         }
         t.reasons = reasons;
         self.rejects.push(t);
@@ -199,7 +241,11 @@ impl<'a> Walk<'a> {
         if self.tried.len() >= takes::POKES {
             return Ok(None);
         }
-        let ok = oracle.poke(&t.line, t.index)?;
+        let ok = match self.asks {
+            Asks::Differ => oracle.poke(&t.line, t.index)?,
+            Asks::Play => oracle.answer(&t.line, t.frame)?.is_some_and(|m| super::search::played(&m)),
+            Asks::Nothing => true,
+        };
         self.tried.push(json!({"line": t.line, "frame": t.frame, "score": t.score.map_or(Value::Null, float), "answers": ok}));
         if !ok {
             self.failed.push((t.line.clone(), t.frame));
@@ -253,7 +299,7 @@ impl<'a> Walk<'a> {
         }
         let mut deferred = Vec::new();
         for c in judged {
-            if self.snaps.len() >= takes::SNAPS {
+            if self.snaps.len() >= self.most_snaps {
                 break;
             }
             let t = take(c);
@@ -275,7 +321,7 @@ impl<'a> Walk<'a> {
             self.consider(oracle, t)?;
         }
         for t in deferred {
-            if self.snaps.len() >= takes::SNAPS {
+            if self.snaps.len() >= self.most_snaps {
                 break;
             }
             if self.snaps.iter().any(|k| self.close(&t, k)) {
@@ -296,7 +342,8 @@ impl<'a> Walk<'a> {
     pub fn titles(&mut self, oracle: &mut dyn Oracle, found: &[Found]) -> Result<(), Error> {
         let mut passed: Vec<Take> = Vec::new();
         for f in found {
-            if f.spare && passed.iter().any(|t| !is_text(&t.facts, "title")) {
+            let spare = f.spare && passed.iter().any(|t| !is_text(&t.facts, "title"));
+            if spare && self.most == takes::TITLES {
                 continue;
             }
             let s = &line_of(self.lines, &f.line)[f.index];
@@ -328,6 +375,10 @@ impl<'a> Walk<'a> {
                 rank: 0,
                 reasons: Vec::new(),
             };
+            if spare {
+                self.reject(oracle, t, vec!["duplicate".into()])?;
+                continue;
+            }
             // Screens held one after another may follow in under GAP: only the same one is close.
             let same = |k: &Take| if f.how == SHOWN { apart(self.sig(&t), self.sig(k)) < takes::VARIETY } else { self.close(&t, k) };
             if passed.iter().any(same) {
@@ -350,22 +401,39 @@ impl<'a> Walk<'a> {
         if self.most > takes::TITLES {
             passed.sort_by(|a, b| takes::title_score(&b.facts).total_cmp(&takes::title_score(&a.facts)));
         }
+        // What would be the title with no line of menus: a picture before a page of text.
+        let own = |words: bool| passed.iter().position(|t| t.how.as_deref() != Some(SHOWN) && is_text(&t.facts, "title") == words);
+        let first = if oracle.title_first() { own(false).or(own(true)) } else { None };
+        if let Some(i) = first {
+            let t = passed.remove(i);
+            passed.insert(0, t);
+        }
         let words: Vec<bool> = passed.iter().map(|t| is_text(&t.facts, "title")).collect();
-        let pictures: Vec<usize> = (0..passed.len()).filter(|&i| !words[i]).collect();
+        let pictures: Vec<usize> = (0..passed.len()).filter(|&i| !words[i] || first.is_some() && i == 0).collect();
         let keep: Vec<usize> = if pictures.is_empty() {
             (0..passed.len()).filter(|&i| words[i]).take(1).collect()
         } else {
             pictures.iter().copied().take(self.most).collect()
         };
+        // Where every screen the menus led to is looked at, the likeliest page of text comes last
+        // when there is room: a title drawn in the game's own font reads as one (2026-12-19).
+        let room = self.most > takes::TITLES && !pictures.is_empty() && keep.len() < self.most;
+        let page = (0..passed.len()).find(|i| !pictures.contains(i)).filter(|_| room);
+        let mut last = None;
         for (i, mut t) in passed.into_iter().enumerate() {
-            t.facts.insert("alone".into(), pictures.is_empty().into());
+            // A page of text kept beside pictures is judged as one that stands alone.
+            let alone = pictures.is_empty() || words[i] && (keep.contains(&i) || page == Some(i));
+            t.facts.insert("alone".into(), alone.into());
             if keep.contains(&i) {
                 self.titles.push(t);
+            } else if page == Some(i) {
+                last = Some(t);
             } else if words[i] {
                 self.reject(oracle, t, vec!["text".into()])?;
             }
             // a third picture passed too: not bad, just past the two titles kept
         }
+        self.titles.extend(last);
         Ok(())
     }
 
@@ -550,6 +618,7 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
     let branch = title.as_ref().and_then(|t| t.state).unwrap_or(*states.last().expect("a boot has states"));
     let menus = oracle.menus(branch)?;
     let on_boot = if menus.is_some() { probe::shown(&boot, fps) } else { Vec::new() };
+    let before = title.clone();
     if let Some(t) = &mut title {
         t.index = probe::settled(&boot, &on_boot, t.index, fps);
         t.frame = boot[t.index].frame;
@@ -570,7 +639,15 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
     let mut found = found_titles(&lines, fps, title.as_ref(), "boot", landing, None, &[]);
     if let Some(menus) = menus {
         lines.push(("menus".into(), menus));
+        // The pick as it was before the screen settled, and where else a title may be, are kept
+        // beside the screens held: as rejects, when one of those is a title.
+        let others = found_titles(&lines, fps, before.as_ref(), "boot", landing, None, &[]);
         found = menu_titles(&lines, fps, title.as_ref(), &on_boot);
+        let picked = title.as_ref().map(|t| t.index);
+        let others = others.into_iter().filter(|f| f.line != "boot" || Some(f.index) != picked).map(|f| Found { spare: true, ..f });
+        // Where the pick stays first they are looked at straight after it, as with no menus.
+        let after = if oracle.title_first() { usize::from(title.is_some()) } else { found.len() };
+        found.splice(after..after, others);
     }
     let after = BTreeMap::from([
         ("boot".to_string(), title.as_ref().map_or(boot.last().map_or(0, |s| s.frame), |t| t.frame)),
@@ -582,6 +659,7 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
         // the screen Start led to answers the pad: play, not a title
         result.landing = Some((line_of(&lines, "landing").last().expect("landed").frame, a));
     }
+    super::search::searched(&mut result, lines, fps, branch, oracle, screens)?;
     Ok(result)
 }
 
