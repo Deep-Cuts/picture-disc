@@ -96,7 +96,10 @@ impl Machine for Quest {
 }
 
 fn session(system: &str, scene: i64) -> pick::Session<Quest> {
-    let system = disc::systems::get(system).expect("a system");
+    on(disc::systems::get(system).expect("a system"), scene)
+}
+
+fn on(system: &'static disc::systems::System, scene: i64) -> pick::Session<Quest> {
     pick::Session::new(Quest::at(scene), 60.0, system, None, retro::Spill::new(std::env::temp_dir()))
 }
 
@@ -136,7 +139,8 @@ fn test_a_search_gets_past_a_menu_and_its_line_runs_again() {
 
 #[test]
 fn test_only_a_system_that_asks_is_searched() {
-    let mut s = session("nes", TITLE);
+    let gb = disc::systems::get("gb").expect("a system");
+    let mut s = on(Box::leak(Box::new(disc::systems::System { search: false, ..*gb })), TITLE);
     let (r, lines) = pick::pad(&mut s, 20 * 60, &[]).expect("picked");
     assert!(r.takes.iter().all(|t| t.kind == "title"));
     assert!(lines.iter().all(|l| !l.name.starts_with(pick::SEARCHED)));

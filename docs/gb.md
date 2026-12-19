@@ -63,7 +63,7 @@ person. Nothing was published: the takes wait for the owner's review.
 
 Name entry, a choice of language or team, a password page and a long story
 stop the played line: it presses A and Start, and the way on is another line
-or another button. `pick/search.rs` (`System.search`, both Game Boys) does
+or another button. `pick/search.rs` (`System.search`, both Game Boys and the NES) does
 what a script written by hand did, for any game:
 
 - **What play is.** From one state the game runs 96 frames with nothing held,

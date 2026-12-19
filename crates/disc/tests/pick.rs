@@ -61,23 +61,31 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
         (
             "thwaite",
             json!({"title": {"line": "boot", "frame": 12, "how": "probe"}, "snap": {"line": "played", "frame": 318}}),
-            json!({"takes": [["title", 1, "landing", 210, "49db4e2819688d5d"], ["snap", 1, "played", 318, "f98d3090caf063a6"],
+            json!({"takes": [["title", 1, "landing", 210, "49db4e2819688d5d"],
+                             ["title", 2, "menus", 420, "cbf6699c731f8a59"],
+                             ["title", 3, "menus", 1026, "c523d556687b5e5b"],
+                             ["title", 4, "boot", 12, "ee08422ed1f59892"],
+                             ["snap", 1, "played", 318, "f98d3090caf063a6"],
                              ["snap", 2, "played", 2376, "efa0e73e774c44f6"]],
-                   "rejects": [["title", "boot", 12, ["text"], "ee08422ed1f59892"],
-                               ["snap", "played", 150, ["story"], "868b012dda27283c"],
+                   "rejects": [["snap", "played", 150, ["story"], "868b012dda27283c"],
                                ["snap", "played", 444, ["duplicate"], "5f3ae2aef6494060"],
                                ["snap", "played", 2634, ["duplicate"], "027819593ff109a6"]]}),
         ),
         (
             "nova",
             json!({"title": {"line": "boot", "frame": 18, "how": "probe"}, "snap": {"line": "played", "frame": 2364}}),
-            json!({"takes": [["title", 1, "boot", 18, "d6ee6bf875df716c"], ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
+            json!({"takes": [["title", 1, "boot", 18, "d6ee6bf875df716c"],
+                             ["title", 2, "menus", 312, "10902f1e1ed9eb23"],
+                             ["title", 3, "menus", 1518, "2e8757eef19b40e0"],
+                             ["title", 4, "menus", 72, "35f4614e40ec5b8b"],
+                             ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
                              ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
-                   "rejects": [["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
+                   "rejects": [["title", "landing", 210, ["duplicate", "text"], "18bf7bb17837c3fd"],
+                               ["title", "menus", 1362, ["text"], "490899eae92785de"],
+                               ["title", "menus", 792, ["text"], "4c2b5c66fa6116af"],
+                               ["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
                                ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
                                ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
-                               ["snap", "played", 102, ["fade", "still", "text"], "4c2b5c66fa6116af"],
-                               ["snap", "played", 360, ["still", "text"], "490899eae92785de"],
                                ["snap", "played", 1092, ["blank", "fade", "still", "text"], "cb6e550fd62093f2"],
                                ["snap", "played", 1590, ["blank", "fade", "still", "text"], "b55ea5599b197d91"]]}),
         ),
@@ -207,10 +215,10 @@ fn up_to_two_titles_and_four_gameplay_takes() {
     for name in names() {
         let r = replay(&fixture(&name));
         let count = |k: &str| r.takes.iter().filter(|t| t.kind == k).count();
-        // A Game Boy game has the screens its menus led to and what a search found besides.
-        let gb = name == "libbet";
-        assert!(count("title") <= if gb { takes::TITLES_SHOWN } else { takes::TITLES }, "{name}");
-        assert!(count("snap") <= if gb { 2 * takes::SNAPS } else { takes::SNAPS }, "{name}");
+        // A pad game has the screens its menus led to and what a search found besides.
+        let pad = ["libbet", "thwaite", "nova"].contains(&name.as_str());
+        assert!(count("title") <= if pad { takes::TITLES_SHOWN } else { takes::TITLES }, "{name}");
+        assert!(count("snap") <= if pad { 2 * takes::SNAPS } else { takes::SNAPS }, "{name}");
         let ids: std::collections::BTreeSet<&str> = r.takes.iter().map(|t| t.id()).collect();
         assert_eq!(ids.len(), r.takes.len(), "{name}");
         for t in &r.rejects {
@@ -222,13 +230,13 @@ fn up_to_two_titles_and_four_gameplay_takes() {
 
 #[test]
 fn a_known_bad_screen_is_turned_down() {
-    // Thwaite's logo menu named a known bad screen goes as `boot`, and the copyright page,
-    // a page of text, is the title after all, being the only one left.
-    let data = fixture("thwaite");
-    let menu = data["looks"]["landing"]["210"]["screen"].as_str().expect("a signature").to_string();
-    let r = pick::summary(&pick::replay(&data, &[(menu, "made-up bad screen".into())]).expect("answers"));
-    assert!(r["rejects"].as_array().expect("rejects").contains(&json!(["title", "landing", 210, ["boot"], "49db4e2819688d5d"])));
-    assert_eq!(r["takes"][0], json!(["title", 1, "boot", 12, "ee08422ed1f59892"]));
+    // Nova's first title named a known bad screen goes as `boot`, and the screen Start led to,
+    // turned down as its near copy and a page of text, is the first title after all.
+    let data = fixture("nova");
+    let shown = data["looks"]["boot"]["18"]["screen"].as_str().expect("a signature").to_string();
+    let r = pick::summary(&pick::replay(&data, &[(shown, "made-up bad screen".into())]).expect("answers"));
+    assert!(r["rejects"].as_array().expect("rejects").contains(&json!(["title", "boot", 18, ["boot"], "d6ee6bf875df716c"])));
+    assert_eq!(r["takes"][0], json!(["title", 1, "landing", 210, "18bf7bb17837c3fd"]));
 }
 
 #[test]

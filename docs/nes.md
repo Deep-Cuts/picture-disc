@@ -29,6 +29,10 @@ rules both proofs changed.
   A real page of text is 98 to 99% (Hatris's copyright page, Final
   Fantasy's prologue). A title a walk found keeps the 50% share: 666's
   tutorial page is 68%.
+- **Its menus are pressed through and play is searched for** (2026-12-19), as on
+  the Game Boy ([gb.md](gb.md), "Looking for play behind the menus"): up to eight
+  titles, the one it had before first, and a search when the takes show no play.
+  See "All 955 again" below.
 - **Unreadable files.** 231 of rime's 956 nes files can't be read by the
   place's user (uid 568's, homelab task 03eaf5e7); they are reported and
   tried again next time, as on the Game Boy.
@@ -57,7 +61,37 @@ Titles: 8 of 12 kept the real one (7 before Ninja Gaiden's fix). Gameplay:
 takes, none kept nothing. 11 of the 12 are in No-Intro; GALAXIAN.NES, a
 hack or a bad dump, is in no list.
 
+## All 955 again
+
+On 2026-12-19 the owner's 955 games were captured again with the Game Boy's two
+rules, and a first pick of each was checked on sheets:
+
+| | before | after |
+|---|---|---|
+| Games with any gameplay take | 790 | 928 |
+| of those, with real play among the picks | not looked at | 894 |
+| Games with a right title among the takes | not looked at | 935 |
+
+- 138 of the 165 games with no gameplay have some now, and 136 of the 165 show
+  real play, some of it from takes the rules had turned down.
+- The first title is the same take in 848. In the rest it is mostly another
+  moment of the same screen. It is still often the wrong one (Guerrilla War's
+  river, Skate or Die's copyright page), with the right one behind it: of the
+  misses below, Golgo 13, Bionic Commando and Gradius II have theirs now.
+- It took 13.8 s of CPU a game at the mean and 58.8 s at most: 19 minutes for
+  the 835 that weren't in the trial, on twelve jobs of the owner's desktop.
+- **20 have no title.** Final Fantasy's title names only its makers. Vice: Project
+  Doom, Ghoul School, The Mafat Conspiracy, Simpsons: Bartman, Garry Kitchen's
+  Battletank and Hunt for Red October show theirs at a moment nothing kept. The
+  two 4-in-1 cartridges have only a menu, and two dumps show nothing at all.
+- **What has no real play** stops where the Game Boy's leftovers do: names to
+  enter (Wheel of Fortune, Jeopardy!, Legend of Zelda, the Ultima games), a
+  party to build (Wizardry), or a choice the search goes round in (Cobra
+  Triangle, Silent Service, Harlem Globetrotters).
+
 ## Known misses
+
+As of the first twelve games; the section above says which are mended.
 
 - **A title that moves is kept as play.** On the boot line after the title,
   attract and story screens count as play when they move, as long as they

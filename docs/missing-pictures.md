@@ -342,6 +342,9 @@ game counts only if a new picture was seen to be right by eye:
   `duplicate`: the screen goes on moving, so the settled frame taken in its place had lost the
   name. Keeping such a spare when it looks unlike the titles kept is the next thing to try.
 
+**The NES has both rules too** since the same day: 138 of its 165 games with no gameplay
+have some now ([nes.md](nes.md), "All 955 again").
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:

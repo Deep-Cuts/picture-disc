@@ -190,6 +190,9 @@ const ALL: [System; 6] = [
         extensions: &[".nes"],
         options: &[("fceumm_overscan_v_top", "0"), ("fceumm_overscan_v_bottom", "0"), ("fceumm_palette", "default")],
         lists: &["Nintendo - Nintendo Entertainment System"],
+        menus: true,
+        title_first: true,
+        search: true,
         ..BASE
     },
     System {
