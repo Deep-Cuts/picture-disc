@@ -33,7 +33,8 @@ the order they appeared, lettered A, B, C... Choose which ones a game encycloped
 
 **Title**: one picture, the game's own title screen: its name is readable and fully drawn. Not a company logo, a
 language menu, a copyright page or a washed-out, half-faded or distorted copy. With several, take the most
-complete and clearest. `-` if there is none.
+complete and clearest. When no picture shows the logo, take a page that names the game in plain words (its credits or
+copyright page, a collection's menu) or its key art. `-` when there is nothing like that either.
 
 **Gameplay**: four pictures, best first, whenever the game has four that differ. Three is right only when everything
 left is on the "never" list. Fill the places in this order, each pick showing something the others don't:
@@ -45,7 +46,7 @@ left is on the "never" list. Fill the places in this order, each pick showing so
    main menu (also one under the game's logo, when it looks clearly different from the title you picked), a password or
    name entry screen, then the same scene in play once something clear has changed (pieces moved, enemies, a score).
    A language menu only when nothing else is left.
-- Never: the picture you chose as title or a near copy of it, legal or copyright text pages, company logos, blank or
+- Never: the picture you chose as title or a near copy of it, as gameplay, legal or copyright text pages, company logos, blank or
   nearly empty screens, half-faded, half-drawn or garbled pictures, two pictures you can hardly tell apart.
 
 **Needs**: yes when none of the gameplay picks shows the game really being played, else no.
@@ -64,3 +65,11 @@ Check the agents' work before it goes on the page:
 - **Look at what the sheets left out** for games short of a title or of four gameplay pictures. The sheets skip takes
   turned down as `duplicate` and stop at ten a row, and that hid three games' real titles (Boulder Dash, The Lion
   King, Tasmania Story) and two games' only play (The Amazing Spider-Man, Mickey's Ultimate Challenge).
+
+**Measured on all 600 Game Boy games** (2026-12-19), picked with the four places and checked as above: 580 went through
+untouched, the title picks stood on 591 and the gameplay picks on 587. Of 19 games left without a title the owner gave 8 a
+page that names the game, or its key art; the guide says so since. In the last place they like a picture with art or a
+high-score table better than a settings page or a name entry.
+
+On the NES the sheets had hidden a usable picture of play in about 70 games short of four. With those added, 891 of 955 have
+four (832 before).
