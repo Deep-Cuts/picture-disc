@@ -35,16 +35,32 @@ the order they appeared, lettered A, B, C... Choose which ones a game encycloped
 language menu, a copyright page or a washed-out, half-faded or distorted copy. With several, take the most
 complete and clearest. `-` if there is none.
 
-**Gameplay**: up to four, best first. Aim for three or four: most rows have them, and stopping at two when a
-different third is there is the commonest mistake. The set should show how varied the game is, so every pick must
-show something the others don't:
-- First, the clearest picture of the game being played.
-- Then play in a visibly different place or situation: another level or mode, or the view scrolled on to new
-  surroundings. The same scene with only the characters moved a little adds nothing: leave it out unless there would
-  be fewer than two without it.
-- Then other kinds of screen from inside the game, which are welcome: character or team select, shop, map, inventory,
-  a story or dialogue panel with art, options, a high-score table, level start, game over.
-- Never: the title screen again (or its animation), company logos, copyright or credit pages,
-  blank or nearly empty screens, half-faded or garbled pictures.
+**Gameplay**: four pictures, best first, whenever the game has four that differ. Three is right only when everything
+left is on the "never" list. Fill the places in this order, each pick showing something the others don't:
+1. The clearest picture of the game really being played.
+2. Play in a visibly different place or situation: another level or mode, or the view scrolled on to new surroundings.
+3. Other screens from inside the game: character, team or level select, shop, map, inventory, a story or dialogue panel,
+   options, a high-score table, level start, game over.
+4. Still short of four? Take the best of these, they are welcome in the last place: a scene from the intro with art, a
+   main menu (also one under the game's logo, when it looks clearly different from the title you picked), a password or
+   name entry screen, then the same scene in play once something clear has changed (pieces moved, enemies, a score).
+   A language menu only when nothing else is left.
+- Never: the picture you chose as title or a near copy of it, legal or copyright text pages, company logos, blank or
+  nearly empty screens, half-faded, half-drawn or garbled pictures, two pictures you can hardly tell apart.
 
 **Needs**: yes when none of the gameplay picks shows the game really being played, else no.
+
+## What the owner's corrections taught (2026-12-19)
+
+On all 542 Game Boy Color games the title picks stood on 535 and the needs flag on all but 7, but
+109 of the 168 games given three gameplay pictures were raised to four. 110 of the 181 pictures the owner
+added were title candidates: intro scenes, menus, select screens and high-score tables. The fourth step of the
+guide comes from that. Picked again with it, 562 of 600 Game Boy games have four gameplay pictures (182 of 570 before).
+
+Check the agents' work before it goes on the page:
+
+- **Look at every chosen title and first gameplay pick** on numbered sheets. A title worth showing but faded, half
+  drawn or scrolling gets `more` in its ref, so the game opens with Still needs a title on.
+- **Look at what the sheets left out** for games short of a title or of four gameplay pictures. The sheets skip takes
+  turned down as `duplicate` and stop at ten a row, and that hid three games' real titles (Boulder Dash, The Lion
+  King, Tasmania Story) and two games' only play (The Amazing Spider-Man, Mickey's Ultimate Challenge).
