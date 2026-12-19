@@ -268,6 +268,12 @@ pub fn changed_words(a: &[u32], b: &[u32], width: usize, height: usize) -> (usiz
     best.map_or((0, 0), |(words, other, _)| (words, other))
 }
 
+/// Whether a screen's text is DOSBox's banner, in a dozen colours and up until a program clears
+/// it: nine of the library's games had it for their only title (2026-12-18).
+pub fn banner(text: &str) -> bool {
+    text.to_lowercase().contains("welcome to dosbox")
+}
+
 /// The screen's text for the walker (Walk.text): its lines, in the font size that reads the most
 /// letters; empty when fewer than FEWEST read. `ram` is unused: DOSBox Pure doesn't share the
 /// machine's memory, and the BIOS font is on the screen anyway.

@@ -228,6 +228,9 @@ impl Walk {
     /// the C64 so is a screen in those colours with next to nothing on it (a READY is too little
     /// for c64_text to find), and one with nothing on it in any.
     pub fn machine_screen(&self, text: &str, width: usize, rgb: &[u32]) -> bool {
+        if self.said == DOS_SAID && crate::dos::banner(text) {
+            return true;
+        }
         let own = rgb.chunk_by(|a, b| a == b).all(|run| self.machine.contains(&run[0]));
         let cells = if self.text == Some(Reader::C64) { c64_cells(width, rgb) } else { None };
         own && machine_text(text, self.said) || cells.is_some_and(|n| n == 0 || own && n < SPARE)
