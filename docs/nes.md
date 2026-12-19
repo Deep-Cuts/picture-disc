@@ -69,7 +69,7 @@ rules, and a first pick of each was checked on sheets:
 | | before | after |
 |---|---|---|
 | Games with any gameplay take | 790 | 928 |
-| of those, with real play among the picks | not looked at | 894 |
+| of those, with real play among the picks | not looked at | 895 |
 | Games with a right title among the takes | not looked at | 935 |
 
 - 138 of the 165 games with no gameplay have some now, and 136 of the 165 show
