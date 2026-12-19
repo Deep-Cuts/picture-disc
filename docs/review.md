@@ -33,6 +33,33 @@ can open it. The page at `/` is the system you named, and the others are at
 `/nes`, `/c64` and so on. Behind a proxy that gives it a name, add `--host` with
 that name, or the page refuses to open by it.
 
+### The front page
+
+With `--board FILE`, `/` is a front page instead: what is ready to review, what is
+being worked on and what comes after, so you can see whether there is anything to
+do. The file is TOML, a table a system, in the order they are shown:
+
+```toml
+[[system]]
+name = "Game Boy"
+id = "gb"                # its id here, for the link and the counts
+stage = "working"        # ready, working, next or later
+note = "Better pictures are on the way."
+
+[[system]]
+name = "Amiga"
+stage = "later"          # listed under Not started
+files = 2600             # about how many the library has
+```
+
+Only the stage and the note are kept by hand. How many games are reviewed, left
+or still without a picture is counted from the work folder each time the page
+opens. A `ready` system shows its Review button while a game is left, and moves
+to Reviewed by itself when none is; a reviewed game that gets new pictures counts
+as left again. For a system captured in another work folder, give `games` and
+`both` (the games with a title and gameplay) in place of the counts. Change the
+file whenever the work moves on: the page reads it afresh, with no restart.
+
 Each Done goes straight into the work folder's `verdicts.tsv`, so there is no
 Save and nothing to import, and you can go on from any device: the page opens
 at the first game left to review. The corner says **Saved**. When the machine

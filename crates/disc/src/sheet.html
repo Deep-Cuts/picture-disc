@@ -33,9 +33,10 @@ kbd { font: 11px var(--mono); border: 1px solid var(--line2); border-bottom-widt
 .meter { width: 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; width: 0; background: var(--good); transition: width .2s; }
 .spacer { flex: 1; }
-@media (max-width: 1180px) { .meta { display: none; } }
+@media (max-width: 1400px) { .meta { display: none; } }
 .chip-btn { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 5px 13px;
             color: var(--dim); font-size: 13px; }
+a.chip-btn { text-decoration: none; white-space: nowrap; }
 .chip-btn:hover, .chip-btn[aria-pressed="true"] { color: var(--text); border-color: var(--dim); }
 .save { border: 0; border-radius: 999px; padding: 7px 16px; background: var(--accent); color: var(--accent-ink);
         font-weight: 600; font-size: 13px; }
@@ -254,6 +255,7 @@ body.live .save b { display: none; }
 </head>
 <body>
 <header class="bar">
+  <a class="chip-btn home" id="home" href="/" hidden>All systems</a>
   <div class="brand"><span class="disc"></span>Picture Disc <small>contact sheet</small></div>
   <div class="meta" id="meta"></div>
   <div class="progress"><div class="meter"><i id="meter"></i></div><span id="done"></span></div>
@@ -608,6 +610,7 @@ function status() {
   document.getElementById("meter").style.width = N ? `${(100 * doneCount) / N}%` : "0";
   document.getElementById("done").textContent = `${doneCount} of ${N} reviewed`;
   const btn = document.getElementById("save");
+  document.getElementById("home").hidden = !LIVE;
   if (LIVE) {
     const n = Object.keys(waiting).length;
     btn.textContent = !n ? "Saved" : stuck ? `${n} waiting for the PC` : "Saving";
@@ -901,7 +904,7 @@ function show(i, top = true) {
       h("p", {}, `${doneCount} of ${N} games reviewed${unsaved && !LIVE ? `, ${unsaved} marks not saved yet` : ""}.`),
       h("div", {class: "act"}, h("button", {type: "button", class: "chip-btn", onclick: back}, "Back a game (\u2190)"),
         doneCount < N ? h("button", {type: "button", class: "chip-btn", onclick: () => show(firstLeft(0))}, `Go to the ${N - doneCount} left`) : null,
-        LIVE ? null : h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
+        LIVE ? h("a", {class: "chip-btn", href: "/"}, "All systems") : h("button", {type: "button", class: "save", onclick: save}, "Save (S)"))));
     return;
   }
   const d = DATA.dumps[at];

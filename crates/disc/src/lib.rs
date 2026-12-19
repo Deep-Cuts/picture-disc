@@ -1,6 +1,7 @@
 //! Picture Disc (docs/rust.md): everything but the libretro host, which is the `retro` crate.
 
 pub mod batch;
+pub mod board;
 pub mod cli;
 pub mod cores;
 pub mod crack;

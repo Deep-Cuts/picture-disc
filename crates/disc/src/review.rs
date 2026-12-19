@@ -4,7 +4,8 @@
 //! themselves: the page sends a game's marks as they are made, in the file Save would have written,
 //! and they join the work folder's verdicts.tsv as `verdicts import` joins them.
 //!
-//! - `/<system>` is a system's page, `/` goes to the one named at the start.
+//! - `/<system>` is a system's page, `/` the front page (board.rs), or without a board file the system
+//!   named at the start.
 //! - `/frames/<system>/<sha1>/<take>.png` is a frame. Nothing else in the work folder is served.
 //! - `GET /<system>/marks` is the marks so far, for a page that was left open; `POST /marks` adds to them.
 //!
@@ -21,7 +22,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{games, sheet, systems, verdicts};
+use crate::{board, games, sheet, systems, verdicts};
 
 /// The header a post must carry.
 const ASKED: &str = "x-picture-disc";
@@ -35,6 +36,7 @@ pub struct Site {
     first: String,
     hosts: Vec<String>, // the names this page answers to
     by_game: bool,
+    board: Option<PathBuf>,
     marks: Mutex<()>, // held while verdicts.tsv is read and written back
 }
 
@@ -73,7 +75,12 @@ fn known(system: &str) -> bool {
 
 impl Site {
     pub fn new(work: &Path, first: &str, hosts: &[String], by_game: bool) -> Site {
-        Site { work: work.into(), first: first.into(), hosts: hosts.to_vec(), by_game, marks: Mutex::new(()) }
+        Site { work: work.into(), first: first.into(), hosts: hosts.to_vec(), by_game, board: None, marks: Mutex::new(()) }
+    }
+
+    /// With a front page, from this board file.
+    pub fn with_board(self, file: Option<PathBuf>) -> Site {
+        Site { board: file, ..self }
     }
 
     pub fn answer(&self, ask: &Ask) -> Reply {
@@ -83,6 +90,7 @@ impl Site {
         let path = ask.url.split('?').next().unwrap_or("");
         let parts: Vec<&str> = path.split('/').skip(1).collect();
         let done = match (ask.method, parts.as_slice()) {
+            ("GET", [""]) if self.board.is_some() => self.front(),
             ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "")),
             ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
             ("GET", [system]) if known(system) => self.page(system),
@@ -115,18 +123,18 @@ impl Site {
         Ok(reply(200, "text/html; charset=utf-8", sheet::html(&self.work, &out, Some(system), &picked, false, true)?))
     }
 
-    fn read(&self) -> Result<Vec<verdicts::Verdict>, String> {
-        let path = self.work.join("verdicts.tsv");
-        if path.is_file() {
-            verdicts::read(&path)
-        } else {
-            Ok(Vec::new())
-        }
+    fn front(&self) -> Result<Reply, String> {
+        let marks = {
+            let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+            board::marks(&self.work)?
+        };
+        let file = self.board.as_deref().unwrap_or(Path::new(""));
+        Ok(reply(200, "text/html; charset=utf-8", board::page(file, &self.work, self.by_game, &marks)?))
     }
 
     fn so_far(&self, system: &str) -> Result<Reply, String> {
         let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let lines = self.read()?;
+        let lines = board::marks(&self.work)?;
         let of = lines.iter().filter(|v| v.system == system).map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
         Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
     }
@@ -150,7 +158,8 @@ impl Site {
             return Err(problems.join("\n"));
         }
         let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        verdicts::write(&self.work.join("verdicts.tsv"), &verdicts::merge(&self.read()?, &new, &shown)).map_err(|e| e.to_string())
+        verdicts::write(&self.work.join("verdicts.tsv"), &verdicts::merge(&board::marks(&self.work)?, &new, &shown))
+            .map_err(|e| e.to_string())
     }
 }
 

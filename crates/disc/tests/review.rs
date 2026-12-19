@@ -266,6 +266,32 @@ fn the_served_page_takes_a_games_marks_as_they_are_made() {
 }
 
 #[test]
+fn the_front_page_says_what_is_ready() {
+    let s = Sheet::new("front");
+    let file = s.work.join("board.toml");
+    let site = Site::new(&s.work, "nes", &[HOST.into()], false).with_board(Some(file.clone()));
+    assert_eq!(ask(&site, "GET", "/", "").status, 500); // no file yet, and it says so
+    std::fs::write(
+        &file,
+        "[[system]]\nname = \"NES\"\nid = \"nes\"\nstage = \"ready\"\n\n[[system]]\nname = \"Amiga\"\nstage = \"later\"\nfiles = 2600\n",
+    )
+    .unwrap();
+    let front = || {
+        let r = ask(&site, "GET", "/", "");
+        assert_eq!(r.status, 200);
+        sheet::page_data(&String::from_utf8(r.body).unwrap()).unwrap()["systems"].clone()
+    };
+    let now = front();
+    assert_eq!((&now[0]["count"]["games"], &now[0]["count"]["left"], &now[0]["count"]["reviewed"]), (&json!(2), &json!(2), &json!(0)));
+    assert_eq!((&now[1]["name"], &now[1]["files"], &now[1]["count"]), (&json!("Amiga"), &json!(2600), &Value::Null));
+    let none = |kind| v("nes", &s.b, kind, "*", "none", "", "").line();
+    let sent = format!("{}\n# sheet: nes:{}\n{}\n{}\n", verdicts::HEADER, s.b, none("title"), none("snap"));
+    assert_eq!(ask(&site, "POST", "/marks", &sent).status, 200);
+    let now = front();
+    assert_eq!((&now[0]["count"]["left"], &now[0]["count"]["reviewed"], &now[0]["count"]["unfinished"]), (&json!(1), &json!(1), &json!(1)));
+}
+
+#[test]
 fn the_server_gives_out_frames_and_nothing_else() {
     let s = Sheet::new("served-only");
     let site = Site::new(&s.work, "nes", &[HOST.into(), "audit.example".into()], false);

@@ -164,7 +164,7 @@ struct SheetArgs {
 
 #[derive(clap::Args)]
 struct ReviewArgs {
-    /// the system / opens on; the others are at /<system>
+    /// the system / opens on without --board; the others are at /<system>
     #[arg(long, value_parser = system_names())]
     system: String,
     /// the address to serve on: this machine's own on your network, or nothing but this machine can reach it
@@ -176,6 +176,9 @@ struct ReviewArgs {
     /// one card a game, its best copy's, by the games lists in <work>/games
     #[arg(long)]
     by_game: bool,
+    /// the front page at /: each system's stage, from this TOML file (docs/review.md)
+    #[arg(long, value_name = "FILE")]
+    board: Option<PathBuf>,
     /// work folder (or PICTURE_DISC_WORK)
     #[arg(long)]
     work: Option<PathBuf>,
@@ -918,7 +921,7 @@ fn cmd_review(a: ReviewArgs) -> i32 {
     };
     println!("review: http://{}/ (marks go to {})", a.listen, work.join("verdicts.tsv").display());
     let hosts = [&[a.listen.to_string()], a.host.as_slice()].concat();
-    crate::review::serve(crate::review::Site::new(&work, &a.system, &hosts, a.by_game), &listener);
+    crate::review::serve(crate::review::Site::new(&work, &a.system, &hosts, a.by_game).with_board(a.board), &listener);
     1
 }
 
