@@ -216,7 +216,7 @@ fade, 70 were a menu of languages and 80 a publisher's logo or a legal page. A G
 Color fades its screens in by changing their colours, which the older machines can't, and
 a European cart opens on its languages, which the untouched boot never gets past.
 
-Three changes, on for `gbc` only (`System.menus`):
+Three changes, for `gbc` only at first (`System.menus`; `gb` has the first two since, cause 11):
 
 - **A faded pick moves on to where the fade settles** (`probe::settled`): the next screen
   held for a second, within four, whose colours stand where the faded one's do.
@@ -268,6 +268,80 @@ by eye as an intro or not:
   of a crew's own (Long Life's instructions). What is still lost: a title the crackers wrote
   their line into (Archon III, Jungle Hunt), or whose own text greets.
 
+### 11. Both Game Boys: play behind name entry, and titles past the menus
+
+By 2026-12-19 every Game Boy game's pictures had been marked, and 270 of them still had
+no right title (94) or nothing that shows the game played (190). Looked at on sheets, two
+things blocked nearly all: a title the rules passed over for another screen, and a played line
+stuck on a name entry, a choice of language, team or track, a password page or a story.
+Two changes ([gb.md](gb.md) has how they work):
+
+- **Game Boy titles get the menus line and up to eight titles**, as cause 9 gave the Game
+  Boy Color. The title kept before stays first (`System.title_first`).
+- **A game whose takes show no play is searched for it** (`System.search`,
+  `pick/search.rs`, both Game Boys), from saved states and with 17 ways of pressing on.
+
+A third of the list, drawn at random, was not looked at until the rules were done. A
+game counts only if a new picture was seen to be right by eye:
+
+| Filled, of those that lacked it | Rules made on | Held back | All |
+|---|---|---|---|
+| GB title | 43 of 55 | 21 of 28 | 64 of 83 |
+| GBC title | 0 of 7 | 0 of 4 | 0 of 11 |
+| GB gameplay | 45 of 63 | 21 of 31 | 66 of 94 |
+| GBC gameplay | 47 of 64 | 17 of 32 | 64 of 96 |
+
+**On 873 games not on the list** (436 GB, 437 GBC), before against after:
+
+- **First title**: the same screen in all but one. On 31 GB games it is a better moment of
+  it, settled after its fade. Spanky's Quest has its title third now, behind a choice of
+  tower: settled, it reads as a page of text.
+- **Gameplay**: 86 games had none, and 83 of them have some now. 165 more have a new first
+  one. On sheets nearly all are real play, and often better than a menu or a demo that
+  was first. Worse are Harvest Moon 2 (a name entry) and Pokemon Puzzle Challenge (its
+  pause menu), with the old take behind.
+- **The pictures the owner had kept** are all still in the reports, as a take or turned
+  down, on these games and on the listed ones. Two that were only suggested are gone, with
+  the title's better moment: one of We're Back!'s four gameplay takes (others came instead)
+  and a blank one of SolarStriker's.
+- **40 NES games** came out the same, take for take.
+- **Time**: 7 to 10 s of CPU a game, over the whole run.
+
+**What was tried and failed:**
+
+- **The likeliest title first on the Game Boy**, as on the Game Boy Color. Its titles are
+  often a logo over plain lines of text, which the score puts last: 17 of 436 games lost a right
+  first title to a level or a cutscene. Keeping the old title first lost none but one.
+- **One poke to tell a menu from play.** A cursor and a player both move. Holding a
+  direction for 96 frames and counting the frames and places that change does tell them.
+- **Telling a credits page by its words.** Many use drawn letters. That all four directions
+  do the very same thing does it, and turned down none of the 148 takes of real play that
+  passed before.
+- **Putting every find before the takes there were.** A quiet find (a garage, a map) then
+  went before real play. Finds that don't go on playing now come after.
+
+**What is left**, 30 titles and 60 gameplay:
+
+- **Five cartridges that this core doesn't run right, or that hold no game**: Joshua, NIV
+  Bible and Exodus draw garbage, and Mortal Kombat I & II goes blank once a game is
+  picked. King James Bible is a book.
+- **Games that want an exact word or order**: the four Jeopardy! games, Super Black Bass
+  and F1 Pole Position (names to enter), the other fishing games (a lure), Vegas Stakes,
+  the three Wizardry games (a party) and E.T. Digital Companion. A script each would do it.
+  None was written: what a script could share, the search already does, and every one of
+  these needs its own.
+- **Games with little to see move**: Othello, Soccer Manager, Player Manager 2001, Yu-Gi-Oh!,
+  Sea Battle, Millionaire. Menus and boards are the game there, so some takes may do.
+- **Menus or talk the search goes round in** until its frames run out: Street Racer,
+  Chessmaster, LEGO Racers, Pocket Racing, International Rally, Razor, F.A. Premier League Stars,
+  Dragon's Lair, Laura, AirForce Delta, Rainbow Six, Mario Golf, both Austin Powers and more.
+- **Three had play among their takes before** (Jelly Boy, Ren & Stimpy, Minesweeper) and have
+  the same now. They are counted as not filled.
+- **Titles**: the eleven on the Game Boy Color had the menus line already. In a few (Wacky
+  Races, Carrot Crazy, Tasmania Story) the title is in the report, turned down as a
+  `duplicate`: the screen goes on moving, so the settled frame taken in its place had lost the
+  name. Keeping such a spare when it looks unlike the titles kept is the next thing to try.
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:
@@ -290,10 +364,13 @@ The task came with seven likely causes. Tested one by one:
 - **Pad titles behind a language menu or a long story**: 10 of 36 wrong titles
   (Mission: Impossible, Looney Tunes, Mega Man Xtreme, Final Fantasy). The title
   never shows without pressing on, and pressing on can't tell a title from the menu
-  after it. That is about 200 games. A script for the ones that matter is cheaper.
+  after it. That is about 200 games. A script for the ones that matter is cheaper. On the
+  Game Boys both the menu's screens and the title are kept since (causes 9 and 11); the
+  NES still has this.
 - **Pad titles caught a second early** (Skate or Die, Toy Story). Looking a little
   further ahead fixed 4 and broke 2. Not worth it.
-- **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu.
+- **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu. The
+  Game Boys have one since (cause 11). It is not tried on the NES.
 - **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens).
 - **Menus kept as gameplay** are the main thing these changes get wrong, about one new
   picture in four. They are easy to see in review.
