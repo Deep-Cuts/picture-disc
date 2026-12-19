@@ -673,7 +673,10 @@ function pictures(d) {
 // What the buckets are read from: the marks on a game, or while it has none what an agent suggested.
 const suggest = DATA.suggest || {};
 const keysOf = (d) => KINDS.flatMap((kind) => [keyOf(d, kind, "*"), ...d.takes.map((t) => keyOf(d, kind, t.take))]);
-const suggested = (d) => !keysOf(d).some((k) => marks[k]) && keysOf(d).some((k) => suggest[k]);
+// A game marked before it got new pictures is suggested again, when the suggestions use one of those.
+const returned = (d) => !reviewed(d) && keysOf(d).some((k) => marks[k]);
+const suggested = (d) => keysOf(d).some((k) => suggest[k])
+  && (returned(d) ? keysOf(d).some((k) => suggest[k] && /^(ok|best)$/.test(suggest[k].verdict) && !marks[k]) : !keysOf(d).some((k) => marks[k]));
 
 function buckets(d) {
   const said = suggested(d) ? suggest : marks;
@@ -864,7 +867,7 @@ function board(d, di) {
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
-      suggested(d) ? h("span", {class: "ai"}, "picked by AI", h("i", {}, ", not saved until Done")) : null),
+      suggested(d) ? h("span", {class: "ai"}, returned(d) ? "new pictures, picked by AI" : "picked by AI", h("i", {}, ", not saved until Done")) : null),
     h("div", {class: "board"},
       h("div", {class: "bucket title"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
       h("div", {class: "bucket"}, h("h3", {}, "Gameplay", h("small", {}, "best first; two or more is the goal"), flag("snap", "Still needs gameplay", "N")),

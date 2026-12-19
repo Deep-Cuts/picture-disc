@@ -114,6 +114,9 @@ work folder's `suggestions.tsv` has some ([suggestions.md](suggestions.md)), and
 so by its name. Done is what makes them marks, so every picture that goes out
 was still looked at.
 
+A marked game that gets new pictures comes back: it is left to review again, and
+when the suggestions use one of the new pictures it opens with them.
+
 What Done writes: the first picture of a bucket is `best`, the ones after it
 `ok` with their place in the ref (`@2`), a kept picture you left out `bad`
 with no reason, and an empty bucket `none`. **Still needs** puts `more` in
