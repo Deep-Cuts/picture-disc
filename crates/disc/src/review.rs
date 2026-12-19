@@ -33,7 +33,7 @@ const CONNECTIONS: usize = 64; // a browser opens six
 pub struct Site {
     work: PathBuf,
     first: String,
-    host: String,
+    hosts: Vec<String>, // the names this page answers to
     by_game: bool,
     marks: Mutex<()>, // held while verdicts.tsv is read and written back
 }
@@ -72,12 +72,12 @@ fn known(system: &str) -> bool {
 }
 
 impl Site {
-    pub fn new(work: &Path, first: &str, host: &str, by_game: bool) -> Site {
-        Site { work: work.into(), first: first.into(), host: host.into(), by_game, marks: Mutex::new(()) }
+    pub fn new(work: &Path, first: &str, hosts: &[String], by_game: bool) -> Site {
+        Site { work: work.into(), first: first.into(), hosts: hosts.to_vec(), by_game, marks: Mutex::new(()) }
     }
 
     pub fn answer(&self, ask: &Ask) -> Reply {
-        if ask.host != self.host {
+        if !self.hosts.iter().any(|h| h == ask.host) {
             return plain(403, "This page is served under another address.");
         }
         let path = ask.url.split('?').next().unwrap_or("");
@@ -160,6 +160,7 @@ struct Request {
     url: String,
     heads: HashMap<String, String>, // names in lower case
     body: String,
+    last: bool, // the connection closes after it
 }
 
 fn request(from: &mut impl BufRead) -> Option<Request> {
@@ -172,7 +173,11 @@ fn request(from: &mut impl BufRead) -> Option<Request> {
     let first = line()?;
     let mut words = first.split(' ');
     let (method, url) = (words.next()?.to_string(), words.next()?.to_string());
-    words.next().filter(|v| *v == "HTTP/1.1")?;
+    let old = match words.next()? {
+        "HTTP/1.1" => false,
+        "HTTP/1.0" => true, // a proxy's default
+        _ => return None,
+    };
     let mut heads = HashMap::new();
     loop {
         let l = line()?;
@@ -188,10 +193,11 @@ fn request(from: &mut impl BufRead) -> Option<Request> {
     let n: usize = heads.get("content-length").map_or(Some(0), |n| n.parse().ok()).filter(|n| *n <= MOST)?;
     let mut body = vec![0; n];
     from.read_exact(&mut body).ok()?;
-    Some(Request { method, url, heads, body: String::from_utf8(body).ok()? })
+    let last = old || heads.get("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
+    Some(Request { method, url, heads, body: String::from_utf8(body).ok()?, last })
 }
 
-fn respond(to: &mut impl Write, mut r: Reply, gzip: bool) -> std::io::Result<()> {
+fn respond(to: &mut impl Write, mut r: Reply, gzip: bool, last: bool) -> std::io::Result<()> {
     let mut heads = format!("HTTP/1.1 {}\r\nX-Content-Type-Options: nosniff\r\n", r.status);
     heads += &format!("{}: {}\r\n", if r.status == 302 { "Location" } else { "Content-Type" }, r.what);
     // A take's id is its picture's own, so a frame never changes.
@@ -202,6 +208,9 @@ fn respond(to: &mut impl Write, mut r: Reply, gzip: bool) -> std::io::Result<()>
         z.write_all(&r.body)?;
         r.body = z.finish()?;
         heads += "Content-Encoding: gzip\r\n";
+    }
+    if last {
+        heads += "Connection: close\r\n";
     }
     heads += &format!("Content-Length: {}\r\n\r\n", r.body.len());
     to.write_all(&[heads.as_bytes(), &r.body].concat())
@@ -217,7 +226,10 @@ fn talk(site: &Site, stream: TcpStream) -> std::io::Result<()> {
     while let Some(r) = request(&mut from) {
         let head = |name: &str| r.heads.get(name).map_or("", String::as_str);
         let ask = Ask { method: &r.method, url: &r.url, host: head("host"), asked: r.heads.contains_key(ASKED), body: &r.body };
-        respond(&mut to, site.answer(&ask), head("accept-encoding").contains("gzip"))?;
+        respond(&mut to, site.answer(&ask), head("accept-encoding").contains("gzip"), r.last)?;
+        if r.last {
+            break;
+        }
     }
     Ok(())
 }

@@ -170,6 +170,9 @@ struct ReviewArgs {
     /// the address to serve on: this machine's own on your network, or nothing but this machine can reach it
     #[arg(long, value_name = "IP:PORT", default_value = "127.0.0.1:8450")]
     listen: std::net::SocketAddr,
+    /// a name it is also opened by, such as a proxy's (repeatable)
+    #[arg(long, value_name = "HOST")]
+    host: Vec<String>,
     /// one card a game, its best copy's, by the games lists in <work>/games
     #[arg(long)]
     by_game: bool,
@@ -895,7 +898,8 @@ fn cmd_review(a: ReviewArgs) -> i32 {
         }
     };
     println!("review: http://{}/ (marks go to {})", a.listen, work.join("verdicts.tsv").display());
-    crate::review::serve(crate::review::Site::new(&work, &a.system, &a.listen.to_string(), a.by_game), &listener);
+    let hosts = [&[a.listen.to_string()], a.host.as_slice()].concat();
+    crate::review::serve(crate::review::Site::new(&work, &a.system, &hosts, a.by_game), &listener);
     1
 }
 

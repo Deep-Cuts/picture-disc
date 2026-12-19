@@ -247,7 +247,7 @@ fn ask(site: &Site, method: &str, url: &str, body: &str) -> Reply {
 #[test]
 fn the_served_page_takes_a_games_marks_as_they_are_made() {
     let s = Sheet::new("served");
-    let site = Site::new(&s.work, "nes", HOST, false);
+    let site = Site::new(&s.work, "nes", &[HOST.into(), "audit.example".into()], false);
     assert_eq!((ask(&site, "GET", "/", "").status, ask(&site, "GET", "/", "").what.as_str()), (302, "/nes"));
     let page = || sheet::page_data(&String::from_utf8(ask(&site, "GET", "/nes", "").body).unwrap()).unwrap();
     assert_eq!((page()["live"].clone(), page()["id"].clone(), page()["marks"].clone()), (json!(true), json!("live-nes"), json!({})));
@@ -268,7 +268,7 @@ fn the_served_page_takes_a_games_marks_as_they_are_made() {
 #[test]
 fn the_server_gives_out_frames_and_nothing_else() {
     let s = Sheet::new("served-only");
-    let site = Site::new(&s.work, "nes", HOST, false);
+    let site = Site::new(&s.work, "nes", &[HOST.into(), "audit.example".into()], false);
     let folder = s.work.join("frames/nes").join(&s.a);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("abc1.png"), b"png").unwrap();
@@ -282,6 +282,7 @@ fn the_server_gives_out_frames_and_nothing_else() {
     let sent = format!("# sheet: nes:{}\n", s.a);
     let from = |host, asked, body| site.answer(&Ask { method: "POST", url: "/marks", host, asked, body }).status;
     assert_eq!(from("elsewhere.example", true, sent.as_str()), 403);
+    assert_eq!(from("audit.example", true, ""), 400); // its other name
     assert_eq!(from(HOST, false, sent.as_str()), 403);
     let unnamed = v("nes", &s.a, "title", "*", "none", "", "").line();
     let missing = format!("# sheet: nes:{}\n", rep("e", 40));
@@ -297,7 +298,7 @@ fn the_server_answers_over_a_connection_kept_open() {
     let s = Sheet::new("served-tcp");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let at = listener.local_addr().unwrap();
-    let site = Site::new(&s.work, "nes", &at.to_string(), false);
+    let site = Site::new(&s.work, "nes", &[at.to_string()], false);
     std::thread::spawn(move || disc::review::serve(site, &listener));
     let idle: Vec<_> = (0..12).map(|_| std::net::TcpStream::connect(at).unwrap()).collect(); // as a browser opens ahead
     let mut to = std::net::TcpStream::connect(at).unwrap();
@@ -327,6 +328,10 @@ fn the_server_answers_over_a_connection_kept_open() {
         from.read_exact(&mut vec![0; length]).unwrap();
     }
     assert_eq!(verdicts::read(&s.work.join("verdicts.tsv")).unwrap().len(), 1);
+    to.write_all(format!("GET /nes/marks HTTP/1.0\r\nHost: {at}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap(); // as a proxy asks
+    let mut rest = String::new();
+    from.read_to_string(&mut rest).unwrap(); // ends, so it closed
+    assert!(rest.starts_with("HTTP/1.1 200") && rest.contains("\"none\""), "{rest}");
     drop(idle);
 }
 
