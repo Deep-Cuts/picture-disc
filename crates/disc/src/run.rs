@@ -367,6 +367,10 @@ pub struct Job {
     /// Run these frames and hash what they leave, nothing else (purity.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purity: Option<crate::purity::Ask>,
+    /// Run the script's presses to this frame and say what the rules read of it as a title,
+    /// nothing else (intros.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<u64>,
 }
 
 /// Why a child's capture failed, as `_classify` sorts it.
@@ -962,6 +966,10 @@ pub fn picked(
     };
     let here = std::env::current_dir().map_err(Failure::io)?;
     let mut session = pick::Session::new(Timed { core, emu: 0.0 }, ran.av.fps, system, Some(pairs), retro::Spill::new(here));
+    if let Some(frame) = job.title {
+        let pressed = held(script.map_or(&[][..], |s| &s.inputs));
+        return Ok(crate::intros::child(&mut session, pressed, frame, &screens)?);
+    }
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "dos"].contains(&system.id);
     let (result, lines, width, policy, inputs) = match (walker.as_mut(), script) {

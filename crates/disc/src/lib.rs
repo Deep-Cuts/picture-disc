@@ -9,6 +9,7 @@ pub mod dev;
 pub mod dos;
 pub mod games;
 pub mod images;
+pub mod intros;
 pub mod json;
 pub mod library;
 pub mod lists;

@@ -201,6 +201,7 @@ pub fn capture(
         screens: screens.map(abs),
         walk,
         purity: None,
+        title: None,
     };
     let report = supervise(&job, limits(seconds).1, started);
     twice(report, &job, started)

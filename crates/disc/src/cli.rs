@@ -354,6 +354,25 @@ enum Dev {
         #[arg(long, default_value_t = 1)]
         jobs: usize,
     },
+    /// judge the kept C64 titles of a work folder again by today's rules, from their recorded
+    /// presses: which dumps to capture again (intros.rs)
+    Intros {
+        /// dumps to look at (all of them by default)
+        #[arg(value_name = "SHA1")]
+        sha1s: Vec<String>,
+        /// the dumps' sha1s, one a line
+        #[arg(long, value_name = "FILE")]
+        list: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        work: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        cores: Option<PathBuf>,
+        /// where the library is here, when it was captured from another path
+        #[arg(long, value_name = "FROM=TO")]
+        under: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        jobs: usize,
+    },
     /// check that every state a core saves repeats the run it was saved in (repeats.rs)
     Repeats {
         #[arg(required = true, value_name = "FILE")]
@@ -1293,6 +1312,20 @@ fn cmd_dev(d: Dev) -> i32 {
             let sys = systems::get(&system).expect("a system's name");
             let (a, b) = (core_path(&cores, sys, core.as_deref()), core_path(&with, sys, core.as_deref()));
             purity::purity([&a, &b], &files, Some(&system), frames, script.as_ref(), jobs)
+        }
+        Dev::Intros { sha1s, list, work, cores, under, jobs } => {
+            let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
+            match list.as_deref().map(std::fs::read_to_string).transpose() {
+                Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
+                Err(e) => {
+                    eprintln!("dev intros: {e}");
+                    return 2;
+                }
+            }
+            let work = work_folder(work.as_deref());
+            let core = core_path(&cores_folder(cores.as_deref(), &work), systems::get("c64").expect("the C64"), None);
+            let under = under.as_deref().and_then(|u| u.split_once('='));
+            crate::intros::intros(&work, &core, &only, under, jobs, &mut std::io::stdout())
         }
         Dev::Repeats { files, cores, system, core, frames, every, after, fire, scripts, jobs } => {
             let core = match alternate(core.as_deref(), Some(&system)) {

@@ -143,6 +143,7 @@ pub fn job(core: &Path, rom: &Path, system: Option<&str>, script: Option<&Script
         screens: None,
         walk: false,
         purity: Some(ask),
+        title: None,
     }
 }
 

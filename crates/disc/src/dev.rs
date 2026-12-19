@@ -51,6 +51,7 @@ pub fn timeline(
         screens: None,
         walk,
         purity: None,
+        title: None,
     };
     let report = run::supervise(&job, run::limits(seconds).1, None);
     run::twice(report, &job, None)
