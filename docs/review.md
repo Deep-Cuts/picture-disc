@@ -30,7 +30,8 @@ or write it with `--out` where you want it.
 This serves the page on your own network until you stop it (Ctrl+C). Give it
 this machine's address on that network; without `--listen` only this machine
 can open it. The page at `/` is the system you named, and the others are at
-`/nes`, `/c64` and so on.
+`/nes`, `/c64` and so on. Behind a proxy that gives it a name, add `--host` with
+that name, or the page refuses to open by it.
 
 Each Done goes straight into the work folder's `verdicts.tsv`, so there is no
 Save and nothing to import, and you can go on from any device: the page opens
