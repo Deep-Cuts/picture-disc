@@ -235,6 +235,39 @@ one, so picking it is a glance in review, or the suggested picks' job
 takes the same time to within a second, and nothing changes on the other systems (45 Game
 Boy and 45 NES games came out the same, take for take).
 
+### 10. C64: a crackers' intro is kept as the title
+
+A cracked dump opens on the crackers' own screen, and 1 kept title in 6 of the by-game
+capture was one (2026-12-19). [c64.md](c64.md), "Crack intros that draw their own
+letters", says how they are told now and how the title past one is found. The rules were
+made on 360 games drawn at random and then 500 more, 100 at a time, every old title marked
+by eye as an intro or not:
+
+| Games | Intros before | Still an intro | Other titles changed for the worse |
+|---|---|---|---|
+| 360 the rules were made on | 67 | 5 | 3 |
+| 100, then used for the rules too | 24 | 3 | 0 |
+| 100, the same | 18 | 5 | 1 |
+| 100, the same | 22 | 2 | 1 |
+| 100, the same | 16 | 4 | 2 |
+| 100 looked at once, at the end | 14 | 1 | 1 |
+
+- **On the last 100, which no rule was made on**: 14 intros became 1. One title was lost,
+  Hysterix, a homebrew game that says PROUDLY PRESENTS itself. Two more pictures could be a
+  crew's or a maker's. The 100 before it, when they were new, had 5 left of 16.
+- **What comes instead**, on the last 100: the game's own title page in 4, its first screen
+  of play or another page in 4, and nothing in 5. About half get no title, as the crackers
+  cut it or the walk never got to it.
+- **Gameplay** was found for as many games as before: 317 of the 570 captured again, 318
+  before.
+- **On the 92 C64 dumps of the answer key** three titles came right (GFL Championship Football, Mail
+  Order Monsters and Italy '90 Soccer) and one was lost, a music disk whose scroller greets
+  other crews.
+- **What is still missed**: an intro with no words in plain letters whose game loads slowly
+  (LED Storm, Test Drive II), one behind another picture (Pocket Rockets), and a second part
+  of a crew's own (Long Life's instructions). What is still lost: a title the crackers wrote
+  their line into (Archon III, Jungle Hunt), or whose own text greets.
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:

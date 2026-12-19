@@ -511,7 +511,7 @@ the contact sheet, the issue form and the verdict list:
 | `boot` | matches a known screen of the core or machine (below) | new |
 | `text` | a computer screen of mostly font glyphs: a BASIC listing, an error, a loader | the 2026-12-11 ZX run's ROM-font check, per system |
 | `story` | a still page of text in a game (Thwaite's scrolling story panel scored above its missiles) | left open, as in local-capture.md |
-| `wrong` | the frame is of another game, a menu of a compilation, a crack intro | humans, and a title that is a crack intro by its words or raster bars ([c64.md](c64.md)) |
+| `wrong` | the frame is of another game, a menu of a compilation, a crack intro | humans, and a title that is a crack intro by its words, its raster bars or the game unpacked over it ([c64.md](c64.md)) |
 | `other` | anything else, said in words | humans only |
 
 **Known bad screens.** `screens/<system>.tsv` in the work folder lists
