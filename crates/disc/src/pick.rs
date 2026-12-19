@@ -1179,6 +1179,14 @@ pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(S
     let mut boot = Line::new("boot");
     session.extend(&mut boot, boot_frames, None, None)?;
     let (samples, states): (Samples, Vec<u64>) = (boot.samples.clone(), boot.states.keys().copied().collect());
+    if states.is_empty() {
+        // Nothing can be probed, played or rendered. A system whose samples wait for a state
+        // (System.boot_state) has none, and the capture says the game never ran (run.rs).
+        if samples.is_empty() {
+            return Ok((Picked::default(), vec![boot]));
+        }
+        return Err(Error::Core(CoreError("core couldn't save a state".into())));
+    }
     let fps = session.fps;
     let mut live = Live { session, lines: vec![boot], main: "boot".into() };
     let result = decide_pad(samples, &states, fps, &mut live, screens)?;

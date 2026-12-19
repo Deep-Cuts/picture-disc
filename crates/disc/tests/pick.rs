@@ -526,6 +526,15 @@ fn test_a_title_behind_a_menu_of_languages() {
 }
 
 #[test]
+fn test_a_game_that_never_saves_a_state_gives_no_takes() {
+    // A DOS game whose samples wait for a state has none: the capture says it never ran.
+    let (r, lines, _) = pad("dos", false).expect("nothing to pick");
+    assert!(r.takes.is_empty() && lines.iter().all(|l| l.samples.is_empty()));
+    let e = pad("gbc", false).err().expect("an error, no panic");
+    assert!(e.to_string().contains("save a state"), "{e}");
+}
+
+#[test]
 fn test_a_title_moving_all_over_still_doesnt_answer() {
     // No fixed logo for the logo rule to catch: only the poke tells it from play.
     let (r, _, snap) = walked(false, false, 40);
