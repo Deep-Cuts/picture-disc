@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::takes::{differ, num, truthy, Fields, Sample};
 
@@ -285,6 +285,26 @@ pub fn emptied(samples: &[Sample], heard: &[Look], i: usize, machine: &[u32]) ->
     };
     let intro = quick && (first || came(INTRO, BOTH)) || first && came(SHOWN, FRESH);
     intro.then(|| if came(SHOWN, BOTH) { Emptied::Worded } else { Emptied::Alone })
+}
+
+/// What a screen has of a crack intro.
+pub struct Intro {
+    pub came: Came,
+    pub shown: String,
+    pub offered: Option<&'static str>,
+}
+
+impl Intro {
+    /// Add what it has to a take's facts, for `intro` to read.
+    pub fn tell(&self, facts: &mut Map<String, Value>) {
+        if let Some(words) = self.offered {
+            facts.insert("offered".into(), words.into());
+        }
+        facts.insert("cracked".into(), names(self.came.words).into_iter().map(Value::from).collect());
+        facts.insert("cracked_for".into(), self.came.since.into());
+        facts.insert("cracked_before".into(), self.came.other.into());
+        facts.insert("cracked_shown".into(), self.shown.as_str().into());
+    }
 }
 
 /// What a trainer's menu offers and a famous intro says, looked for on the picture by the

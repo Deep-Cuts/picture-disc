@@ -308,14 +308,7 @@ pub struct Render {
     pub words: Vec<String>,
     /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
     pub machine: bool,
-    pub intro: Option<Intro>,
-}
-
-/// What a screen has of a crack intro (crack.rs).
-pub struct Intro {
-    pub came: crate::crack::Came,
-    pub shown: String,
-    pub offered: Option<&'static str>,
+    pub intro: Option<crate::crack::Intro>,
 }
 
 /// The frame as the measures read it (`px`, `size`), and when asked the whole frame.
@@ -474,14 +467,14 @@ impl<M: Machine> Session<M> {
 
     /// How the crackers' words there at sample `i` of a line came, and what of their text is
     /// on the picture (crack::came, crack::shown).
-    fn intro(&mut self, line: &Line, i: usize, ram: &[u8], px: &[u32], w: usize, h: usize) -> Option<Intro> {
+    fn intro(&mut self, line: &Line, i: usize, ram: &[u8], px: &[u32], w: usize, h: usize) -> Option<crate::crack::Intro> {
         let words = crate::crack::said(ram);
         let offered = crate::crack::offered(px, w, h);
         if words == 0 && offered.is_none() {
             return None;
         }
         let machine = self.machine_numbers();
-        Some(Intro {
+        Some(crate::crack::Intro {
             came: crate::crack::came(&line.samples, &line.heard, i, words, &machine),
             shown: crate::crack::shown(ram, px, w, h),
             offered,
@@ -1066,14 +1059,8 @@ impl<M: Machine> Session<M> {
         if !r.words.is_empty() {
             facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
         }
-        if let Some(Intro { came, shown, offered }) = &r.intro {
-            if let Some(w) = offered {
-                facts.insert("offered".into(), (*w).into());
-            }
-            facts.insert("cracked".into(), crate::crack::names(came.words).into_iter().map(Value::from).collect());
-            facts.insert("cracked_for".into(), came.since.into());
-            facts.insert("cracked_before".into(), came.other.into());
-            facts.insert("cracked_shown".into(), shown.as_str().into());
+        if let Some(i) = &r.intro {
+            i.tell(&mut facts);
         }
         let striped = pixels::bars(px, w, h, border);
         if striped > 1 {
