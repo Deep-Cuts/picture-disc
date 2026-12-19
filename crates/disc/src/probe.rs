@@ -337,8 +337,8 @@ pub fn title_unplayed(samples: &[Sample], presses: &[Press], fps: u32, machine: 
 
 /// Whether a sample shows a program unpacking: stripes down the border, the same on both sides
 /// in most rows. `width` is the signature's.
-fn unpacking(sample: &Sample, width: usize) -> bool {
-    let rows: Vec<&[u32]> = sample.sig.chunks_exact(width).collect();
+pub(crate) fn unpacking(sig: &[u32], width: usize) -> bool {
+    let rows: Vec<&[u32]> = sig.chunks_exact(width).collect();
     let alike = rows.iter().filter(|r| r[0] == r[width - 1]).count();
     let stripes: BTreeSet<u32> = rows.iter().map(|r| r[0]).collect();
     stripes.len() >= STRIPES && 2 * alike >= rows.len()
@@ -373,7 +373,7 @@ pub fn title_past(
     let before: Vec<u32> = inside(&samples[intro].sig);
     let game = |i: usize| {
         let s = &samples[i];
-        let own = !machines(s, machine) && !width.is_some_and(|w| unpacking(s, w));
+        let own = !machines(s, machine) && !width.is_some_and(|w| unpacking(&s.sig, w));
         let playing = play.is_some_and(|p| differ(&s.sig, &samples[p].sig) < APART);
         i > intro && i < upto && s.colours >= 3 && s.diff < NOISE && own && !playing && differ(&inside(&s.sig), &before) >= REACHED
     };

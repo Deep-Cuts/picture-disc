@@ -478,11 +478,16 @@ impl<M: Machine> Session<M> {
             return None;
         }
         let machine = self.machine_numbers();
-        Some(crate::crack::Intro {
-            came: crate::crack::came(&line.samples, &line.heard, i, words, &machine),
-            shown: crate::crack::shown(ram, px, w, h),
-            offered,
-        })
+        let came = crate::crack::came(&line.samples, &line.heard, i, words, &machine);
+        let shown = crate::crack::shown(ram, px, w, h);
+        // Words there since a search's line left the walk's came before it, not with this screen.
+        let old = line.name.starts_with(SEARCHED)
+            && shown.is_empty()
+            && line.samples[i].frame <= line.samples[0].frame + came.since + 2 * crate::crack::LISTEN;
+        if old && offered.is_none() {
+            return None;
+        }
+        Some(crate::crack::Intro { came, shown, offered })
     }
 
     /// How many cells across a signature is.
@@ -572,7 +577,9 @@ impl<M: Machine> Session<M> {
     }
 
     fn keep(&mut self, state: Vec<u8>) -> Result<State, Error> {
-        self.spill.keep(state).map_err(|e| Error::Other(format!("OSError: {e}")))
+        // A search's lines add up to hundreds.
+        let kept = if self.system.explore { self.spill.put(&state) } else { self.spill.keep(state) };
+        kept.map_err(|e| Error::Other(format!("OSError: {e}")))
     }
 
     /// A line that shares `line`'s frames up to `frame` and has one sample, on `frame`, which
@@ -1128,6 +1135,9 @@ fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
 mod decide;
 pub use decide::*;
 
+mod explore;
+pub use explore::Quest;
+
 mod replay;
 pub use replay::{fixture, picked, replay, summary};
 
@@ -1143,6 +1153,7 @@ pub struct Live<'s, M: Machine> {
     /// The line effects are measured on (a walk's or a script's).
     pub main: String,
     pub hunt: Option<Hunt>,
+    pub quest: Quest,
 }
 
 impl<M: Machine> Live<'_, M> {
@@ -1201,7 +1212,7 @@ impl<M: Machine> Oracle for Live<'_, M> {
     }
 
     fn answer(&mut self, line: &str, frame: u64) -> Result<Option<Value>, Error> {
-        if !self.session.system.search {
+        if !self.session.system.search && !self.session.system.explore {
             return Ok(None);
         }
         let moved = self.with_line(line, |s, l| s.answer_at(l, frame))?;
@@ -1219,6 +1230,25 @@ impl<M: Machine> Oracle for Live<'_, M> {
         Ok(found?.map(|Find { line, from, share }| {
             self.session.record.found.insert(line.name.clone(), json!([from, float(share), reach]));
             let out = (line.name.clone(), line.samples.clone(), from, share);
+            self.lines.push(line);
+            out
+        }))
+    }
+
+    fn explores(&self) -> bool {
+        self.session.system.explore
+    }
+
+    fn explore(&mut self, reach: bool, title: u64) -> Result<Option<Searched>, Error> {
+        let mut quest = std::mem::take(&mut self.quest);
+        quest.past(title);
+        let main = self.main.clone();
+        let found = self.with_line(&main, |s, l| s.quest(l, &mut quest, reach));
+        self.quest = quest;
+        Ok(found?.map(|f| {
+            let (line, from, share) = (f.find.line, f.find.from, f.find.share);
+            self.session.record.found.insert(line.name.clone(), json!([from, float(share), reach, f.typed]));
+            let out = (line.name.clone(), line.samples.clone(), from, share, f.typed);
             self.lines.push(line);
             out
         }))
@@ -1280,7 +1310,7 @@ pub fn pad<M: Machine>(session: &mut Session<M>, boot_frames: u64, screens: &[(S
         return Err(Error::Core(CoreError("core couldn't save a state".into())));
     }
     let fps = session.fps;
-    let mut live = Live { session, lines: vec![boot], main: "boot".into(), hunt: None };
+    let mut live = Live { session, lines: vec![boot], main: "boot".into(), hunt: None, quest: Quest::default() };
     let result = decide_pad(samples, &states, fps, &mut live, screens)?;
     Ok((result, live.lines))
 }
@@ -1299,6 +1329,7 @@ pub fn walked<M: Machine>(
     screens: &[(String, String)],
     mut watch: Option<&mut zx::Watch>,
 ) -> Result<(Picked, Vec<Line>, Option<usize>), Error> {
+    let sides = walker.as_ref().map_or(Vec::new(), |w| w.disks.clone());
     let presses = match walker {
         Some(w) => {
             session.extend(&mut line, upto, Some(&mut *w), watch.as_deref_mut())?;
@@ -1322,7 +1353,7 @@ pub fn walked<M: Machine>(
     let (fps, system) = (session.fps, session.system);
     let machine = session.machine_numbers();
     let lines = std::iter::once(line).chain(loading).collect();
-    let mut live = Live { session, lines, main: name.clone(), hunt: None };
+    let mut live = Live { session, lines, main: name.clone(), hunt: None, quest: Quest::new(&sides) };
     let result = decide_line(
         &name,
         samples,

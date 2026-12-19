@@ -41,6 +41,14 @@ pub trait Oracle {
     fn search(&mut self, _t: u64, _reach: bool) -> Result<Option<(String, Samples, u64, f64)>, Error> {
         Ok(None)
     }
+    /// Whether a walk that lacks a picture is looked past for it (System.explore, explore.rs).
+    fn explores(&self) -> bool {
+        false
+    }
+    /// The next screen of play a search over the walk's screens finds (Session::quest).
+    fn explore(&mut self, _reach: bool, _title: u64) -> Result<Option<Searched>, Error> {
+        Ok(None)
+    }
     /// Poke with System.play_pokes too from here on: the title is settled.
     fn widen(&mut self) {}
     fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {
@@ -59,6 +67,10 @@ pub trait Oracle {
     /// What the frames run from here on are for (Session::phase).
     fn phase(&mut self, _name: &'static str) {}
 }
+
+/// What a search past a walk found (Oracle::explore): its line, the line's samples, the frame
+/// it was found on, how much of it goes on as play, and whether it is an adventure's page.
+pub type Searched = (String, Samples, u64, f64, bool);
 
 /// Lines by name, in the order they were made.
 pub type Lines = Vec<(String, Samples)>;
@@ -133,6 +145,10 @@ pub struct Walk<'a> {
     pub(super) asks: Asks,
     /// Gameplay takes kept at most.
     pub(super) most_snaps: usize,
+    /// Frames tried on the pad at most.
+    pub(super) pokes: usize,
+    /// Keep a frame of few colours on one (`sparse`): a joystick was seen to play there.
+    pub(super) sparse: bool,
     /// Titles kept at most.
     most: usize,
     pub titles: Vec<Take>,
@@ -144,6 +160,12 @@ pub struct Walk<'a> {
     failed: Vec<(String, u64)>,
     /// Renders spent on rejects, by kind and reason.
     looked: HashMap<(&'static str, String), usize>,
+}
+
+/// Whether a frame nearly all one colour shows three colours or more.
+pub(super) fn sparse(facts: &Facts) -> bool {
+    let n = |k: &str| takes::num(facts, k).unwrap_or(0.0);
+    n("bg") >= takes::BLANK_SNAP && (3.0..takes::SPARSE as f64).contains(&n("colours"))
 }
 
 /// What a gameplay frame must do for the pad to be kept.
@@ -166,6 +188,8 @@ impl<'a> Walk<'a> {
             pictures,
             asks: Asks::Differ,
             most_snaps: takes::SNAPS,
+            pokes: takes::POKES,
+            sparse: false,
             most: takes::TITLES,
             titles: Vec::new(),
             snaps: Vec::new(),
@@ -238,7 +262,7 @@ impl<'a> Walk<'a> {
         if self.failed.iter().any(|(line, f)| *line == t.line && t.frame.abs_diff(*f) <= self.fps as u64) {
             return Ok(None);
         }
-        if self.tried.len() >= takes::POKES {
+        if self.tried.len() >= self.pokes {
             return Ok(None);
         }
         let ok = match self.asks {
@@ -267,6 +291,9 @@ impl<'a> Walk<'a> {
         }
         let seen = oracle.look(&t.line, t.frame)?;
         t.facts.extend(seen);
+        if self.sparse && sparse(&t.facts) {
+            t.facts.insert("sparse".into(), true.into());
+        }
         let reasons = judge(&t.facts, "snap", self.screens);
         if reasons.is_empty() {
             self.snaps.push(t);
@@ -274,6 +301,36 @@ impl<'a> Walk<'a> {
         } else {
             self.reject(oracle, t, reasons.into_iter().map(String::from).collect())
         }
+    }
+
+    /// The last frame of an adventure's line as a take: a page of words, so only what makes it no
+    /// page of this game's turns it down.
+    pub(super) fn page(&mut self, oracle: &mut dyn Oracle, line: &str, samples: &[Sample]) -> Result<(), Error> {
+        let Some((index, s)) = samples.iter().enumerate().next_back() else { return Ok(()) };
+        let mut facts = oracle.look(line, s.frame)?;
+        facts.insert("bg".into(), float(s.bg));
+        facts.insert("detail".into(), float(s.detail));
+        facts.insert("colours".into(), s.colours.into());
+        facts.insert("diff".into(), float(s.diff));
+        let bad = judge(&facts, "snap", self.screens).iter().any(|r| ["unstable", "boot", "wrong"].contains(r));
+        let t = Take {
+            kind: "snap",
+            line: line.to_string(),
+            index,
+            frame: s.frame,
+            how: None,
+            score: None,
+            moving: Some(false),
+            parts: None,
+            source: Some(source(line)),
+            facts,
+            rank: 0,
+            reasons: Vec::new(),
+        };
+        if !bad && !self.snaps.iter().any(|k| self.close(&t, k)) {
+            self.snaps.push(t);
+        }
+        Ok(())
     }
 
     /// Up to SNAPS gameplay takes, best score first: no two close (VARIETY, GAP), and no
@@ -827,5 +884,8 @@ pub fn decide_line(
         }
     }
     result.play = play.map(|p| samples[p].frame);
+    if name == "walk" {
+        super::explore::explored(&mut result, lines, fps, name, oracle, screens, machine, width)?;
+    }
     Ok(result)
 }

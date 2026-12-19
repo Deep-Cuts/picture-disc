@@ -64,7 +64,7 @@ pub fn fixture<M: Machine>(
     out.insert("pokes".into(), Value::Object(session.record.pokes.clone()));
     out.insert("effects".into(), Value::Object(session.record.effects.clone()));
     out.insert("looks".into(), Value::Object(session.record.looks.clone()));
-    if session.system.search {
+    if session.system.search || session.system.explore {
         out.insert("moved".into(), Value::Object(session.record.moved.clone()));
         out.insert("found".into(), Value::Object(session.record.found.clone()));
     }
@@ -144,6 +144,15 @@ impl Oracle for Replay<'_> {
         self.searched += 1;
         let (Some(from), Some(share)) = (found[0].as_u64(), found[1].as_f64()) else { return Err(missing(name)) };
         Ok(Some((name.clone(), line_of(self.lines, &name).clone(), from, share)))
+    }
+
+    fn explores(&self) -> bool {
+        self.data.get("moved").is_some()
+    }
+
+    fn explore(&mut self, reach: bool, _title: u64) -> Result<Option<Searched>, Error> {
+        let typed = self.data["found"][format!("{SEARCHED}{}", self.searched + 1)][3] == true;
+        Ok(self.search(0, reach)?.map(|(name, samples, from, share)| (name, samples, from, share, typed)))
     }
 
     fn effect(&mut self, press: &Press) -> Result<Option<f64>, Error> {

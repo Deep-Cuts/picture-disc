@@ -409,7 +409,8 @@ pub fn known_screen<'a, F: Fields + ?Sized>(facts: &F, screens: &'a [(String, St
 /// (`plays`, DOS: Session::words) isn't a page of words, however many it shows: ZZT plays on a
 /// board of them. A title that is a crack intro (crack_intro) is `wrong`, even when it is the
 /// only one: a cracked dump's intro is never the game's title. A gameplay take is one only by
-/// what memory says (crack::intro): a game may say such words, but an intro left running
+/// what memory says (crack::intro), and a screen that a joystick was seen to play on isn't blank
+/// for being nearly all one colour (`sparse`, Walk.sparse): a game may say such words, but an intro left running
 /// answers the pad in its menu or by its scroller.
 pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, String)]) -> Vec<&'static str> {
     let mut out = Vec::new();
@@ -419,10 +420,11 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
             out.push("blank");
         }
     } else {
-        if bg >= BLANK_SNAP && num(facts, "colours").unwrap_or(0.0) < SPARSE as f64 {
+        let sparse = truthy(facts.field("sparse"));
+        if bg >= BLANK_SNAP && num(facts, "colours").unwrap_or(0.0) < SPARSE as f64 && !sparse {
             out.push("blank");
         }
-        if truthy(facts.field("fade")) {
+        if truthy(facts.field("fade")) && !sparse {
             out.push("fade");
         }
         let logo = num(facts, "logo");

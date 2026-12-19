@@ -55,6 +55,10 @@ pub struct System {
     pub title_first: bool,
     /// A pad game whose takes show no play is searched for it (pick/search.rs).
     pub search: bool,
+    /// A walk whose takes show no play, or that has no title, is searched for them (pick/explore.rs).
+    pub explore: bool,
+    /// The right, left, down and up of each thing the game may be played with (Session::answer).
+    pub hands: &'static [[&'static str; 4]],
     /// Seconds a reset may run before a state restores again (Core::restore).
     pub revive: f64,
     /// Restore each state as soon as it is saved (Core.reload).
@@ -120,6 +124,8 @@ const BASE: System = System {
     menus: false,
     title_first: false,
     search: false,
+    explore: false,
+    hands: &[["right", "left", "down", "up"]],
     revive: 0.0,
     reload: false,
     settle: 0.0,
@@ -229,6 +235,8 @@ const ALL: [System; 6] = [
         // Port 1 and up and down reach play that port 2's right and left don't, and menus and
         // intros as well, so they wait until the title is settled.
         play_pokes: &[("up", "down"), ("2:right", "2:left"), ("2:up", "2:down")],
+        explore: true,
+        hands: &[["right", "left", "down", "up"], ["2:right", "2:left", "2:down", "2:up"]],
         // Two minutes: a walk waits out the load, then presses through intros and menus (the
         // hand-run walks of 59 games ran this long, 2026-12-15).
         seconds: 120.0,

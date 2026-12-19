@@ -33,6 +33,8 @@ pub struct Moved {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     pub moved: [Moved; 4],
+    /// Which of the system's hands it was asked by (System.hands).
+    pub hand: usize,
     /// Frames that differ from the one before with nothing held.
     pub alone: usize,
 }
@@ -59,13 +61,17 @@ impl Answer {
 
     pub fn value(&self) -> Value {
         let m: Vec<Value> = self.moved.iter().map(|m| json!([m.steps, m.places, float(round(m.area, 3))])).collect();
-        json!({"moved": m, "alone": self.alone})
+        let mut out = json!({"moved": m, "alone": self.alone});
+        if self.hand > 0 {
+            out["hand"] = self.hand.into();
+        }
+        out
     }
 }
 
 /// A frame's pixels, row after row with nothing between, and the bytes of one.
-struct Picture {
-    data: Vec<u8>,
+pub(super) struct Picture {
+    pub(super) data: Vec<u8>,
     row: usize,
     pixel: usize,
 }
@@ -118,7 +124,7 @@ impl<M: Machine> Session<M> {
     }
 
     /// The pictures of `frames` frames from a state with `held` held.
-    fn watch(&mut self, state: &[u8], held: &str, frames: u64) -> Result<Vec<Picture>, Error> {
+    pub(super) fn watch(&mut self, state: &[u8], held: &str, frames: u64) -> Result<Vec<Picture>, Error> {
         self.core.restore(state)?;
         let held = if held.is_empty() { BTreeSet::new() } else { keys(held) };
         (0..frames)
@@ -129,11 +135,54 @@ impl<M: Machine> Session<M> {
             .collect()
     }
 
-    /// What the pad does to the screen from a state.
+    /// What the pad does to the screen from a state: by the first of the system's hands that
+    /// plays, or else by the one that moves most.
     pub fn answer(&mut self, state: &[u8], frames: u64) -> Result<Answer, Error> {
+        self.answer_by(state, frames, &(0..self.system.hands.len()).collect::<Vec<_>>())
+    }
+
+    /// The same by these hands only.
+    pub(super) fn answer_by(&mut self, state: &[u8], frames: u64, hands: &[usize]) -> Result<Answer, Error> {
         let none = self.watch(state, "", frames)?;
-        let mut out = Answer { alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
-        for (held, m) in ["right", "left", "down", "up"].iter().zip(&mut out.moved) {
+        let steps = |a: &Answer| a.moved.iter().map(|m| m.steps).sum::<usize>();
+        let mut best: Option<Answer> = None;
+        for &hand in hands {
+            let a = self.answer_of(state, frames, hand, &none)?;
+            if a.plays() {
+                if hand == 0 || !self.types(state, hand)? {
+                    return Ok(a);
+                }
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| steps(&a) > steps(b)) {
+                best = Some(a);
+            }
+        }
+        Ok(best.unwrap_or_default())
+    }
+
+    /// Whether a joystick only types, as a C64's in port 1 does: up is the 1 key and right the 2
+    /// key to the machine, so a question that takes typing fills with them.
+    pub(super) fn types(&mut self, state: &[u8], hand: usize) -> Result<bool, Error> {
+        let reader = crate::walk::walk_of(self.system.id).and_then(|w| w.text);
+        let [right, _, _, up] = self.system.hands[hand];
+        let mut texts = Vec::new();
+        for held in ["", right, up] {
+            self.watch(state, held, TYPED)?;
+            texts.push(screen_text(&self.core, reader));
+        }
+        // The screen with more of the key's character on it and nothing else.
+        let typed = |t: &str, c: char| {
+            let rest = |t: &str| t.chars().filter(|k| k.is_alphanumeric() && *k != c).collect::<String>();
+            let many = |t: &str| t.chars().filter(|&k| k == c).count();
+            many(t) > many(&texts[0]) && rest(t) == rest(&texts[0])
+        };
+        Ok(typed(&texts[1], '2') || typed(&texts[2], '1'))
+    }
+
+    fn answer_of(&mut self, state: &[u8], frames: u64, hand: usize, none: &[Picture]) -> Result<Answer, Error> {
+        let mut out = Answer { hand, alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
+        for (held, m) in self.system.hands[hand].iter().zip(&mut out.moved) {
             let with = self.watch(state, held, frames)?;
             let mut places = BTreeSet::new();
             let mut most = 0;
@@ -156,6 +205,12 @@ impl<M: Machine> Session<M> {
     pub fn answer_at(&mut self, line: &Line, frame: u64) -> Result<Value, Error> {
         let was = self.phase("search");
         self.goto(line, frame)?;
+        if self.system.explore {
+            // A cursor that goes one step a push waits for the stick to be let go.
+            for _ in 0..LET_GO {
+                self.step(&BTreeSet::new(), false)?;
+            }
+        }
         let state = self.core.save()?;
         let answer = self.answer(&state, WATCH)?;
         self.phase(was);
@@ -216,9 +271,13 @@ const WORDY: f64 = 0.15;
 /// Seconds between the looks at whether it plays on, and the share of them that must for the
 /// search to be near its end.
 const LOOKS: usize = 3;
-const GOOD: f64 = 0.2;
+pub(super) const GOOD: f64 = 0.2;
 /// Frames of the first look at whether the pad does anything.
 const GLANCE: u64 = 24;
+/// Frames nothing is held before a take on a computer's line is asked what moves it.
+const LET_GO: u64 = 4;
+/// Frames a key is held to see whether it is typed.
+const TYPED: u64 = 24;
 
 /// Where a search stands: the state, its frame, the presses to it from the title's state, and
 /// the places they went through.
@@ -434,7 +493,7 @@ impl<M: Machine> Session<M> {
     }
 
     /// Whether the screen is words: a menu, a name entry, a story page.
-    fn wordy(&mut self) -> Result<bool, Error> {
+    pub(super) fn wordy(&mut self) -> Result<bool, Error> {
         let shot = self.shot()?;
         let page = pixels::page(&shot.rgb(1)?, shot.width as usize, shot.height as usize, self.sampler.tally());
         Ok(words(page.letters as f64, page.filled as f64, page.lines as f64))
@@ -447,7 +506,7 @@ fn words(letters: f64, filled: f64, lines: f64) -> bool {
 }
 
 /// The same of a take's facts.
-fn wordy(facts: &Facts) -> bool {
+pub(super) fn wordy(facts: &Facts) -> bool {
     let n = |key: &str| takes::num(facts, key).unwrap_or(0.0);
     words(n("letters"), n("filled"), n("lines"))
 }
@@ -468,7 +527,7 @@ pub fn played(moved: &Value) -> bool {
     let of =
         |m: &Value| Some(Moved { steps: m.get(0)?.as_u64()? as usize, places: m.get(1)?.as_u64()? as usize, area: m.get(2)?.as_f64()? });
     let said: Vec<Moved> = moved["moved"].as_array().into_iter().flatten().filter_map(of).collect();
-    <[Moved; 4]>::try_from(said).is_ok_and(|moved| Answer { moved, alone: 0 }.plays())
+    <[Moved; 4]>::try_from(said).is_ok_and(|moved| Answer { moved, ..Answer::default() }.plays())
 }
 
 /// Look for play in a pad game (System.search) whose takes show none: the screens of play a

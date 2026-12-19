@@ -66,12 +66,17 @@ impl Spill {
         if state.len() < SPILL {
             return Ok(State::Memory(state));
         }
+        self.put(&state)
+    }
+
+    /// A state written to the file whatever its size: one of hundreds.
+    pub fn put(&mut self, state: &[u8]) -> io::Result<State> {
         if self.file.is_none() {
             self.file = Some((Rc::new(crate::sys::unnamed_file(&self.folder)?), 0));
         }
         let (file, end) = self.file.as_mut().expect("opened above");
         let at = *end;
-        file.write_all_at(&state, at)?;
+        file.write_all_at(state, at)?;
         *end += state.len() as u64;
         Ok(State::Disk { file: file.clone(), at, size: state.len() })
     }
