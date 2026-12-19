@@ -539,12 +539,16 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let mut rules = None;
     let mut started: Vec<pick::Press> = Vec::new();
     let mut boot_pins: Vec<(String, String)> = Vec::new();
+    let mut again = false;
     if job.walk {
         let has_inputs = script.as_ref().is_some_and(|s| !s.inputs.is_empty());
         let Some(r) = walk::walk_of(system.id).filter(|_| !has_inputs) else {
             return Err(Failure::Other("ValueError: a walk is for a system with moves, and its script only pins options".into()));
         };
-        if let Some((pins, inputs)) = r.boot.and_then(|b| b(&dump.name, &dump.data)) {
+        // Whether the script is a walk's retry (walk_again).
+        let pinned = |p: &(String, String)| script.as_ref().is_some_and(|s| s.options.iter().any(|(k, v)| (k, v) == (&p.0, &p.1)));
+        again = !r.retry.is_empty() && r.retry.iter().all(pinned);
+        if let Some((pins, inputs)) = r.boot.and_then(|b| b(&dump.name, &dump.data, again)) {
             boot_pins = pins;
             started = inputs;
         }
@@ -571,6 +575,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         for (k, v) in &s.options {
             pin(k, v);
         }
+    }
+    for (k, v) in boot_pins.iter().filter(|_| again) {
+        pin(k, v);
     }
     let here = std::env::current_dir().map_err(Failure::io)?;
     let moment = if system.clock.is_empty() { None } else { timegm(system.clock) };

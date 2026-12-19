@@ -67,7 +67,9 @@ use crate::pick::{Observer, Press};
 use crate::pixels::{Grid, Tally};
 
 mod ask;
+mod boot;
 pub use ask::{disk_asked, prompts, side_number, spectrum};
+pub use boot::{c64_boot, t64_boot};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -152,7 +154,7 @@ pub type Booted = (Vec<(String, String)>, Vec<Press>);
 
 /// How a dump the core would start wrong is started: the core options to pin and the inputs
 /// that start it.
-pub type Boot = fn(&str, &[u8]) -> Option<Booted>;
+pub type Boot = fn(&str, &[u8], bool) -> Option<Booted>;
 
 /// A system's moves: (buttons, hold in frames), tried in order; the core options that make those
 /// buttons the keys they stand for; the colours of the machine's own screen, shown while it
@@ -679,10 +681,10 @@ static JOYSTICK_NEEDED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// A BASIC error, which a program that failed leaves where the machine's words have scrolled off.
-static C64_ERROR: LazyLock<Regex> = LazyLock::new(|| re(r"\?[A-Z' ]+ ERROR\b"));
+pub(crate) static C64_ERROR: LazyLock<Regex> = LazyLock::new(|| re(r"\?[A-Z' ]+ ERROR\b"));
 
 /// Whether a screen's text ends at BASIC's prompt: nothing runs, and nothing will by itself.
-fn at_ready(text: &str) -> bool {
+pub(crate) fn at_ready(text: &str) -> bool {
     py_splitlines(text).into_iter().map(py_strip).rfind(|l| !l.is_empty()) == Some("READY.")
 }
 
@@ -722,6 +724,11 @@ pub const D64_SIZES: [usize; 4] = [174848, 175531, 196608, 197376];
 /// many bytes it loads), followed along each file's chain of sectors. Empty for an image of
 /// another size.
 pub fn d64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
+    d64_files(data).into_iter().map(|f| f.0).collect()
+}
+
+/// The programs of `d64_programs`, each with the first bytes it loads.
+fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
     if !D64_SIZES.contains(&data.len()) {
         return Vec::new();
     }
@@ -761,7 +768,8 @@ pub fn d64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
             }
             if let Some(first) = first {
                 if size >= 2 {
-                    out.push((name, u32::from(first[2]) | u32::from(first[3]) << 8, (size - 2) as u32));
+                    let at = u32::from(first[2]) | u32::from(first[3]) << 8;
+                    out.push(((name, at, (size - 2) as u32), first[4..].to_vec()));
                 }
             }
         }
@@ -839,6 +847,7 @@ pub fn typed(mut at: u64, text: &str) -> Vec<Press> {
                 '\n' => "k:return".to_string(),
                 ' ' => "k:space".to_string(),
                 ',' => "k:comma".to_string(),
+                '*' => "k:rightbracket".to_string(), // the key right of the C64's @
                 c => format!("k:{}", c.to_lowercase()),
             };
             out.push(Press::new(at, &name, 6));
@@ -846,39 +855,6 @@ pub fn typed(mut at: u64, text: &str) -> Vec<Press> {
         at += 6 + GAP;
     }
     out
-}
-
-fn typeable(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ')
-}
-
-/// How to start a disk whose first program can't be loaded, which VICE's autostart (LOAD"*",8,1)
-/// takes and crashes on: one that loads above the BASIC vectors and the stack ($0400 on) and
-/// runs past the top of memory, so the load wraps round into the processor port at $0000 before
-/// anything in it could take over. The Fall Guy's first file is the game's code, which a
-/// one-block loader after it reads byte by byte; loaded, it runs from $FFA2 into page zero
-/// (2026-12-15). One that loads lower may take over on the way (Mfla's first file, 68950 bytes
-/// from $02BF, does). Autostart off, and LOAD"<the first program that can be loaded>",8,1 typed
-/// at READY. None for any other dump, or when that program's name has a key the runner can't
-/// type. A tape image whose game isn't its first program is started by t64_boot.
-pub fn c64_boot(name: &str, data: &[u8]) -> Option<Booted> {
-    let lower = name.to_lowercase();
-    if lower.ends_with(".t64") {
-        return t64_boot(data).filter(|i| !i.is_empty()).map(|i| (Vec::new(), i));
-    }
-    if !lower.ends_with(".d64") {
-        return None;
-    }
-    let programs = d64_programs(data);
-    let first = programs.first()?;
-    if first.1 < 0x0400 || first.1 + first.2 <= 0x10000 {
-        return None;
-    }
-    let loads = programs[1..].iter().find(|(_, at, size)| at + size <= 0x10000).map(|p| p.0.clone())?;
-    if !typeable(&loads) {
-        return None;
-    }
-    Some((vec![("vice_autostart".into(), "disabled".into())], typed(BOOT, &format!("LOAD\"{loads}\",8,1\n"))))
 }
 
 /// The programs on a .t64 tape image, in its directory's order: (name, the address it loads
@@ -901,44 +877,6 @@ pub fn t64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
         out.push((name.trim_end_matches([' ', '\u{a0}']).to_string(), at, end.wrapping_sub(at) & 0xFFFF));
     }
     out
-}
-
-/// How to start a tape image whose first program isn't the game: one of several programs that
-/// each start themselves (from $0801, BASIC's start), put on one tape by a cracker, where the
-/// first program that is half the size of the biggest or more (the game, or its first part)
-/// isn't the first on the tape. The one before it is a picture, docs or an intro; Super Off
-/// Road's picture shows for ever, its processor spinning with interrupts off (2026-12-15), and a
-/// tape's owner reset the machine and loaded on. With the tape image VICE presses play only for
-/// its autostart, so that stays on: RUN/STOP held over STOPPED stops the RUN it types, then
-/// LOAD, the next program on the tape (or LOAD"<its name>" when it is further on), Space to end
-/// the wait on FOUND and RUN. None for any other tape, or when the game's name can't be typed or
-/// names an earlier program too.
-pub fn t64_boot(data: &[u8]) -> Option<Vec<Press>> {
-    let programs = t64_programs(data);
-    let starts: Vec<(usize, u32)> = programs.iter().enumerate().filter(|(_, p)| p.1 == 0x0801).map(|(i, p)| (i, p.2)).collect();
-    if starts.len() < 2 {
-        return None;
-    }
-    let biggest = starts.iter().map(|s| s.1).max()?;
-    let game = starts.iter().find(|s| 2 * s.1 >= biggest)?.0;
-    if game == 0 {
-        return None;
-    }
-    let mut name = String::new();
-    if game > 1 {
-        let prefix: String = programs[game].0.chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == ' ').collect();
-        name = py_rstrip(&prefix).to_string();
-        if name.is_empty() || programs[1..game].iter().any(|p| p.0.starts_with(&name)) {
-            return None; // the KERNAL loads the first program whose name starts so
-        }
-    }
-    let load = typed(STOPPED.1 + 50, &if name.is_empty() { "LOAD\n".to_string() } else { format!("LOAD\"{name}\"\n") });
-    let done = load.last()?.frame;
-    let mut out = vec![Press::new(STOPPED.0, "k:escape", STOPPED.1 - STOPPED.0)];
-    out.extend(load);
-    out.push(Press::new(done + 60, "k:space", 6));
-    out.extend(typed(done + 120, "RUN\n"));
-    Some(out)
 }
 
 // -- comparing grids -----------------------------------------------------------------------
@@ -993,7 +931,7 @@ pub fn shown_apart(a: &Grid, b: &Grid) -> f64 {
 /// leaving the machine's own screen.
 pub struct Walker {
     moves: Vec<Move>,
-    disks: Vec<String>,
+    pub disks: Vec<String>,
     pub inserted: usize,
     read: bool,
     text: String,

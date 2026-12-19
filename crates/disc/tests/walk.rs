@@ -568,6 +568,10 @@ fn disk(files: &[(&str, usize, usize)]) -> Vec<u8> {
         entries.push((name, t, s));
         let mut data = vec![(load & 0xFF) as u8, (load >> 8) as u8];
         data.extend(std::iter::repeat_n(0u8, size));
+        if load == 0x0801 && size > 8 {
+            data[2..10].copy_from_slice(&[0x0B, 0x08, 10, 0, 0x9E, b'2', b'0', b'6']);
+            // 10 SYS206...
+        }
         let mut data = &data[..];
         while !data.is_empty() {
             let n = data.len().min(254);
@@ -604,6 +608,7 @@ fn keys(inputs: &[Press]) -> String {
         .map(|p| match p.buttons.as_str() {
             "k:space" => " ".to_string(),
             "k:comma" => ",".to_string(),
+            "k:rightbracket" => "*".to_string(),
             "k:return" => "\n".to_string(),
             "k:escape" => "^".to_string(),
             b if b.len() == 3 => b[2..].to_string(),
@@ -626,7 +631,7 @@ fn test_d64_programs_in_directory_order() {
 #[test]
 fn test_a_first_program_that_cant_load_is_passed_over() {
     let img = disk(&[("-THE FALL GUY", 0xFFA2, 50274), ("THE FALL GUY", 0x0102, 252)]);
-    let (p, inputs) = walk::c64_boot("Fallguy.d64", &img).unwrap();
+    let (p, inputs) = walk::c64_boot("Fallguy.d64", &img, false).unwrap();
     assert_eq!(pins(&p), [("vice_autostart", "disabled")]);
     assert_eq!((inputs[0].frame, inputs[0].buttons.as_str()), (walk::BOOT, "k:l"));
     assert_eq!(inputs[4..6], [Press::new(inputs[4].frame, "k:shift", 8), Press::new(inputs[4].frame + 1, "k:2", 6)]); // the quote
@@ -636,13 +641,33 @@ fn test_a_first_program_that_cant_load_is_passed_over() {
 
 #[test]
 fn test_d64_left_alone() {
-    assert!(walk::c64_boot("game.d64", &disk(&[("GAME", 0x0801, 30000), ("DATA", 0xC000, 100)])).is_none());
+    assert!(walk::c64_boot("game.d64", &disk(&[("GAME", 0x0801, 30000), ("DATA", 0xC000, 100)]), false).is_none());
     let wraps = disk(&[("CODE", 0xFFA2, 5000), ("LOADER", 0x0102, 252)]);
-    assert!(walk::c64_boot("game.g64", &wraps).is_none()); // not a .d64
-    assert!(walk::c64_boot("game.d64", &disk(&[("CODE", 0xFFA2, 5000), ("BOOT!", 0x0801, 9)])).is_none()); // no key for !
-    assert!(walk::c64_boot("game.d64", &disk(&[("CODE", 0xFFA2, 5000)])).is_none());
+    assert!(walk::c64_boot("game.g64", &wraps, false).is_none()); // not a .d64
+    assert!(walk::c64_boot("game.d64", &disk(&[("CODE", 0xFFA2, 5000), ("BOOT!", 0x0801, 9)]), false).is_none()); // no key for !
+    assert!(walk::c64_boot("game.d64", &disk(&[("CODE", 0xFFA2, 5000)]), false).is_none());
     // Mfla's first file runs past the top too, but from $02BF it takes over on the way
-    assert!(walk::c64_boot("game.d64", &disk(&[("M. FORMULA", 0x02BF, 68950), ("X", 0x0801, 9)])).is_none());
+    assert!(walk::c64_boot("game.d64", &disk(&[("M. FORMULA", 0x02BF, 68950), ("X", 0x0801, 9)]), false).is_none());
+}
+
+#[test]
+fn test_a_first_program_basic_cant_run_is_passed_over() {
+    let boot = |files: &[(&str, usize, usize)]| walk::c64_boot("game.d64", &disk(files), true);
+    let typed = |files: &[(&str, usize, usize)]| {
+        boot(files).map(|(p, i)| (pins(&p) == [("vice_autostart", "disabled"), ("vice_drive_true_emulation", "disabled")], keys(&i)))
+    };
+    let loads = |name: &str| Some((true, format!("load2{name}2,8,1\nrun\n")));
+    // a picture first, then notes and the game
+    let picture = [("PIC", 0x6000, 10000), ("GAME NOTES", 0x0801, 60000), ("GAME", 0x0801, 30000), ("LEVEL", 0xC000, 900)];
+    assert_eq!(typed(&picture), loads("game"));
+    assert!(walk::c64_boot("game.d64", &disk(&picture), false).is_none()); // not on the first walk
+                                                                           // a name with a key the runner can't type is cut short, unless another file starts so too
+    assert_eq!(typed(&[("DATA", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]), loads("4x4*"));
+    assert!(boot(&[("4X4 DATA", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]).is_none());
+    // one that starts itself as it loads, and a disk with nothing BASIC runs
+    assert!(boot(&[("AUTO", 0x02A7, 90), ("GAME", 0x0801, 30000)]).is_none());
+    assert!(boot(&[("OVER", 0x0400, 5000), ("GAME", 0x0801, 30000)]).is_none());
+    assert!(boot(&[("DATA", 0x2000, 500), ("MORE", 0xC000, 500)]).is_none());
 }
 
 #[test]
@@ -712,7 +737,7 @@ fn test_t64_programs_in_directory_order() {
 #[test]
 fn test_a_picture_before_the_game_is_stopped() {
     let img = tape(&[("OFF ROAD P./3532", 0x0801, 6073), ("S. OFF ROAD/3532", 0x0801, 36958)]);
-    let (p, inputs) = walk::c64_boot("Super Off Road Racer.t64", &img).unwrap();
+    let (p, inputs) = walk::c64_boot("Super Off Road Racer.t64", &img, false).unwrap();
     assert!(p.is_empty()); // autostart stays on: VICE presses play for it only
     assert_eq!(inputs[0], Press::new(walk::STOPPED.0, "k:escape", walk::STOPPED.1 - walk::STOPPED.0));
     assert!(inputs[1].frame > walk::STOPPED.1);
@@ -723,20 +748,20 @@ fn test_a_picture_before_the_game_is_stopped() {
 #[test]
 fn test_a_game_further_on_is_loaded_by_name() {
     let img = tape(&[("PHANTIS PIC.", 0x0801, 10917), ("NOTE", 0x0801, 900), ("PHANTIS 1", 0x0801, 37999), ("PHANTIS 2", 0x0801, 40061)]);
-    assert_eq!(keys(&walk::c64_boot("Phantis 1.t64", &img).unwrap().1), "^load2phantis 12\n run\n");
+    assert_eq!(keys(&walk::c64_boot("Phantis 1.t64", &img, false).unwrap().1), "^load2phantis 12\n run\n");
     let clash = tape(&[("INTRO", 0x0801, 5000), ("GAME DOCS", 0x0801, 900), ("GAME", 0x0801, 40000)]);
-    assert!(walk::c64_boot("game.t64", &clash).is_none()); // LOAD"GAME" would load the docs
+    assert!(walk::c64_boot("game.t64", &clash, false).is_none()); // LOAD"GAME" would load the docs
     let odd = tape(&[("INTRO", 0x0801, 5000), ("NOTE", 0x0801, 900), ("!GAME", 0x0801, 40000)]);
-    assert!(walk::c64_boot("game.t64", &odd).is_none()); // no key for !
+    assert!(walk::c64_boot("game.t64", &odd, false).is_none()); // no key for !
 }
 
 #[test]
 fn test_t64_left_alone() {
-    assert!(walk::c64_boot("game.t64", &tape(&[("GAME", 0x0801, 30000)])).is_none());
-    assert!(walk::c64_boot("game.t64", &tape(&[("GAME", 0x0801, 30000), ("INTRO", 0x0801, 9000)])).is_none());
-    assert!(walk::c64_boot("game.t64", &tape(&[("BATMAN P.1", 0x0801, 41388), ("BATMAN P.2", 0x0801, 45338)])).is_none());
-    assert!(walk::c64_boot("game.t64", &tape(&[("BATTY", 0x0801, 37061), ("SCORES", 0xBF82, 160)])).is_none());
-    assert!(walk::c64_boot("game.tap", &tape(&[("PIC", 0x0801, 6000), ("GAME", 0x0801, 36000)])).is_none());
+    assert!(walk::c64_boot("game.t64", &tape(&[("GAME", 0x0801, 30000)]), false).is_none());
+    assert!(walk::c64_boot("game.t64", &tape(&[("GAME", 0x0801, 30000), ("INTRO", 0x0801, 9000)]), false).is_none());
+    assert!(walk::c64_boot("game.t64", &tape(&[("BATMAN P.1", 0x0801, 41388), ("BATMAN P.2", 0x0801, 45338)]), false).is_none());
+    assert!(walk::c64_boot("game.t64", &tape(&[("BATTY", 0x0801, 37061), ("SCORES", 0xBF82, 160)]), false).is_none());
+    assert!(walk::c64_boot("game.tap", &tape(&[("PIC", 0x0801, 6000), ("GAME", 0x0801, 36000)]), false).is_none());
     // a tape of pulses
 }
 
