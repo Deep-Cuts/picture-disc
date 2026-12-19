@@ -102,7 +102,7 @@ pub const CLOCK: [u8; 23] = [
 ];
 
 mod text;
-pub use text::{changed_words, letters, text};
+pub use text::{banner, changed_words, letters, text};
 
 /// CWSDPMI, the DPMI host a DJGPP program loads from its own folder when nothing else provides
 /// one: without it the program stops at "Load error: no DPMI". FreeDOS's packages of DJGPP games

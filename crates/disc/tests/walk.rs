@@ -990,6 +990,9 @@ fn test_the_machines_own_screen_is_its_words_in_its_colours() {
     assert!(!walk.machine_screen("READY.", 4, &[light, blue, 0xFFFFFF])); // a game's own picture
     let dos = walk::walk_of("dos").unwrap(); // no machine colours: never one
     assert!(!dos.machine_screen("C:\\>", 4, &[0, 0xAAAAAA]));
+    // But DOSBox's own banner is nobody's title, whatever its colours.
+    assert!(dos.machine_screen("Welcome to DOSBox Pure v1.0\nC:\\>SET BLASTER=A220 I7 D1 H5 T6", 4, &[0x5555FF, 0xFFFFFF]));
+    assert!(!walk.machine_screen("WELCOME TO DOSBOX", 4, &[0x5555FF, 0xFFFFFF]));
     // A READY is too little to read: next to nothing drawn in those colours is the machine's, and
     // nothing drawn at all in any; a page of words in them, or a word in another, is the game's.
     let screen = |border: u32, back: u32, ink: u32, cells: usize| {
