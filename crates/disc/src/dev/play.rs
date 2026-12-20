@@ -38,6 +38,7 @@ struct Play<M: Machine> {
     inputs: Vec<Press>,
     ways: &'static str,
     taps: &'static str,
+    fresh: bool,
 }
 
 fn number(s: &str) -> Result<u64, String> {
@@ -84,8 +85,16 @@ impl<M: Machine> Play<M> {
         for k in 1..=shots.max(1) {
             let to = from + frames * k / shots.max(1);
             let to = if shots > 0 { to.next_multiple_of(SAMPLE) } else { to };
-            self.session.extend(&mut self.line, to, None, None).map_err(|e| e.to_string())?;
+            if to > self.line.at {
+                self.session.extend(&mut self.line, to, None, None).map_err(|e| e.to_string())?;
+                self.fresh = to % SAMPLE == 0;
+            }
             if shots > 0 {
+                if !self.fresh {
+                    let next = (self.line.at + 1).next_multiple_of(SAMPLE);
+                    self.session.extend(&mut self.line, next, None, None).map_err(|e| e.to_string())?;
+                    self.fresh = true;
+                }
                 self.shot()?;
             }
         }
@@ -176,6 +185,7 @@ impl<M: Machine> Play<M> {
         line.index = kept.iter().enumerate().map(|(i, s)| (s.frame, i)).collect();
         line.samples = kept.into();
         self.line = line;
+        self.fresh = false;
         self.inputs.retain(|p| p.frame <= at);
         Ok(())
     }
@@ -246,7 +256,7 @@ impl<M: Machine> Play<M> {
             }
         }
         let reader = walk::walk_of(self.session.system.id).and_then(|w| w.text);
-        let text = pick::screen_text(&self.session.core, reader);
+        let text = if self.fresh { pick::screen_text(&self.session.core, reader) } else { String::new() };
         let mut inputs: Vec<&Press> = self.inputs.iter().collect();
         inputs.sort();
         json!({
@@ -271,7 +281,7 @@ pub fn serve<M: Machine>(session: Session<M>, script: Option<&Script>, dir: &Pat
     let inputs = told.iter().map(|(f, b, h)| Press::new(*f, b, *h)).collect();
     let pad = session.system.pokes.iter().all(|(a, _)| !a.starts_with("k:")) && session.system.font != "dos";
     let (ways, taps) = if pad { ("right,right,up,left,down", "a,b") } else { ("up,right,down,left", "k:ctrl,k:space") };
-    let mut play = Play { session, line, shots, taken: Vec::new(), inputs, ways, taps };
+    let mut play = Play { session, line, shots, taken: Vec::new(), inputs, ways, taps, fresh: false };
     let sock = dir.join("sock");
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(io)?;
