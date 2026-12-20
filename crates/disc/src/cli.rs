@@ -404,6 +404,24 @@ enum Dev {
         #[arg(long, default_value_t = 1)]
         jobs: usize,
     },
+    /// play one game headless by commands on a socket, to write its script by eye (docs/hand.md)
+    Play {
+        /// folder for the socket, the pictures and the core's own files
+        #[arg(value_name = "DIR")]
+        dir: PathBuf,
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        #[arg(long, value_parser = system_names())]
+        system: String,
+        #[arg(long, value_name = "DIR")]
+        cores: Option<PathBuf>,
+        /// the script to start from
+        #[arg(long, value_name = "FILE")]
+        script: Option<PathBuf>,
+        /// work folder (or PICTURE_DISC_WORK), for its list of DOS programs
+        #[arg(long, value_name = "DIR")]
+        work: Option<PathBuf>,
+    },
     /// time the pixel pass on Picture Disc's own PNGs, as frames of a system
     Bench {
         #[arg(required = true, value_name = "PNG")]
@@ -1315,6 +1333,19 @@ fn cmd_dev(d: Dev) -> i32 {
             let sys = systems::get(&system).expect("a system's name");
             let (a, b) = (core_path(&cores, sys, core.as_deref()), core_path(&with, sys, core.as_deref()));
             purity::purity([&a, &b], &files, Some(&system), frames, script.as_ref(), jobs)
+        }
+        Dev::Play { dir, file, system, cores, script, work } => {
+            let script = match script.as_deref().map(run::read_script_file).transpose() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("dev play: {e}");
+                    return 2;
+                }
+            };
+            let sys = systems::get(&system).expect("a system's name");
+            let work = work_folder(work.as_deref());
+            let core = core_path(&cores_folder(cores.as_deref(), &work), sys, None);
+            dev::play_game(&dir, &file, sys, &core, script, crate::lists::program_list(&work, &system))
         }
         Dev::Intros { sha1s, list, work, cores, under, jobs } => {
             let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();

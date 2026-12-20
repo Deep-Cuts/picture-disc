@@ -45,6 +45,7 @@ fn child(word: &str) -> Child {
         walk: false,
         purity: None,
         title: None,
+        play: None,
     };
     Child { _dir: dir, job }
 }

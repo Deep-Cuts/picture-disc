@@ -259,6 +259,9 @@ pub struct Job {
     /// nothing else (intros.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<u64>,
+    /// Load it and play it by commands at this folder's socket, nothing else (dev/play.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<PathBuf>,
 }
 
 /// Why a child's capture failed, as `_classify` sorts it.
@@ -870,6 +873,9 @@ pub fn picked(
     if let Some(frame) = job.title {
         let pressed = held(script.map_or(&[][..], |s| &s.inputs));
         return Ok(crate::intros::child(&mut session, pressed, frame, &screens)?);
+    }
+    if let Some(dir) = &job.play {
+        return crate::dev::play::serve(session, script, dir).map(|()| Value::Null).map_err(Failure::Other);
     }
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "dos"].contains(&system.id);

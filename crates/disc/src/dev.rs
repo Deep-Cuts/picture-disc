@@ -2,7 +2,7 @@
 //! picks one dump's takes and writes what the pickers read and were told (a test fixture,
 //! pick.rs), `dev record-fixtures` makes tests/fixtures that way; `dev bench` times the pixel
 //! pass on fixed frames, Picture Disc's own PNGs, and prints microseconds per call as JSON
-//! lines. `dev purity` is purity.rs.
+//! lines. `dev purity` is purity.rs, `dev play` dev/play.rs.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use std::time::Instant;
 use serde_json::json;
 
 pub mod c64prog;
+pub mod play;
 
 use crate::pixels::{self, Grid, Palette, Sampler, View};
 use crate::run::{self, Job};
@@ -52,9 +53,43 @@ pub fn timeline(
         walk,
         purity: None,
         title: None,
+        play: None,
     };
     let report = run::supervise(&job, run::limits(seconds).1, None);
     run::twice(report, &job, None)
+}
+
+/// Load one game and play it by commands at `dir`'s socket (dev/play.rs).
+pub fn play_game(
+    dir: &Path,
+    rom: &Path,
+    system: &System,
+    core: &Path,
+    script: Option<run::Script>,
+    programs: Option<std::path::PathBuf>,
+) -> i32 {
+    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = abs(dir);
+    let job = Job {
+        core: abs(core),
+        rom: abs(rom),
+        out: dir.clone(),
+        system: Some(system.id.into()),
+        seconds: system.seconds,
+        at: Vec::new(),
+        script,
+        memory_mb: run::MEMORY_MB,
+        cpu_seconds: 0,
+        programs: programs.map(|p| abs(&p)),
+        parent: None,
+        timeline: None,
+        screens: None,
+        walk: false,
+        purity: None,
+        title: None,
+        play: Some(dir.clone()),
+    };
+    play::main(job, &dir)
 }
 
 /// The fixtures `dev record-fixtures` makes (tests/fixtures) and what each is recorded on:

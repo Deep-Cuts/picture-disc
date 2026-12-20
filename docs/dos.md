@@ -176,6 +176,8 @@ inputs, `start` and `joystick` (`run/script.rs`), a DOS script may hold:
   one that doesn't repeat is turned down (`pick/hand.rs`). The report says
   `by hand`.
 
+The frames are found with `picture-disc dev play` ([hand.md](hand.md)).
+
 What cured more than one game, for the next script:
 
 | What the game does | What its script says |
