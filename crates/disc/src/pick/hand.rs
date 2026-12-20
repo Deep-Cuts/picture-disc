@@ -54,6 +54,11 @@ pub fn choose<M: Machine>(
         let t = by_hand(session, line, kind, 1 + kept.len(), frame)?;
         if t.reasons.is_empty() { &mut kept } else { &mut turned_down }.push(t);
     }
+    // A picture named as the title and as gameplay is the title.
+    let title = |id: &str| picked.takes.iter().any(|t| t.kind == "title" && t.how.as_deref() == Some(BY_HAND) && t.id() == id);
+    if kind != "title" {
+        kept.retain(|k| !title(k.id()));
+    }
     // The same picture may be among the rules' own, of either kind.
     picked.takes.retain(|t| !kept.iter().any(|k| k.id() == t.id()));
     picked.takes.splice(0..0, kept);

@@ -18,6 +18,18 @@ is at, the pictures it wrote, what the screen says, and every press so far, whic
 `inputs`.
 
 A picture's frame can be named only when it is a multiple of 6, as every picture the player writes is.
+A picture named as the title and as gameplay is kept as the title alone.
+
+## Look at the capture
+
+The player and the capture can differ, so look at what a capture kept before it goes on the page:
+
+- **A named frame may be turned down as `unstable`**: it didn't render the same a second time. The frame 6 to 18 earlier
+  or later often does. On a game where everything moves (Operation Wolf, ZZT) it doesn't, and fifteen or so frames
+  spread over the whole of play show which moments hold still.
+- **An action game drifts.** A shot that lands a frame later changes all that follows, so name several moments and
+  expect to lose one. A level warp or a cheat gets further than good play.
+- **When `c:X,Y` clicks beside the target**, move with `by:X,Y` steps and look before the click.
 
 ## A script beside the rules
 

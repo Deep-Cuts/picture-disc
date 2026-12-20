@@ -76,6 +76,16 @@ fn pictures_named_by_eye_go_before_the_rules_own() {
 }
 
 #[test]
+fn a_picture_named_as_title_and_gameplay_stays_the_title() {
+    let Some(cores) = cores() else { return };
+    let script = json!({"inputs": [[60, "start", 6], [180, "start", 6], [600, "a", 6]], "title": [900], "snaps": [900, 300]});
+    let r = captured(&cores, Some(&script), &["--seconds", "20"]);
+    let takes: Vec<(&Value, &Value, &Value)> =
+        r["takes"].as_array().unwrap().iter().map(|t| (&t["kind"], &t["frame"], &t["rank"])).collect();
+    assert_eq!(takes, [(&json!("title"), &json!(900), &json!(1)), (&json!("snap"), &json!(300), &json!(1))]);
+}
+
+#[test]
 fn a_script_plugs_in_a_light_gun() {
     let Some(cores) = cores() else { return };
     let script = json!({"plug": "zapper", "inputs": [[60, "g:120,80+g:fire", 6]]});
