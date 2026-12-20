@@ -37,7 +37,7 @@ pub const BUTTONS: [(&str, u32); 16] = [
 /// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
 /// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
 /// Caps Shift and Symbol Shift in Fuse.
-pub const KEYS: [(&str, u32); 18] = [
+pub const KEYS: [(&str, u32); 34] = [
     ("return", 13),
     ("space", 32),
     ("comma", 44),
@@ -56,8 +56,24 @@ pub const KEYS: [(&str, u32); 18] = [
     ("f6", 287),
     ("f7", 288),
     ("f8", 289),
+    ("f9", 290),
+    ("f10", 291),
+    ("tab", 9),
+    ("quote", 39),
+    ("minus", 45),
+    ("period", 46),
+    ("slash", 47),
+    ("semicolon", 59),
+    ("equals", 61),
+    ("backslash", 92),
+    ("delete", 127),
+    ("insert", 277),
+    ("home", 278),
+    ("end", 279),
+    ("pageup", 280),
+    ("pagedown", 281),
 ];
-const SHIFTS: [(&str, u32); 2] = [("shift", 304), ("ctrl", 306)];
+const SHIFTS: [(&str, u32); 3] = [("shift", 304), ("ctrl", 306), ("alt", 308)];
 
 /// What a held name stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
