@@ -223,7 +223,20 @@ What cured more than one game, for the next script:
   otherwise: a game that finds a joystick may take it over the keyboard.
 - **Text mode is drawn 640 by 400** and some games run at 800 by 600, so
   frames 640 wide or wider are measured at half size (`System.halve`):
-  Senet's walk fell from 48.8 to 17.5 s CPU. Takes keep the whole frame.
+  Senet's walk fell from 48.8 to 17.5 s CPU.
+- **CRT aspect ratio is baked into saved PNGs** (`System.aspect`, with
+  `dosbox_pure_aspect_correction` set to `true`). DOSBox Pure still sends
+  raw 1x pixels to the runner, so BIOS font reading, pokes and walkers run on
+  the native frame unchanged, while reporting each mode's display ratio
+  through `RETRO_ENVIRONMENT_SET_GEOMETRY` / `SET_SYSTEM_AV_INFO` (which the
+  host tracks per frame). Before hashing and encoding a take, `pixels::scale_aspect`
+  scales non-square modes to that ratio with an exact separable box filter,
+  never shrinking either axis and snapping small widths up to an integer
+  multiple reaching at least 640 px so horizontal pixels stay sharp:
+  320x200, 640x400, 320x400, 640x200, 640x350 and 360x480 all become 640x480,
+  and 336x350 becomes 672x480. Square-pixel and cropped modes within 2% of
+  their reported ratio (640x480, 320x240, 256x224, 640x441) stay untouched as
+  indexed PNGs.
 - **States only while a program runs.** DOSBox Pure saves and restores a
   state only while a program other than its shell runs, so a DOS line keeps
   no state from power on (`boot_state`), and once a game quits to the prompt
