@@ -109,3 +109,22 @@ Looking at all 5,667 titles found 8 wrong ones: a publisher's logo, a magazine's
 
 That gave 7,654 games to review: 4,389 with a title and real play, 1,786 with real play and no title, and 1,479 without
 real play, in that order. The other 469 had nothing to show and wait for another capture.
+
+## DOS (2026-12-20)
+
+302 games, four batches, after the round that filled the gaps ([missing-pictures.md](missing-pictures.md), cause 14).
+Added for these sheets:
+
+- DOSBox's welcome box, DOS's prompt, a game's loading text, a sound card's setup page and a cracker's page are never
+  picked, even when they name the game.
+- A page asking for a word from the manual is neither a title nor play.
+- A strategy game's map, a management table and a text adventure's page with its prompt are play.
+
+Every pick was looked at: 22 games were changed. Most were a title or play that was there and left out (TIE Fighter,
+The Dig, Nethack), or play called not play (Loom, Might and Magic II). Three titles were a cracker's or a setup page.
+Pictures the sheets left out added nothing.
+
+That gave 274 games to review: 221 with a title and real play, 21 with real play and no title, and 32 without real play,
+in that order. The other 28 had nothing to show. The rules had counted menus as play for some of the 32 (Master of Orion,
+Duke Nukem 3D, Hexxagon), so a kept gameplay picture isn't proof of one. One dump was a Mega Drive emulator with Golden Axe
+III in it, and is left out.
