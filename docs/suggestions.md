@@ -73,3 +73,22 @@ high-score table better than a settings page or a name entry.
 
 On the NES the sheets had hidden a usable picture of play in about 70 games short of four. With those added, 891 of 955 have
 four (832 before).
+
+## Commodore 64 (2026-12-19)
+
+A computer's library needs more than the guide. 4,352 games had pictures, 5,214 counting up to three copies of a game,
+and 33 agents of the small model picked from all of them, 20 sheets of eight rows each. Added for these sheets:
+
+- The crews who cracked a game put their own screens before it. A crew's logo, its greetings, its questions about unlimited
+  lives and the typed-in manuals some crews added are never a title or gameplay, even when the game's name is on them.
+- A text adventure's page with a prompt is real play, and so are a board, a map and a quiz's question.
+- Each copy is picked by itself. The page shows the copy with most to show: a title and real play, then real play, then
+  the most pictures.
+
+Looking at all 2,790 titles found 51 that were a crew's screen or manual, and 9 where a better picture was there. The first
+gameplay pick was wrong about once in 300. Pictures the rules had turned down as nearly empty or as the computer's own
+screen held 36 titles and real play for 11 games, mostly plain text on black, so they are worth a look for games that
+come up short.
+
+That gave 4,140 games to review: 2,085 with a title and real play, 1,168 with real play and no title, and 887 without
+real play. They come in that order. The other 212 had nothing to show and wait for another capture.
