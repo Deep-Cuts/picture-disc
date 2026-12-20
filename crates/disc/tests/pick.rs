@@ -106,37 +106,37 @@ fn dos() -> Vec<(&'static str, Value, Value)> {
         (
             "zzt",
             json!({"title": {"line": "walk", "frame": 1620, "how": "last screen left"}, "snap": {"line": "walk", "frame": 3468}}),
-            json!({"takes": [["title", 1, "walk", 1620, "d69b3dd0887ae239"], ["snap", 1, "walk", 3468, "b08e6b3018190e8a"]], "rejects": [["title", "walk", 1398, ["text"], "9a57f3c337ca078a"], ["snap", "walk", 3498, ["duplicate", "text"], "296b9d7c4dc71bbf"]]}),
+            json!({"takes": [["title", 1, "walk", 1620, "5d969e9897264fbc"], ["snap", 1, "walk", 3468, "75f56f16dc78a85d"]], "rejects": [["title", "walk", 1398, ["text"], "5c77e45e62f86a54"], ["snap", "walk", 3498, ["duplicate", "text"], "e2cc94baeb35cb10"]]}),
         ),
         (
             "sayswho",
             json!({"title": {"line": "walk", "frame": 90, "how": "still"}, "snap": {"line": "walk", "frame": 942}}),
-            json!({"takes": [["title", 1, "walk", 90, "7ab77b40261acc15"], ["snap", 1, "walk", 942, "5f4a5e638bb9231b"]], "rejects": [["snap", "walk", 618, ["story"], "34443b677fb61a21"], ["snap", "walk", 1932, ["story"], "204c9c6ae7d2b8c3"], ["snap", "walk", 210, ["fade", "still"], "13c5941c91714c6d"]]}),
+            json!({"takes": [["title", 1, "walk", 90, "db9686c0fd399e1c"], ["snap", 1, "walk", 942, "74cb5b2cfbeb1804"]], "rejects": [["snap", "walk", 618, ["story"], "becb9c1922d80078"], ["snap", "walk", 1932, ["story"], "2ca5cee02e4ab99a"], ["snap", "walk", 210, ["fade", "still"], "339757798ed451aa"]]}),
         ),
         (
             "smiley",
             json!({"title": null, "snap": {"line": "walk", "frame": 426}}),
-            json!({"takes": [["snap", 1, "walk", 426, "d0c322c5aac9a5cf"], ["snap", 2, "walk", 1176, "5939c173cc413f31"], ["snap", 3, "walk", 1542, "957a14e6356002cd"], ["snap", 4, "walk", 2160, "6446d9cdd4cf4753"]], "rejects": [["snap", "walk", 432, ["duplicate"], "cb6a381404a54f09"], ["snap", "walk", 1188, ["duplicate"], "063abeda21575721"]]}),
+            json!({"takes": [["snap", 1, "walk", 426, "ed348b103ba418b3"], ["snap", 2, "walk", 1176, "a0effbd4161dac74"], ["snap", 3, "walk", 1542, "6da03c1b34e354cf"], ["snap", 4, "walk", 2160, "d9b15b3bf2913f7f"]], "rejects": [["snap", "walk", 432, ["duplicate"], "f6cdd2e8620f2644"], ["snap", "walk", 1188, ["duplicate"], "58c2a9e59498c478"]]}),
         ),
         (
             "mistral",
             json!({"title": {"line": "walk", "frame": 810, "how": "last screen left"}, "snap": null}),
-            json!({"takes": [["title", 1, "walk", 510, "4f4f649bbdafe77a"], ["title", 2, "walk", 810, "16ca41c7aba92dd4"]], "rejects": [["title", "walk", 288, ["duplicate", "text"], "16b1275a640cbdb5"], ["snap", "walk", 1098, ["title"], "6c3f25e1e8b5586d"], ["snap", "walk", 1320, ["still"], "3a652cf473d4a7c7"], ["snap", "walk", 1608, ["title", "still"], "d319a55b186b7ea3"]]}),
+            json!({"takes": [["title", 1, "walk", 510, "3ce03f28ecb736bc"], ["title", 2, "walk", 810, "d9a99c80a35233d4"]], "rejects": [["title", "walk", 288, ["duplicate", "text"], "a8d728b698481ac2"], ["snap", "walk", 1098, ["title"], "16e06ffd8ad25e00"], ["snap", "walk", 1320, ["still"], "851a5fd8a060e4ca"], ["snap", "walk", 1608, ["title", "still"], "5b477375762a2213"]]}),
         ),
         (
             "senet",
             json!({"title": null, "snap": {"line": "walk", "frame": 804}}),
-            json!({"takes": [["snap", 1, "walk", 804, "3980f5ce94dbd8ea"]], "rejects": [["snap", "walk", 822, ["duplicate", "unstable", "text"], "0c493d91af18d5ca"]]}),
+            json!({"takes": [["snap", 1, "walk", 804, "909b43d7cee85c49"]], "rejects": [["snap", "walk", 822, ["duplicate", "unstable", "text"], "24a2977ed6b514b3"]]}),
         ),
         (
             "zmiy",
             json!({"title": {"line": "walk", "frame": 5394, "how": "last press"}, "snap": null}),
-            json!({"takes": [["title", 1, "walk", 78, "f893a882a72e2a9e"]], "rejects": [["title", "walk", 4284, ["unstable"], "f3049e7f392bb662"], ["title", "walk", 954, ["text"], "c980f612e466e36b"], ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "0ea12f59d1c00585"]]}),
+            json!({"takes": [["title", 1, "walk", 78, "609d5319742fa08c"]], "rejects": [["title", "walk", 4284, ["unstable"], "d03f7939b6239382"], ["title", "walk", 954, ["text"], "bf4caa9fdca5cd35"], ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "f533d04a8ead0823"]]}),
         ),
         (
             "blkdrop",
             json!({"title": {"line": "walk", "frame": 540, "how": "last screen left"}, "snap": {"line": "walk", "frame": 6288}}),
-            json!({"takes": [["title", 1, "walk", 462, "8ad84a93adeaa801"], ["snap", 1, "walk", 6288, "f4b98bd5e708e2fa"]], "rejects": [["snap", "walk", 6240, ["duplicate"], "294099184855a4c3"], ["snap", "walk", 3930, ["still"], "a566113177cd069c"]]}),
+            json!({"takes": [["title", 1, "walk", 462, "be5e5b6e5de88a7c"], ["snap", 1, "walk", 6288, "d752be0807a4dc17"]], "rejects": [["snap", "walk", 6240, ["duplicate"], "f71e4dd4b25f0da0"], ["snap", "walk", 3930, ["still"], "c06bc4736322508e"]]}),
         ),
     ]
 }

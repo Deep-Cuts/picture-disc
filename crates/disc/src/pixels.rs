@@ -825,6 +825,118 @@ pub fn png(width: u32, height: u32, pixels: &[u32], comment: Option<&str>) -> Re
     Ok(out)
 }
 
+// -- aspect scaling --------------------------------------------------------------------------
+
+const MIN_SCALED_WIDTH: u32 = 640;
+
+/// Target dimensions for scaling a native `width` x `height` frame to `aspect` (display width /
+/// display height). Returns `(width, height)` unchanged when `aspect` is unset, out of bounds, or
+/// within 2% of native square-pixel ratio. Never shrinks either axis, and snaps small widths up to
+/// an integer multiple reaching at least 640 px so horizontal pixels stay crisp.
+pub fn aspect_size(width: u32, height: u32, aspect: f32) -> (u32, u32) {
+    if width == 0 || height == 0 || !aspect.is_finite() || !(0.25..=4.0).contains(&aspect) {
+        return (width, height);
+    }
+    let ar = f64::from(aspect);
+    let native = f64::from(width) / f64::from(height);
+    if (ar / native - 1.0).abs() < 0.02 {
+        return (width, height);
+    }
+    let (mut dw, mut dh) = if ar < native {
+        (width, (f64::from(width) / ar).round().max(f64::from(height)) as u32)
+    } else {
+        ((f64::from(height) * ar).round().max(f64::from(width)) as u32, height)
+    };
+    if dw < MIN_SCALED_WIDTH {
+        let k = MIN_SCALED_WIDTH.div_ceil(width);
+        let kw = width.saturating_mul(k);
+        let kh = (f64::from(kw) / ar).round() as u32;
+        if kh >= height {
+            (dw, dh) = (kw, kh);
+        }
+    }
+    (dw, dh)
+}
+
+/// For each output index `d` in `0..dst` (with `dst >= src`), the one or two source indices it
+/// covers and their exact integer weights summing to `src`.
+fn box_spans(src: usize, dst: usize) -> Vec<(usize, usize, u64, u64)> {
+    (0..dst)
+        .map(|d| {
+            let x0 = d * src;
+            let x1 = x0 + src;
+            let s0 = x0 / dst;
+            let s1 = (x1 - 1) / dst;
+            if s0 == s1 {
+                (s0, s0, src as u64, 0)
+            } else {
+                let b = s1 * dst;
+                (s0, s1, (b - x0) as u64, (x1 - b) as u64)
+            }
+        })
+        .collect()
+}
+
+fn blend_rgb(a: u32, b: u32, w0: u64, w1: u64, total: u64) -> u32 {
+    if w1 == 0 || a == b {
+        return a;
+    }
+    let half = total / 2;
+    let ch = |shift: u32| -> u32 {
+        let c0 = u64::from((a >> shift) & 0xFF);
+        let c1 = u64::from((b >> shift) & 0xFF);
+        ((c0 * w0 + c1 * w1 + half) / total) as u32
+    };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
+/// Scale `pixels` (`width` x `height` 0xRRGGBB) to CRT display aspect ratio `aspect` using
+/// separable exact integer area-coverage (box) upscaling. Returns `(width, height, pixels)`
+/// unchanged when `aspect_size` matches native dimensions.
+pub fn scale_aspect(width: u32, height: u32, pixels: Vec<u32>, aspect: f32) -> (u32, u32, Vec<u32>) {
+    let (dw, dh) = aspect_size(width, height, aspect);
+    if (dw, dh) == (width, height) {
+        return (width, height, pixels);
+    }
+    let (sw, sh, dw_u, dh_u) = (width as usize, height as usize, dw as usize, dh as usize);
+    let horiz = if dw_u != sw {
+        let spans = box_spans(sw, dw_u);
+        let total = sw as u64;
+        let mut out = vec![0u32; dw_u * sh];
+        for y in 0..sh {
+            let src = &pixels[y * sw..(y + 1) * sw];
+            let dst = &mut out[y * dw_u..(y + 1) * dw_u];
+            for (d, &(s0, s1, w0, w1)) in dst.iter_mut().zip(&spans) {
+                *d = blend_rgb(src[s0], src[s1], w0, w1, total);
+            }
+        }
+        out
+    } else {
+        pixels
+    };
+    let out = if dh_u != sh {
+        let spans = box_spans(sh, dh_u);
+        let total = sh as u64;
+        let mut out = vec![0u32; dw_u * dh_u];
+        for (dy, &(s0, s1, w0, w1)) in spans.iter().enumerate() {
+            let row0 = &horiz[s0 * dw_u..(s0 + 1) * dw_u];
+            let row1 = &horiz[s1 * dw_u..(s1 + 1) * dw_u];
+            let dst = &mut out[dy * dw_u..(dy + 1) * dw_u];
+            if w1 == 0 {
+                dst.copy_from_slice(row0);
+            } else {
+                for (d, (&a, &b)) in dst.iter_mut().zip(row0.iter().zip(row1)) {
+                    *d = blend_rgb(a, b, w0, w1, total);
+                }
+            }
+        }
+        out
+    } else {
+        horiz
+    };
+    (dw, dh, out)
+}
+
 // -- pixel rules: pages of text and known screens --------------------------------------------
 
 /// How much of a screen is font glyphs, without knowing the font: (glyph cells, cells
@@ -1419,5 +1531,72 @@ mod tests {
         let b = screen(&text_screen(256, 240, &["TEA BAT BET A"; 12], (16, 24)), 256, 240);
         assert!(screens_apart(&a, &b) > 20);
         assert_eq!(screens_apart(&a, "123"), 192);
+    }
+
+    #[test]
+    fn test_aspect_size_table_and_edges() {
+        let four_three = 4.0f32 / 3.0;
+        let cases = [
+            ((320, 200), four_three, (640, 480)),
+            ((640, 400), four_three, (640, 480)),
+            ((320, 400), four_three, (640, 480)),
+            ((640, 200), four_three, (640, 480)),
+            ((640, 350), four_three, (640, 480)),
+            ((360, 480), four_three, (640, 480)),
+            ((336, 350), 1.40, (672, 480)),
+            ((360, 240), four_three, (720, 540)),
+            ((720, 400), four_three, (720, 540)),
+            ((640, 480), four_three, (640, 480)),
+            ((320, 240), four_three, (320, 240)),
+            ((256, 224), 256.0 / 224.0, (256, 224)),
+            ((640, 441), 640.0 / 441.0, (640, 441)),
+        ];
+        for ((w, h), ar, want) in cases {
+            assert_eq!(aspect_size(w, h, ar), want, "{w}x{h} @ {ar}");
+        }
+        // Invalid, out-of-range, or within 2% of native ratio pass through unchanged.
+        for bad in [0.0, -1.0, 0.1, 100.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(aspect_size(320, 200, bad), (320, 200));
+        }
+        assert_eq!(aspect_size(320, 200, 1.60 * 1.015), (320, 200));
+        assert_eq!(aspect_size(0, 200, four_three), (0, 200));
+    }
+
+    #[test]
+    fn test_scale_aspect_exact_box_filter() {
+        // Passthrough returns the original pixels untouched.
+        let square = vec![0x112233, 0x445566, 0x778899, 0xAABBCC];
+        assert_eq!(scale_aspect(2, 2, square.clone(), 1.0), (2, 2, square));
+
+        // Integer 2x horizontal scaling produces exact pairs with zero blending.
+        let row: Vec<u32> = (0..320u32).map(|x| if x % 2 == 0 { 0xFF0000 } else { 0x0000FF }).collect();
+        let px: Vec<u32> = std::iter::repeat_n(row, 200).flatten().collect();
+        let (dw, dh, out) = scale_aspect(320, 200, px, 4.0 / 3.0);
+        assert_eq!((dw, dh, out.len()), (640, 480, 640 * 480));
+        for &c in &out {
+            assert!(c == 0xFF0000 || c == 0x0000FF, "unexpected blended colour {c:#08x}");
+        }
+        assert_eq!(&out[..4], &[0xFF0000, 0xFF0000, 0x0000FF, 0x0000FF]);
+
+        // Vertical 5 -> 6 (like 400 -> 480) matches exact area-coverage weights.
+        let vals = [0u32, 50, 100, 150, 200];
+        let src: Vec<u32> = vals.iter().flat_map(|&v| std::iter::repeat_n((v << 16) | (v << 8) | v, 640)).collect();
+        let (dw, dh, out) = scale_aspect(640, 400, (0..80).flat_map(|_| src.iter().copied()).collect(), 4.0 / 3.0);
+        assert_eq!((dw, dh), (640, 480));
+        let col: Vec<u32> = (0..6).map(|y| out[y * 640] & 0xFF).collect();
+        assert_eq!(col, [0, 40, 80, 120, 160, 200]);
+
+        // Solid colour stays solid across both axes, and output sizes match for DOS modes.
+        for (w, h, ar, want) in [
+            (320, 200, 4.0 / 3.0, (640, 480)),
+            (360, 480, 4.0 / 3.0, (640, 480)),
+            (336, 350, 1.40, (672, 480)),
+            (640, 200, 4.0 / 3.0, (640, 480)),
+            (640, 350, 4.0 / 3.0, (640, 480)),
+        ] {
+            let (dw, dh, out) = scale_aspect(w, h, vec![0x345678; (w * h) as usize], ar);
+            assert_eq!((dw, dh, out.len()), (want.0, want.1, (want.0 * want.1) as usize));
+            assert!(out.iter().all(|&c| c == 0x345678));
+        }
     }
 }

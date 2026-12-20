@@ -609,10 +609,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
                 (Some(px), false) if wants_whole => Some(pixels::grid(px, fr.width as usize, fr.height as usize, pixels::GRID)),
                 _ => None,
             };
-            Ok((fr.width, fr.height, px, whole))
+            Ok((fr.width, fr.height, fr.aspect, px, whole))
         });
         let Some(got) = got else { continue };
-        let (w, h, px, whole) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
+        let (w, h, aspect, px, whole) = got.map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
         if sample {
             let m = sampler.measure(previous.as_ref(), system.cells, &mut spare);
             match &mut previous {
@@ -638,6 +638,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             if system.greys {
                 px = pixels::snap_greys(px, 8);
             }
+            let (w, h, px) = if system.aspect { pixels::scale_aspect(w, h, px, aspect) } else { (w, h, px) };
             let take = pixels::take_id(w, h, &px);
             let data = pixels::png(w, h, &px, Some(&credit)).map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
             std::fs::write(job.out.join(format!("{take}.png")), &data).map_err(Failure::io)?;

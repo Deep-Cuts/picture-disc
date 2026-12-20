@@ -298,14 +298,36 @@ fn run_dos(name: &str, files: &[(&str, &[u8])]) -> Option<(Value, usize, String)
     shown_at_2400(&game)
 }
 
+/// Sample a vertically box-scaled monochrome DOS text frame back to `native_h` lines so
+/// `disc::dos::text` can read the BIOS font at its native cell height.
+fn unscale_text(px: &[u32], w: usize, h: usize, native_h: usize) -> Vec<u32> {
+    if h == native_h {
+        return px.to_vec();
+    }
+    let mut out = Vec::with_capacity(w * native_h);
+    for y in 0..native_h {
+        let sy = ((2 * y + 1) * h) / (2 * native_h);
+        for &p in &px[sy * w..(sy + 1) * w] {
+            let sum = ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF);
+            out.push(if sum >= 3 * 0x55 { 0xAAAAAA } else { 0x000000 });
+        }
+    }
+    out
+}
+
 fn shown_at_2400(game: &Path) -> Option<(Value, usize, String)> {
     pinned("dosbox_pure")?;
     let (work, r) = capture(game.to_str().unwrap(), "dosbox_pure", &["--system", "dos", "--seconds", "36", "--at", "2400"])?;
     assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["recipe"]["options"]["dosbox_pure_aspect_correction"], "true");
     let take = r["frames"][0]["take"].as_str().unwrap();
     let png = work.0.join("frames/dos").join(r["sha1"].as_str().unwrap()).join(format!("{take}.png"));
     let (w, h, px) = disc::dev::read_png(&std::fs::read(png).unwrap()).unwrap();
-    Some((r, h, disc::dos::text(&px, w, h)))
+    assert_eq!((w, h), (640, 480));
+    assert_eq!((&r["frames"][0]["width"], &r["frames"][0]["height"]), (&serde_json::json!(640), &serde_json::json!(480)));
+    let native_h = if game.file_name().is_some_and(|n| n == "settings") { 350 } else { 400 };
+    let text_px = unscale_text(&px, w, h, native_h);
+    Some((r, h, disc::dos::text(&text_px, w, native_h)))
 }
 
 #[test]
@@ -318,7 +340,7 @@ fn the_dos_clock_is_pinned() {
     let Some((r, _, text)) = run_dos("rtc", &[("RTC.COM", &RTC)]) else { return };
     assert_eq!(r["recipe"]["clock"], "1990-01-01");
     assert!(text.contains("90-01-01 00:00:34"), "{text}");
-    assert_eq!(r["frames"][0]["take"], "a5265ed7db47d154");
+    assert_eq!(r["frames"][0]["take"], "94aa7b55b8b3e2dc");
 }
 
 /// RTC.COM started each way a disk image or a dosbox.conf starts it; `start` is what the
@@ -333,7 +355,7 @@ fn rtc_from(name: &str, files: &[(&str, &[u8])], start: Value) {
     } else {
         assert!(text.contains("90-01-01 00:00:3"), "{name}: {text}");
     }
-    assert_eq!(height, if name == "settings" { 350 } else { 400 }, "{name}");
+    assert_eq!(height, 480, "{name}");
 }
 
 #[test]
@@ -389,13 +411,23 @@ fn walks_to_its_fixture(name: &str) {
         return;
     }
     let zip = if name == "zzt" { "RecOfZZT" } else { name };
-    let Some((_work, r)) = capture(&format!("{name}/{zip}.zip"), "dosbox_pure", &["--walk", "--seconds", "90"]) else { return };
+    let Some((work, r)) = capture(&format!("{name}/{zip}.zip"), "dosbox_pure", &["--walk", "--seconds", "90"]) else { return };
     assert_eq!(r["ok"], true, "{name}: {r}");
     let fixture = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/{name}.json"))).unwrap();
     let fixture: Value = serde_json::from_slice(&fixture).unwrap();
     assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{name}");
-    for f in r["frames"].as_array().unwrap().iter().filter(|f| f.get("rank").is_some()) {
-        assert_eq!(f["repeats"], true, "{name}: {f}");
+    let frames_dir = work.0.join("frames/dos").join(r["sha1"].as_str().unwrap());
+    for f in r["frames"].as_array().unwrap() {
+        let png = std::fs::read(frames_dir.join(f["file"].as_str().unwrap())).unwrap();
+        let (w, h, px) = disc::dev::read_png(&png).unwrap();
+        assert_eq!((w, h), (f["width"].as_u64().unwrap() as usize, f["height"].as_u64().unwrap() as usize), "{name}: {f}");
+        assert_eq!(disc::pixels::take_id(w as u32, h as u32, &px), f["take"].as_str().unwrap(), "{name}: {f}");
+        if matches!(name, "zzt" | "sayswho" | "blkdrop") {
+            assert_eq!((w, h), (640, 480), "{name}: {f}");
+        }
+        if f.get("rank").is_some() {
+            assert_eq!(f["repeats"], true, "{name}: {f}");
+        }
     }
 }
 

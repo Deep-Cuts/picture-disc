@@ -303,12 +303,18 @@ fn keep(kind: &mut Map<String, Value>, line: &str, frame: u64, value: Value) {
     m.as_object_mut().expect("a line's answers").insert(frame.to_string(), value);
 }
 
-/// A take rendered again: its whole frame (greys snapped) and whether it matched its sample.
+/// A take rendered again: its final frame (greys snapped, aspect-scaled when the system asks)
+/// and the facts measured on its native pixels before scaling.
 pub struct Render {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u32>,
     pub repeats: bool,
+    pub glyphs: usize,
+    pub filled: usize,
+    pub text_words: Option<(usize, usize)>,
+    pub screen: String,
+    pub bars: usize,
     pub words: Vec<String>,
     /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
     pub machine: bool,
@@ -321,6 +327,7 @@ struct Screen {
     whole: Option<Vec<u32>>,
     width: u32,
     height: u32,
+    aspect: f32,
 }
 
 /// The pickers' view of one loaded core: lines run, poked, probed and rendered on it.
@@ -427,7 +434,7 @@ impl<M: Machine> Session<M> {
             let view = View::of(fr.width, fr.height, halve, inner);
             sampler.read(fr, view)?;
             let all = if !whole || view.is_whole(fr.width, fr.height) { None } else { Some(pixels::to_rgb(fr, 1)?) };
-            Ok(Screen { px: Vec::new(), whole: all, width: fr.width, height: fr.height })
+            Ok(Screen { px: Vec::new(), whole: all, width: fr.width, height: fr.height, aspect: fr.aspect })
         });
         let mut s = got.ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))?.map_err(Error::Other)?;
         self.size = Some((self.sampler.width, self.sampler.height));
@@ -1038,39 +1045,20 @@ impl<M: Machine> Session<M> {
             let r = self.render(line, frame)?;
             self.pixels.insert(key.clone(), r);
         }
-        let border = self.system.border as usize;
-        let font = self.system.font;
         let r = &self.pixels[&key];
-        let (px, w, h) = (&r.pixels, r.width as usize, r.height as usize);
-        let mut machine = r.machine;
-        let (glyphs, filled, words) = match font {
-            "rom" => {
-                let text = zx::text(px, w, h, zx::Font::rom());
-                machine = zx::basic_screen(px, text.rom, text.filled) && zx::basic_says(&zx::read(px, w, h));
-                (text.any, text.filled, Some((text.letters, text.lines)))
-            }
-            "dos" => {
-                let (glyphs, filled) = crate::dos::letters(px, w, h);
-                (glyphs, filled, None)
-            }
-            _ => {
-                let page = pixels::page(px, w, h, self.sampler.tally());
-                (page.glyphs, page.filled, Some((page.letters, page.lines)))
-            }
-        };
         let mut facts = Facts::new();
-        facts.insert("take".into(), pixels::take_id(r.width, r.height, px).into());
+        facts.insert("take".into(), pixels::take_id(r.width, r.height, &r.pixels).into());
         facts.insert("width".into(), r.width.into());
         facts.insert("height".into(), r.height.into());
         facts.insert("repeats".into(), r.repeats.into());
-        facts.insert("glyphs".into(), glyphs.into());
-        facts.insert("filled".into(), filled.into());
-        if let Some((letters, lines)) = words {
+        facts.insert("glyphs".into(), r.glyphs.into());
+        facts.insert("filled".into(), r.filled.into());
+        if let Some((letters, lines)) = r.text_words {
             facts.insert("letters".into(), letters.into());
             facts.insert("lines".into(), lines.into());
         }
-        facts.insert("screen".into(), pixels::screen(px, w, h).into());
-        if machine {
+        facts.insert("screen".into(), r.screen.clone().into());
+        if r.machine {
             facts.insert("machine".into(), true.into());
         }
         if !r.words.is_empty() {
@@ -1079,15 +1067,15 @@ impl<M: Machine> Session<M> {
         if let Some(i) = &r.intro {
             i.tell(&mut facts);
         }
-        let striped = pixels::bars(px, w, h, border);
-        if striped > 1 {
-            facts.insert("bars".into(), striped.into());
+        if r.bars > 1 {
+            facts.insert("bars".into(), r.bars.into());
         }
         keep(&mut self.record.looks, &line.name, frame, Value::Object(facts.clone()));
         Ok(facts)
     }
 
-    /// The frame again, as a take: its pixels, and whether it matched its sample.
+    /// The frame again, as a take: pixel rules run on the native frame, then systems with
+    /// `aspect` scale the output pixels before hashing and PNG encoding.
     pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
         self.goto(line, frame)?;
         let s = self.screen(true)?;
@@ -1104,15 +1092,35 @@ impl<M: Machine> Session<M> {
         // on a screen in nothing but its colours. Bluemoon's and Streets of London's BASIC
         // screens were their titles once every render repeated: the cursor's blink, out of step
         // in a second run, had turned them down as unstable (2026-12-17).
+        let (nw, nh) = (s.width as usize, s.height as usize);
         let (mut words, mut machine) = (Vec::new(), false);
         if let Some((walk, reader)) = crate::walk::walk_of(self.system.id).and_then(|w| w.text.map(|r| (w, r))) {
-            let text = crate::walk::read_text(reader, self.core.ram(), s.width as usize, s.height as usize, &full);
+            let text = crate::walk::read_text(reader, self.core.ram(), nw, nh, &full);
             words = takes::intro_words(&text);
-            machine = walk.machine_screen(&text, s.width as usize, &full);
+            machine = walk.machine_screen(&text, nw, &full);
         }
         let ram = if self.listens() { self.core.ram().map(<[u8]>::to_vec) } else { None };
-        let intro = ram.and_then(|ram| self.intro(line, k, &ram, &full, s.width as usize, s.height as usize));
-        Ok(Render { width: s.width, height: s.height, pixels: full, repeats, words, machine, intro })
+        let intro = ram.and_then(|ram| self.intro(line, k, &ram, &full, nw, nh));
+        let (glyphs, filled, text_words) = match self.system.font {
+            "rom" => {
+                let text = zx::text(&full, nw, nh, zx::Font::rom());
+                machine = zx::basic_screen(&full, text.rom, text.filled) && zx::basic_says(&zx::read(&full, nw, nh));
+                (text.any, text.filled, Some((text.letters, text.lines)))
+            }
+            "dos" => {
+                let (glyphs, filled) = crate::dos::letters(&full, nw, nh);
+                (glyphs, filled, None)
+            }
+            _ => {
+                let page = pixels::page(&full, nw, nh, self.sampler.tally());
+                (page.glyphs, page.filled, Some((page.letters, page.lines)))
+            }
+        };
+        let screen = pixels::screen(&full, nw, nh);
+        let bars = pixels::bars(&full, nw, nh, self.system.border as usize);
+        let (width, height, pixels) =
+            if self.system.aspect { pixels::scale_aspect(s.width, s.height, full, s.aspect) } else { (s.width, s.height, full) };
+        Ok(Render { width, height, pixels, repeats, glyphs, filled, text_words, screen, bars, words, machine, intro })
     }
 }
 

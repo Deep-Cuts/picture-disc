@@ -100,6 +100,9 @@ pub struct System {
     pub sides: bool,
     /// Other cores it runs only when named (capture and batch --core).
     pub alternates: &'static [&'static str],
+    /// Scale rendered takes to the core's reported display aspect ratio before hashing and PNG
+    /// encoding, while leaving native pixels untouched for sampling and pixel rules.
+    pub aspect: bool,
 }
 
 const BASE: System = System {
@@ -146,6 +149,7 @@ const BASE: System = System {
     twice: false,
     sides: false,
     alternates: &[],
+    aspect: false,
 };
 
 const GAMBATTE: &[(&str, &str)] =
@@ -343,6 +347,7 @@ const ALL: [System; 6] = [
             ("dosbox_pure_savestate", "on"),
             ("dosbox_pure_force60fps", "false"),
             ("dosbox_pure_perfstats", "none"),
+            ("dosbox_pure_aspect_correction", "true"),
         ],
         seconds: 90.0,
         plain_name: true,
@@ -387,6 +392,7 @@ const ALL: [System; 6] = [
         clicks: &[(-48, 64), (48, 64)],
         // A walk that found no play is searched past (pick/pc.rs).
         explore: true,
+        aspect: true,
         ..BASE
     },
 ];
