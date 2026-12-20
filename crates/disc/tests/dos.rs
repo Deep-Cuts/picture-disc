@@ -766,11 +766,13 @@ fn a_script_without_presses_is_walked() {
     let tmp = Tmp::new("walked");
     let begins = tmp.put("a.json", br#"{"start": "GAMES\\LW\\LW.EXE", "note": "two programs"}"#);
     let presses = tmp.put("b.json", br#"{"inputs": [[100, "k:return", 6]]}"#);
+    let named = tmp.put("d.json", br#"{"title": [600], "snaps": []}"#);
     let bad = tmp.put("c.json", b"{");
     let walked = |s: Option<&Path>, id: &str| disc::batch::walked(s, id);
     assert!(walked(None, "dos"));
     assert!(walked(Some(&begins), "dos"));
     assert!(!walked(Some(&presses), "dos"));
+    assert!(!walked(Some(&named), "dos")); // its pictures are told
     assert!(!walked(Some(&bad), "dos"));
     assert!(!walked(None, "nes"));
     assert_eq!(run::read_script_file(&begins).unwrap().start.as_deref(), Some("GAMES\\LW\\LW.EXE"));

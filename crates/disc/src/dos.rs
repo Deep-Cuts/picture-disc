@@ -37,7 +37,8 @@
 //!   first floppy as A: by IMGMOUNT lines in that `DOSBOX.BAT` (DOSBox Pure mounts a game's
 //!   images itself only when it shows its own menu). The program is looked for among the game's
 //!   own files first, then on the CD, then on the floppy, by the same rules; a floppy with no
-//!   program on it is booted (BOOT), as a game that is its own system.
+//!   program on it is booted (BOOT), as a game that is its own system. A script's `cd` makes a CD
+//!   of the dump's own files, for a game that asks for the one it was copied from (iso.rs).
 //!
 //! The screen's text, read in the VGA card's font, is dos/text.rs.
 
@@ -54,6 +55,7 @@ use sha1::{Digest, Sha1};
 use crate::images::{self, latin1, py_lines, py_space, Track};
 use crate::json::object;
 use crate::pixels::hex;
+use crate::run::{Cd, Script};
 use crate::zip::{Entry, Zip};
 
 /// The most of a game's files read into memory.
@@ -101,6 +103,7 @@ pub const CLOCK: [u8; 23] = [
     0x21,
 ];
 
+pub mod iso;
 mod text;
 pub use text::{banner, changed_words, letters, text};
 
@@ -117,13 +120,15 @@ pub const DPMI_SHA1: &str = "93762883ad7f2e293d69e418aab574aae2914efc";
 
 /// A file's bytes left where they are: `size` bytes from `at` in the file `path` (a CD image, or
 /// one stored in a zip). Or, read, its bytes; or a big file on a raw CD track, read from its
-/// sectors as needed. A CD image is often over UNPACKED, and the zip the core gets is written to
-/// its folder, so it is never held in memory (845c0baf, 2026-12-16).
+/// sectors as needed; or an image made of other files (iso.rs). A CD image is often over UNPACKED,
+/// and the zip the core gets is written to its folder, so it is never held in memory (845c0baf,
+/// 2026-12-16).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Data {
     Bytes(Vec<u8>),
     OnDisk { path: PathBuf, at: u64, size: u64 },
     Part { track: Arc<Track>, lba: u64, size: u64 },
+    Joined(Arc<iso::Joined>),
 }
 
 impl Data {
@@ -131,6 +136,7 @@ impl Data {
         match self {
             Data::Bytes(b) => b.len() as u64,
             Data::OnDisk { size, .. } | Data::Part { size, .. } => *size,
+            Data::Joined(j) => j.len(),
         }
     }
 
@@ -157,6 +163,7 @@ impl Data {
                 let skip = start % 2048;
                 Ok(track.read(lba + start / 2048, skip + end - start)?.split_off(skip as usize))
             }
+            Data::Joined(j) => j.slice(start, end),
         }
     }
 
@@ -165,11 +172,11 @@ impl Data {
     }
 
     /// A file's bytes a piece at a time: itself, or the chunks of one left on disk (a Data::OnDisk,
-    /// or a big file on a CD image, Data::Part).
+    /// a big file on a CD image, Data::Part, or an image made here, Data::Joined).
     pub fn pieces(&self) -> Box<dyn Iterator<Item = io::Result<Vec<u8>>> + '_> {
         match self {
             Data::Bytes(b) => Box::new(std::iter::once(Ok(b.clone()))),
-            Data::Part { size, .. } => Box::new((0..*size).step_by(CHUNK as usize).map(|at| self.slice(at, at + CHUNK))),
+            Data::Part { .. } | Data::Joined(_) => Box::new((0..self.len()).step_by(CHUNK as usize).map(|at| self.slice(at, at + CHUNK))),
             Data::OnDisk { path, at, size } => {
                 let mut file = File::open(path).and_then(|mut f| f.seek(SeekFrom::Start(*at)).map(|_| f));
                 let mut left = *size;
@@ -694,6 +701,10 @@ pub struct Start {
     pub drive: String,
     /// The game's disk images mounted first, for script, program and boot.
     pub mounts: Vec<Mount>,
+    /// DOS command lines run before the program (a script's `first`).
+    pub first: Vec<String>,
+    /// The CD made of the dump's files (a script's `cd`).
+    pub cd: Option<Cd>,
 }
 
 impl Start {
@@ -706,7 +717,7 @@ impl Start {
             options,
             added: BTreeMap::new(),
             drive: "C".into(),
-            mounts: Vec::new(),
+            ..Start::default()
         }
     }
 
@@ -720,6 +731,12 @@ impl Start {
         if !self.mounts.is_empty() {
             let rows = self.mounts.iter().map(|m| Value::from(vec![m.letter.to_string(), m.path.replace('/', "\\"), m.kind.to_string()]));
             pairs.push(("mounts", rows.collect()));
+        }
+        if !self.first.is_empty() {
+            pairs.push(("first", self.first.clone().into()));
+        }
+        if let Some(cd) = &self.cd {
+            pairs.push(("cd", object([("folder", Value::from(cd.folder.clone())), ("label", cd.label.clone().into())])));
         }
         if !self.added.is_empty() {
             pairs.push(("added", object(self.added.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))))));
@@ -759,6 +776,12 @@ pub fn autoexec(conf: &Data) -> io::Result<bool> {
 /// its own DOSBOX.BAT, or the program `choose` finds: among its own files, else on its CD,
 /// else on its floppy; else a floppy with no program on it is booted.
 pub fn start(files: &Files, name: &str, wanted: Option<&str>, named: &BTreeSet<String>) -> Result<Start, StartError> {
+    begin(files, name, wanted, false, named)
+}
+
+/// `start`, where `made` says the script runs something first that may make the program, which
+/// then needn't be there.
+fn begin(files: &Files, name: &str, wanted: Option<&str>, made: bool, named: &BTreeSet<String>) -> Result<Start, StartError> {
     let mounts = drives(files)?;
     let conf: BTreeMap<String, String> =
         if files.contains_key("DOSBOX.CONF") { [("dosbox_pure_conf".to_string(), "inside".to_string())].into() } else { BTreeMap::new() };
@@ -773,7 +796,7 @@ pub fn start(files: &Files, name: &str, wanted: Option<&str>, named: &BTreeSet<S
             key = key[2..].trim_start_matches('/').to_string();
         }
         let on = if drive == "C" { Some(files) } else { mounts.iter().find(|m| m.letter == drive).map(|m| &m.files) };
-        if !on.is_some_and(|f| f.contains_key(&key)) {
+        if !made && !on.is_some_and(|f| f.contains_key(&key)) {
             return Err(no_start(format!("the script's start {path} isn't in the dump"), programs(files)?));
         }
         return Ok(Start { drive, mounts, ..Start::new("script", &key.replace('/', "\\"), py_strip(args), "the script", conf) });
@@ -824,6 +847,10 @@ pub fn batch(s: &Start) -> Result<Vec<u8>, Error> {
     }
     let (folder, prog) = s.path.rsplit_once('\\').unwrap_or(("", &s.path));
     let call = if prog.ends_with(".BAT") { "call " } else { "" };
+    if !s.first.is_empty() {
+        lines.extend(s.first.iter().cloned());
+        lines.push("C:".into());
+    }
     if s.drive != "C" {
         lines.push(format!("{}:", s.drive));
     }
@@ -892,8 +919,25 @@ pub fn launch_files(
     dpmi: Option<&[u8]>,
     named: &BTreeSet<String>,
 ) -> Result<(Files, Start), StartError> {
-    let mut s = start(files, name, wanted, named)?;
+    let script = Script { start: wanted.map(String::from), ..Script::default() };
+    launch(files, name, &script, dpmi, named)
+}
+
+/// launch_files by a whole script: what it runs first, and the CD it makes of the files.
+pub fn launch(
+    files: &Files,
+    name: &str,
+    script: &Script,
+    dpmi: Option<&[u8]>,
+    named: &BTreeSet<String>,
+) -> Result<(Files, Start), StartError> {
     let mut files = files.clone();
+    if let Some(cd) = &script.cd {
+        let image = iso::image(&files, &cd.folder, &cd.label)?;
+        files.insert(iso::NAME.into(), image);
+    }
+    let mut s = begin(&files, name, script.start.as_deref(), !script.first.is_empty(), named)?;
+    (s.first, s.cd) = (script.first.clone(), script.cd.clone());
     if let Some(dpmi) = dpmi {
         let sum = hex(&Sha1::digest(dpmi));
         for folder in dpmi_folders(&files)? {

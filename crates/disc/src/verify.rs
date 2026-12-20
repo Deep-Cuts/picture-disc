@@ -300,6 +300,11 @@ pub fn script(recipe: &Value) -> Result<Value, String> {
             out["start"] = s.into();
         }
     }
+    for k in ["first", "cd"] {
+        if let Some(v) = recipe.get("start").and_then(|s| s.get(k)) {
+            out[k] = v.clone();
+        }
+    }
     if truthy(recipe.get("joystick")) {
         out["joystick"] = true.into();
     }

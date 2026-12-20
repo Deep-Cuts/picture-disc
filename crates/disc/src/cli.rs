@@ -556,7 +556,7 @@ pub fn capture_one(
                 .filter(|p| p.is_file());
             let out = work.join("frames").join(sid).join(&sha1);
             let screens = Some(work.join("screens").join(format!("{sid}.tsv"))).filter(|p| p.is_file());
-            let secs = seconds.unwrap_or(sys.seconds);
+            let secs = seconds.or(pinned.as_ref().and_then(|s| s.seconds)).unwrap_or(sys.seconds);
             let mut report =
                 run::capture(&core, path, &out, Some(sid), secs, at, pinned.as_ref(), walk, named.as_deref(), screens.as_deref(), None);
             if walk && script.is_none() {

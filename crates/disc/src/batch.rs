@@ -485,14 +485,16 @@ pub fn utc_now() -> String {
 
 // -- the batch ------------------------------------------------------------------------------
 
-/// Whether a dump is walked: its system has a walk and its script, if any, makes no presses.
+/// Whether a dump is walked: its system has a walk and its script, if any, makes no presses
+/// and doesn't name the pictures.
 pub fn walked(script: Option<&Path>, system: &str) -> bool {
     if walk::walk_of(system).is_none() {
         return false;
     }
     let Some(script) = script else { return true };
     match std::fs::read(script).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-        Some(Value::Object(o)) => !crate::takes::truthy(o.get("inputs")),
+        // One that names its pictures needs no walk to find them.
+        Some(Value::Object(o)) => !crate::takes::truthy(o.get("inputs")) && !(o.contains_key("title") && o.contains_key("snaps")),
         _ => false,
     }
 }
@@ -643,6 +645,7 @@ impl<'a> Batch<'a> {
             Some(Err(e)) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
             pinned => {
                 let pinned = pinned.map(|p| p.expect("read"));
+                let seconds = pinned.as_ref().and_then(|s| s.seconds).unwrap_or(seconds);
                 let core = self.core(&d.system);
                 let path = Path::new(&d.path);
                 let walk = walked(script.as_deref(), &d.system);

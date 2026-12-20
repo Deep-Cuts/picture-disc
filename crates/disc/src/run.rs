@@ -43,8 +43,10 @@ use crate::zx;
 use retro::{Core, CoreError, Setup};
 
 mod parent;
+mod script;
 pub use parent::{again, capture, children_run, supervise, twice, Started};
 pub(crate) use parent::{py_g, temp_dir};
+pub use script::{read_script, read_script_file, Cd, Script};
 
 /// Raise when a change can give other frames for the same recipe.
 pub const RUNNER: i64 = 1;
@@ -72,126 +74,6 @@ pub const SEARCH_SECONDS: f64 = 165.0;
 pub const STATE_CHECK: u64 = 60;
 /// What a report's `host` says.
 pub const HOST: &str = concat!("rust ", env!("CARGO_PKG_VERSION"));
-
-/// A script: core options to pin, buttons to hold from which frame, and for a DOS game
-/// what to start and whether to plug in a joystick.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Script {
-    pub options: BTreeMap<String, String>,
-    pub inputs: Vec<(u64, String, u64)>,
-    pub note: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub joystick: bool,
-}
-
-fn py_str(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        other => other.to_string(),
-    }
-}
-
-fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-        Some(_) => true,
-    }
-}
-
-/// A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}, and for a
-/// DOS game "start", the program to start ("GAMES\KILO\KILO.BAT", any arguments after it, or
-/// "D:\GAME.EXE" on its CD image; dos::start), and "joystick": true to plug in a joystick (the
-/// second pad, "2:right", "2:b"; System.joystick). A DOS input may click and move the mouse
-/// ("m:click", "m:x12"; retro::controls).
-///
-/// `frame` is the first frame (from 1) the buttons are held on and `hold` how many frames they
-/// stay down. An error on anything else, so a typo fails the capture instead of quietly
-/// pressing nothing.
-pub fn read_script(data: &Value) -> Result<Script, String> {
-    let Value::Object(m) = data else { return Err("a script has only options, inputs, a start, a joystick and a note".into()) };
-    if m.keys().any(|k| !["options", "inputs", "note", "start", "joystick"].contains(&k.as_str())) {
-        return Err("a script has only options, inputs, a start, a joystick and a note".into());
-    }
-    if m.get("start").is_some_and(|s| !s.is_string()) {
-        return Err("a script's start is a program's path, as a string".into());
-    }
-    if m.get("joystick").is_some_and(|j| !j.is_boolean()) {
-        return Err("a script's joystick is true or false".into());
-    }
-    let mut options = BTreeMap::new();
-    match m.get("options") {
-        None => {}
-        Some(Value::Object(o)) => {
-            for (k, v) in o {
-                let Value::String(v) = v else { return Err("script options map names to values, both strings".into()) };
-                options.insert(k.clone(), v.clone());
-            }
-        }
-        Some(_) => return Err("script options map names to values, both strings".into()),
-    }
-    let mut inputs = Vec::new();
-    let steps = match m.get("inputs") {
-        None => Vec::new(),
-        Some(Value::Array(a)) => a.clone(),
-        Some(other) => return Err(format!("an input is [frame, buttons, hold], frame and hold 1 or more: {other}")),
-    };
-    for step in steps {
-        let bad = || format!("an input is [frame, buttons, hold], frame and hold 1 or more: {step}");
-        let Value::Array(s) = &step else { return Err(bad()) };
-        if s.len() != 3 {
-            return Err(bad());
-        }
-        let (Some(frame), Some(buttons), Some(hold)) = (s[0].as_i64(), s[1].as_str(), s[2].as_i64()) else { return Err(bad()) };
-        if frame < 1 || hold < 1 {
-            return Err(bad());
-        }
-        for b in buttons.split('+') {
-            if retro::control(b).is_none() {
-                return Err(format!(
-                    "no such button '{b}': a RetroPad button (b, start, ...), 2: and one for the second pad, or k: and a key (k:s, k:return)"
-                ));
-            }
-        }
-        inputs.push((frame as u64, buttons.to_string(), hold as u64));
-    }
-    let start = truthy(m.get("start")).then(|| m["start"].as_str().unwrap_or("").to_string());
-    Ok(Script { options, inputs, note: m.get("note").map_or(String::new(), py_str), start, joystick: truthy(m.get("joystick")) })
-}
-
-/// A script file, read and checked.
-pub fn read_script_file(path: &Path) -> Result<Script, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("[Errno {}] {}: '{}'", e.raw_os_error().unwrap_or(0), library::strerror(&e), path.display()))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    read_script(&v)
-}
-
-impl Script {
-    /// The script as the recipe and a report hold it: options, inputs, note, then start
-    /// and joystick when it has them.
-    pub fn to_value(&self) -> Value {
-        let mut v = json!({"options": self.options, "inputs": self.inputs_value(), "note": self.note});
-        if let Some(s) = &self.start {
-            v["start"] = s.clone().into();
-        }
-        if self.joystick {
-            v["joystick"] = true.into();
-        }
-        v
-    }
-
-    pub fn inputs_value(&self) -> Value {
-        Value::Array(self.inputs.iter().map(|(f, b, h)| json!([f, b, h])).collect())
-    }
-}
 
 /// Frame number -> the buttons held on it.
 pub fn held(inputs: &[(u64, String, u64)]) -> BTreeMap<u64, BTreeSet<String>> {
@@ -523,8 +405,8 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     if let Some(files) = &dump.files {
         let named = job.programs.as_deref().map(read_keys).unwrap_or_default();
         let dpmi = dos::dpmi_host(job.core.parent().unwrap_or(Path::new(".")));
-        let wanted = script.as_ref().and_then(|s| s.start.as_deref());
-        let (z, s) = dos::launch_files(files, &dump.name, wanted, dpmi.as_deref(), &named).map_err(|e| match e {
+        let told = script.clone().unwrap_or_default();
+        let (z, s) = dos::launch(files, &dump.name, &told, dpmi.as_deref(), &named).map_err(|e| match e {
             dos::StartError::NoStart(n) => Failure::Launch(n.message, n.programs),
             dos::StartError::Error(e) => dos_failure(e),
         })?;
@@ -649,7 +531,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         w
     });
     let reader = walker.as_ref().and_then(|_| walk::walk_of(system.id)).and_then(|w| w.text);
-    let total = ((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64;
+    // A script's frames were counted at the rate of the game's own screen, which can be more than
+    // the one it starts at (a CGA page's 60 a second, then a VGA's 70).
+    let named = script.as_ref().and_then(Script::last).unwrap_or(0);
+    let total = (((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64).max(named);
     if job.at.is_empty() {
         let ran = Ran { system, sha1: &dump.sha1, name: &dump.name, disks: dump.disks.as_deref(), start, why, size, av, options, cpu0 };
         let watch = (!tape.is_empty()).then(|| zx::Watch::new(&tape, total));
@@ -993,8 +878,18 @@ pub fn picked(
         }
         (None, Some(s)) => {
             let presses: Vec<pick::Press> = s.inputs.iter().map(|(f, b, h)| pick::Press::new(*f, b, *h)).collect();
-            let line = pick::Line::with_pressed("script", held(&s.inputs));
-            let (result, lines, width) = pick::walked(&mut session, line, total, None, &presses, first, &screens, watch.as_mut())?;
+            let mut line = pick::Line::with_pressed("script", held(&s.inputs));
+            let (mut result, lines, width) = if s.title.is_some() && s.snaps.is_some() {
+                session.extend(&mut line, total, None, None)?;
+                (pick::Picked::default(), vec![line], None)
+            } else {
+                pick::walked(&mut session, line, total, None, &presses, first, &screens, watch.as_mut())?
+            };
+            for (kind, frames) in [("title", &s.title), ("snap", &s.snaps)] {
+                if let Some(f) = frames {
+                    pick::hand::choose(&mut session, &lines[0], &mut result, kind, f)?;
+                }
+            }
             (result, lines, width, "script", presses)
         }
         (None, None) => {

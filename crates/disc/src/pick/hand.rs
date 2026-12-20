@@ -1,0 +1,58 @@
+//! Pictures chosen by eye: the frames a script names as its title and gameplay.
+//!
+//! The rules can't play every game. A person (or whoever wrote the script) who has seen the
+//! frames names them, and they are kept in place of what the rules would pick of that kind. They
+//! are rendered and checked as any take: one that doesn't render again the same is turned down.
+
+use super::*;
+
+/// What a take chosen by a script says of how it was found.
+pub const BY_HAND: &str = "by hand";
+
+fn by_hand<M: Machine>(session: &mut Session<M>, line: &Line, kind: &'static str, rank: usize, frame: u64) -> Result<Take, Error> {
+    let gone = || Error::Other(format!("ValueError: the script's {kind} frame {frame} isn't one it ran to"));
+    let index = *line.index.get(&frame).ok_or_else(gone)?;
+    let s = &line.samples[index];
+    let mut facts = session.look(line, frame)?;
+    facts.insert("bg".into(), float(s.bg));
+    facts.insert("detail".into(), float(s.detail));
+    facts.insert("colours".into(), s.colours.into());
+    facts.insert("diff".into(), float(s.diff));
+    let reasons = if facts.get("repeats") == Some(&Value::Bool(false)) { vec!["unstable".to_string()] } else { Vec::new() };
+    Ok(Take {
+        kind,
+        line: line.name.clone(),
+        index,
+        frame,
+        how: Some(BY_HAND.into()),
+        score: None,
+        moving: None,
+        parts: None,
+        source: (kind == "snap").then(|| source(&line.name)),
+        facts,
+        rank,
+        reasons,
+    })
+}
+
+/// Put the frames a script names in `picked` in place of the rules' own of that kind.
+pub fn choose<M: Machine>(
+    session: &mut Session<M>,
+    line: &Line,
+    picked: &mut Picked,
+    kind: &'static str,
+    frames: &[u64],
+) -> Result<(), Error> {
+    picked.takes.retain(|t| t.kind != kind);
+    picked.rejects.retain(|t| t.kind != kind);
+    let mut turned_down = Vec::new();
+    for &frame in frames {
+        let t = by_hand(session, line, kind, 1 + picked.takes.iter().filter(|t| t.kind == kind).count(), frame)?;
+        if t.reasons.is_empty() { &mut picked.takes } else { &mut turned_down }.push(t);
+    }
+    picked.rejects.extend(turned_down);
+    picked.takes.sort_by_key(|t| t.kind != "title");
+    let kept: Vec<String> = picked.takes.iter().map(|t| t.id().to_string()).collect();
+    picked.rejects.retain(|t| !kept.iter().any(|k| k == t.id()));
+    Ok(())
+}
