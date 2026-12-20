@@ -454,6 +454,7 @@ function undo() {
 function setMark(d, kind, take, verdict, reason = "") {
   const k = keyOf(d, kind, take);
   const edits = {[k]: verdict ? mk(verdict, reason) : null};
+  if (verdict === "none") for (const t of d.takes.filter((t) => t.kind === kind && byHand(t))) edits[keyOf(d, kind, t.take)] = mk("bad");
   if (verdict === "best") {  // one take to keep a kind: an earlier pick stays good
     for (const t of d.takes) {
       const o = keyOf(d, kind, t.take);
@@ -570,9 +571,13 @@ function band(d, di) {
   return d.el;
 }
 
+// None fit said of a kind doesn't cover a picture found by hand for it afterwards: that one brings the game back
+// until it's marked itself.
+const byHand = (t) => t.how === "by hand";
+
 function reviewed(d) {
-  return KINDS.every((kind) => marks[keyOf(d, kind, "*")] ||
-    d.takes.every((t) => t.kind !== kind || isReject(t) || marks[keyOf(d, kind, t.take)]));
+  return KINDS.every((kind) => d.takes.every((t) => t.kind !== kind || isReject(t) || marks[keyOf(d, kind, t.take)]
+    || (marks[keyOf(d, kind, "*")] && !byHand(t))));
 }
 
 function paint(d, quiet = false) {
@@ -747,7 +752,7 @@ function finish(b) {
       const n = b[kind].indexOf(take) + 1;
       if (n) edits[k] = {...mk(n > 1 ? "ok" : "best"), ref: refOf(old, n, b.more.includes(kind))};
       else if (old && old.verdict === "bad") continue;   // with its reason
-      else edits[k] = b[kind].length && d.takes.some((t) => t.take === take && t.kind === kind && t.rank != null) ? mk("bad") : null;
+      else edits[k] = d.takes.some((t) => t.take === take && t.kind === kind && t.rank != null && (b[kind].length || byHand(t))) ? mk("bad") : null;
     }
   }
   change(d, edits);

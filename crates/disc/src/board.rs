@@ -74,14 +74,16 @@ pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
     for r in reports {
         let of = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
         let marks = on.get(&(of("system"), of("sha1"))).map_or(&[][..], Vec::as_slice);
-        let kept: BTreeSet<(&str, &str)> = ["takes", "contributed"]
+        let kept: BTreeSet<(&str, &str, bool)> = ["takes", "contributed"]
             .iter()
             .filter_map(|k| r.get(*k)?.as_array())
             .flatten()
-            .filter_map(|t| Some((t.get("kind")?.as_str()?, t.get("take")?.as_str()?)))
+            .filter_map(|t| Some((t.get("kind")?.as_str()?, t.get("take")?.as_str()?, t.get("how").is_some_and(|h| h == "by hand"))))
             .collect();
-        let marked = |kind: &str, take: &str| marks.iter().any(|v| v.kind == kind && (v.take == take || v.take == "*"));
-        if !kept.iter().all(|(kind, take)| marked(kind, take)) {
+        // None fit doesn't cover a picture found by hand afterwards (sheet.html, `byHand`).
+        let marked =
+            |kind: &str, take: &str, hand: bool| marks.iter().any(|v| v.kind == kind && (v.take == take || (v.take == "*" && !hand)));
+        if !kept.iter().all(|&(kind, take, hand)| marked(kind, take, hand)) {
             c.left += 1;
             c.again += u64::from(!marks.is_empty());
         } else if !marks.is_empty() {
@@ -144,8 +146,20 @@ mod tests {
             json!({"system": "gb", "sha1": sha1, "takes": takes, "rejects": [{"kind": "snap", "take": "r"}]})
         };
         let both = [("title", "t"), ("snap", "s")];
-        let reports =
-            [game("new", &both), game("done", &both), game("more", &both), game("none", &both), game("again", &both), game("bare", &[])];
+        let mut found = game("found", &both);
+        found["takes"][0]["how"] = "by hand".into();
+        let mut refused = found.clone();
+        refused["sha1"] = "refused".into();
+        let reports = [
+            game("new", &both),
+            game("done", &both),
+            game("more", &both),
+            game("none", &both),
+            game("again", &both),
+            game("bare", &[]),
+            found,
+            refused,
+        ];
         let mark = |sha1: &str, kind: &str, take: &str, verdict: &str, r: &str| Verdict {
             system: "gb".into(),
             sha1: sha1.into(),
@@ -164,10 +178,15 @@ mod tests {
             mark("more", "snap", "s", "best", "more"),
             mark("none", "title", "*", "none", ""),
             mark("none", "snap", "s", "best", ""),
+            mark("found", "title", "*", "none", ""),
+            mark("found", "snap", "s", "best", ""),
+            mark("refused", "title", "*", "none", ""),
+            mark("refused", "title", "t", "bad", ""),
+            mark("refused", "snap", "s", "best", ""),
             mark("again", "title", "t", "best", ""),
             mark("again", "snap", "old", "best", ""),
         ];
-        let want = Count { games: 6, reviewed: 3, left: 2, again: 1, title: 1, gameplay: 1, unfinished: 2 };
+        let want = Count { games: 8, reviewed: 4, left: 3, again: 2, title: 2, gameplay: 1, unfinished: 3 };
         assert_eq!(count(&reports, &marks), want);
     }
 }
