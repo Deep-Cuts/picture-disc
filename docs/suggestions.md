@@ -128,3 +128,6 @@ That gave 274 games to review: 221 with a title and real play, 21 with real play
 in that order. The other 28 had nothing to show. The rules had counted menus as play for some of the 32 (Master of Orion,
 Duke Nukem 3D, Hexxagon), so a kept gameplay picture isn't proof of one. One dump was a Mega Drive emulator with Golden Axe
 III in it, and is left out.
+
+Played further by hand the same day (cause 15 there), since most games had offered one or two gameplay pictures: 286 games to
+review, 284 with four or more. Where a game was played by hand its script's frames are the picks, in the order it names them.

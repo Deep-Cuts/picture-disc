@@ -160,7 +160,7 @@ and the recipe say what started and why (`start`).
 
 Most old games want something of their own before they play: a disc in the
 drive, a sound card where their setup file says it is, a name, a click on a
-button. No rule knows those, so 185 of the owner's games have a script each
+button. No rule knows those, so nearly all of the owner's games have a script each, 296 in all
 (cause 14 of [missing-pictures.md](missing-pictures.md)). Beside options,
 inputs, `start` and `joystick` (`run/script.rs`), a DOS script may hold:
 
@@ -191,7 +191,11 @@ What cured more than one game, for the next script:
 | Turns down expanded or extended memory (Ultima 7, Zone 66) | `"dosbox_pure_memory_size": "none"` |
 | Shows its title for less than a second | fewer cycles again (1,000 for Hugo 2 and 3) |
 | Unpacks itself for minutes | `"dosbox_pure_cycles": "200000"`. Not `max`, which follows the host's clock |
-| Doesn't take a click | hold it 20 to 40 frames: some games read the mouse a few times a second |
+| Doesn't take a click | hold it 20 to 40 frames: some games read the mouse a few times a second. With a mouse that does nothing at all, arrows and Return |
+| Freezes when a sound effect plays | its setup with music but no sound effects, or no sound card |
+| Crashes or loops with 16 MB (The Settlers) | `"dosbox_pure_memory_size": "8"` |
+| Shows one place only, and the way on takes skill | its own level choice, a cheat or a password, or quit to the menu and start another mode. Left alone, many play a demo of other levels |
+| Ends the player at once (Chopper Commando's take-off) | keys held for one frame, right after each other |
 
 ## How it runs
 

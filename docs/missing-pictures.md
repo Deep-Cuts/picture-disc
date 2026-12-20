@@ -41,7 +41,7 @@ Build them in this order:
 4. The pad title rule.
 
 DOS gets nothing: the rule tried for it gained one title in 34 (cause 8). Its gaps were filled by
-scripts since (cause 14).
+scripts since (causes 14 and 15).
 
 Then capture everything again once, not once per change.
 
@@ -556,6 +556,31 @@ words, Cosmic Crusader's its score page, and Crusader: No Remorse's its start me
 dumps with no system hold no DOS program: 24 zips of one Comanche set, Windows games (Battle
 Chess, Chips), and parts of Day of the Tentacle, Syndicate Wars, Teen Agent, Toon Machine and
 Ancients.
+
+### 15. DOS: one scene of play isn't four
+
+On 2026-12-20 the owner began the DOS review and stopped after 99 games: most offered one or two gameplay
+pictures, as the scripts of cause 14 stopped at the first one that showed play. All 303 files and the 11 big
+ones were played further by hand ([hand.md](hand.md)), for other levels, rooms and screens.
+
+| Gameplay pictures to pick from | Files |
+|---|---|
+| four or more | 284 |
+| one: Battle Chess, whose protection asks for the manual | 1 |
+| none, but a title: The Dig, which hangs when a game starts | 1 |
+| nothing to show at all | 28 |
+
+- **Eight of the 284 show no real play**, only intro scenes, choices or a demo, and open with Still needs gameplay
+  on: Alone in the Dark, Keen 6, Arena, Lands of Lore, Longbow, Slipstream 5000, The Settlers and TIE Fighter.
+- **Five have no title**: Alone in the Dark 2, U.S. Navy Fighters, Syndicate Wars, The Orion Conspiracy and Longbow.
+- **One scene can give four, but thin ones**: D/Generation, NetHack, Tank Wars and Chopper Commando differ by
+  little more than where the player stands.
+- **A picture that looked right in the player was missing from the capture for 31 games of 251**, nearly all as
+  `unstable`. Frames beside it, or a sweep over the whole of play, filled every one.
+- **Check the list of games against the one before it.** The big ones have no line in the scan's list, so this round
+  left them out at first, and publishing it took ten games off the page until they were counted.
+- **Cause 14's table is out of date for** Arena, King's Quest 6, Lands of Lore, TIE Fighter, The Settlers, Realms of
+  Arkania 2, Wipeout, I Have No Mouth, Flight Simulator 5, Syndicate Wars, The Orion Conspiracy and Longbow. They have four.
 
 ## Where the first guesses were wrong
 
