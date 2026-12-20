@@ -293,6 +293,24 @@ const ALL: [System; 6] = [
         // Fuse's state before its first frame lacks the tape it is about to load, and one saved
         // while the traps load it lacks the rest: restored, they run another way.
         boot_state: false,
+        explore: true,
+        // The Kempston's with Q, A, O and P, the cursor keys, both Sinclair ports, then keys
+        // one at a time, as BASIC reads them: a walk that finds no play is searched by each.
+        hands: &[
+            ["right", "left", "down", "up"],
+            ["k:8", "k:5", "k:6", "k:7"],
+            ["k:7", "k:6", "k:8", "k:9"],
+            ["k:2", "k:1", "k:3", "k:4"],
+            ["k:p", "k:o", "k:a", "k:q"],
+            ["k:x", "k:z", "k:m", "k:k"],
+            ["k:m", "k:n", "k:z", "k:a"],
+            ["k:0", "k:1", "k:z", "k:m"],
+            ["k:0", "k:9", "k:z", "k:a"],
+            ["k:p", "k:q", "k:l", "k:a"],
+            ["k:d", "k:s", "k:x", "k:e"],
+            ["k:s", "k:a", "k:z", "k:w"],
+            ["k:l", "k:k", "k:d", "k:e"],
+        ],
         ..BASE
     },
     System {

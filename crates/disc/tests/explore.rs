@@ -174,3 +174,120 @@ fn test_a_search_past_a_walk_is_decided_again_from_its_fixture() {
     assert!(again.takes.iter().any(|t| t.line.starts_with(pick::SEARCHED)));
     assert_eq!(pick::summary(&again), pick::summary(&result));
 }
+
+/// A Spectrum game in the manner of BASIC: a title that a key leaves, a question that takes a line,
+/// and a player that goes a step every eight frames on one key at a time.
+struct Basic {
+    plays: bool,
+    scene: i64,
+    t: i64,
+    x: i64,
+    y: i64,
+    /// Digits typed, and whether a key was down the frame before.
+    typed: i64,
+    down: i64,
+}
+
+const ZW: usize = 320;
+const ZH: usize = 240;
+
+impl Basic {
+    fn new(plays: bool) -> Basic {
+        Basic { plays, scene: TITLE, t: 0, x: 15, y: 10, typed: 0, down: 0 }
+    }
+
+    fn shown(&self) -> Vec<u8> {
+        let mut px = vec![0xC0C0C0u32; ZW * ZH];
+        // A cell of the 32 by 24 inside the border.
+        let mut cell = |x: i64, y: i64, c: u32| {
+            let (x, y) = (32 + 8 * x as usize, 24 + 8 * y as usize);
+            (y..y + 8).for_each(|y| px[y * ZW + x..y * ZW + x + 8].fill(c));
+        };
+        match self.scene {
+            TITLE => (0..96).for_each(|k| cell(4 + k % 24, 4 + k / 24 * 3, [0xC00000, 0x00C000, 0x0000C0][(k / 2) as usize % 3])),
+            MENU => {
+                (0..40).for_each(|k| cell(6 + k % 20, 8 + k / 20, 0x0000C0));
+                // Each digit typed shows beside the one before.
+                (0..self.typed.min(20)).for_each(|k| cell(6 + k, 20, 0x000000));
+            }
+            _ => {
+                (0..32).for_each(|k| cell(k, 23, 0x00C000));
+                (0..6).for_each(|k| cell(3 + 5 * k, 3 + k % 3, 0xC000C0));
+                cell(self.x, self.y, 0xC00000);
+            }
+        }
+        px.iter().flat_map(|p| p.to_le_bytes()).collect()
+    }
+}
+
+impl Machine for Basic {
+    fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        // INKEY$ is empty while two keys are down; the pad holds two of its own (System.wiring).
+        let key = if pressed.len() == 1 { pressed.iter().next().and_then(|b| b.strip_prefix("k:")) } else { None };
+        for _ in 0..frames {
+            self.t += 1;
+            let push = key.is_some() && self.down == 0;
+            match (self.scene, key) {
+                (TITLE, Some("space")) => (self.scene, self.t) = (MENU, 0),
+                (MENU, Some("return")) if push && self.typed == 1 && self.plays => (self.scene, self.t) = (PLAY, 0),
+                (MENU, Some("return")) if push => self.typed = 0,
+                (MENU, Some(k)) if push && k.len() == 1 => self.typed += 1,
+                (PLAY, Some(k)) if self.t % 8 == 0 => {
+                    let (dx, dy) =
+                        [("p", 1, 0), ("o", -1, 0), ("a", 0, 1), ("q", 0, -1)].iter().find(|w| w.0 == k).map_or((0, 0), |w| (w.1, w.2));
+                    (self.x, self.y) = ((self.x + dx).clamp(0, 31), (self.y + dy).clamp(0, 22));
+                }
+                _ => {}
+            }
+            self.down = i64::from(key.is_some());
+        }
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+        Ok([self.scene, self.t, self.x, self.y, self.typed, self.down].iter().flat_map(|v| v.to_le_bytes()).collect())
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+        let v: Vec<i64> = state.as_chunks::<8>().0.iter().map(|b| i64::from_le_bytes(*b)).collect();
+        (self.scene, self.t, self.x, self.y, self.typed, self.down) = (v[0], v[1], v[2], v[3], v[4], v[5]);
+        Ok(())
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
+        Some(f(&Frame { width: ZW as u32, height: ZH as u32, pitch: ZW * 4, format: retro::PIXEL_XRGB8888, data: &self.shown() }))
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// The takes of a walk on the Spectrum that typed a question full and got no further.
+fn basic(plays: bool) -> pick::Picked {
+    let system = disc::systems::get("zx").expect("a system");
+    let mut session = pick::Session::new(Basic::new(plays), 50.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let presses = [Press::new(300, "k:space", 6), Press::new(500, "k:1", 6), Press::new(520, "k:0", 6), Press::new(540, "k:n", 6)];
+    let mut line = pick::Line::new("walk");
+    presses.iter().for_each(|p| line.press(p.frame, &p.buttons, p.hold));
+    pick::walked(&mut session, line, 800, None, &presses, false, &[], None).expect("walked").0
+}
+
+#[test]
+fn test_a_spectrum_question_is_answered_and_play_a_step_at_a_time_found() {
+    let picked = basic(true);
+    let first = *snaps(&picked).first().expect("gameplay");
+    assert!(first.line.starts_with(pick::SEARCHED), "{}", first.line);
+    let moved = &first.facts["moved"];
+    assert!(pick::played(moved) && moved["slow"] == true, "{moved}");
+    // The pad's wiring holds two keys at once, which BASIC reads as none: a hand of single keys plays.
+    assert!(moved["hand"].as_u64().is_some_and(|h| h > 0), "{moved}");
+    assert!(picked.takes.iter().any(|t| t.kind == "title" && t.line == "walk" && t.frame < 306));
+}
+
+#[test]
+fn test_typing_at_a_spectrums_question_is_not_play() {
+    // Any key at all adds a letter to one row, and that moves like a player does.
+    let picked = basic(false);
+    assert!(!snaps(&picked).iter().any(|t| t.line.starts_with(pick::SEARCHED) && !t.facts.contains_key("board")));
+}

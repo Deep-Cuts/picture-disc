@@ -157,14 +157,16 @@ fn spectrum() -> Vec<(&'static str, Value, Value)> {
         (
             "snakez80",
             json!({"title": {"line": "walk", "frame": 546, "how": "first screen left"}, "snap": {"line": "walk", "frame": 654}}),
-            json!({"takes": [["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"]],
-                   "rejects": [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"], ["snap", "walk", 1260, ["still"], "0343e41123b829f0"], ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"]]}),
+            json!({"takes": [["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"], ["snap", 2, "searched1", 3276, "4a55bae2442a7834"]],
+                   "rejects": [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"], ["snap", "walk", 1260, ["still"], "0343e41123b829f0"], ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
+                               ["snap", "searched1", 3288, ["duplicate"], "9ffba2f0b93df5c0"], ["snap", "searched1", 3486, ["story", "still"], "ef9c92438625ad71"], ["snap", "searched2", 720, ["duplicate"], "c7a7862422cb90c2"]]}),
         ),
         (
             "oneway",
             json!({"title": {"line": "walk", "frame": 546, "how": "first screen left"}, "snap": {"line": "walk", "frame": 1422}}),
-            json!({"takes": [["title", 1, "walk", 546, "178c49c9727b8a61"], ["snap", 1, "walk", 1422, "a1af39f4ba23d0ea"]],
-                   "rejects": [["snap", "walk", 1428, ["duplicate"], "b28dc77ebb3b2b77"]]}),
+            json!({"takes": [["title", 1, "walk", 546, "178c49c9727b8a61"], ["snap", 1, "searched1", 1656, "d8f20f35c1228ba8"], ["snap", 2, "walk", 1422, "a1af39f4ba23d0ea"]],
+                   "rejects": [["snap", "walk", 1428, ["duplicate"], "b28dc77ebb3b2b77"],
+                               ["snap", "searched1", 1692, ["duplicate"], "c1b2055f57dbd99a"], ["snap", "searched2", 906, ["story", "text"], "b834ae5f04c5e7ac"]]}),
         ),
         (
             "666",

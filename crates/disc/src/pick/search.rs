@@ -37,6 +37,10 @@ pub struct Answer {
     pub hand: usize,
     /// Frames that differ from the one before with nothing held.
     pub alone: usize,
+    /// Told as on a machine whose games may move a step every few frames (the Spectrum's BASIC).
+    pub slow: bool,
+    /// BASIC waits there for a line to be typed.
+    pub asks: bool,
 }
 
 /// A key moves something when this many frames of WATCH change what it changed,
@@ -45,10 +49,14 @@ const STEPS: usize = 16;
 const PLACES: usize = 16;
 /// ... or with this share of the screen changed, a scroll's.
 const SCROLLS: f64 = 0.25;
+/// The same where a game may be slow.
+const SLOW_STEPS: usize = 6;
+const SLOW_PLACES: usize = 5;
 
 impl Moved {
-    fn plays(&self) -> bool {
-        self.steps >= STEPS && (self.places >= PLACES || self.area >= SCROLLS)
+    fn plays(&self, slow: bool) -> bool {
+        let (steps, places) = if slow { (SLOW_STEPS, SLOW_PLACES) } else { (STEPS, PLACES) };
+        self.steps >= steps && (self.places >= places || self.area >= SCROLLS)
     }
 }
 
@@ -56,7 +64,7 @@ impl Answer {
     /// Whether a held direction goes on moving something, as it does in play. Where all four do
     /// just the same, any key moves a page of credits or a story on.
     pub fn plays(&self) -> bool {
-        self.moved.iter().any(Moved::plays) && self.moved.iter().any(|m| *m != self.moved[0])
+        self.moved.iter().any(|m| m.plays(self.slow)) && self.moved.iter().any(|m| *m != self.moved[0])
     }
 
     pub fn value(&self) -> Value {
@@ -65,15 +73,22 @@ impl Answer {
         if self.hand > 0 {
             out["hand"] = self.hand.into();
         }
+        if self.slow {
+            out["slow"] = true.into();
+        }
+        if self.asks {
+            out["asks"] = true.into();
+        }
         out
     }
 }
 
 /// A frame's pixels, row after row with nothing between, and the bytes of one.
+#[derive(Clone)]
 pub(super) struct Picture {
     pub(super) data: Vec<u8>,
-    row: usize,
-    pixel: usize,
+    pub(super) row: usize,
+    pub(super) pixel: usize,
 }
 
 impl Picture {
@@ -119,7 +134,7 @@ impl Picture {
 }
 
 impl<M: Machine> Session<M> {
-    fn picture(&self) -> Result<Picture, Error> {
+    pub(super) fn picture(&self) -> Result<Picture, Error> {
         self.core.with_frame(Picture::of).ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))
     }
 
@@ -144,12 +159,15 @@ impl<M: Machine> Session<M> {
     /// The same by these hands only.
     pub(super) fn answer_by(&mut self, state: &[u8], frames: u64, hands: &[usize]) -> Result<Answer, Error> {
         let none = self.watch(state, "", frames)?;
+        if self.reads_rom() && spectrum::waits(&none) {
+            return Ok(Answer { slow: true, asks: true, ..Answer::default() });
+        }
         let steps = |a: &Answer| a.moved.iter().map(|m| m.steps).sum::<usize>();
         let mut best: Option<Answer> = None;
         for &hand in hands {
             let a = self.answer_of(state, frames, hand, &none)?;
             if a.plays() {
-                if hand == 0 || !self.types(state, hand)? {
+                if hand == 0 || a.slow || !self.types(state, hand)? {
                     return Ok(a);
                 }
                 continue;
@@ -181,9 +199,15 @@ impl<M: Machine> Session<M> {
     }
 
     fn answer_of(&mut self, state: &[u8], frames: u64, hand: usize, none: &[Picture]) -> Result<Answer, Error> {
-        let mut out = Answer { hand, alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
+        let slow = self.reads_rom();
+        let mut out = Answer { hand, slow, alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
+        let mut ends = Vec::new();
         for (held, m) in self.system.hands[hand].iter().zip(&mut out.moved) {
             let with = self.watch(state, held, frames)?;
+            if slow && spectrum::idle(held, &with[with.len() - 1], none) {
+                continue;
+            }
+            ends.extend(with.last().filter(|_| slow).cloned());
             let mut places = BTreeSet::new();
             let mut most = 0;
             for f in 1..with.len() {
@@ -197,6 +221,9 @@ impl<M: Machine> Session<M> {
             }
             m.places = places.len();
             m.area = most as f64 / (with[0].data.len() / with[0].pixel).max(1) as f64;
+        }
+        if slow && none.last().is_some_and(|n| spectrum::types(&ends, n)) {
+            out.moved = Default::default();
         }
         Ok(out)
     }
@@ -212,9 +239,12 @@ impl<M: Machine> Session<M> {
             }
         }
         let state = self.core.save()?;
-        let answer = self.answer(&state, WATCH)?;
+        let mut answer = self.answer(&state, WATCH)?.value();
+        if self.reads_rom() && spectrum::front(&self.text()) {
+            answer["front"] = true.into();
+        }
         self.phase(was);
-        Ok(answer.value())
+        Ok(answer)
     }
 }
 
@@ -492,6 +522,11 @@ impl<M: Machine> Session<M> {
         Ok(Find { line, from: at, share: played as f64 / looks.len().max(1) as f64 })
     }
 
+    /// Whether the machine is searched as a Spectrum is (spectrum.rs).
+    pub(super) fn reads_rom(&self) -> bool {
+        self.system.font == "rom"
+    }
+
     /// Whether the screen is words: a menu, a name entry, a story page.
     pub(super) fn wordy(&mut self) -> Result<bool, Error> {
         let shot = self.shot()?;
@@ -526,8 +561,9 @@ pub const SEARCHED: &str = "searched";
 pub fn played(moved: &Value) -> bool {
     let of =
         |m: &Value| Some(Moved { steps: m.get(0)?.as_u64()? as usize, places: m.get(1)?.as_u64()? as usize, area: m.get(2)?.as_f64()? });
+    let slow = moved["slow"] == true;
     let said: Vec<Moved> = moved["moved"].as_array().into_iter().flatten().filter_map(of).collect();
-    <[Moved; 4]>::try_from(said).is_ok_and(|moved| Answer { moved, ..Answer::default() }.plays())
+    <[Moved; 4]>::try_from(said).is_ok_and(|moved| Answer { moved, slow, ..Answer::default() }.plays())
 }
 
 /// Look for play in a pad game (System.search) whose takes show none: the screens of play a

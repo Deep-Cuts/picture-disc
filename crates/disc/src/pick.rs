@@ -1142,6 +1142,7 @@ mod replay;
 pub use replay::{fixture, picked, replay, summary};
 
 mod search;
+mod spectrum;
 pub use search::{played, Answer, Find, Hunt, FINDS, SEARCHED, WATCH};
 
 // -- running the pickers on a core --------------------------------------------------------

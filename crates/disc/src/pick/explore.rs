@@ -17,29 +17,26 @@ use super::search::{played, wordy, Find, GOOD, SEARCHED, WATCH};
 use super::*;
 use crate::walk::{self, Move};
 
-/// Frames a search runs at most over all its finds, and once it has found something.
-const BUDGET: u64 = 45_000;
-const MORE: u64 = 9_000;
 /// Finds followed at most, and the seconds each is played.
 const FINDS: usize = 4;
 const FOLLOW: u64 = 24;
 /// Looks at whether it plays on.
 const LOOKS: u64 = 4;
 /// Frames of the first look at whether a joystick does anything.
-const GLANCE: u64 = 24;
+pub(super) const GLANCE: u64 = 24;
 /// Frames a screen is given to settle after a press: at least, and at most; and at most while it
 /// is blank or the machine's own, as a load leaves it.
-const SETTLE: (u64, u64) = (30, 180);
+pub(super) const SETTLE: (u64, u64) = (30, 180);
 const LOADS: u64 = 1500;
 /// ... which it has when this many samples running are alike.
-const ALIKE: usize = 3;
+pub(super) const ALIKE: usize = 3;
 /// Two screens this far apart or more are two places.
-const ELSEWHERE: f64 = 0.20;
+pub(super) const ELSEWHERE: f64 = 0.20;
 /// A screen that led to others waits this many turns for each,
 const LED: usize = 6;
 /// ... and one whose words changed, or that was come back to, is tried from the start again this
 /// many times.
-const BACK: usize = 4;
+pub(super) const BACK: usize = 4;
 /// Places the walk's line gives at most, the last ones.
 const SEEDS: usize = 16;
 /// Pokes a find's line gets.
@@ -57,13 +54,15 @@ const RESTS: usize = 3;
 const WAITS: usize = 3;
 /// ... until this many stayed blank: the rest get SOON only.
 const VAIN: usize = 3;
-const SOON: u64 = 480;
+pub(super) const SOON: u64 = 480;
 /// Weight of the crackers' words (crack::weight) in memory that tells an intro by itself.
 const CREWS: u32 = 4;
+/// A screen this many screens down the road waits a turn longer for each (the Spectrum's).
+const DEEP: usize = 4;
 /// Boards followed at most when nothing plays.
 const BOARDS: usize = 2;
 /// Seconds of a walk that held no screen at all before a place is made there all the same.
-const RESTLESS: u64 = 4;
+pub(super) const RESTLESS: u64 = 4;
 /// Characters drawn that fill a screen, of its 1,000 (litter).
 const FULL: f64 = 800.0;
 /// How a title was found that had been turned down as a crack's intro, and came back after play.
@@ -73,7 +72,31 @@ const UNREAD: f64 = 0.06;
 /// Titles looked at on each line at most.
 const LOOKED: usize = 12;
 
-/// What is pressed on a screen after what its words ask for, in turn.
+/// How a system is searched: what is pressed on a screen, and for how long in all.
+pub(super) struct Ways {
+    /// What is pressed on a screen after what its words ask for, in turn,
+    pub(super) moves: &'static [(&'static str, u64)],
+    /// ... and first on a page of words whose question can't be read.
+    pub(super) pages: &'static [(&'static str, u64)],
+    /// Frames a search runs at most over all its finds, and once it has found something.
+    pub(super) budget: u64,
+    pub(super) more: u64,
+    /// The fire button of each of the system's hands.
+    pub(super) fires: &'static [&'static str],
+}
+
+static C64: Ways = Ways { moves: &MOVES, pages: &PAGES, budget: 45_000, more: 9_000, fires: &["b", "2:b"] };
+
+/// The ways of a system.
+fn ways(system: &crate::systems::System) -> &'static Ways {
+    if system.font == "rom" {
+        &spectrum::WAYS
+    } else {
+        &C64
+    }
+}
+
+/// What is pressed on a C64's screen after what its words ask for, in turn.
 const MOVES: [(&str, u64); 26] = [
     ("b", 20),
     ("k:space", 6),
@@ -103,51 +126,64 @@ const MOVES: [(&str, u64); 26] = [
     ("", 1500),
 ];
 
-/// ... and first on a page of words whose question can't be read: a trainer's.
+/// ... and first on a page of words: a trainer's.
 const PAGES: [(&str, u64); 5] = [("k:space", 6), ("b", 20), ("k:n", 6), ("k:return", 6), ("k:y", 6)];
 
 /// Where a search stands: the main line's state it left from, its own state and frame, the
 /// presses between, the places they went through and the disk that is in.
 #[derive(Clone)]
-struct At {
-    from: u64,
-    state: State,
-    frame: u64,
-    presses: Vec<Press>,
-    through: BTreeSet<usize>,
-    disk: usize,
+pub(super) struct At {
+    pub(super) from: u64,
+    pub(super) state: State,
+    pub(super) frame: u64,
+    pub(super) presses: Vec<Press>,
+    pub(super) through: BTreeSet<usize>,
+    pub(super) disk: usize,
 }
 
-struct Place {
-    sig: Vec<u32>,
-    text: String,
-    last: At,
+pub(super) struct Place {
+    ways: &'static Ways,
+    pub(super) sig: Vec<u32>,
+    pub(super) text: String,
+    pub(super) last: At,
+    /// Where it was first come to.
+    pub(super) first: At,
     /// What led to it, tried on it first (a trainer asks one question after another), and what
     /// its words ask for.
     led_by: Option<Move>,
-    asks: Vec<Move>,
-    tried: usize,
+    pub(super) asks: Vec<Move>,
+    pub(super) tried: usize,
     led: usize,
-    back: usize,
-    found: bool,
-    wordy: bool,
-    shows: bool,
+    pub(super) back: usize,
+    pub(super) found: bool,
+    pub(super) wordy: bool,
+    pub(super) shows: bool,
     /// It never holds still.
-    moving: bool,
+    pub(super) moving: bool,
     /// Part of a crackers' intro, or led to by one while it moves: tried later.
     crew: bool,
     /// Blank, or the machine's own as it loads: only waited on.
-    dark: bool,
+    pub(super) dark: bool,
     /// The hand that moves something across on it, a step at a time, and whether it moves
     /// something else up or down too.
-    board: Option<(bool, usize)>,
+    pub(super) board: Option<(bool, usize)>,
+    /// Whether it talks back was tried (spectrum.rs).
+    pub(super) talked: bool,
+    /// BASIC waited on it for an answer.
+    pub(super) asked: bool,
+    /// Cells of it that are a picture's (spectrum.rs).
+    pub(super) drawn: usize,
+    /// Other moments of the walk on it, looked at for play as well (spectrum.rs).
+    pub(super) moments: Vec<At>,
 }
 
 impl Place {
-    fn new(sig: Vec<u32>, at: At, moving: bool, dark: bool) -> Place {
+    pub(super) fn new(ways: &'static Ways, sig: Vec<u32>, at: At, moving: bool, dark: bool) -> Place {
         Place {
+            ways,
             sig,
             text: String::new(),
+            first: at.clone(),
             last: at,
             led_by: None,
             asks: Vec::new(),
@@ -161,6 +197,10 @@ impl Place {
             crew: false,
             dark,
             board: None,
+            talked: false,
+            asked: false,
+            drawn: 0,
+            moments: Vec::new(),
         }
     }
 
@@ -169,7 +209,10 @@ impl Place {
         if self.dark {
             WAITS
         } else {
-            usize::from(self.led_by.is_some()) + self.asks.len() + MOVES.len() + if self.wordy { PAGES.len() } else { 0 }
+            usize::from(self.led_by.is_some())
+                + self.asks.len()
+                + self.ways.moves.len()
+                + if self.wordy { self.ways.pages.len() } else { 0 }
         }
     }
 
@@ -178,8 +221,8 @@ impl Place {
         if self.dark {
             return (String::new(), GAP);
         }
-        let pages: &[(&str, u64)] = if self.wordy { &PAGES } else { &[] };
-        let rest = pages.iter().chain(&MOVES).map(|&(b, h)| (b.to_string(), h));
+        let pages: &[(&str, u64)] = if self.wordy { self.ways.pages } else { &[] };
+        let rest = pages.iter().chain(self.ways.moves).map(|&(b, h)| (b.to_string(), h));
         self.led_by.iter().chain(&self.asks).cloned().chain(rest).nth(t).expect("a turn of the round")
     }
 }
@@ -203,12 +246,14 @@ fn kin(a: &[u32], b: &[u32]) -> f64 {
 /// A search over a walk's screens, kept between finds.
 #[derive(Default)]
 pub struct Quest {
-    places: Vec<Place>,
+    pub(super) places: Vec<Place>,
     /// Places of the walk's line not looked at yet, and those from before its title: a crack's
     /// intro and trainer, gone back to when nothing came of the rest.
-    fresh: Vec<usize>,
-    early: Vec<usize>,
-    title: u64,
+    pub(super) fresh: Vec<usize>,
+    pub(super) early: Vec<usize>,
+    pub(super) title: u64,
+    /// What the walk's title looks like (spectrum.rs).
+    pub(super) front: Vec<u32>,
     seeded: bool,
     spent: u64,
     found: usize,
@@ -226,7 +271,7 @@ impl Quest {
     }
 
     pub fn new(disks: &[String]) -> Quest {
-        Quest { until: BUDGET, disks: disks.to_vec(), ..Quest::default() }
+        Quest { disks: disks.to_vec(), ..Quest::default() }
     }
 }
 
@@ -237,7 +282,7 @@ pub struct Played {
 }
 
 /// How a screen looked after a press.
-enum Seen {
+pub(super) enum Seen {
     /// Its signature, and whether it held still.
     Screen(Vec<u32>, bool),
     /// Still blank, or the machine's own with something running.
@@ -253,13 +298,13 @@ fn at_prompt(ram: &[u8]) -> bool {
 }
 
 /// What may stand at a prompt that isn't an adventure's: a question with an answer of its own.
-static ASKED: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
+pub(super) static ASKED: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
     fancy_regex::Regex::new(r"HOW MANY|Y/N|\(J|NAME|NUMBER|PLAYER|TEAM|PASSWORD|CODE|LEVEL|CHOICE|REDO|READY|DISK|ERROR|\d")
         .expect("a pattern")
 });
 
 /// What an adventure says of a room, or to words it doesn't know.
-static ROOM: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
+pub(super) static ROOM: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
     let words = r"\b(?:YOU|I) (?:CAN|CAN ALSO) (?:SEE|GO)|\bYOU (?:ARE|AM) (?:IN|ON|AT|STANDING|BY|INSIDE|OUTSIDE)\b|\bYOU'RE (?:IN|ON|AT)\b|\b(?:I AM|I'M) (?:IN|ON|AT)\b|\bI (?:DON'T|DO NOT|CAN'T|CANNOT) (?:UNDERSTAND|KNOW|DO THAT)|\b(?:OBVIOUS|VISIBLE) (?:EXITS|ITEMS|OBJECTS)|\bEXITS? ?(?:ARE|:|LEAD)|\bWHAT (?:NOW|SHALL I|SHOULD I|WILL YOU) ?(?:DO)?";
     fancy_regex::Regex::new(words).expect("a pattern")
 });
@@ -279,7 +324,7 @@ static STARTS: std::sync::LazyLock<[fancy_regex::Regex; 2]> = std::sync::LazyLoc
 });
 
 /// The keys a menu gives for starting the game.
-fn menu(text: &str) -> Vec<Move> {
+pub(super) fn menu(text: &str) -> Vec<Move> {
     let text = text.to_uppercase();
     let found = STARTS.iter().flat_map(|r| r.captures_iter(&text).filter_map(Result::ok).map(|c| c[1].to_lowercase()).collect::<Vec<_>>());
     let mut out: Vec<Move> = Vec::new();
@@ -293,7 +338,7 @@ fn menu(text: &str) -> Vec<Move> {
 }
 
 /// The keys a question gives in brackets: [H]IGHSCORE OR [T]RAINER, (A/B).
-fn choices(text: &str) -> Vec<Move> {
+pub(super) fn choices(text: &str) -> Vec<Move> {
     let text = text.to_uppercase();
     let found = CHOICE.captures_iter(&text).filter_map(Result::ok).flat_map(|c| c[1].split('/').map(str::to_lowercase).collect::<Vec<_>>());
     let keys: BTreeSet<String> = found.collect();
@@ -301,22 +346,22 @@ fn choices(text: &str) -> Vec<Move> {
 }
 
 /// The last line that says something, without the cursor.
-fn prompt(text: &str) -> String {
+pub(super) fn prompt(text: &str) -> String {
     let line = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
     line.trim_end_matches(['@', '_', ' ']).to_string()
 }
 
-fn bytes(state: &State) -> Result<std::borrow::Cow<'_, [u8]>, Error> {
+pub(super) fn bytes(state: &State) -> Result<std::borrow::Cow<'_, [u8]>, Error> {
     state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))
 }
 
 impl<M: Machine> Session<M> {
-    fn back(&mut self, state: &State) -> Result<(), Error> {
+    pub(super) fn back(&mut self, state: &State) -> Result<(), Error> {
         Ok(self.core.restore(&bytes(state)?)?)
     }
 
     /// The machine's state, written out: a search keeps hundreds.
-    fn aside(&mut self) -> Result<State, Error> {
+    pub(super) fn aside(&mut self) -> Result<State, Error> {
         let state = self.core.save()?;
         self.spill.put(&state).map_err(|e| Error::Other(format!("OSError: {e}")))
     }
@@ -338,7 +383,7 @@ impl<M: Machine> Session<M> {
             || said && !crate::crack::shown(ram, &px, w, h).is_empty())
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         screen_text(&self.core, walk::walk_of(self.system.id).and_then(|w| w.text))
     }
 
@@ -370,6 +415,9 @@ impl<M: Machine> Session<M> {
     /// Run on until the screen holds still or its time is up: what it shows then, and the frames
     /// run. A blank screen or the machine's own, as a load leaves, is waited out for `loads`.
     fn rest(&mut self, machine: &[u32], loads: u64) -> Result<(Seen, u64), Error> {
+        if self.reads_rom() {
+            return self.rest_spectrum(loads);
+        }
         let none = BTreeSet::new();
         let (mut n, mut alike, mut idle, mut restless) = (0, 0, 0, 0);
         let mut sig: Vec<u32> = Vec::new();
@@ -406,7 +454,7 @@ impl<M: Machine> Session<M> {
     }
 
     /// Whether a joystick does anything from a state, and which one plays.
-    fn plays_by(&mut self, state: &[u8]) -> Result<(bool, Option<usize>), Error> {
+    pub(super) fn plays_by(&mut self, state: &[u8]) -> Result<(bool, Option<usize>), Error> {
         let none = self.watch(state, "", GLANCE)?.pop();
         let mut any = Vec::new();
         for (h, hand) in self.system.hands.iter().enumerate() {
@@ -427,12 +475,12 @@ impl<M: Machine> Session<M> {
 
     /// The joystick that moves something across and something else up or down: a board's cursor,
     /// or a player who waits. A menu's only goes up and down, and a title goes on whatever is held.
-    fn boards(&mut self, state: &[u8]) -> Result<Option<(bool, usize)>, Error> {
-        let Some(none) = self.watch(state, "", GLANCE)?.pop() else { return Ok(None) };
+    pub(super) fn boards(&mut self, state: &[u8]) -> Result<Option<(bool, usize)>, Error> {
+        let Some(none) = self.glance(state, "")? else { return Ok(None) };
         for (h, hand) in self.system.hands.iter().enumerate() {
             let mut does = Vec::new();
             for held in hand {
-                does.push(self.watch(state, held, GLANCE)?.pop().map(|p| p.data).filter(|d| *d != none.data));
+                does.push(self.glance(state, held)?.map(|p| p.data).filter(|d| *d != none.data));
             }
             let mut ways: Vec<&Vec<u8>> = does.iter().flatten().collect();
             ways.sort();
@@ -445,6 +493,14 @@ impl<M: Machine> Session<M> {
             }
         }
         Ok(None)
+    }
+
+    /// The picture a first look ends on.
+    fn glance(&mut self, state: &[u8], held: &str) -> Result<Option<super::search::Picture>, Error> {
+        if self.reads_rom() {
+            return self.end(state, held, GLANCE).map(Some);
+        }
+        Ok(self.watch(state, held, GLANCE)?.pop())
     }
 
     /// The places a walk's line gives: each screen it held for a second, at the last state of it.
@@ -486,7 +542,7 @@ impl<M: Machine> Session<M> {
             };
             let list = if f < quest.title { &mut quest.early } else { &mut quest.fresh };
             list.push(quest.places.len());
-            quest.places.push(Place::new(samples[k].sig.clone(), at, false, false));
+            quest.places.push(Place::new(ways(self.system), samples[k].sig.clone(), at, false, false));
         }
         Ok(())
     }
@@ -499,20 +555,25 @@ impl<M: Machine> Session<M> {
         let machine = self.machine_numbers();
         if !quest.seeded {
             quest.seeded = true;
-            self.seed(main, quest)?;
+            quest.until = ways(self.system).budget;
+            if self.reads_rom() {
+                self.seed_spectrum(main, quest)?;
+            } else {
+                self.seed(main, quest)?;
+            }
         }
         let at = if reach {
+            let rom = self.reads_rom().then(|| spectrum::furthest(quest));
             let left = |p: &&mut Place| p.board.is_some() && !p.found && !p.wordy;
-            let k = quest
-                .places
-                .iter_mut()
-                .filter(left)
-                .max_by_key(|p| (p.board.map(|b| b.0), p.last.through.len()))
-                .filter(|_| quest.boards < BOARDS);
+            let k = match rom {
+                Some(k) => k.map(|k| &mut quest.places[k]),
+                None => quest.places.iter_mut().filter(left).max_by_key(|p| (p.board.map(|b| b.0), p.last.through.len())),
+            }
+            .filter(|_| quest.boards < BOARDS);
             k.map(|p| {
                 quest.boards += 1;
                 p.found = true;
-                (p.last.clone(), p.board.map(|b| b.1))
+                (if rom.is_some() { p.first.clone() } else { p.last.clone() }, p.board.map(|b| b.1))
             })
         } else if quest.found < FINDS {
             self.wander(quest, &machine)?
@@ -523,13 +584,22 @@ impl<M: Machine> Session<M> {
             Some((at, hand)) => {
                 quest.found += 1;
                 let name = format!("{SEARCHED}{}", quest.found);
-                let find = self.play_on(main, &name, at, hand)?;
-                if hand.is_none() {
+                let mut find = self.play_on(main, &name, at, hand)?;
+                if reach && hand.is_none() {
+                    // The line ends on the picture that is kept.
+                    if spectrum::front(&self.text()) {
+                        quest.spent += self.spent.get("search").copied().unwrap_or(0) - before;
+                        quest.boards -= 1;
+                        self.phase(was);
+                        return self.quest(main, quest, reach);
+                    }
+                    find.share = 0.0;
+                } else if hand.is_none() {
                     quest.found = FINDS; // an adventure has no other play
                 }
                 let now = self.spent.get("search").copied().unwrap_or(0) - before;
                 if find.share >= GOOD {
-                    quest.until = quest.until.min(quest.spent + now + MORE);
+                    quest.until = quest.until.min(quest.spent + now + ways(self.system).more);
                 }
                 Some(Played { find, typed: hand.is_none() })
             }
@@ -543,6 +613,9 @@ impl<M: Machine> Session<M> {
     /// What a place shows now: its words, what they ask for, and whether it plays. A find is the
     /// state to play on from and the hand that plays, or no hand where a prompt takes words.
     fn look_at(&mut self, quest: &mut Quest, k: usize, at: &At) -> Result<Option<(At, Option<usize>)>, Error> {
+        if self.reads_rom() {
+            return self.look_spectrum(quest, k, at);
+        }
         self.back(&at.state)?;
         self.step(&BTreeSet::new(), true)?;
         let (text, wordy) = (self.text(), self.wordy()?);
@@ -602,16 +675,24 @@ impl<M: Machine> Session<M> {
     /// The next screen of play, or None when the budget is spent.
     fn wander(&mut self, quest: &mut Quest, machine: &[u32]) -> Result<Option<(At, Option<usize>)>, Error> {
         let before = self.spent.get("search").copied().unwrap_or(0);
+        let rom = self.reads_rom();
         while quest.spent + self.spent.get("search").copied().unwrap_or(0) - before < quest.until {
             // The walk's own screens first, the last one first.
             if let Some(k) = quest.fresh.pop() {
                 let at = quest.places[k].last.clone();
                 self.back(&at.state)?;
                 self.step(&BTreeSet::new(), true)?;
-                if self.owns(&quest.places[k].sig.clone(), machine)? {
+                if self.reads_rom() && self.loads()? {
+                    quest.places[k].dark = true;
+                } else if self.owns(&quest.places[k].sig.clone(), machine)? {
                     quest.places[k].tried = usize::MAX;
-                } else if let Some(found) = self.look_at(quest, k, &at)? {
-                    return Ok(Some(found));
+                } else {
+                    let more = std::mem::take(&mut quest.places[k].moments);
+                    for at in std::iter::once(at).chain(more) {
+                        if let Some(found) = self.look_at(quest, k, &at)? {
+                            return Ok(Some(found));
+                        }
+                    }
                 }
                 continue;
             }
@@ -619,7 +700,13 @@ impl<M: Machine> Session<M> {
             if now > quest.until / 2 && quest.found == 0 {
                 quest.fresh.append(&mut quest.early);
             }
-            let wait = |p: &Place| if p.dark { 3 * p.tried } else { p.tried + LED * (p.led + usize::from(p.crew)) };
+            let wait = |p: &Place| {
+                if p.dark {
+                    3 * p.tried
+                } else {
+                    p.tried + LED * (p.led + usize::from(p.crew)) + if rom { p.last.through.len() / DEEP } else { 0 }
+                }
+            };
             let left = (0..quest.places.len()).filter(|&k| quest.places[k].tried < quest.places[k].round() && !quest.early.contains(&k));
             let Some(k) = left.min_by_key(|&k| (wait(&quest.places[k]), std::cmp::Reverse(k))) else {
                 if quest.early.is_empty() || quest.found > 0 {
@@ -662,7 +749,7 @@ impl<M: Machine> Session<M> {
                         quest.vain += usize::from(place.tried >= WAITS);
                     } else if quest.vain < VAIN {
                         place.led += 1;
-                        quest.places.push(Place::new(sig, at, false, true));
+                        quest.places.push(Place::new(ways(self.system), sig, at, false, true));
                     }
                     continue;
                 }
@@ -672,7 +759,10 @@ impl<M: Machine> Session<M> {
             if quest.places[k].dark {
                 quest.places[k].tried = WAITS;
             }
-            let same = |p: &Place| !p.dark && (apart(&p.sig, &sig) < ELSEWHERE || moving && p.moving && kin(&p.sig, &sig) >= KIN);
+            let text = if self.reads_rom() { self.text() } else { String::new() };
+            let other = |p: &Place| !text.is_empty() && !(moving && p.moving) && walk::reworded(&p.text, &text);
+            let same =
+                |p: &Place| !p.dark && !other(p) && (apart(&p.sig, &sig) < ELSEWHERE || moving && p.moving && kin(&p.sig, &sig) >= KIN);
             let known = quest.places.iter().position(same);
             let here = match known {
                 Some(j) if j != k => {
@@ -692,7 +782,7 @@ impl<M: Machine> Session<M> {
                 }
                 None => {
                     quest.places[k].led += 1;
-                    let mut place = Place::new(sig, at.clone(), moving, false);
+                    let mut place = Place::new(ways(self.system), sig, at.clone(), moving, false);
                     place.crew = moving && quest.places[k].crew;
                     place.led_by = (!moving && buttons.starts_with("k:")).then(|| (buttons.clone(), hold));
                     quest.places.push(place);
@@ -708,7 +798,7 @@ impl<M: Machine> Session<M> {
 
     /// Whether a page of words is an adventure's, whose prompt takes what is typed and comes back:
     /// the place after LOOK and N were typed there.
-    fn parses(&mut self, at: &At, page: &str) -> Result<Option<At>, Error> {
+    pub(super) fn parses(&mut self, at: &At, page: &str) -> Result<Option<At>, Error> {
         let asks = |p: &str| p.is_empty() || p.len() > 32 || ASKED.is_match(&p.to_uppercase()).unwrap_or(true);
         let letters = |t: &str| t.chars().filter(char::is_ascii_alphabetic).count();
         if letters(page) < 20 {
@@ -772,7 +862,7 @@ impl<M: Machine> Session<M> {
             self.extend(&mut line, at.frame + 2 * fps, None, None)?;
             return Ok(Find { line, from: at.frame, share: 1.0 });
         };
-        let mut stick = Stick::new(self.fps, at.frame + 1, &self.system.hands[hand]);
+        let mut stick = Stick::new(self.fps, at.frame + 1, &self.system.hands[hand], ways(self.system).fires[hand]);
         let until = at.frame + FOLLOW * fps;
         self.extend(&mut line, until, Some(&mut stick), None)?;
         let mut on = 0;
@@ -807,7 +897,7 @@ fn litter(facts: &Facts, own: bool) -> bool {
 }
 
 /// The stretches of a line that stay one screen, moving or not: by samples, the first and last.
-fn stays(samples: &[Sample]) -> Vec<(usize, usize)> {
+pub(super) fn stays(samples: &[Sample]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < samples.len() {
@@ -843,7 +933,7 @@ fn jolted(moved: &Value) -> bool {
 }
 
 /// Whether a joystick plays: it moves something, and not only up and down.
-fn at_play(moved: &Value) -> bool {
+pub(super) fn at_play(moved: &Value) -> bool {
     played(moved) && crosses(moved) && !jolted(moved)
 }
 
@@ -858,7 +948,7 @@ struct Stick {
     fps: u64,
     start: u64,
     hand: &'static [&'static str; 4],
-    fire: String,
+    fire: &'static str,
     next: u64,
     last: Option<Rc<Grid>>,
     still: u64,
@@ -866,9 +956,8 @@ struct Stick {
 }
 
 impl Stick {
-    fn new(fps: u32, start: u64, hand: &'static [&'static str; 4]) -> Stick {
-        let port = hand[0].split_once(':').map_or(String::new(), |(p, _)| format!("{p}:"));
-        Stick { fps: fps as u64, start, hand, fire: format!("{port}b"), next: start, last: None, still: 0, nudges: 0 }
+    fn new(fps: u32, start: u64, hand: &'static [&'static str; 4], fire: &'static str) -> Stick {
+        Stick { fps: fps as u64, start, hand, fire, next: start, last: None, still: 0, nudges: 0 }
     }
 }
 
@@ -884,13 +973,13 @@ impl Observer for Stick {
             self.nudges += 1;
             self.still = 0;
             self.next = f + 1 + self.fps;
-            return vec![Press::new(f + 1, if self.nudges.is_multiple_of(3) { "k:space" } else { &self.fire }, 12)];
+            return vec![Press::new(f + 1, if self.nudges.is_multiple_of(3) { "k:space" } else { self.fire }, 12)];
         }
         // Right twice as long as left, and up and down between.
         let turn = (f + 1 - self.start) / (self.fps * 3 / 2);
         let way = self.hand[[0, 3, 0, 2, 1][turn as usize % 5]];
         self.next = f + 1 + self.fps / 2;
-        vec![Press::new(f + 1, way, self.fps / 2), Press::new(f + 1, &self.fire, 8)]
+        vec![Press::new(f + 1, way, self.fps / 2), Press::new(f + 1, self.fire, 8)]
     }
 }
 
@@ -968,6 +1057,9 @@ pub(super) fn explored(
             walk.page(oracle, &line, &samples)?;
         } else {
             walk.snaps(oracle, &every)?;
+            if !reach && !walk.snaps.iter().any(|t| t.line == line) {
+                spectrum::plain(&mut walk, oracle, &line, &samples, from)?;
+            }
         }
         for t in walk.snaps.iter_mut().filter(|t| t.line == line) {
             t.facts.insert("plays_on".into(), float(round(share, 2)));
@@ -982,7 +1074,15 @@ pub(super) fn explored(
         }
         // A board that no joystick changes anything on is a page after all.
         let dead = |t: &Take| t.facts.get("moved").is_some_and(|m| (0..4).all(|k| m["moved"][k][1] == 0));
-        walk.snaps.retain(|t| t.line != line || !reach || !dead(t));
+        // Nor is a question BASIC waits at, or the title come back to.
+        let asked = |t: &Take| !reach && t.facts.get("moved").is_some_and(|m| m["asks"] == true || m["front"] == true);
+        let sigs: Vec<Vec<u32>> =
+            result.takes.iter().filter(|t| t.kind == "title").map(|t| line_of(&lines, &t.line)[t.index].sig.clone()).collect();
+        let rom = |t: &Take| typed || t.facts.get("moved").is_some_and(|m| m["slow"] == true);
+        // ... or the one colour left when a screen is cleared.
+        let bare = |t: &Take| reach && typed && samples[t.index].colours < 2;
+        let shown = |t: &Take| reach && rom(t) && sigs.iter().any(|s| apart(s, &samples[t.index].sig) < takes::VARIETY);
+        walk.snaps.retain(|t| t.line != line || !(reach && dead(t) || asked(t) || bare(t) || shown(t)));
         if from <= starts && walk.snaps.iter().any(|t| t.line == line) {
             // The walk itself was in play there.
             ends[0].1 = ends[0].1.min(from.saturating_sub(2 * fps as u64));
@@ -992,7 +1092,10 @@ pub(super) fn explored(
     let on = |t: &Take| t.facts.get("plays_on").and_then(Value::as_f64).unwrap_or(0.0);
     let kept: BTreeSet<String> = result.takes.iter().map(|t| t.id().to_string()).collect();
     found.retain(|t| !kept.contains(t.id()));
-    found.sort_by(|a, b| on(b).total_cmp(&on(a)));
+    spectrum::unlike_titles(&mut found, &result.takes, &lines);
+    // A Spectrum's page of words that moves comes after its picture of play.
+    let page = |t: &Take| t.facts.get("moved").is_some_and(|m| m["slow"] == true) && wordy(&t.facts);
+    found.sort_by(|a, b| page(a).cmp(&page(b)).then(on(b).total_cmp(&on(a))));
     found.truncate(takes::SNAPS);
     titles(result, &lines, fps, &ends, &found, oracle, screens, machine, width)?;
     let (front, back): (Vec<Take>, Vec<Take>) = found.into_iter().partition(|t| on(t) > 0.0);
@@ -1097,6 +1200,7 @@ fn titles(
         }
     }
     let score = |t: &Take| takes::title_score(&t.facts);
+    kept.retain(|t| spectrum::named(t, fps));
     kept.sort_by(|a, b| score(b).total_cmp(&score(a)));
     let there: BTreeSet<String> = result.takes.iter().chain(found).map(|t| t.id().to_string()).collect();
     kept.retain(|t| !there.contains(t.id()));
@@ -1133,7 +1237,9 @@ fn own_title(result: &mut Picked, lines: &Lines, fps: u32, plays: &dyn Fn(&Take)
         t.how = Some(BACK_AGAIN.into());
         return Some(t);
     }
-    let before = |t: &Take| t.kind == "snap" && t.line == "walk" && t.frame < start && !plays(t) && unlike(&samples[t.index].sig);
+    let before = |t: &Take| {
+        t.kind == "snap" && t.line == "walk" && t.frame < start && !plays(t) && unlike(&samples[t.index].sig) && spectrum::named(t, fps)
+    };
     let i = result.takes.iter().position(before)?;
     let mut t = result.takes.remove(i);
     (t.kind, t.how, t.source, t.score, t.moving, t.parts) = ("title", Some(SHOWN.into()), None, None, None, None);

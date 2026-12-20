@@ -306,7 +306,15 @@ impl<'a> Walk<'a> {
     /// The last frame of an adventure's line as a take: a page of words, so only what makes it no
     /// page of this game's turns it down.
     pub(super) fn page(&mut self, oracle: &mut dyn Oracle, line: &str, samples: &[Sample]) -> Result<(), Error> {
-        let Some((index, s)) = samples.iter().enumerate().next_back() else { return Ok(()) };
+        match samples.len() {
+            0 => Ok(()),
+            n => self.page_at(oracle, line, samples, n - 1),
+        }
+    }
+
+    /// The same of any frame.
+    pub(super) fn page_at(&mut self, oracle: &mut dyn Oracle, line: &str, samples: &[Sample], index: usize) -> Result<(), Error> {
+        let s = &samples[index];
         let mut facts = oracle.look(line, s.frame)?;
         facts.insert("bg".into(), float(s.bg));
         facts.insert("detail".into(), float(s.detail));

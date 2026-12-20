@@ -250,7 +250,7 @@ fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
     let games: [(&str, Take, Take); 4] = [
         ("snake/snake-1.01.tzx", (252, "1e09e34fcb3d8612"), (2874, "3beca70e070c03a3")),
         ("snakez80/snake-1.01.z80", (546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
-        ("oneway/Wow.tap", (546, "178c49c9727b8a61"), (1422, "a1af39f4ba23d0ea")),
+        ("oneway/Wow.tap", (546, "178c49c9727b8a61"), (1656, "d8f20f35c1228ba8")),
         ("666/sixsixsixsix.tap", (5, "40673260a28dd8c8"), (3648, "b699581544dd3db7")),
     ];
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
