@@ -403,6 +403,71 @@ where the walk did and 24 never run:
 - **Titles**: many aren't in the dump, as the crackers cut them. What is offered in their place is a
   page of instructions, a crew's intro, or play itself (Spelunker, BMX Racers 2, Ultima II).
 
+### 13. Spectrum: play the walk never reached
+
+By 2026-12-19 every Spectrum game had been captured too, and 4,305 (13,760 files) had no
+gameplay (3,713), no title (351) or neither (241). On sheets of 156 of them the walk had
+stopped at, most games first: a question BASIC asks and any key fills with letters (about 45),
+play it did reach and the rules turned down (40), a menu in the game's own letters or one that
+wants its keys defined (25), word and strategy games with nothing that moves (25), dumps that
+never start or fall back to BASIC (14), and snapshots that open past their title (13).
+
+The C64's search (cause 12) now runs on the Spectrum, with hands, questions and typing of its
+own ([zx.md](zx.md), "Looking past the walk", has how it works).
+
+A third of the games, drawn at random, was not looked at until the rules were done. A game
+counts only if a new picture was seen to be right by eye (an agent's eye, on sheets). Gameplay
+was counted on random samples, titles on every game offered one:
+
+| Filled, of those that lacked it | Rules made on | Held back | All |
+|---|---|---|---|
+| Gameplay | 83 of 150 looked at (55%) | 163 of 300 looked at (54%) | about 2,150 of 3,954 |
+| Title | 40 of 388 (10%) | 17 of 204 (8%) | 57 of 592 (10%) |
+| Nothing missing any more | not counted | 161 of 300 (54%) | about 2,300 of 4,305 |
+
+Of the gameplay offered 71% is right on the held back games and 76% on the others, of the titles
+57 of 99. One more rule came after that count, as six of the 67 wrong ones on the held back games
+were a program listed over BASIC's prompt. P is pressed there now ([zx.md](zx.md), "BASIC's own
+prompt"). The 1,337 files it could touch were captured again: 70 changed, about 38 listings went
+and six games got play instead, but Super Bridge and Touchdown lost a right picture. About nine
+listings are left, in letters of the game's own with a command half typed under them.
+
+**On 300 games that were right already** (a file each, the best copy), before against after:
+the first title is the same screen in every one, and no title or gameplay was lost, nor any one
+picture of play but put behind a new one. 4 have a title that had none, and 33 gameplay (about 22
+of them right). 59 have another first gameplay take: 14 were a menu or a title and are play now
+(Go to Hell, Super Hero, Wally Kong, Repton), about 40 show the same play, and four are worse off,
+with a menu, a sign-up page or a bare sea first (N.E.I.L. Android, Double Dash, Aquasquad,
+Bingsete).
+The 20 C64 games captured before and after are the same, take for take and byte for byte.
+
+**What was tried and failed:**
+
+- **All hands at once**, to see whether any key does anything. INKEY$ is empty with two keys
+  down, so most games in BASIC looked dead. They are tried one by one.
+- **A hand of Space, Shift, Enter and 0.** It found menus.
+- **Keeping only a picture that a key changes** when nothing plays. It lost Backgammon, Potty
+  Planter and others that wait for a line. It is asked of the first screen after the title only.
+- **A title from any kept gameplay take**, as on the C64. It gave levels. Only one from the first
+  five seconds, or with a title's words, will do.
+- **Reading BASIC's variables** to tell its prompt. Fuse hands out no memory, and since its
+  states are the core's whole memory ([zx.md](zx.md)) they are no snapshot that can be read either.
+
+**What is left**, about 1,800 games with no right gameplay and 535 with no right title. Of the
+137 held back games of the sample that have none, 70 were offered nothing and 67 a wrong one:
+
+- **About 30 are dumps that stop**: a reset to the copyright line, a loader broken off by a key
+  (turbo loads stop at Space), or a program that ends in an error or its own listing.
+- **About 50 stay in menus, key setup, names and questions.** Menus drawn in a game's own letters
+  can't be read, so their keys are guessed. These are also the most of the wrong pictures.
+- **About 20 show instructions or a story**, and 20 a title, a demo or GAME OVER as play.
+- **Eight open on a board that holds still** (Spectrum Micro Chess, 747 Flight Simulator, Priest
+  & Vampire), which is kept as their title and so not as play.
+- **Titles**: most aren't in the dump, as a snapshot was taken after them. Play, instructions and
+  a first question are what is offered in their place.
+- **87 files ran out of their 120 s of CPU** and keep their old capture: tapes that Fuse runs
+  slowly (Rescate Atlantida, Lazer Tag, Transformers) and the search on top of that.
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:
@@ -431,7 +496,7 @@ The task came with seven likely causes. Tested one by one:
 - **Pad titles caught a second early** (Skate or Die, Toy Story). Looking a little
   further ahead fixed 4 and broke 2. Not worth it.
 - **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu. The
-  Game Boys have one since (cause 11), and the NES and the C64 (cause 12).
+  Game Boys have one since (cause 11), and the NES, the C64 (cause 12) and the Spectrum (cause 13).
 - **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens).
 - **Menus kept as gameplay** are the main thing these changes get wrong, about one new
   picture in four. They are easy to see in review.
@@ -451,6 +516,11 @@ The search of cause 12 comes on top. On the 345 right files a capture takes 25.5
 instead of 7.3, as those without enough play are searched too. The listed ones took 35.6 s
 each on the desktop and 58 s on hoarfrost, whose CPU is slower, instead of 8.5: 42 hours for
 the 3,338. Capturing the whole C64 library with it costs about 3.5 times what it did.
+
+The Spectrum's search (cause 13) took 20.7 s of CPU a file on the places, 12 to 15 on the desktop,
+for files that took 3.4 before: 42 hours for the 7,283 that were played of the 14,462 listed, as
+a game's next copy is played only while a picture is missing. The 300 right files take 10.7 s
+instead of 2.3.
 
 Capturing the Spectrum and the C64 again is the real cost. From the last run's pace the
 C64's 10,620 older dumps alone were put at about 3 hours on hoarfrost (7cd9ce5e).

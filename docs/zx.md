@@ -152,8 +152,11 @@ Spectrum's own. Fuse gives no memory to read, so everything is told from the scr
   16 apart tell a question from a menu (`zx::cursor`). It is answered with a line and ENTER:
   what its words say first (the ends of a range, the letters it lists, a name), then 1, N, 2, Y
   and the like. The walk has often typed `10nya2` there already, so the line is emptied first,
-  with EDIT, or with DELETE between quotes, where EDIT takes the quotes as well. A flashing K
-  is BASIC's own prompt, and the search turns back.
+  with EDIT, or with DELETE between quotes, where EDIT takes the quotes as well.
+- **BASIC's own prompt** is a flashing K, and the search turns back there, as it does at a report
+  (`0 OK, 0:1`) and at three lines or more of a program. Where the game changed the letters none
+  of that can be read: then P is pressed, which types PRINT at the prompt and one letter in a
+  question.
 - **Menus** get the keys their words name (`PRESS 'S'`, also with Caps Shift, as some games in
   BASIC look for a capital), each line's key with 0 and ENTER after it, and a whole set of keys
   where they ask for new ones. Then 28 moves a person would try. What is chosen stays chosen,
