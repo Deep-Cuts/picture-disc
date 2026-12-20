@@ -24,6 +24,11 @@ const ROWS: usize = 3;
 const FEW: usize = 60;
 /// Samples after the border's last change that a tape still loads.
 const RESTS: usize = 3;
+/// Lines of a program on a screen that shows it and not a game.
+const PROGRAM_LINES: usize = 3;
+/// The first of the rows BASIC's prompt stands on, and the letters of PRINT.
+const FOOT: usize = 20;
+const COMMAND: usize = 5;
 /// Letters a page that talks back shows, and the cells its answer to a line changes, at least.
 const LETTERS: usize = 60;
 const TOLD: usize = 12;
@@ -112,6 +117,12 @@ const PARTS: usize = 3;
 /// BASIC's reports, which a program that stopped leaves on the last line.
 static REPORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[0-9A-R] [A-Za-z][A-Za-z ,=.\-]+, ?\d+:\d+$"));
 static STARTED: LazyLock<Regex> = LazyLock::new(|| pattern(r"19\d\d (?:Sinclair Research|Amstrad)"));
+/// A line of a program, as LIST shows it.
+static PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"^\s{0,4}\d{1,4}[ >]\s?(?:REM|LET|PRINT|GO ?TO|GO ?SUB|IF|FOR|INPUT|POKE|BORDER|DATA|DIM|CLEAR|LOAD|RANDOMIZE|NEXT|PAPER|INK|CLS|PAUSE|READ|DEF FN|STOP|RETURN|PLOT|DRAW|BEEP|SAVE|RUN|OVER|BRIGHT|FLASH|RESTORE)\b",
+    )
+});
 static LOADING: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?m)^\s?(?:Program|Bytes|Number array|Character array): "));
 static RANGE: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\d{1,5}) ?(?:-|TO|A|BIS|/|,|OR|AND) ?(\d{1,5})\b"));
 static LISTED: LazyLock<Regex> =
@@ -232,10 +243,10 @@ static TYPED_IN: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Whether a screen's text says BASIC is back with nothing running.
+/// Whether a screen's text says BASIC is back with nothing running, or lists the program.
 fn stopped(text: &str) -> bool {
     let last = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
-    says(&REPORT, last) || few(text) && says(&STARTED, text)
+    says(&REPORT, last) || few(text) && says(&STARTED, text) || text.lines().filter(|l| says(&PROGRAM, l)).count() >= PROGRAM_LINES
 }
 
 /// Whether the lines under the picture are a command being typed.
@@ -494,14 +505,18 @@ impl<M: Machine> Session<M> {
         let (b, ..) = self.paper()?;
         let text = zx::read(&a, w, h);
         let cursor = zx::cursor(&a, &b, w, h).map(|c| c.0);
+        let page = zx::text(&a, w, h, zx::Font::rom());
+        let words = page.letters as f64 >= WORDY * page.filled as f64 && page.lines >= ROWS;
+        let editor = cursor.is_none() && self.edits(&a, &b, w, h)?;
         let p = &mut quest.places[k];
-        if cursor == Some('K') || stopped(&text) || cursor.is_some() && typing(&text) {
+        if cursor == Some('K') || stopped(&text) || cursor.is_some() && typing(&text) || editor {
             p.tried = usize::MAX;
+            // A page of words over the prompt is the program listed, whatever it was looked at as before.
+            p.dark |= words;
             return Ok(None);
         }
         let asked = cursor.is_some();
         p.asked |= asked;
-        let page = zx::text(&a, w, h, zx::Font::rom());
         p.drawn = zx::drawn(&a, w, h, zx::Font::rom());
         p.wordy = !asked && page.letters as f64 >= WORDY * page.filled as f64 && page.lines >= ROWS && p.drawn < PART * PARTS;
         if p.text != text || p.asks.is_empty() {
@@ -549,6 +564,23 @@ impl<M: Machine> Session<M> {
             p.board = self.boards(&state)?;
         }
         Ok(None)
+    }
+
+    /// Whether BASIC's own prompt waits in a program's letters, which can't be read: one cell flashes
+    /// at the foot of the screen, and P types a word there (PRINT) where a question gets a letter.
+    /// `a` and `b` are the frames FLASH apart, the second the one that shows.
+    fn edits(&mut self, a: &[u32], b: &[u32], w: usize, h: usize) -> Result<bool, Error> {
+        let flashes = zx::cells_apart(a, b, w, h);
+        let &[(row, col)] = &flashes[..] else { return Ok(false) };
+        if row < FOOT {
+            return Ok(false);
+        }
+        let (held, none) = (keys("k:p"), BTreeSet::new());
+        for f in 1..=2 * FLASH {
+            self.step(if f <= 6 { &held } else { &none }, f == 2 * FLASH)?;
+        }
+        let typed = zx::cells_apart(b, &self.paper()?.0, w, h);
+        Ok(typed.len() >= COMMAND && typed.iter().all(|&(r, c)| r == row && c >= col && c <= col + COMMAND + 2))
     }
 
     /// The picture after `frames` frames from a state with `held` held.
@@ -693,7 +725,62 @@ mod tests {
         assert!(stopped("\n\n9 STOP statement, 120:1"));
         assert!(stopped("© 1982 Sinclair Research Ltd"));
         assert!(!stopped("SCORE 10\nLIVES 3"));
+        assert!(stopped("   9 GO TO VAL \"9910\"\n 500 GO SUB VAL \"5000\"\n1000 LET BONUS=VAL \"15\"\n L"));
+        assert!(!stopped("10 POINTS\n20 POINTS\n30 PAPER BOYS\n"));
         assert!(typing(&("\n".repeat(22) + "10 PRINT aaaaL")));
         assert!(!typing("10 PRINT aaaaL"));
+    }
+
+    /// A prompt whose cursor flashes on the last row, and what one key types there.
+    struct Prompt {
+        types: usize,
+        t: u64,
+        typed: usize,
+    }
+
+    impl Machine for Prompt {
+        fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+            self.t += u64::from(frames);
+            if !pressed.is_empty() {
+                self.typed = self.types;
+            }
+            Ok(())
+        }
+
+        fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+            Ok(Vec::new())
+        }
+
+        fn restore(&mut self, _: &[u8]) -> Result<(), CoreError> {
+            Ok(())
+        }
+
+        fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
+            let mut px = vec![0xC0C0C0u32; 320 * 240];
+            let lit = self.typed + usize::from(self.t / FLASH % 2 == 1);
+            (200..208).for_each(|y| px[y * 320 + 32..][..8 * lit].fill(0));
+            let data: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+            Some(f(&Frame { width: 320, height: 240, pitch: 1280, format: retro::PIXEL_XRGB8888, data: &data }))
+        }
+
+        fn ram(&self) -> Option<&[u8]> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_key_that_types_a_whole_word_is_basics_prompt() {
+        let edits = |types| {
+            let system = crate::systems::get("zx").expect("a system");
+            let mut s = Session::new(Prompt { types, t: 0, typed: 0 }, 50.0, system, None, retro::Spill::new(std::env::temp_dir()));
+            s.step(&BTreeSet::new(), true).expect("a frame");
+            let (a, w, h) = s.paper().expect("a picture");
+            (1..=FLASH).for_each(|_| s.step(&BTreeSet::new(), true).expect("a frame"));
+            let (b, ..) = s.paper().expect("a picture");
+            s.edits(&a, &b, w, h).expect("an answer")
+        };
+        assert!(edits(6));
+        // A question's INPUT gets the letter.
+        assert!(!edits(1));
     }
 }
