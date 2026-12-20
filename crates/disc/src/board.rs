@@ -5,10 +5,12 @@
 //! review is comes from the work folder each time the page loads, by the review page's own rule for
 //! a game that is done (sheet.html, `reviewed`), so a game that gets new pictures counts as left again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::verdicts::{self, Verdict};
 use crate::{games, sheet};
@@ -53,7 +55,7 @@ pub struct Entry {
 }
 
 /// How far the review of a system is, a game each.
-#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Count {
     pub games: u64,
     /// Marked, with nothing new since.
@@ -100,13 +102,59 @@ pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
     c
 }
 
+/// Counts from earlier loads, a board row each, kept with a fingerprint of what they were counted
+/// from. Counting reads every report of a system (the ZX Spectrum's are 600 MB), so a load counts
+/// again only a row whose reports, games list, set or marks changed since.
+#[derive(Default)]
+pub struct Counts(Mutex<HashMap<Row, ([u8; 32], Count)>>);
+
+/// A board row's system and set.
+type Row = (String, Option<String>);
+
+/// What a row's count is made from, cheaply: each file's size and time, and the system's marks.
+fn fingerprint(work: &Path, id: &str, set: Option<&str>, marks: &[Verdict]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    let mut file = |p: &Path| {
+        h.update(p.as_os_str().as_encoded_bytes());
+        if let Ok(m) = p.metadata() {
+            h.update(m.len().to_le_bytes());
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+            h.update(t.as_nanos().to_le_bytes());
+        }
+        h.update([0]);
+    };
+    let mut contributed: Vec<PathBuf> =
+        std::fs::read_dir(work.join("contributed").join(id)).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    contributed.sort();
+    for p in sheet::report_paths(work, Some(id)).iter().chain(&contributed) {
+        file(p);
+    }
+    file(&games::list_path(work, id));
+    if let Some(set) = set {
+        file(&work.join("review").join(format!("{set}.txt")));
+    }
+    for v in marks.iter().filter(|v| v.system == id) {
+        for f in [&v.sha1, &v.kind, &v.take, &v.verdict, &v.reason, &v.r#ref, &v.day] {
+            h.update(f.as_bytes());
+            h.update([0]);
+        }
+    }
+    h.finalize().into()
+}
+
 /// The front page, from the board file and the work folder.
-pub fn page(file: &Path, work: &Path, by_game: bool, marks: &[Verdict]) -> Result<String, String> {
+pub fn page(file: &Path, work: &Path, by_game: bool, marks: &[Verdict], counts: &Counts) -> Result<String, String> {
     let said = |e: &dyn std::fmt::Display| format!("{}: {e}", file.display());
     let board: Board = toml::from_str(&std::fs::read_to_string(file).map_err(|e| said(&e))?).map_err(|e| said(&e))?;
     let changed = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     let counted = |e: &Entry| -> Result<Option<Count>, String> {
         let Some(id) = e.id.as_deref().filter(|id| work.join("takes").join(id).is_dir()) else { return Ok(None) };
+        let key = (id.to_string(), e.set.clone());
+        let print = fingerprint(work, id, e.set.as_deref(), marks);
+        let kept = counts.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(p, _)| *p == print).map(|(_, c)| c.clone());
+        if kept.is_some() {
+            return Ok(kept);
+        }
         let mut reports = sheet::reports(work, Some(id));
         if by_game {
             reports = games::one_a_game(reports, work)?;
@@ -115,7 +163,9 @@ pub fn page(file: &Path, work: &Path, by_game: bool, marks: &[Verdict]) -> Resul
             let want = crate::review::read_set(work, id, set_name)?.unwrap_or_default();
             reports = crate::review::filter_reports(reports, &want);
         }
-        Ok(Some(count(&reports, marks)))
+        let c = count(&reports, marks);
+        counts.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
+        Ok(Some(c))
     };
     // A system each, at once: a page of them all reads thousands of reports.
     let counts: Vec<Result<Option<Count>, String>> = std::thread::scope(|s| {

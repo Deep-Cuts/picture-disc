@@ -54,7 +54,10 @@ files = 2600             # about how many the library has
 
 Only the stage and the note are kept by hand. How many games are reviewed, left
 or still without a picture is counted from the work folder each time the page
-opens. A `ready` system shows its Review button while a game is left, and moves
+opens. A system's count is kept between loads and counted again only when its
+reports, games list, set file or marks changed (their sizes and times say so),
+since counting reads every report and the ZX Spectrum's alone are 600 MB; the
+server counts once at start, so the first visit doesn't wait either. A `ready` system shows its Review button while a game is left, and moves
 to Reviewed by itself when none is; a reviewed game that gets new pictures counts
 as left again. For a system captured in another work folder, give `games` and
 `both` (the games with a title and gameplay) in place of the counts. Change the

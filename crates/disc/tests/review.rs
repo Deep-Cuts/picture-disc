@@ -317,6 +317,9 @@ fn the_front_page_says_what_is_ready() {
     assert_eq!(ask(&site, "POST", "/marks", &sent).status, 200);
     let now = front();
     assert_eq!((&now[0]["count"]["left"], &now[0]["count"]["reviewed"], &now[0]["count"]["unfinished"]), (&json!(1), &json!(1), &json!(1)));
+    // Counts are kept between loads, but a game captured since counts at once.
+    s.report(&rep("12", 20), "gamma.nes", vec![kept("title", 9, 1)], vec![], "nes");
+    assert_eq!((&front()[0]["count"]["games"], &front()[0]["count"]["left"]), (&json!(3), &json!(2)));
 }
 
 #[test]
@@ -358,6 +361,9 @@ fn the_served_page_filters_by_only_and_set_and_board_counts_sets() {
     let systems = sheet::page_data(&String::from_utf8(r_front.body).unwrap()).unwrap()["systems"].clone();
     assert_eq!((&systems[0]["set"], &systems[0]["count"]["games"]), (&json!("sample1"), &json!(1)));
     assert_eq!(&systems[1]["count"]["games"], &json!(2));
+    std::fs::write(review_dir.join("sample1.txt"), format!("{}\n{}\n", s.a, s.b)).unwrap(); // the set grew
+    let systems = sheet::page_data(&String::from_utf8(ask(&site, "GET", "/", "").body).unwrap()).unwrap()["systems"].clone();
+    assert_eq!(&systems[0]["count"]["games"], &json!(2));
 }
 
 #[test]

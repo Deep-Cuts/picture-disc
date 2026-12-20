@@ -39,7 +39,8 @@ pub struct Site {
     hosts: Vec<String>, // the names this page answers to
     by_game: bool,
     board: Option<PathBuf>,
-    marks: Mutex<()>, // held while verdicts.tsv is read and written back
+    counts: board::Counts, // the front page's, from earlier loads
+    marks: Mutex<()>,      // held while verdicts.tsv is read and written back
 }
 
 /// What was asked, apart from the connection it came on.
@@ -125,7 +126,15 @@ fn parse_query(query: &str) -> HashMap<&str, &str> {
 
 impl Site {
     pub fn new(work: &Path, first: &str, hosts: &[String], by_game: bool) -> Site {
-        Site { work: work.into(), first: first.into(), hosts: hosts.to_vec(), by_game, board: None, marks: Mutex::new(()) }
+        Site {
+            work: work.into(),
+            first: first.into(),
+            hosts: hosts.to_vec(),
+            by_game,
+            board: None,
+            counts: board::Counts::default(),
+            marks: Mutex::new(()),
+        }
     }
 
     /// With a front page, from this board file.
@@ -211,7 +220,7 @@ impl Site {
             board::marks(&self.work)?
         };
         let file = self.board.as_deref().unwrap_or(Path::new(""));
-        Ok(reply(200, "text/html; charset=utf-8", board::page(file, &self.work, self.by_game, &marks)?))
+        Ok(reply(200, "text/html; charset=utf-8", board::page(file, &self.work, self.by_game, &marks, &self.counts)?))
     }
 
     fn so_far(&self, system: &str) -> Result<Reply, String> {
@@ -328,6 +337,10 @@ fn talk(site: &Site, stream: TcpStream) -> std::io::Result<()> {
 /// Serve until stopped, each connection on a thread of its own.
 pub fn serve(site: Site, listener: &TcpListener) {
     let site = Arc::new(site);
+    if site.board.is_some() {
+        let site = site.clone();
+        std::thread::spawn(move || site.front()); // counted now, so the first visit doesn't wait
+    }
     let open = Arc::new(());
     for stream in listener.incoming().flatten() {
         if Arc::strong_count(&open) > CONNECTIONS {
