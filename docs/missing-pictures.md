@@ -347,7 +347,7 @@ have some now ([nes.md](nes.md), "All 955 again").
 
 ### 12. C64: play the walk never reached
 
-By 2026-12-19 every C64 game's pictures had been marked, and 2,425 games (3,338 files) had
+By 2026-12-19 every C64 game had been captured, and 2,425 games (3,338 files) had
 no gameplay (1,720), no title (262) or neither (443). The walk presses its way down one
 road, and most of them got stuck on it: at a trainer's questions, a page of instructions, a
 menu or a choice of joystick, or play was there and the rules didn't know it. Three changes
