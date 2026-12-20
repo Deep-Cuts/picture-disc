@@ -758,39 +758,58 @@ pub fn merge_report(report: &Value, new_takes: &[Value], new_frames: &[Value], n
     out
 }
 
+/// Append `ok` `@2`/`@3`/`@4` suggestion rows for many dumps of `system` in one pass, keeping
+/// every existing row intact.
+pub fn merge_suggestions_batch(old: &[Verdict], system: &str, added: &[(String, Vec<String>)], want: usize, day: &str) -> Vec<Verdict> {
+    let mut index: BTreeMap<&str, (usize, usize, BTreeSet<String>)> = BTreeMap::new();
+    for v in old {
+        if v.system != system || v.kind != "snap" {
+            continue;
+        }
+        let entry = index.entry(v.sha1.as_str()).or_insert((0, 0, BTreeSet::new()));
+        if matches!(v.verdict.as_str(), "best" | "ok") && !v.more() {
+            entry.0 += 1;
+            if let Some(p) = v.place() {
+                entry.1 = entry.1.max(p);
+            }
+        }
+        entry.2.insert(v.take.clone());
+    }
+    let mut out: Vec<Verdict> = old.to_vec();
+    for (sha1, ids) in added {
+        let entry = index.entry(sha1.as_str()).or_insert((0, 0, BTreeSet::new()));
+        let mut count = entry.0;
+        let mut place = entry.1.max(count) + 1;
+        for take in ids {
+            if count >= want {
+                break;
+            }
+            if !entry.2.insert(take.clone()) {
+                continue;
+            }
+            out.push(Verdict {
+                system: system.to_string(),
+                sha1: sha1.clone(),
+                kind: "snap".into(),
+                take: take.clone(),
+                verdict: "ok".into(),
+                reason: String::new(),
+                r#ref: format!("@{place}"),
+                day: day.to_string(),
+            });
+            count += 1;
+            place += 1;
+        }
+        entry.0 = count;
+        entry.1 = place.saturating_sub(1);
+    }
+    out
+}
+
 /// Append `ok` `@2`/`@3`/`@4` suggestion rows for `(system, sha1)` up to `want`, keeping every
 /// existing row intact.
 pub fn merge_suggestions(old: &[Verdict], system: &str, sha1: &str, added: &[String], want: usize, day: &str) -> Vec<Verdict> {
-    let mut out: Vec<Verdict> = old.to_vec();
-    let existing_snaps: Vec<&Verdict> = out
-        .iter()
-        .filter(|v| v.system == system && v.sha1 == sha1 && v.kind == "snap" && matches!(v.verdict.as_str(), "best" | "ok") && !v.more())
-        .collect();
-    let mut seen_takes: BTreeSet<String> =
-        out.iter().filter(|v| v.system == system && v.sha1 == sha1 && v.kind == "snap").map(|v| v.take.clone()).collect();
-    let mut count = existing_snaps.len();
-    let mut place = existing_snaps.iter().filter_map(|v| v.place()).max().unwrap_or(count).max(count) + 1;
-    for take in added {
-        if count >= want {
-            break;
-        }
-        if !seen_takes.insert(take.clone()) {
-            continue;
-        }
-        out.push(Verdict {
-            system: system.to_string(),
-            sha1: sha1.to_string(),
-            kind: "snap".into(),
-            take: take.clone(),
-            verdict: "ok".into(),
-            reason: String::new(),
-            r#ref: format!("@{place}"),
-            day: day.to_string(),
-        });
-        count += 1;
-        place += 1;
-    }
-    out
+    merge_suggestions_batch(old, system, &[(sha1.to_string(), added.to_vec())], want, day)
 }
 
 fn find_script(report: &Value, seed_take: &Value) -> Result<Script, String> {
@@ -1046,10 +1065,12 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             }
                         }
                         let _ = std::fs::remove_dir_all(&child_out);
-                        let merged = merge_report(&report, &new_takes, &new_frames, &new_lines);
-                        let out_rep = opts.out.join("takes").join(&opts.system).join(&sha1[..2]).join(format!("{sha1}.json"));
-                        let body = crate::json::dumps(&merged, None) + "\n";
-                        atomic_write(&out_rep, body.as_bytes())?;
+                        if !added_ids.is_empty() {
+                            let merged = merge_report(&report, &new_takes, &new_frames, &new_lines);
+                            let out_rep = opts.out.join("takes").join(&opts.system).join(&sha1[..2]).join(format!("{sha1}.json"));
+                            let body = crate::json::dumps(&merged, None) + "\n";
+                            atomic_write(&out_rep, body.as_bytes())?;
+                        }
                         let mode = r["mode"].as_str().unwrap_or("?").to_string();
                         let hand_used = r["hand"].as_u64().unwrap_or(0) as usize;
                         let cpu = r["cpu"]["total"].as_f64().unwrap_or(0.0);
@@ -1076,6 +1097,10 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             }
                         }
                     }
+                    let done = st.0 + st.1;
+                    if done > 0 && done.is_multiple_of(100) {
+                        eprintln!("more ({}): {done}/{} done, {} topped up, {} failed", opts.system, reports.len(), st.2.len(), st.1);
+                    }
                 }
             });
         }
@@ -1083,9 +1108,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
     let _ = std::fs::remove_dir_all(&tmp);
     let (ran_count, failed, added_all, mut summary_rows) = state.into_inner().unwrap_or_else(|e| e.into_inner());
     summary_rows.sort();
-    for (sha1, ids) in &added_all {
-        all_sugs = merge_suggestions(&all_sugs, &opts.system, sha1, ids, opts.want, &day);
-    }
+    all_sugs = merge_suggestions_batch(&all_sugs, &opts.system, &added_all, opts.want, &day);
     if let Err(e) = verdicts::write(&staged_sug, &all_sugs) {
         eprintln!("dev more: failed writing suggestions.tsv: {e}");
         return 2;
@@ -1199,6 +1222,30 @@ mod tests {
         assert_eq!(out[4].r#ref, "@3");
         assert_eq!(out[5].take, "n3");
         assert_eq!(out[5].r#ref, "@4");
+    }
+
+    #[test]
+    fn test_merge_suggestions_batch_handles_multiple_dumps() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let old = vec![
+            mk_verdict(&a, "snap", "a1", "best", ""),
+            mk_verdict(&a, "snap", "a2", "ok", "@2"),
+            mk_verdict(&b, "snap", "b1", "best", ""),
+            mk_verdict(&b, "snap", "b2", "bad", ""),
+        ];
+        let added = vec![
+            (a.clone(), vec!["a2".into(), "a3".into(), "a4".into(), "a5".into()]),
+            (b.clone(), vec!["b2".into(), "b3".into(), "b4".into()]),
+        ];
+        let out = merge_suggestions_batch(&old, "c64", &added, 4, "2026-12-20");
+        assert!(verdicts::check(&out, Some("c64")).is_empty());
+        let a_new: Vec<(&str, &str)> =
+            out.iter().filter(|v| v.sha1 == a && v.verdict == "ok").map(|v| (v.take.as_str(), v.r#ref.as_str())).collect();
+        let b_new: Vec<(&str, &str)> =
+            out.iter().filter(|v| v.sha1 == b && v.verdict == "ok").map(|v| (v.take.as_str(), v.r#ref.as_str())).collect();
+        assert_eq!(a_new, vec![("a2", "@2"), ("a3", "@3"), ("a4", "@4")]);
+        assert_eq!(b_new, vec![("b3", "@2"), ("b4", "@3")]);
     }
 
     #[test]
