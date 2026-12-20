@@ -22,7 +22,7 @@
 //! `--sample` draws dumps by a seed with the binary's own generator. The sheet's `# sheet:` line
 //! lists the dumps shown, so nothing depends on drawing the same ones again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Map, Value};
@@ -44,12 +44,15 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
 /// contributors sent for it (verify::merged), and a dump with only those, by name.
 pub fn reports(work: &Path, system: Option<&str>) -> Vec<Value> {
     let mut out: Vec<((String, String), Value)> = Vec::new();
-    let put = |out: &mut Vec<((String, String), Value)>, key: (String, String), r: Value| match out.iter_mut().find(|(k, _)| *k == key) {
-        Some(slot) => slot.1 = r,
-        None => out.push((key, r)),
+    let mut at: HashMap<(String, String), usize> = HashMap::new();
+    let mut put = |out: &mut Vec<((String, String), Value)>, key: (String, String), r: Value| match at.get(&key) {
+        Some(&i) => out[i].1 = r,
+        None => {
+            at.insert(key.clone(), out.len());
+            out.push((key, r));
+        }
     };
-    for path in report_paths(work, system) {
-        let Some(r) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+    for r in read_all(&report_paths(work, system)) {
         if truthy(r.get("ok")) && (truthy(r.get("takes")) || truthy(r.get("rejects"))) {
             let (Some(s), Some(h)) = (r.get("system").and_then(Value::as_str), r.get("sha1").and_then(Value::as_str)) else { continue };
             put(&mut out, (s.to_string(), h.to_string()), r);
@@ -73,6 +76,45 @@ pub fn reports(work: &Path, system: Option<&str>) -> Vec<Value> {
     let mut rs: Vec<Value> = out.into_iter().map(|(_, r)| r).collect();
     rs.sort_by_key(|r| (text(r, "name").to_lowercase(), text(r, "system").to_string(), text(r, "sha1").to_string()));
     rs
+}
+
+/// The reports at these paths that read, in their order, without the timeline: no page shows it,
+/// and it is two thirds of a file. Read at once, as a page of 4,000 games is 360 MB of them.
+fn read_all(paths: &[PathBuf]) -> Vec<Value> {
+    let read = |p: &PathBuf| Some(serde_json::from_slice::<Shown>(&std::fs::read(p).ok()?).ok()?.0);
+    let hands = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+    let share = paths.len().div_ceil(hands).max(1);
+    std::thread::scope(|s| {
+        let all: Vec<_> = paths.chunks(share).map(|c| s.spawn(move || c.iter().filter_map(read).collect::<Vec<_>>())).collect();
+        all.into_iter().flat_map(|t| t.join().expect("a report is read or left out")).collect()
+    })
+}
+
+/// A report as a page needs it: every field but the timeline, which is passed over unread.
+struct Shown(Value);
+
+impl<'de> serde::Deserialize<'de> for Shown {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Shown, D::Error> {
+        struct Fields;
+        impl<'de> serde::de::Visitor<'de> for Fields {
+            type Value = Shown;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a report")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Shown, A::Error> {
+                let mut out = Map::new();
+                while let Some(k) = map.next_key::<String>()? {
+                    if k == "timeline" {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    } else {
+                        out.insert(k, map.next_value()?);
+                    }
+                }
+                Ok(Shown(Value::Object(out)))
+            }
+        }
+        from.deserialize_map(Fields)
+    }
 }
 
 /// takes/<system or every system>/*/*.json, sorted as Python sorts paths.
@@ -320,5 +362,28 @@ mod tests {
         let a = r.sample(10, 4);
         assert_eq!((a.len(), a, Rng::new(Some(3)).sample(10, 4).len()), (4, Rng::new(Some(3)).sample(10, 4), 4));
         assert_eq!(Rng::new(Some(1)).sample(3, 5).len(), 3);
+    }
+
+    #[test]
+    fn reports_come_in_order_and_without_the_timeline() {
+        let work = std::env::temp_dir().join(format!("pd-sheet-reports-{}", std::process::id()));
+        for n in 0..40 {
+            let sha1 = format!("{n:040x}");
+            let dir = work.join("takes/gb").join(&sha1[..2]);
+            std::fs::create_dir_all(&dir).unwrap();
+            let body = match n {
+                7 => "{\"ok\": true, \"takes\": [".to_string(), // cut short
+                8 => "[1, 2]".to_string(),
+                _ => json!({"ok": n != 9, "system": "gb", "sha1": sha1, "name": format!("Game {:02}", 39 - n), "timeline": [[1, 2]], "takes": [{"take": "a"}]})
+                    .to_string(),
+            };
+            std::fs::write(dir.join(format!("{sha1}.json")), body).unwrap();
+        }
+        let got = reports(&work, Some("gb"));
+        std::fs::remove_dir_all(&work).unwrap();
+        let names: Vec<&str> = got.iter().map(|r| text(r, "name")).collect();
+        let want: Vec<String> = (0..40).filter(|n| ![30, 31, 32].contains(n)).map(|n| format!("Game {n:02}")).collect();
+        assert_eq!(names, want);
+        assert!(got.iter().all(|r| r.get("timeline").is_none() && r["takes"][0]["take"] == "a"));
     }
 }
