@@ -139,6 +139,47 @@ freely licensed homebrew. No owner's dump was run.
 - **Play may wait for a key** (`waits`): the first screen a press reached
   counts as play even when it holds still.
 
+## Looking past the walk (2026-12-19)
+
+A walk presses its way down one road, and 4,305 games had no gameplay, no title or neither
+from it (the numbers are in [missing-pictures.md](missing-pictures.md), cause 13). They are
+searched like the C64's ([c64.md](c64.md), "Looking past the walk"): from the states the walk
+saved, screen by screen, when fewer than half of the kept gameplay takes play or there is no
+title. `pick/explore.rs` does that for both, and `pick/spectrum.rs` holds what is the
+Spectrum's own. Fuse gives no memory to read, so everything is told from the screen.
+
+- **Questions.** BASIC's INPUT waits with a letter that flashes (L, C, G or E), so two frames
+  16 apart tell a question from a menu (`zx::cursor`). It is answered with a line and ENTER:
+  what its words say first (the ends of a range, the letters it lists, a name), then 1, N, 2, Y
+  and the like. The walk has often typed `10nya2` there already, so the line is emptied first,
+  with EDIT, or with DELETE between quotes, where EDIT takes the quotes as well. A flashing K
+  is BASIC's own prompt, and the search turns back.
+- **Menus** get the keys their words name (`PRESS 'S'`, also with Caps Shift, as some games in
+  BASIC look for a capital), each line's key with 0 and ENTER after it, and a whole set of keys
+  where they ask for new ones. Then 28 moves a person would try. What is chosen stays chosen,
+  so the digits set a menu up and one after them starts it.
+- **Places** are told apart by their words as well as their picture, as one page of text looks
+  like another in 16 by 12 cells. Each starts at the first state of its screen and, when it
+  stayed, at up to four more: some games are over in two seconds.
+- **Loads** are waited out: a blank screen, `Program: name`, and a border whose stripes move.
+- **Hands.** Play is looked for with 13 of them: the Kempston stick with O, P, Q and A, the
+  cursor keys, both Sinclair sticks, and nine sets of letters. The walk's pad holds P and D at
+  once, and BASIC's INKEY$ is empty while two keys are down, so the others press one key at a
+  time. All hands at once is no short cut for the same reason.
+- **What play is.** As on the C64, a direction held has to move something in many places. Games
+  in BASIC go a step every few frames, so steps count too (`slow` in the facts). Not play: a key
+  that only types (what changed is on the same row or two whatever the key, or its letter shows
+  more often), one that changes words only, and a screen that any key moves on.
+- **Adventures** draw their own letters as often as not, so they are told by what typing does:
+  each letter of LOOK shows beside the one before, the line gets an answer, and so does N.
+- **Games played by answering.** When nothing plays, the furthest picture past the title that a
+  question is asked on, or that a key changes, is kept (`asks`, `board`): word games, strategy
+  games and quizzes have nothing else to show. A menu's or a title's words rule it out.
+- **Titles.** The first screen still comes first. One found later is a title only when it is up
+  in the first five seconds or has the words of one, and a title the game comes back to after
+  play is no gameplay.
+- **Cost.** 200,000 frames at most, and 20,000 more once something plays on.
+
 ## What it reached
 
 On six freely licensed games, walked (120 s each) on 2026-12-15, and the
@@ -234,4 +275,5 @@ run no more; `crates/disc/tests/zx.rs` covers it with no core.
 
 `crates/disc/tests/zx.rs` covers tapes, loading screens, the font check, BASIC's
 screen, the keyboard, the number-key pokes, the snapshot's rewriting and
-the walk with no core.
+the walk with no core. `crates/disc/tests/explore.rs` has a made-up game in BASIC for the
+search: a question, play a step at a time, and a line that any key types on.
