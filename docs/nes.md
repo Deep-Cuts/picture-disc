@@ -89,6 +89,28 @@ rules, and a first pick of each was checked on sheets:
   party to build (Wizardry), or a choice the search goes round in (Cobra
   Triangle, Silent Service, Harlem Globetrotters).
 
+## After the owner's review: 94 played by hand
+
+On 2026-12-20 the owner had marked all 955. 94 of them still lacked a title, real
+play or four gameplay pictures, so they were played with the player of
+[hand.md](hand.md), each script `beside` the rules. 92 now have four gameplay pictures
+or more, and all but one a title: the FinalFantasy3 dump starts in its story and has none.
+
+- **Not one take the owner had marked was lost**, since the rules' lines run as before.
+- **Nine wanted a light gun or a Power Pad**, which a script now plugs in
+  (`plug`): Barker Bill's Trick Shooting, Crime Busters, Dance Aerobics,
+  Freedom Force, the 2 in 1 light gun game, Master Shooter, Shooting Range,
+  Short Order + Eggsplode! and the 3-in-1 Supergun.
+- **Two stay as they were.** Adventures of Lex and Grim stops a second into its
+  only room, and Hot Seat Harry is one still screen.
+- **What gets a game going.** Name entry: type a letter, then left wraps round to
+  END. In the Zelda and StarTropics games Select steps down to END, and in
+  Championship Rally Start on the list of names leaves it. Nintendo World
+  Championships begins with pad 2's Start. Some menus want a button held 20
+  frames, not 6 (Barker Bill's mode select).
+- **Look at the capture, not only at the player.** Two scripts of 92 named the wrong
+  screen (a title fading out, a name entry) and only the contact sheet showed it.
+
 ## Known misses
 
 As of the first twelve games; the section above says which are mended.
