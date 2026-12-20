@@ -591,3 +591,68 @@ pub fn changed_words(a: &[u32], b: &[u32], width: usize, height: usize, font: &F
     }
     (words, other)
 }
+
+/// The attribute cells, (row, column), where two screens of one size differ.
+pub fn cells_apart(a: &[u32], b: &[u32], width: usize, height: usize) -> Vec<(usize, usize)> {
+    let pairs = grid(a, width, height).zip(grid(b, width, height)).enumerate();
+    pairs.filter(|(_, (x, y))| x != y).map(|(k, _)| (k / 32, k % 32)).collect()
+}
+
+/// What changed between two screens of one size, by attribute cell: (cells that changed standing in
+/// a word on either, and the other cells that changed). A word is three letters or more side by side,
+/// three of them different (pixels::words_in), so a player drawn as a letter is none.
+pub fn words_apart(a: &[u32], b: &[u32], width: usize, height: usize, font: &Font) -> (usize, usize) {
+    let inks = |px| grid(px, width, height).map(|c| cell(&c, font).ink).collect::<Vec<_>>();
+    let (ka, kb) = (inks(a), inks(b));
+    let (mut words, mut all) = (0, 0);
+    let mut row: Vec<[Option<u64>; 2]> = Vec::new();
+    for (k, (x, y)) in grid(a, width, height).zip(grid(b, width, height)).enumerate() {
+        row.push(if x == y { [None; 2] } else { [ka[k], kb[k]] });
+        all += usize::from(x != y);
+        if row.len() == 32 {
+            let of = |s: usize| crate::pixels::words_in(&row.iter().map(|c| c[s]).collect::<Vec<_>>());
+            words += of(0).max(of(1));
+            row.clear();
+        }
+    }
+    (words, all - words.min(all))
+}
+
+/// The attribute cells of a screen that are a picture's: not its paper, and not words or the paper
+/// of a line of them.
+pub fn drawn(pixels: &[u32], width: usize, height: usize, font: &Font) -> usize {
+    let squares: Vec<_> = grid(pixels, width, height).collect();
+    let plain: Vec<Option<u32>> = squares.iter().map(|c| c.iter().all(|p| *p == c[0]).then_some(c[0])).collect();
+    let mut papers: std::collections::BTreeMap<u32, usize> = Default::default();
+    plain.iter().flatten().for_each(|&p| *papers.entry(p).or_default() += 1);
+    let paper = papers.into_iter().max_by_key(|p| p.1).map(|p| p.0);
+    let mut out = 0;
+    for (row, plain) in squares.chunks(PAPER_W / 8).zip(plain.chunks(PAPER_W / 8)) {
+        let words = crate::pixels::words_in(&row.iter().map(|c| cell(c, font).ink).collect::<Vec<_>>());
+        out += plain.iter().filter(|p| p.is_none()).count().saturating_sub(words);
+        if words == 0 {
+            out += plain.iter().filter(|p| p.is_some() && **p != paper).count();
+        }
+    }
+    out
+}
+
+/// The cursor BASIC waits with, from two frames sixteen apart (a FLASH cell's turn): its letter and
+/// where it stands. K waits for a command at the foot of the screen; L, C, G
+/// and E for an answer, with nothing after them on their line but a closing quote.
+pub fn cursor(a: &[u32], b: &[u32], width: usize, height: usize) -> Option<(char, usize, usize)> {
+    let text = read(a, width, height);
+    let rows: Vec<Vec<char>> = text.lines().map(|l| l.chars().collect()).collect();
+    let (ga, gb): (Vec<_>, Vec<_>) = (grid(a, width, height).collect(), grid(b, width, height).collect());
+    for (r, row) in rows.iter().enumerate().rev() {
+        let end = row.len() - usize::from(row.last() == Some(&'"'));
+        let Some(&c) = row[..end].last() else { continue };
+        let k = r * 32 + end - 1;
+        let (x, y) = (&ga[k], &gb[k]);
+        let turned = x.iter().zip(y).all(|(p, q)| p != q);
+        if turned && ("LCGE".contains(c) || c == 'K' && r >= 20) {
+            return Some((c, r, end - 1));
+        }
+    }
+    None
+}

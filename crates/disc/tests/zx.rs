@@ -426,6 +426,34 @@ fn test_a_character_of_the_roms_font() {
     assert_eq!(zx::changed_words(&a, &a, W, H, Font::rom()), (0, 0));
 }
 
+#[test]
+fn test_what_a_key_changed_by_cell() {
+    let man = [0x18, 0x18, 0x7E, 0x18, 0x18, 0x24, 0x42, 0];
+    let typed = |n: usize| screen(&(0..n).map(|k| ((4 + k, 20), letter(k))).collect());
+    let at = |x| screen(&BTreeMap::from([((x, 10), man)]));
+    assert_eq!(zx::cells_apart(&at(5), &at(6), W, H), [(10, 5), (10, 6)]);
+    assert!(zx::cells_apart(&at(5), &at(5), W, H).is_empty());
+    // A word that came up is words; a player is none, and neither is a letter by itself.
+    assert_eq!(zx::words_apart(&typed(0), &typed(6), W, H, Font::rom()), (6, 0));
+    assert_eq!(zx::words_apart(&at(5), &at(6), W, H, Font::rom()), (0, 2));
+    assert_eq!(zx::words_apart(&typed(5), &typed(6), W, H, Font::rom()), (0, 1));
+}
+
+#[test]
+fn test_a_picture_is_drawn_and_words_arent() {
+    let mut page: BTreeMap<_, _> = (0..72).map(|k| ((1 + k % 24, 2 + k / 24), letter(k % 24))).collect();
+    assert_eq!(zx::drawn(&screen(&page), W, H, Font::rom()), 0);
+    page.extend((0..40).map(|k| ((5 + k % 10, 10 + k / 10), [0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF])));
+    assert_eq!(zx::drawn(&screen(&page), W, H, Font::rom()), 40);
+}
+
+#[test]
+fn test_a_flashing_picture_is_no_cursor() {
+    let man = [0x18, 0x18, 0x7E, 0x18, 0x18, 0x24, 0x42, 0];
+    let shown = |m: [u8; 8]| screen(&BTreeMap::from([((5, 20), m)]));
+    assert_eq!(zx::cursor(&shown(man), &shown(man.map(|r| !r)), W, H), None);
+}
+
 // -- the test snapshot --------------------------------------------------------------------------
 
 #[test]
