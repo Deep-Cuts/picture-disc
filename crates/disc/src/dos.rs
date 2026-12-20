@@ -4,13 +4,14 @@
 //! itself. DOSBox Pure mounts a zip as drive C:, so the runner hands it one, built here in
 //! memory from the game's files:
 //!
-//! - **The files, as DOS sees them.** Names upper-cased (DOS is blind to case), a folder that
-//!   holds everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE` are one game), a Mac's
-//!   `__MACOSX` and `.DS_Store` left out. The zip is stored, not compressed, in name order,
-//!   every file dated 1980-01-01, so the same files always give the same bytes. UNPACKED caps
-//!   what is read into memory. A file of BIG or more (a CD image, its tracks) stays where it is
-//!   and is read from there as needed (Data::OnDisk), up to ON_DISK in all: the zip is written
-//!   to the core's folder a piece at a time (write_dosz), and the core reads it from there.
+//! - **The files, as DOS sees them.** Names upper-cased (DOS is blind to case), a folder that holds
+//!   everything else dropped (`KEEN/KEEN1.EXE` and `KEEN1.EXE` are one game), a Mac's `__MACOSX`
+//!   and `.DS_Store` left out. The zip is stored, not compressed, in name order, every file dated
+//!   1980-01-01, so the same files always give the same bytes. UNPACKED caps what is read into
+//!   memory. A file of BIG or more (a CD image, its tracks) stays where it is and is read from
+//!   there as needed (Data::OnDisk), up to ON_DISK in all, and so does any file past UNPACKED that
+//!   isn't compressed: the zip is written to the core's folder a piece at a time (write_dosz), and
+//!   the core reads it from there.
 //! - **The dump's hash is its files', not its zip's.** No public list names a DOS zip
 //!   (libretro-database's DOS.dat names a game's main program by CRC and size), and a zip's
 //!   bytes change every time someone packs it again. So a DOS dump's sha1 is the sha1 of its
@@ -257,10 +258,12 @@ struct Budget {
 impl Budget {
     /// None: the caller reads the bytes; else where they are left.
     fn take(&mut self, path: &Path, size: u64, at: u64, keep: bool) -> Result<Option<Data>, Error> {
-        if size >= BIG && keep {
+        // Past what memory may hold, a file that can be read where it lies is left there too: a
+        // folder of 80 MB in small files is a game like any other.
+        if keep && (size >= BIG || self.memory + size > UNPACKED) {
             self.disk += size;
             if self.disk > ON_DISK {
-                return Err(Error::Value(format!("over {} MB of disk images", ON_DISK >> 20)));
+                return Err(Error::Value(format!("over {} MB left on disk", ON_DISK >> 20)));
             }
             return Ok(Some(Data::OnDisk { path: path.to_path_buf(), at, size }));
         }
@@ -337,7 +340,7 @@ pub fn unpack(path: &Path) -> Result<Vec<(String, Data)>, Error> {
             continue;
         }
         let stored = m.method == 0 && m.flags & 1 == 0;
-        let at = if stored && m.size >= BIG { z.data_at(&m)? } else { 0 };
+        let at = if stored { z.data_at(&m)? } else { 0 };
         let data = match budget.take(path, m.size, at, stored)? {
             Some(d) => d,
             None => Data::Bytes(z.read(&m).map_err(|e| Error::Value(e.to_string()))?),

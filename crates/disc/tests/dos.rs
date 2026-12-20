@@ -612,11 +612,18 @@ fn the_limits() {
     }
     tmp.put("images/GAME.EXE", &exe());
     let why = value_error(dos::unpack(&tmp.0.join("images")));
-    assert!(why.contains("disk images"), "{why}");
+    assert!(why.contains("left on disk"), "{why}");
     for n in 0..5 {
         tmp.sparse(&format!("read/{n}.DAT"), b"", dos::BIG - 1);
     }
-    let why = value_error(dos::unpack(&tmp.0.join("read")));
+    // past what is read into memory, small files stay where they lie too
+    let f = dos::unpack(&tmp.0.join("read")).unwrap();
+    let left = f.iter().filter(|(_, d)| matches!(d, Data::OnDisk { .. })).count();
+    assert_eq!((f.len(), left), (5, 1));
+    // ones that have to be unpacked can't
+    let zeros = vec![0; dos::BIG as usize - 1];
+    let packed = ["0.DAT", "1.DAT", "2.DAT", "3.DAT", "4.DAT"].map(|n| (n, &zeros[..], true));
+    let why = value_error(dos::unpack(&tmp.put("read.zip", &zipped(&packed, 0x21))));
     assert!(why.contains("unpacked"), "{why}");
     // an image over what library::read holds of a file is still read, as DOS
     let iso = tmp.sparse("C.ISO", &diskimages::iso(&[("GAME.EXE", &exe())]), 70 * 1024 * 1024);
