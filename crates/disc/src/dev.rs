@@ -54,6 +54,7 @@ pub fn timeline(
         purity: None,
         title: None,
         play: None,
+        more: None,
     };
     let report = run::supervise(&job, run::limits(seconds).1, None);
     run::twice(report, &job, None)
@@ -88,6 +89,7 @@ pub fn play_game(
         purity: None,
         title: None,
         play: Some(dir.clone()),
+        more: None,
     };
     play::main(job, &dir)
 }

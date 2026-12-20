@@ -411,6 +411,19 @@ impl<M: Machine> Session<M> {
         Ok(t)
     }
 
+    /// Save a state and grid at the line's current frame so later branches can fork here.
+    pub fn checkpoint(&mut self, line: &mut Line) -> Result<Vec<u8>, Error> {
+        let s = self.core.save()?;
+        line.states.insert(line.at, self.keep(s.clone())?);
+        line.grids.insert(line.at, line.prev.clone());
+        Ok(s)
+    }
+
+    /// The screen's text now, read by the system's walk reader.
+    pub(crate) fn screen_text_now(&self) -> String {
+        screen_text(&self.core, crate::walk::walk_of(self.system.id).and_then(|w| w.text))
+    }
+
     /// Put the core on `line` just after running `frame` (from a state before it).
     pub fn goto(&mut self, line: &Line, frame: u64) -> Result<(), Error> {
         let t = self.restore_line(line, frame as i64 - 1)?;
@@ -1147,19 +1160,23 @@ fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
 // -- deciding (decide.rs) ----------------------------------------------------------------
 
 mod decide;
+pub(crate) use decide::sparse;
 pub use decide::*;
 
 mod explore;
 pub mod hand;
 mod pc;
 pub use explore::Quest;
+pub(crate) use explore::{at_play, fire_of, flickers};
 
 mod replay;
 pub use replay::{fixture, picked, replay, summary};
 
 mod search;
 mod spectrum;
+pub(crate) use search::wordy;
 pub use search::{played, Answer, Find, Hunt, FINDS, SEARCHED, WATCH};
+pub(crate) use spectrum::front as spectrum_front;
 
 // -- running the pickers on a core --------------------------------------------------------
 

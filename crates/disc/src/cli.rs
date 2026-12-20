@@ -376,6 +376,38 @@ enum Dev {
         #[arg(long, default_value_t = 1)]
         jobs: usize,
     },
+    /// play further from a known gameplay frame to gather more takes (more.rs)
+    More {
+        /// dumps to look at (all short dumps by default)
+        #[arg(value_name = "SHA1")]
+        sha1s: Vec<String>,
+        #[arg(long, value_parser = system_names())]
+        system: String,
+        #[arg(long, value_name = "FILE")]
+        list: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        work: Option<PathBuf>,
+        /// staging directory for updated reports, frames, and suggestions.tsv
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        #[arg(long, value_name = "DIR")]
+        cores: Option<PathBuf>,
+        /// hashes.jsonl to read ROM paths from (default: <work>/hashes.jsonl)
+        #[arg(long, value_name = "FILE")]
+        hashes: Option<PathBuf>,
+        /// sets/<system> directory of .m3u playlists, when separate from <work>
+        #[arg(long, value_name = "DIR")]
+        sets: Option<PathBuf>,
+        /// where the library is here, when it was captured from another path
+        #[arg(long, value_name = "FROM=TO")]
+        under: Option<String>,
+        #[arg(long, default_value_t = crate::more::DEFAULT_SECONDS)]
+        seconds: u64,
+        #[arg(long, default_value_t = crate::more::DEFAULT_WANT)]
+        want: usize,
+        #[arg(long, default_value_t = 4)]
+        jobs: usize,
+    },
     /// check that every state a core saves repeats the run it was saved in (repeats.rs)
     Repeats {
         #[arg(required = true, value_name = "FILE")]
@@ -1360,6 +1392,32 @@ fn cmd_dev(d: Dev) -> i32 {
             let core = core_path(&cores_folder(cores.as_deref(), &work), systems::get("c64").expect("the C64"), None);
             let under = under.as_deref().and_then(|u| u.split_once('='));
             crate::intros::intros(&work, &core, &only, under, jobs, &mut std::io::stdout())
+        }
+        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs } => {
+            let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
+            match list.as_deref().map(std::fs::read_to_string).transpose() {
+                Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
+                Err(e) => {
+                    eprintln!("dev more: {e}");
+                    return 2;
+                }
+            }
+            let work = work_folder(work.as_deref());
+            let cores = cores_folder(cores.as_deref(), &work);
+            let opts = crate::more::Options {
+                system,
+                work,
+                out: expand(&out),
+                cores,
+                hashes: hashes.map(|p| expand(&p)),
+                sets: sets.map(|p| expand(&p)),
+                under: under.as_deref().and_then(|u| u.split_once('=').map(|(a, b)| (a.to_string(), b.to_string()))),
+                only,
+                seconds,
+                want,
+                jobs,
+            };
+            crate::more::more(&opts, &mut std::io::stdout())
         }
         Dev::Repeats { files, cores, system, core, frames, every, after, fire, scripts, jobs } => {
             let core = match alternate(core.as_deref(), Some(&system)) {

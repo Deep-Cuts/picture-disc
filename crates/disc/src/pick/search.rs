@@ -157,7 +157,7 @@ impl<M: Machine> Session<M> {
     }
 
     /// The same by these hands only.
-    pub(super) fn answer_by(&mut self, state: &[u8], frames: u64, hands: &[usize]) -> Result<Answer, Error> {
+    pub(crate) fn answer_by(&mut self, state: &[u8], frames: u64, hands: &[usize]) -> Result<Answer, Error> {
         let none = self.watch(state, "", frames)?;
         if self.reads_rom() && spectrum::waits(&none) {
             return Ok(Answer { slow: true, asks: true, ..Answer::default() });
@@ -545,7 +545,7 @@ fn words(letters: f64, filled: f64, lines: f64) -> bool {
 }
 
 /// The same of a take's facts.
-pub(super) fn wordy(facts: &Facts) -> bool {
+pub(crate) fn wordy(facts: &Facts) -> bool {
     let n = |key: &str| takes::num(facts, key).unwrap_or(0.0);
     words(n("letters"), n("filled"), n("lines"))
 }

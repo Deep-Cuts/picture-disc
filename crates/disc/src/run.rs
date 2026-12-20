@@ -265,6 +265,9 @@ pub struct Job {
     /// Load it and play it by commands at this folder's socket, nothing else (dev/play.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play: Option<PathBuf>,
+    /// Play further from a known gameplay frame to gather more takes (more.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<crate::more::Ask>,
 }
 
 /// Why a child's capture failed, as `_classify` sorts it.
@@ -281,7 +284,7 @@ pub enum Failure {
 }
 
 impl Failure {
-    fn io(e: std::io::Error) -> Failure {
+    pub(crate) fn io(e: std::io::Error) -> Failure {
         Failure::Other(format!("{}: {}", py_io_name(&e), e))
     }
 
@@ -886,6 +889,10 @@ pub fn picked(
     }
     if let Some(dir) = &job.play {
         return crate::dev::play::serve(session, script, dir).map(|()| Value::Null).map_err(Failure::Other);
+    }
+    if let Some(ask) = &job.more {
+        let pressed = held(script.map_or(&[][..], |s| &s.inputs));
+        return crate::more::child(&mut session, job, &ran, pressed, ask, &screens);
     }
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "dos"].contains(&system.id);

@@ -207,6 +207,7 @@ pub fn capture(
         purity: None,
         title: None,
         play: None,
+        more: None,
     };
     let report = supervise(&job, wall, started);
     twice(report, &job, started)

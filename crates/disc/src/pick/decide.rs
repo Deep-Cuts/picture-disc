@@ -163,7 +163,7 @@ pub struct Walk<'a> {
 }
 
 /// Whether a frame nearly all one colour shows three colours or more.
-pub(super) fn sparse(facts: &Facts) -> bool {
+pub(crate) fn sparse(facts: &Facts) -> bool {
     let n = |k: &str| takes::num(facts, k).unwrap_or(0.0);
     n("bg") >= takes::BLANK_SNAP && (3.0..takes::SPARSE as f64).contains(&n("colours"))
 }

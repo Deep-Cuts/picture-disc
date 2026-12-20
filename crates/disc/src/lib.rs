@@ -14,6 +14,7 @@ pub mod intros;
 pub mod json;
 pub mod library;
 pub mod lists;
+pub mod more;
 pub mod pick;
 pub mod pixels;
 pub mod play;

@@ -98,6 +98,12 @@ fn ways(system: &crate::systems::System) -> &'static Ways {
     }
 }
 
+/// The fire button of a system's hand (falling back to hand 0).
+pub(crate) fn fire_of(system: &crate::systems::System, hand: usize) -> &'static str {
+    let fires = ways(system).fires;
+    fires.get(hand).copied().unwrap_or(fires[0])
+}
+
 /// What is pressed on a C64's screen after what its words ask for, in turn.
 const MOVES: [(&str, u64); 26] = [
     ("b", 20),
@@ -890,7 +896,7 @@ impl<M: Machine> Session<M> {
 
 /// Whether a screen's border was changing colour on sample `i`, as it does while a program loads
 /// or unpacks itself.
-fn flickers(samples: &[Sample], i: usize, width: usize) -> bool {
+pub(crate) fn flickers(samples: &[Sample], i: usize, width: usize) -> bool {
     let border = |s: &Sample| s.sig.chunks(width.max(1)).flat_map(|row| [row[0], row[row.len() - 1]]).collect::<Vec<u32>>();
     let at = border(&samples[i]);
     let off = |j: usize| samples.get(j).is_some_and(|s| 8 * at.iter().zip(border(s)).filter(|(a, b)| **a != *b).count() >= at.len());
@@ -944,7 +950,7 @@ fn jolted(moved: &Value) -> bool {
 }
 
 /// Whether a joystick plays: it moves something, and not only up and down.
-pub(super) fn at_play(moved: &Value) -> bool {
+pub(crate) fn at_play(moved: &Value) -> bool {
     played(moved) && crosses(moved) && !jolted(moved)
 }
 

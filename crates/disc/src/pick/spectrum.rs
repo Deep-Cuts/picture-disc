@@ -219,7 +219,7 @@ pub(super) fn named(t: &Take, fps: u32) -> bool {
 }
 
 /// Whether a screen's words are a menu's or a title's.
-pub(super) fn front(text: &str) -> bool {
+pub(crate) fn front(text: &str) -> bool {
     lists(text) || says(&FRONT, &text.to_uppercase())
 }
 
