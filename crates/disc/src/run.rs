@@ -152,14 +152,14 @@ pub fn content_name(system: &System, name: &str) -> String {
 /// What a recipe says beyond the core's options about how the game was run, for the systems that
 /// need it: the ports the pad answers on, the keys held with its buttons, the name the core saw,
 /// what a DOS game started, the day its clock was pinned to (`clock`, when the core took the
-/// pin), a joystick plugged in and the sha1s of a game's disks, when it has several
+/// pin), the joystick or other controller `plugged` into port 1 and the sha1s of a game's disks, when it has several
 /// (library::read_disks). Nothing for the others, so their recipes keep their ids.
 pub fn wiring(
     system: &System,
     name: &str,
     start: Option<&Value>,
     clock: bool,
-    joystick: bool,
+    plugged: Option<u32>,
     disks: Option<&[Dump]>,
 ) -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = Vec::new();
@@ -172,8 +172,11 @@ pub fn wiring(
     if clock && !system.clock.is_empty() {
         out.push(("clock".into(), system.clock.into()));
     }
-    if joystick {
-        out.push(("joystick".into(), true.into()));
+    if let Some(device) = plugged {
+        match system.plugs.iter().find(|p| p.1 == device) {
+            Some((name, _)) => out.push(("plug".into(), (*name).into())),
+            None => out.push(("joystick".into(), true.into())),
+        }
     }
     if system.pads != [0] {
         out.push(("pads".into(), system.pads.iter().map(|&p| Value::from(p)).collect()));
@@ -476,7 +479,13 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     if joystick && system.joystick == 0 {
         return Err(Failure::Other(format!("ValueError: a script's joystick is for DOS, not {}", system.name)));
     }
-    let devices: BTreeMap<u32, u32> = if joystick { [(1, system.joystick)].into() } else { BTreeMap::new() };
+    let mut devices: BTreeMap<u32, u32> = if joystick { [(1, system.joystick)].into() } else { BTreeMap::new() };
+    if let Some(plug) = script.as_ref().and_then(|s| s.plug.as_deref()) {
+        let Some((_, device)) = system.plugs.iter().find(|p| p.0 == plug) else {
+            return Err(Failure::Other(format!("ValueError: no {plug} to plug into {}", system.name)));
+        };
+        devices.insert(1, *device);
+    }
     for (name, text) in system.files {
         std::fs::write(here.join(name), text).map_err(Failure::io)?;
     }
@@ -533,7 +542,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         return crate::purity::child(&mut core, &pressed, ask);
     }
     let mut walker = rules.map(|r| {
-        let r = if core.has_devices() { r.plugged() } else { r };
+        let r = if joystick { r.plugged() } else { r };
         let sides = dump.disks.as_deref().map_or(Vec::new(), walk::disk_sides);
         let mut w = walk::Walker::new(&r, av.fps, true, &started, &sides);
         w.slow = !r.retry.is_empty() && r.retry.iter().all(|(k, v)| options.iter().any(|(o, x)| o == k && x == v));
@@ -669,7 +678,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         ("bios".into(), Value::Null),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.has_devices(), dump.disks.as_deref()));
+    recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.plugged(1), dump.disks.as_deref()));
     if let Some(w) = &walker {
         recipe.push(("inputs".into(), inputs_value(&w.inputs)));
     } else if let Some(s) = &script {
@@ -805,7 +814,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("bios".into(), Value::Null),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.has_devices(), ran.disks));
+    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));
     }
@@ -863,7 +872,7 @@ pub fn picked(
     mut watch: Option<zx::Watch>,
 ) -> Result<Value, Failure> {
     let system = ran.system;
-    let pairs = pick::pokes(system, core.has_devices());
+    let pairs = pick::pokes(system, core.plugged(1) == Some(system.joystick));
     let screens = match &job.screens {
         Some(p) => crate::verdicts::read_screens(p).map_err(Failure::io)?,
         None => Vec::new(),
@@ -1153,7 +1162,7 @@ mod tests {
         assert_eq!(content_name(zx, "Snake (128K).TZX"), "game.tzx");
         assert_eq!(content_name(systems::get("dos").unwrap(), "x.zip"), "game.dosz");
         assert_eq!(content_name(systems::get("nes").unwrap(), "x.nes"), "x.nes");
-        let w = object(wiring(zx, "a.tap", None, false, false, None));
+        let w = object(wiring(zx, "a.tap", None, false, None, None));
         assert_eq!(w["pads"], json!([1]));
         assert_eq!(w["wiring"]["down"], json!(["k:a", "k:s"]));
         assert_eq!(w["content_name"], json!("game.tap"));

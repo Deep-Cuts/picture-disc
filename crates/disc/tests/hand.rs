@@ -75,6 +75,15 @@ fn pictures_named_by_eye_go_before_the_rules_own() {
     assert_eq!(recipe["inputs"], script["inputs"]);
 }
 
+#[test]
+fn a_script_plugs_in_a_light_gun() {
+    let Some(cores) = cores() else { return };
+    let script = json!({"plug": "zapper", "inputs": [[60, "g:120,80+g:fire", 6]]});
+    let r = captured(&cores, Some(&script), &["--seconds", "6", "--at", "300"]);
+    assert_eq!((&r["recipe"]["plug"], r["recipe"].get("joystick")), (&json!("zapper"), None));
+    assert_eq!(disc::verify::script(&r["recipe"]).unwrap()["plug"], "zapper");
+}
+
 /// A player that goes with the test, however it ends.
 struct Player(Child);
 

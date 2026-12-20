@@ -83,6 +83,8 @@ pub struct System {
     pub programs_dat: &'static str,
     /// The device plugged into port 1 for a game that needs a joystick (a script's "joystick").
     pub joystick: u32,
+    /// What a script may plug into port 1 in place of a pad (its "plug"): a name and the device.
+    pub plugs: &'static [(&'static str, u32)],
     /// Two spots near the mouse pointer a poke clicks, when no pair answered (Session::poke).
     pub clicks: &'static [(i32, i32)],
     /// Written into the core's folder before it loads.
@@ -137,6 +139,7 @@ const BASE: System = System {
     clock: "",
     programs_dat: "",
     joystick: 0,
+    plugs: &[],
     clicks: &[],
     files: &[],
     border: 0,
@@ -196,6 +199,9 @@ const ALL: [System; 6] = [
         extensions: &[".nes"],
         options: &[("fceumm_overscan_v_top", "0"), ("fceumm_overscan_v_bottom", "0"), ("fceumm_palette", "default")],
         lists: &["Nintendo - Nintendo Entertainment System"],
+        // FCEUmm's Zapper and Power Pad, sides A and B. The mat's twelve buttons are the keys
+        // qwer, asdf and zxcv, a row each.
+        plugs: &[("zapper", (1 << 8) | 2), ("mat-a", (1 << 8) | 3), ("mat-b", (2 << 8) | 3)],
         menus: true,
         title_first: true,
         search: true,

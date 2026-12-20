@@ -11,6 +11,7 @@
 //! - `type:HELLO` types. `click`, `rclick`, `dclick` press the mouse where it is, `p:X,Y`, `c:X,Y`,
 //!   `r:X,Y` and `d:X,Y` send it to a place first (in a picture 256 wide and 192 high) and then do
 //!   nothing, click, click right or click twice; `by:X,Y` moves it.
+//! - `g:120,80` shoots the light gun at that pixel of the picture (a script's "plug": "zapper").
 //! - `auto:30/6:right,up,left,down:ctrl,space` plays on by itself for 30 seconds with six pictures:
 //!   each way held a second in turn, each button tapped twice a second.
 //! - `back:FRAME` goes back to the last state at or before that frame.
@@ -196,6 +197,14 @@ impl<M: Machine> Play<M> {
             let (x, y) = pair(at)?;
             self.mouse(x, y)?;
             return self.run(4, 0);
+        }
+        if let Some(at) = step.strip_prefix("g:").filter(|s| !s.starts_with("fire")) {
+            let (x, y) = pair(at)?;
+            let aim = format!("g:{},{}", x.max(0.0).round(), y.max(0.0).round());
+            // Aimed before the shot and after it: a game looks for its target a few frames on.
+            self.hold(self.line.at + 1, &buttons(&aim)?, 24);
+            self.hold(self.line.at + 5, "g:fire", 6);
+            return self.run(26, 0);
         }
         if let Some(spec) = step.strip_prefix("auto:") {
             return self.auto(spec);

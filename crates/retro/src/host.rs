@@ -11,7 +11,9 @@ use std::ffi::{c_char, c_uint, c_void, CStr, CString};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use crate::controls::{DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_MOUSE, JOYPAD_MASK, MOUSE_X, MOUSE_Y};
+use crate::controls::{
+    DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_AWAY, GUN_TRIGGER, GUN_X, GUN_Y, JOYPAD_MASK, MOUSE_X, MOUSE_Y,
+};
 use crate::ffi::*;
 
 pub const PORTS: usize = 8;
@@ -23,6 +25,9 @@ pub struct Input {
     pub mouse: [u8; PORTS],
     pub keys: BTreeSet<u32>,
     pub moved: (i16, i16),
+    /// The pixel the light gun in port 1 points at, or none of the picture.
+    pub aim: Option<(u32, u32)>,
+    pub trigger: bool,
 }
 
 #[derive(Default)]
@@ -255,9 +260,23 @@ pub extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: 
             (0, _) => i.moved.1,
             _ => 0,
         },
+        DEVICE_LIGHTGUN if port == 1 => match (id, i.aim) {
+            (GUN_TRIGGER, _) => i.trigger as i16,
+            (GUN_AWAY, at) => at.is_none() as i16,
+            (GUN_X, Some((x, _))) => across(x, h.width),
+            (GUN_Y, Some((_, y))) => across(y, h.height),
+            _ => 0,
+        },
         DEVICE_MOUSE if port < PORTS && id < 8 => (i.mouse[port] >> id & 1) as i16,
         _ => 0,
     }
+}
+
+/// The middle of pixel `at` of `size`, where a light gun's axis runs from -0x7fff to 0x7fff.
+fn across(at: u32, size: u32) -> i16 {
+    let size = size.max(1) as i64;
+    let at = (at as i64).min(size - 1);
+    ((2 * at + 1) * 0x7fff / size - 0x7fff) as i16
 }
 
 pub extern "C" fn audio_sample(_l: i16, _r: i16) {}
@@ -395,5 +414,17 @@ mod tests {
         assert_eq!(h.option("k"), Some("b".into()));
         assert_eq!(h.option("q"), Some("x".into()));
         assert_eq!(h.option("none"), None);
+    }
+
+    #[test]
+    fn test_the_gun_points_at_a_pixel() {
+        // FCEUmm's own sum, back to the pixel (get_mouse_input).
+        let back = |v: i16, most: i32| (v as i32 + 0x7FFF - 1) * most / ((0x7FFF - 1) * 2);
+        for x in [0, 1, 127, 128, 254] {
+            assert_eq!(back(across(x, 256), 256), x as i32);
+        }
+        for y in [0, 119, 238] {
+            assert_eq!(back(across(y, 240), 240), y as i32);
+        }
     }
 }

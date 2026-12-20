@@ -40,7 +40,7 @@ pub const KINDS: [&str; 2] = ["title", "snap"];
 pub const MOST_TAKES: usize = 12;
 /// What a recipe says about how the game ran beyond its options and presses; the run here
 /// must say the same.
-pub const RAN: [&str; 9] = ["runner", "core", "core_commit", "content_name", "pads", "wiring", "clock", "disks", "joystick"];
+pub const RAN: [&str; 10] = ["runner", "core", "core_commit", "content_name", "pads", "wiring", "clock", "disks", "joystick", "plug"];
 
 /// `n` lower-case hex digits.
 pub fn is_hex(s: &str, n: usize) -> bool {
@@ -272,7 +272,7 @@ pub fn problems(sub: &Value, pins: &BTreeMap<String, Pin>) -> Vec<String> {
 /// A recipe as the script that runs it again (run::read_script's shape): its options, its
 /// presses, and for a DOS game the program it started, when a program or a script started it (a
 /// game's own dosbox.conf, DOSBOX.BAT or a floppy booted are chosen again by the same rules from
-/// the same files), and its joystick. An error on one that can't be.
+/// the same files), and its joystick or what else was plugged in. An error on one that can't be.
 pub fn script(recipe: &Value) -> Result<Value, String> {
     let options = recipe.get("options");
     let options_ok = options.and_then(Value::as_object).is_some_and(|o| o.values().all(Value::is_string));
@@ -307,6 +307,9 @@ pub fn script(recipe: &Value) -> Result<Value, String> {
     }
     if truthy(recipe.get("joystick")) {
         out["joystick"] = true.into();
+    }
+    if let Some(plug) = recipe.get("plug") {
+        out["plug"] = plug.clone();
     }
     Ok(out)
 }

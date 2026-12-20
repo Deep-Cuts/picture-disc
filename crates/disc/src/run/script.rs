@@ -26,6 +26,9 @@ pub struct Script {
     pub start: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub joystick: bool,
+    /// What is in port 1 in place of a pad (System.plugs): a light gun, a mat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plug: Option<String>,
     /// DOS command lines run before the start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub first: Vec<String>,
@@ -55,14 +58,17 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-const KEYS: [&str; 11] = ["options", "inputs", "note", "start", "joystick", "first", "cd", "seconds", "title", "snaps", "beside"];
-const ONLY: &str = "a script has only options, inputs, a start, a joystick and a note, and first, cd, seconds, title, snaps and beside";
+const KEYS: [&str; 12] = ["options", "inputs", "note", "start", "joystick", "plug", "first", "cd", "seconds", "title", "snaps", "beside"];
+const ONLY: &str =
+    "a script has only options, inputs, a start, a joystick, a plug and a note, and first, cd, seconds, title, snaps and beside";
 
 /// A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}, and for a
 /// DOS game "start", the program to start ("GAMES\KILO\KILO.BAT", any arguments after it, or
 /// "D:\GAME.EXE" on its CD image; dos::start), and "joystick": true to plug in a joystick (the
 /// second pad, "2:right", "2:b"; System.joystick). A DOS input may click and move the mouse
-/// ("m:click", "m:x12"; retro::controls).
+/// ("m:click", "m:x12"; retro::controls). "plug" names what an NES game has in port 1 in place
+/// of a pad (System.plugs): "zapper", which "g:120,80" aims and "g:fire" shoots, or the Power
+/// Pad's "mat-a" or "mat-b", whose buttons are keys.
 ///
 /// "first" lists DOS commands to run from C:\ before the start, which may then be a program they
 /// made (an archive that unpacks itself, an installer), and "cd" makes a CD of the dump's files
@@ -88,6 +94,11 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
     if m.get("beside").is_some_and(|b| !b.is_boolean()) {
         return Err("a script's beside is true or false".into());
     }
+    let plug = match m.get("plug") {
+        None => None,
+        Some(Value::String(p)) if !p.is_empty() => Some(p.clone()),
+        Some(_) => return Err("a script's plug names what is in port 1".into()),
+    };
     let beside = takes::truthy(m.get("beside"));
     if beside && !m.contains_key("title") && !m.contains_key("snaps") {
         return Err("a script beside the rules needs a title or snaps: the frames it adds".into());
@@ -120,6 +131,9 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
             return Err(bad());
         }
         for b in buttons.split('+') {
+            if b.starts_with("g:") && plug.as_deref() != Some("zapper") {
+                return Err(format!("'{b}' is the light gun's: the script needs \"plug\": \"zapper\""));
+            }
             if retro::control(b).is_none() {
                 return Err(format!(
                     "no such button '{b}': a RetroPad button (b, start, ...), 2: and one for the second pad, or k: and a key (k:s, k:return)"
@@ -147,6 +161,7 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
         note: m.get("note").map_or(String::new(), py_str),
         start,
         joystick: takes::truthy(m.get("joystick")),
+        plug,
         first,
         cd,
         seconds,
@@ -207,6 +222,9 @@ impl Script {
         if self.joystick {
             v["joystick"] = true.into();
         }
+        if let Some(p) = &self.plug {
+            v["plug"] = p.clone().into();
+        }
         if !self.first.is_empty() {
             v["first"] = self.first.clone().into();
         }
@@ -261,11 +279,16 @@ mod tests {
             json!({"beside": true}),
             json!({"beside": 1, "snaps": [600]}),
             json!({"snaps": 600}),
+            json!({"plug": true}),
+            json!({"inputs": [[60, "g:fire", 6]]}),
+            json!({"plug": "zapper", "inputs": [[60, "g:9", 6]]}),
         ] {
             assert!(read_script(&bad).is_err(), "{bad}");
         }
         assert_eq!(read_script(&json!({})).unwrap().snaps, None);
         let v = json!({"options": {}, "inputs": [], "note": "", "snaps": [600], "beside": true});
+        assert_eq!(read_script(&v).unwrap().to_value(), v);
+        let v = json!({"options": {}, "inputs": [[60, "g:120,80+g:fire", 6]], "note": "", "plug": "zapper"});
         assert_eq!(read_script(&v).unwrap().to_value(), v);
     }
 }

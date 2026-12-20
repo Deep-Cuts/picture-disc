@@ -3,6 +3,7 @@
 pub const DEVICE_JOYPAD: u32 = 1;
 pub const DEVICE_MOUSE: u32 = 2;
 pub const DEVICE_KEYBOARD: u32 = 3;
+pub const DEVICE_LIGHTGUN: u32 = 4;
 /// A disk swap is held like a button: "d:2" takes the disk out and picks the second
 /// image (from 1, as sides are counted) while held, and puts it in on the first frame
 /// it isn't (Core::run). Not a libretro device: the core is never asked for it.
@@ -11,6 +12,10 @@ pub const DEVICE_DISK: u32 = 0x100;
 pub const JOYPAD_MASK: u32 = 256;
 pub const MOUSE_X: u32 = 0;
 pub const MOUSE_Y: u32 = 1;
+pub const GUN_TRIGGER: u32 = 2;
+pub const GUN_X: u32 = 13;
+pub const GUN_Y: u32 = 14;
+pub const GUN_AWAY: u32 = 15;
 /// The most a mouse move name may move in one frame.
 pub const MOVE_MOST: i32 = 4096;
 
@@ -98,7 +103,8 @@ fn key(name: &str) -> Option<u32> {
 /// What a held name stands for: a RetroPad button is pad 1's ("b"); "2:b" is pad 2's;
 /// "k:s" the keyboard's S key; "m:click" and "m:rclick" the mouse's buttons; "m:x12" and
 /// "m:y-8" move the mouse that far each frame they are held, and stand for its X or Y
-/// axis; "d:2" swaps in the second disk image. None when the name is none of these.
+/// axis; "g:120,80" aims the light gun in port 1 at that pixel of the picture and "g:fire"
+/// pulls its trigger; "d:2" swaps in the second disk image. None when the name is none of these.
 pub fn control(name: &str) -> Option<Control> {
     let c = |port, device, id| Some(Control { port, device, id });
     if let Some(k) = name.strip_prefix("k:") {
@@ -113,6 +119,10 @@ pub fn control(name: &str) -> Option<Control> {
                 c(0, DEVICE_MOUSE, if dx != 0 { MOUSE_X } else { MOUSE_Y })
             }
         };
+    }
+    if let Some(g) = name.strip_prefix("g:") {
+        let id = if g == "fire" { GUN_TRIGGER } else { aim(name).map(|_| GUN_X)? };
+        return c(1, DEVICE_LIGHTGUN, id);
     }
     if let Some(b) = name.strip_prefix("2:") {
         return c(1, DEVICE_JOYPAD, button(b)?);
@@ -143,6 +153,13 @@ pub fn moves(name: &str) -> Option<(i32, i32)> {
     Some(if axis == "x" { (n as i32, 0) } else { (0, n as i32) })
 }
 
+/// The pixel of the picture a light gun name ("g:120,80") aims at. None for anything else.
+pub fn aim(name: &str) -> Option<(u32, u32)> {
+    let (x, y) = name.strip_prefix("g:")?.split_once(',')?;
+    let number = |s: &str| (s.len() <= 4 && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok());
+    Some((number(x)??, number(y)??))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,10 +175,14 @@ mod tests {
         assert_eq!(control("m:x12").map(|c| c.id), Some(MOUSE_X));
         assert_eq!(control("m:y-8").map(|c| c.id), Some(MOUSE_Y));
         assert_eq!(control("d:2"), Some(Control { port: 0, device: DEVICE_DISK, id: 2 }));
-        for bad in ["d:0", "d:x", "d:", "d:100", "k:nope", "m:wheel", "k:F1", "m:x0", "m:x4097", "m:z1", "q", "2:k", "k:", "m:x-0", "m:x01"]
-        {
+        for bad in [
+            "d:0", "d:x", "d:", "d:100", "k:nope", "m:wheel", "k:F1", "m:x0", "m:x4097", "m:z1", "q", "2:k", "k:", "m:x-0", "m:x01", "g:",
+            "g:5", "g:-1,5", "g:1,2,3", "g:up",
+        ] {
             assert_eq!(control(bad), None, "{bad}");
         }
+        assert_eq!(control("g:fire"), Some(Control { port: 1, device: DEVICE_LIGHTGUN, id: GUN_TRIGGER }));
+        assert_eq!((control("g:120,80").map(|c| c.id), aim("g:120,80")), (Some(GUN_X), Some((120, 80))));
         assert_eq!(moves("m:x-4096"), Some((-4096, 0)));
         assert_eq!((moves("m:x12"), moves("m:y-8")), (Some((12, 0)), Some((0, -8))));
         assert_eq!(control("m:rclick").map(|c| (c.device, c.id)), Some((DEVICE_MOUSE, 3)));

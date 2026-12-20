@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::clock;
-use crate::controls::{control, moves, Control, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_MOUSE};
+use crate::controls::{
+    aim, control, moves, Control, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_TRIGGER,
+};
 use crate::ffi::*;
 use crate::host::{self, host, NOW, PORTS};
 
@@ -258,9 +260,9 @@ impl Core {
         self.clock
     }
 
-    /// Whether any port was plugged in as another controller (Setup::devices).
-    pub fn has_devices(&self) -> bool {
-        !self.devices.is_empty()
+    /// The controller plugged into a port in place of its own (Setup::devices).
+    pub fn plugged(&self, port: u32) -> Option<u32> {
+        self.devices.get(&port).copied()
     }
 
     /// The pixel format the core chose.
@@ -412,6 +414,7 @@ impl Core {
         }
         self.moved = moved;
         host().input.moved = moved;
+        host().input.aim = names.iter().find_map(|n| aim(n));
         self.last_buttons = buttons;
         let keyboard = host().keyboard;
         if let Some(kb) = keyboard {
@@ -442,6 +445,7 @@ impl Core {
         }
         publish(&BTreeSet::new());
         host().input.moved = (0, 0);
+        host().input.aim = None;
         self.moved = (0, 0);
         Ok(())
     }
@@ -663,6 +667,7 @@ fn publish(held: &BTreeSet<Control>) {
     let i = &mut h.input;
     i.pads = [0; PORTS];
     i.mouse = [0; PORTS];
+    i.trigger = false;
     i.keys.clear();
     for c in held {
         let port = c.port as usize;
@@ -674,6 +679,7 @@ fn publish(held: &BTreeSet<Control>) {
             }
             DEVICE_JOYPAD if port < PORTS && c.id < 16 => i.pads[port] |= 1 << c.id,
             DEVICE_MOUSE if port < PORTS && c.id < 8 => i.mouse[port] |= 1 << c.id,
+            DEVICE_LIGHTGUN => i.trigger |= c.id == GUN_TRIGGER,
             _ => {}
         }
     }

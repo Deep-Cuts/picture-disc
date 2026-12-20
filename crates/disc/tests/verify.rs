@@ -176,6 +176,8 @@ fn test_a_dos_recipe_starts_what_it_started() {
     let r = recipe(json!([]), &pin(), json!({"start": {"how": "conf", "path": "", "args": ""}, "joystick": true}));
     assert!(verify::script(&r).unwrap().get("start").is_none()); // the same rules choose it again
     assert_eq!(verify::script(&r).unwrap()["joystick"], true);
+    let r = recipe(json!([[60, "g:120,80+g:fire", 6]]), &pin(), json!({"plug": "zapper"}));
+    assert_eq!(verify::script(&r).unwrap()["plug"], "zapper");
 }
 
 // -- VerifyTest -----------------------------------------------------------------------

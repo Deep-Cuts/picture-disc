@@ -32,5 +32,18 @@ has them play as ever, then runs the script from power-on and puts its frames in
 The takes the rules made before come out the same, so marks on them hold. The report has the
 script's presses under `lines.script`, and each named take says `by hand`.
 
+## A light gun or a mat
+
+Some NES games can't be started with a pad. A script's `plug` puts something else in port 1:
+
+- `"plug": "zapper"` is the light gun. `g:120,80` aims it at that pixel of the picture and `g:fire`
+  pulls the trigger. A game looks for its target a few frames after the shot, so the aim must stay:
+  the player's step `g:120,80` aims, fires and stays there. A start menu often takes any shot.
+- `"plug": "mat-a"` and `"mat-b"` are the Power Pad's sides. Its buttons are keys, a row each: 1 to 4
+  are `k:q k:w k:e k:r`, 5 to 8 `k:a k:s k:d k:f`, 9 to 12 `k:z k:x k:c k:v`. All the games
+  met so far want side B.
+
+The pad in port 0 works beside either. The recipe holds `plug`, so a take can be made again.
+
 Scripts live in the work folder, `scripts/<system>/<sha1>.json`: they name the owner's files. A script
 newer than a game's report has the next batch capture it again.
