@@ -466,6 +466,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     let here = std::env::current_dir().map_err(Failure::io)?;
     let moment = if system.clock.is_empty() { None } else { timegm(system.clock) };
+    if script.as_ref().is_some_and(|s| s.beside) && walk::walk_of(system.id).is_some() {
+        return Err(Failure::Other(format!("ValueError: a script beside the rules is for a pad game, not {}", system.name)));
+    }
     let joystick = script.as_ref().is_some_and(|s| s.joystick);
     if joystick && system.joystick == 0 {
         return Err(Failure::Other(format!("ValueError: a script's joystick is for DOS, not {}", system.name)));
@@ -879,6 +882,19 @@ pub fn picked(
             let inputs = w.inputs.clone();
             (result, lines, width, "walk", inputs)
         }
+        (None, Some(s)) if s.beside => {
+            let boot = ((system.seconds * ran.av.fps).round_ties_even() as u64).max(1);
+            let (mut result, mut lines) = pick::pad(&mut session, boot, &screens)?;
+            let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
+            session.power_on(lines.iter().find(|l| l.name == "boot"))?;
+            let mut line = pick::Line::with_pressed("script", held(&s.inputs));
+            session.extend(&mut line, total, None, None)?;
+            for (kind, frames) in [("title", &s.title), ("snap", &s.snaps)] {
+                pick::hand::choose(&mut session, &line, &mut result, kind, frames.as_deref().unwrap_or(&[]), true)?;
+            }
+            lines.push(line);
+            (result, lines, None, "play", inputs)
+        }
         (None, Some(s)) => {
             let presses: Vec<pick::Press> = s.inputs.iter().map(|(f, b, h)| pick::Press::new(*f, b, *h)).collect();
             let mut line = pick::Line::with_pressed("script", held(&s.inputs));
@@ -890,7 +906,7 @@ pub fn picked(
             };
             for (kind, frames) in [("title", &s.title), ("snap", &s.snaps)] {
                 if let Some(f) = frames {
-                    pick::hand::choose(&mut session, &lines[0], &mut result, kind, f)?;
+                    pick::hand::choose(&mut session, &lines[0], &mut result, kind, f, false)?;
                 }
             }
             (result, lines, width, "script", presses)
@@ -998,7 +1014,7 @@ pub fn picked(
     // Every other line's presses from power-on, so a take on it can be made again (take_recipe).
     let own = if walker.is_some() {
         "walk"
-    } else if script.is_some() {
+    } else if script.is_some_and(|s| !s.beside) {
         "script"
     } else {
         "played"

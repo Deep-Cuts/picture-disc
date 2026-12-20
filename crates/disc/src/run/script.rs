@@ -40,6 +40,10 @@ pub struct Script {
     pub title: Option<Vec<u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snaps: Option<Vec<u64>>,
+    /// Put those frames in front of what the rules pick on a pad game's own lines, in place of
+    /// running the script alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beside: bool,
 }
 
 fn py_str(v: &Value) -> String {
@@ -51,8 +55,8 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-const KEYS: [&str; 10] = ["options", "inputs", "note", "start", "joystick", "first", "cd", "seconds", "title", "snaps"];
-const ONLY: &str = "a script has only options, inputs, a start, a joystick and a note, and first, cd, seconds, title and snaps";
+const KEYS: [&str; 11] = ["options", "inputs", "note", "start", "joystick", "first", "cd", "seconds", "title", "snaps", "beside"];
+const ONLY: &str = "a script has only options, inputs, a start, a joystick and a note, and first, cd, seconds, title, snaps and beside";
 
 /// A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}, and for a
 /// DOS game "start", the program to start ("GAMES\KILO\KILO.BAT", any arguments after it, or
@@ -64,7 +68,8 @@ const ONLY: &str = "a script has only options, inputs, a start, a joystick and a
 /// made (an archive that unpacks itself, an installer), and "cd" makes a CD of the dump's files
 /// ({"folder": "CD", "label": "GAME"}, "" for all of them) and puts it in drive D (dos/iso.rs).
 /// "seconds" is how long to run, and "title" and "snaps" are the frames to take as the title and
-/// the gameplay, chosen by eye: frames from power-on, on a sample (every SAMPLE).
+/// the gameplay, chosen by eye: frames from power-on, on a sample (every SAMPLE). "beside": true,
+/// for a pad game, puts them in front of what the rules pick when they play it themselves.
 ///
 /// `frame` is the first frame (from 1) the buttons are held on and `hold` how many frames they
 /// stay down. An error on anything else, so a typo fails the capture instead of quietly
@@ -79,6 +84,13 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
     }
     if m.get("joystick").is_some_and(|j| !j.is_boolean()) {
         return Err("a script's joystick is true or false".into());
+    }
+    if m.get("beside").is_some_and(|b| !b.is_boolean()) {
+        return Err("a script's beside is true or false".into());
+    }
+    let beside = takes::truthy(m.get("beside"));
+    if beside && !m.contains_key("title") && !m.contains_key("snaps") {
+        return Err("a script beside the rules needs a title or snaps: the frames it adds".into());
     }
     let mut options = BTreeMap::new();
     match m.get("options") {
@@ -140,6 +152,7 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
         seconds,
         title: frames(m.get("title"), "title")?,
         snaps: frames(m.get("snaps"), "snaps")?,
+        beside,
     })
 }
 
@@ -208,6 +221,9 @@ impl Script {
                 v[k] = f.clone().into();
             }
         }
+        if self.beside {
+            v["beside"] = true.into();
+        }
         v
     }
 
@@ -242,10 +258,14 @@ mod tests {
             json!({"seconds": 0}),
             json!({"seconds": 5000}),
             json!({"title": [601]}),
+            json!({"beside": true}),
+            json!({"beside": 1, "snaps": [600]}),
             json!({"snaps": 600}),
         ] {
             assert!(read_script(&bad).is_err(), "{bad}");
         }
         assert_eq!(read_script(&json!({})).unwrap().snaps, None);
+        let v = json!({"options": {}, "inputs": [], "note": "", "snaps": [600], "beside": true});
+        assert_eq!(read_script(&v).unwrap().to_value(), v);
     }
 }

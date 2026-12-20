@@ -35,23 +35,33 @@ fn by_hand<M: Machine>(session: &mut Session<M>, line: &Line, kind: &'static str
     })
 }
 
-/// Put the frames a script names in `picked` in place of the rules' own of that kind.
+/// Put the frames a script names in `picked`: in place of the rules' own of that kind, or with
+/// `beside` in front of them.
 pub fn choose<M: Machine>(
     session: &mut Session<M>,
     line: &Line,
     picked: &mut Picked,
     kind: &'static str,
     frames: &[u64],
+    beside: bool,
 ) -> Result<(), Error> {
-    picked.takes.retain(|t| t.kind != kind);
-    picked.rejects.retain(|t| t.kind != kind);
-    let mut turned_down = Vec::new();
-    for &frame in frames {
-        let t = by_hand(session, line, kind, 1 + picked.takes.iter().filter(|t| t.kind == kind).count(), frame)?;
-        if t.reasons.is_empty() { &mut picked.takes } else { &mut turned_down }.push(t);
+    if !beside {
+        picked.takes.retain(|t| t.kind != kind);
+        picked.rejects.retain(|t| t.kind != kind);
     }
+    let (mut kept, mut turned_down): (Vec<Take>, Vec<Take>) = Default::default();
+    for &frame in frames {
+        let t = by_hand(session, line, kind, 1 + kept.len(), frame)?;
+        if t.reasons.is_empty() { &mut kept } else { &mut turned_down }.push(t);
+    }
+    // The same picture may be among the rules' own, of either kind.
+    picked.takes.retain(|t| !kept.iter().any(|k| k.id() == t.id()));
+    picked.takes.splice(0..0, kept);
     picked.rejects.extend(turned_down);
     picked.takes.sort_by_key(|t| t.kind != "title");
+    for (rank, t) in picked.takes.iter_mut().filter(|t| t.kind == kind).enumerate() {
+        t.rank = rank + 1;
+    }
     let kept: Vec<String> = picked.takes.iter().map(|t| t.id().to_string()).collect();
     picked.rejects.retain(|t| !kept.iter().any(|k| k == t.id()));
     Ok(())

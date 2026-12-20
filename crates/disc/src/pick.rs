@@ -582,6 +582,12 @@ impl<M: Machine> Session<M> {
         kept.map_err(|e| Error::Other(format!("OSError: {e}")))
     }
 
+    /// The machine as it was before its first frame, as `boot`, a line from there, saved it.
+    pub fn power_on(&mut self, boot: Option<&Line>) -> Result<(), Error> {
+        let state = boot.and_then(|l| l.states.get(&0)).ok_or_else(|| missing(0))?;
+        self.restore_state(state)
+    }
+
     /// A line that shares `line`'s frames up to `frame` and has one sample, on `frame`, which
     /// need not be a sample frame: the moment a loading screen showed (zx::Watch). `state` is
     /// the core's state the frame before (Fuse's from a tape still loading don't restore, so
