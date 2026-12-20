@@ -92,3 +92,20 @@ come up short.
 
 That gave 4,140 games to review: 2,085 with a title and real play, 1,168 with real play and no title, and 887 without
 real play. They come in that order. The other 212 had nothing to show and wait for another capture.
+
+## ZX Spectrum (2026-12-20)
+
+7,785 of 8,123 games had pictures to show. One copy a game was picked first, 49 batches of 20 sheets, and then the 1,609
+games short of a title or real play whose second copy could fill the gap, 11 batches. The second copy was the better one
+for 464 games. Added for these sheets:
+
+- A BASIC listing, BASIC's own messages and a tape's "Program:" and "Bytes:" lines are never picked.
+- Real play can be a few characters on one color. A management game's team table or office is play too.
+- A magazine on tape has its own menu, and its name is not the title of the game inside.
+
+Looking at all 5,667 titles found 8 wrong ones: a publisher's logo, a magazine's menu, or another game's name. Of about
+2,500 first gameplay picks looked at, none showed the wrong game. Pictures the sheets left out gave play for 35 games and
+5 titles, so for this machine they matter less than another copy does.
+
+That gave 7,654 games to review: 4,389 with a title and real play, 1,786 with real play and no title, and 1,479 without
+real play, in that order. The other 469 had nothing to show and wait for another capture.
