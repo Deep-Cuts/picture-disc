@@ -761,7 +761,7 @@ mod tests {
             let lit = self.typed + usize::from(self.t / FLASH % 2 == 1);
             (200..208).for_each(|y| px[y * 320 + 32..][..8 * lit].fill(0));
             let data: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
-            Some(f(&Frame { width: 320, height: 240, pitch: 1280, format: retro::PIXEL_XRGB8888, data: &data }))
+            Some(f(&Frame { width: 320, height: 240, pitch: 1280, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &data }))
         }
 
         fn ram(&self) -> Option<&[u8]> {

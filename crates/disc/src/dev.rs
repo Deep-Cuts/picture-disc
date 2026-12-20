@@ -289,7 +289,7 @@ pub fn bench(files: &[PathBuf], system: &System, format: u32, budget: f64) -> Re
         let (w, h, px) = read_png(&data).map_err(|e| format!("{}: {e}", file.display()))?;
         let raw = raw_frame(&px, format);
         let size = if format == PIXEL_XRGB8888 { 4 } else { 2 };
-        let frame = Frame { width: w as u32, height: h as u32, pitch: w * size, format, data: &raw };
+        let frame = Frame { width: w as u32, height: h as u32, pitch: w * size, format, aspect: 0.0, data: &raw };
         let view = View::of(frame.width, frame.height, system.halve, system.inner);
         let whole = pixels::to_rgb(&frame, 1)?;
         let mut sampler = Sampler::default();
@@ -357,7 +357,7 @@ mod tests {
         for format in [PIXEL_XRGB8888, PIXEL_RGB565, PIXEL_0RGB1555] {
             let raw = raw_frame(&px, format);
             let size = raw.len() / px.len();
-            let f = Frame { width: 3, height: 2, pitch: 3 * size, format, data: &raw };
+            let f = Frame { width: 3, height: 2, pitch: 3 * size, format, aspect: 0.0, data: &raw };
             assert_eq!(pixels::to_rgb(&f, 1).unwrap(), px, "format {format}");
         }
     }

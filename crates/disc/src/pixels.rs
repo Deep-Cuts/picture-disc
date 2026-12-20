@@ -1034,28 +1034,28 @@ mod tests {
             }
             data.extend([0x99; 8]);
         }
-        let f = Frame { width: 2, height: 2, pitch: 16, format: PIXEL_XRGB8888, data: &data };
+        let f = Frame { width: 2, height: 2, pitch: 16, format: PIXEL_XRGB8888, aspect: 0.0, data: &data };
         assert_eq!(to_rgb(&f, 1).unwrap(), vec![0x123456, 0xABCDEF, 0x000000, 0xFFFFFF]);
     }
 
     #[test]
     fn test_rgb565() {
         let (data, w, h, pitch) = frame16(PIXEL_RGB565, &[&[0xFFFF, 0xF800, 0x07E0, 0x001F, 0x0000]], 2);
-        let f = Frame { width: w, height: h, pitch, format: PIXEL_RGB565, data: &data };
+        let f = Frame { width: w, height: h, pitch, format: PIXEL_RGB565, aspect: 0.0, data: &data };
         assert_eq!(to_rgb(&f, 1).unwrap(), vec![0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x000000]);
     }
 
     #[test]
     fn test_0rgb1555() {
         let (data, w, h, pitch) = frame16(PIXEL_0RGB1555, &[&[0x7FFF, 0x7C00, 0x03E0, 0x001F, 0x4210]], 0);
-        let f = Frame { width: w, height: h, pitch, format: PIXEL_0RGB1555, data: &data };
+        let f = Frame { width: w, height: h, pitch, format: PIXEL_0RGB1555, aspect: 0.0, data: &data };
         assert_eq!(to_rgb(&f, 1).unwrap(), vec![0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0x848484]);
     }
 
     #[test]
     fn test_unknown_format() {
         let data = [0u8; 4];
-        assert!(to_rgb(&Frame { width: 1, height: 1, pitch: 4, format: 7, data: &data }, 1).is_err());
+        assert!(to_rgb(&Frame { width: 1, height: 1, pitch: 4, format: 7, aspect: 0.0, data: &data }, 1).is_err());
     }
 
     #[test]
@@ -1063,7 +1063,7 @@ mod tests {
         // A frame 5 wide read at every second pixel: columns 0, 2, 4 of rows 0 and 2.
         let px: Vec<u16> = (0..15).collect();
         let data: Vec<u8> = px.iter().flat_map(|p| p.to_ne_bytes()).collect();
-        let f = Frame { width: 5, height: 3, pitch: 10, format: PIXEL_RGB565, data: &data };
+        let f = Frame { width: 5, height: 3, pitch: 10, format: PIXEL_RGB565, aspect: 0.0, data: &data };
         let want: Vec<u32> = [0u32, 2, 4, 10, 12, 14].iter().map(|&p| rgb565(p)).collect();
         assert_eq!(to_rgb(&f, 2).unwrap(), want);
         let view = View::of(5, 3, 4, None);
@@ -1074,7 +1074,7 @@ mod tests {
     fn a_view_inside_the_border() {
         let px: Vec<u32> = (0..48).collect();
         let data: Vec<u8> = px.iter().flat_map(|p| p.to_ne_bytes()).collect();
-        let f = Frame { width: 8, height: 6, pitch: 32, format: PIXEL_XRGB8888, data: &data };
+        let f = Frame { width: 8, height: 6, pitch: 32, format: PIXEL_XRGB8888, aspect: 0.0, data: &data };
         let view = View::of(8, 6, 0, Some((4, 2)));
         let mut s = Sampler::default();
         s.read(&f, view).unwrap();

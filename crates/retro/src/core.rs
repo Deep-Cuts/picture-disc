@@ -47,6 +47,7 @@ pub struct Frame<'a> {
     pub height: u32,
     pub pitch: usize,
     pub format: u32,
+    pub aspect: f32,
     pub data: &'a [u8],
 }
 
@@ -300,7 +301,7 @@ impl Core {
             return None;
         }
         assert!(!h.stale, "a frame run unread was read");
-        Some(f(&Frame { width: h.width, height: h.height, pitch: h.pitch, format: h.frame_format, data: &h.frame }))
+        Some(f(&Frame { width: h.width, height: h.height, pitch: h.pitch, format: h.frame_format, aspect: h.frame_aspect, data: &h.frame }))
     }
 
     /// Load a game: from memory, or for a core that needs a path, `fullpath`, which the
@@ -328,6 +329,10 @@ impl Core {
             if !(self.api.load_game)(info) {
                 return err("core refused the game");
             }
+            let mut av = SystemAvInfo::default();
+            (self.api.get_system_av_info)(&mut av);
+            let ar = av.geometry.aspect_ratio;
+            host().aspect = if ar.is_finite() && ar > 0.0 { ar } else { 0.0 };
             (self.api.set_controller_port_device)(0, DEVICE_JOYPAD);
             for (&port, &device) in &self.devices {
                 (self.api.set_controller_port_device)(port, device);

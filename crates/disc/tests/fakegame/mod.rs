@@ -127,7 +127,7 @@ impl Machine for Game {
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
         let data = self.data.as_ref()?;
-        Some(f(&Frame { width: W as u32, height: H as u32, pitch: W * 4, format: retro::PIXEL_XRGB8888, data }))
+        Some(f(&Frame { width: W as u32, height: H as u32, pitch: W * 4, format: retro::PIXEL_XRGB8888, aspect: 0.0, data }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

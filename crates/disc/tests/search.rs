@@ -87,7 +87,7 @@ impl Machine for Quest {
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
-        Some(f(&Frame { width: W as u32, height: H as u32, pitch: W * 4, format: retro::PIXEL_XRGB8888, data: &self.shown() }))
+        Some(f(&Frame { width: W as u32, height: H as u32, pitch: W * 4, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &self.shown() }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

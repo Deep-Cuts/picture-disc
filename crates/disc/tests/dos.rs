@@ -882,7 +882,7 @@ impl Machine for Upright {
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
-        Some(f(&Frame { width: WIDE as u32, height: 200, pitch: WIDE * 4, format: retro::PIXEL_XRGB8888, data: &self.shown }))
+        Some(f(&Frame { width: WIDE as u32, height: 200, pitch: WIDE * 4, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &self.shown }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

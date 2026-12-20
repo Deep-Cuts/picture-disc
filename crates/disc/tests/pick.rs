@@ -539,7 +539,7 @@ impl pick::Machine for Menus {
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
-        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, data: &self.shown() }))
+        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &self.shown() }))
     }
 
     fn ram(&self) -> Option<&[u8]> {
@@ -619,7 +619,7 @@ impl pick::Machine for Quits {
     fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
         static BLACK: [u8; 160 * 100 * 4] = [0; 160 * 100 * 4];
         let data = if self.over { &BLACK[..] } else { &self.title };
-        Some(f(&retro::Frame { width: 160, height: 100, pitch: 640, format: retro::PIXEL_XRGB8888, data }))
+        Some(f(&retro::Frame { width: 160, height: 100, pitch: 640, format: retro::PIXEL_XRGB8888, aspect: 0.0, data }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

@@ -171,7 +171,7 @@ fn see(w: &mut Watch, f: u64, s: &Shown, state: &[u8]) -> bool {
     if w.done(f) {
         return false;
     }
-    w.look(&Frame { width: s.width as u32, height: s.height as u32, pitch: s.width * 2, format: 2, data: &s.data });
+    w.look(&Frame { width: s.width as u32, height: s.height as u32, pitch: s.width * 2, format: 2, aspect: 0.0, data: &s.data });
     w.keep(f, Some(state.to_vec()));
     true
 }
@@ -630,7 +630,7 @@ impl Machine for Game {
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
-        self.frame.as_ref().map(|data| f(&Frame { width: 256, height: 192, pitch: 1024, format: 1, data }))
+        self.frame.as_ref().map(|data| f(&Frame { width: 256, height: 192, pitch: 1024, format: 1, aspect: 0.0, data }))
     }
 
     fn ram(&self) -> Option<&[u8]> {

@@ -191,7 +191,7 @@ impl Shot {
     }
 
     fn frame(&self) -> Frame<'_> {
-        Frame { width: self.width, height: self.height, pitch: self.pitch, format: self.format, data: &self.data }
+        Frame { width: self.width, height: self.height, pitch: self.pitch, format: self.format, aspect: 0.0, data: &self.data }
     }
 
     fn rgb(&self, every: usize) -> Result<Vec<u32>, Error> {

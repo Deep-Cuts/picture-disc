@@ -37,6 +37,8 @@ pub struct Host {
     pub height: u32,
     pub pitch: usize,
     pub frame_format: u32,
+    pub aspect: f32,
+    pub frame_aspect: f32,
     pub frame: Vec<u8>,
     pub has_frame: bool,
     /// Nobody reads the frame being run, so a core that asks needn't draw it (Core::pass).
@@ -206,12 +208,14 @@ unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
             h.disks_out = false;
         }
         ENV_SET_SERIALIZATION_QUIRKS => host().quirks = *(data as *const u64),
-        ENV_SET_PERFORMANCE_LEVEL
-        | ENV_SET_INPUT_DESCRIPTORS
-        | ENV_SET_SUPPORT_NO_GAME
-        | ENV_SET_CONTROLLER_INFO
-        | ENV_SET_GEOMETRY
-        | ENV_SET_SYSTEM_AV_INFO => {
+        ENV_SET_GEOMETRY | ENV_SET_SYSTEM_AV_INFO => {
+            if !data.is_null() {
+                // GameGeometry is the first field of SystemAvInfo (#[repr(C)]).
+                let g = &*(data as *const GameGeometry);
+                host().aspect = if g.aspect_ratio.is_finite() && g.aspect_ratio > 0.0 { g.aspect_ratio } else { 0.0 };
+            }
+        }
+        ENV_SET_PERFORMANCE_LEVEL | ENV_SET_INPUT_DESCRIPTORS | ENV_SET_SUPPORT_NO_GAME | ENV_SET_CONTROLLER_INFO => {
             // noted and ignored: the frame callback says the real size
         }
         _ => return None,
@@ -235,6 +239,7 @@ pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uin
     h.height = height;
     h.pitch = pitch;
     h.frame_format = h.format;
+    h.frame_aspect = h.aspect;
     h.has_frame = true;
     h.stale = false;
 }
@@ -414,6 +419,42 @@ mod tests {
         assert_eq!(h.option("k"), Some("b".into()));
         assert_eq!(h.option("q"), Some("x".into()));
         assert_eq!(h.option("none"), None);
+    }
+
+    #[test]
+    fn test_aspect_updates_from_geometry_and_snapshots_per_frame() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let px = [0u8; 8];
+        host().aspect = 0.0;
+        host().frame_aspect = 0.0;
+        host().unread = false;
+        let mut geom = GameGeometry { base_width: 320, base_height: 200, max_width: 640, max_height: 480, aspect_ratio: 4.0 / 3.0 };
+        // SAFETY: local structs matching libretro.h layout.
+        unsafe {
+            assert!(environment(ENV_SET_GEOMETRY, &mut geom as *mut GameGeometry as *mut c_void));
+            assert!((host().aspect - 4.0 / 3.0).abs() < 1e-6);
+            assert_eq!(host().frame_aspect, 0.0);
+            video(px.as_ptr() as *const c_void, 2, 1, 8);
+            assert!((host().frame_aspect - 4.0 / 3.0).abs() < 1e-6);
+            let mut av = SystemAvInfo {
+                geometry: GameGeometry { base_width: 336, base_height: 350, max_width: 640, max_height: 480, aspect_ratio: 1.4 },
+                timing: SystemTiming { fps: 70.0, sample_rate: 48000.0 },
+            };
+            assert!(environment(ENV_SET_SYSTEM_AV_INFO, &mut av as *mut SystemAvInfo as *mut c_void));
+            assert!((host().aspect - 1.4).abs() < 1e-6);
+            // A NULL (dupe) frame keeps the prior frame's aspect snapshot.
+            video(std::ptr::null(), 2, 1, 8);
+            assert!((host().frame_aspect - 4.0 / 3.0).abs() < 1e-6);
+            video(px.as_ptr() as *const c_void, 2, 1, 8);
+            assert!((host().frame_aspect - 1.4).abs() < 1e-6);
+            for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                geom.aspect_ratio = bad;
+                assert!(environment(ENV_SET_GEOMETRY, &mut geom as *mut GameGeometry as *mut c_void));
+                assert_eq!(host().aspect, 0.0);
+            }
+        }
+        host().aspect = 0.0;
+        host().frame_aspect = 0.0;
     }
 
     #[test]
