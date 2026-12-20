@@ -345,6 +345,64 @@ game counts only if a new picture was seen to be right by eye:
 **The NES has both rules too** since the same day: 138 of its 165 games with no gameplay
 have some now ([nes.md](nes.md), "All 955 again").
 
+### 12. C64: play the walk never reached
+
+By 2026-12-19 every C64 game's pictures had been marked, and 2,425 games (3,338 files) had
+no gameplay (1,720), no title (262) or neither (443). The walk presses its way down one
+road, and most of them got stuck on it: at a trainer's questions, a page of instructions, a
+menu or a choice of joystick, or play was there and the rules didn't know it. Three changes
+([c64.md](c64.md), "Looking past the walk", has how they work):
+
+- **A game whose takes don't play is searched** from every screen its walk held
+  (`System.explore`, `pick/explore.rs`), with the keys its own words ask for first. Play is
+  told by what a held joystick moves, an adventure by a prompt that takes LOOK.
+- **Titles**: the other screens held before play are kept behind the first.
+- **The second walk loads another file** when the disk's first one can't run.
+
+A third of the games, drawn at random, was not looked at until the rules were done. Counted by
+game, and only if a new picture was seen to be right by eye (an agent's eye, on sheets):
+
+| Filled, of those that lacked it | Rules made on | Held back | All |
+|---|---|---|---|
+| Gameplay | 644 of 1,452 (44%) | 311 of 711 (44%) | 955 of 2,163 (44%) |
+| Title | 96 of 456 (21%) | 46 of 249 (18%) | 142 of 705 (20%) |
+| Nothing missing any more | 650 of 1,617 | 312 of 808 | 962 of 2,425 |
+
+Of the gameplay offered 85% is right (955 of 1,122 games), of the titles 48% (142 of 296).
+
+**On 300 games that were right already** (345 files), before against after: the first title
+is the same screen in every one, and no title or gameplay was lost. 13 files have a title that had
+none, and 38 have another first gameplay take, on the sheets mostly real play where a menu,
+a logo or GET READY was first. Block Shock and Quarterhorse are worse off, with a page of
+text first and the old takes behind.
+
+**What was tried and failed:**
+
+- **Starting another file on the first walk.** Gato's loader of one block looks like a broken
+  program in the directory, and lost the game.
+- **Telling BASIC's prompt by its words.** They can't be read on every screen, so The Hall kept
+  the prompt as play. The machine's memory tells it.
+- **Holding a direction only.** A cursor that moves once a push then looks dead. The joystick is
+  let go for four frames first.
+- **Turning down a board that looks like the title.** It dropped more good second pictures than
+  bad ones.
+- **A rule for the disks with an Action Replay LOADER.** They run, and stay blank.
+
+**What is left**, 1,208 games with no right gameplay and 563 with no right title. Of the 400
+held back games that still have no gameplay, 295 run but the search found none, 81 stay stuck
+where the walk did and 24 never run:
+
+- **A joystick moves nothing, or something else comes first**: Great Courts, Bomb Squad,
+  M.A.F.I.A, America's Cup Challenge, Falkland, and the pool games. Each wants its own keys.
+- **Instructions, trainers and menus the search doesn't get past**: Wizball, Pulsoids, Ranarama,
+  Super Robin Hood, Spy vs Spy 2, Critical Mass, Castle Master.
+- **Menus kept as play**, as their cursor goes right and left: Football Manager 3, Locomotion,
+  Pocket Rockets, Super Cycle, Supercars, I Play 3D Soccer.
+- **Disks and tapes that don't load or crash**: Miner, Last Ninja 2, Arachnophobia, Prizone and
+  about a dozen .t64 tapes that load below `$0801`.
+- **Titles**: many aren't in the dump, as the crackers cut them. What is offered in their place is a
+  page of instructions, a crew's intro, or play itself (Spelunker, BMX Racers 2, Ultima II).
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:
@@ -363,7 +421,7 @@ The task came with seven likely causes. Tested one by one:
 
 - **C64 dumps with no game to show: about a third** (31 of 92). Data disks, second
   sides, loose files that fall back to READY, tools and demos. Starting another file
-  of the disk (c58a4b28) may help some; no picking rule will.
+  of the disk helps some (cause 12); no picking rule will.
 - **Pad titles behind a language menu or a long story**: 10 of 36 wrong titles
   (Mission: Impossible, Looney Tunes, Mega Man Xtreme, Final Fantasy). The title
   never shows without pressing on, and pressing on can't tell a title from the menu
@@ -373,7 +431,7 @@ The task came with seven likely causes. Tested one by one:
 - **Pad titles caught a second early** (Skate or Die, Toy Story). Looking a little
   further ahead fixed 4 and broke 2. Not worth it.
 - **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu. The
-  Game Boys have one since (cause 11). It is not tried on the NES.
+  Game Boys have one since (cause 11), and the NES and the C64 (cause 12).
 - **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens).
 - **Menus kept as gameplay** are the main thing these changes get wrong, about one new
   picture in four. They are easy to see in review.
@@ -389,6 +447,10 @@ machine:
 | Spectrum | 15% more (menu reading, and more games that go on to play) |
 | C64 | 18% more (the new pokes) |
 
+The search of cause 12 comes on top. On the 345 right files a capture takes 25.5 s of CPU
+instead of 7.3, as those without enough play are searched too. The listed ones took 35.6 s
+each on the desktop and 58 s on hoarfrost, whose CPU is slower, instead of 8.5: 42 hours for
+the 3,338. Capturing the whole C64 library with it costs about 3.5 times what it did.
 
 Capturing the Spectrum and the C64 again is the real cost. From the last run's pace the
 C64's 10,620 older dumps alone were put at about 3 hours on hoarfrost (7cd9ce5e).
