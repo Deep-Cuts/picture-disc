@@ -90,6 +90,7 @@ main { padding: 6px 28px 120px; }
 .why { top: 6px; background: rgba(14, 12, 10, .86); color: #f0b1b2; border: 1px solid rgba(229, 121, 123, .45); }
 .why i { font-style: normal; opacity: .65; }
 .why.by { color: var(--text); border-color: var(--line2); }
+.why.new { background: var(--good); color: #0f1a0e; border-color: var(--good); text-transform: uppercase; }
 .mark { bottom: 6px; display: none; }
 
 .take.ok .frame { box-shadow: 0 0 0 2px var(--good); }
@@ -156,6 +157,9 @@ body.quick .head h2 { font-size: 24px; }
 .slot img.px, .card img.px { image-rendering: pixelated; }
 .slot .n { position: absolute; left: 8px; top: 8px; min-width: 22px; padding: 5px 7px; border-radius: 999px; text-align: center;
            font: 600 12px/1 var(--sans); background: rgba(14, 12, 10, .86); color: var(--text); pointer-events: none; }
+.slot .new-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 7px; border-radius: 999px;
+                   font: 700 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase;
+                   background: var(--good); color: #0f1a0e; pointer-events: none; }
 .slot .x { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%; font-size: 17px; line-height: 1;
            background: rgba(14, 12, 10, .86); color: var(--text); opacity: 0; }
 .slot:hover .x { opacity: 1; }
@@ -423,6 +427,8 @@ async function refresh() {
     const r = await fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)});
     if (!r.ok) return;
     now = await r.json();
+    const shown = new Set(DATA.dumps.map(dumpKey));
+    now = Object.fromEntries(Object.entries(now).filter(([k]) => shown.has(k.split(":").slice(0, 2).join(":"))));
   } catch (e) { return; }
   if (Object.keys(waiting).length || carried || picking) return;
   if (JSON.stringify(Object.entries(now).sort()) === JSON.stringify(Object.entries(marks).sort())) return;
@@ -538,6 +544,7 @@ function tile(d, t, di) {
     h("div", {class: "frame"}, img,
       reject ? h("span", {class: "why"}, t.reasons[0], t.reasons.length > 1 ? h("i", {}, ` +${t.reasons.length - 1}`) : null) : null,
       t.by ? h("span", {class: "why by"}, `by ${t.by}`) : null,
+      !reject && t.line && t.line.startsWith("more") ? h("span", {class: "why new"}, "new") : null,
       h("span", {class: "mark"}),
       h("span", {class: "btns"}, btn("ok", "good"), btn("best", "keep"), btn("bad", "bad"))),
     h("figcaption", {}, t.rank == null ? null : h("span", {}, `#${t.rank}`), h("span", {}, clock(t.frame, d.fps)),
@@ -872,6 +879,7 @@ function board(d, di) {
     const size = `width:${boxW}px;height:${boxH}px`;
     const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`, "data-drop": `${kind}:${i}`}, t ? fitImg(t, boxW, boxH) : empty,
       kind === "snap" ? h("span", {class: "n"}, i + 1) : null,
+      t && t.line && t.line.startsWith("more") ? h("span", {class: "new-badge"}, "new") : null,
       t ? h("button", {type: "button", class: "x", title: "Take it out", onclick: () => move(d, t.take)}, "\u00d7") : null);
     return t ? lift(el, d, t.take) : el;
   };

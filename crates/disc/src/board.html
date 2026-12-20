@@ -69,8 +69,11 @@ const n = (x) => x.toLocaleString();
 const games = (x) => `${n(x)} game${x === 1 ? "" : "s"}`;
 const left = (s) => (s.count ? s.count.left : 0);
 
+const href = (s) => (s.set ? `/${s.id}?set=${encodeURIComponent(s.set)}` : `/${s.id}`);
 const ready = DATA.systems.filter((s) => s.stage === "ready" && left(s));
-const done = DATA.systems.filter((s) => s.stage === "ready" && !left(s));
+const samples = ready.filter((s) => s.set);
+const systems = ready.filter((s) => !s.set);
+const done = DATA.systems.filter((s) => s.stage === "ready" && !s.set && !left(s));
 const at = (stage) => DATA.systems.filter((s) => s.stage === stage);
 
 function meter(part, whole, label, kept) {
@@ -92,7 +95,7 @@ function readyCard(s) {
     : c.again ? `${n(c.again)} of them are back with new pictures since you marked them.` : null;
   return h("div", {class: "ready"}, h("h3", {}, s.name), s.note && h("p", {}, s.note), came && h("p", {}, came),
     meter(c.reviewed, c.games, `${n(c.reviewed)} of ${n(c.games)} reviewed`),
-    h("a", {class: "go", href: `/${s.id}`}, `Review ${games(c.left)}`));
+    h("a", {class: "go", href: href(s)}, `Review ${games(c.left)}`));
 }
 
 function item(s) {
@@ -107,19 +110,20 @@ function item(s) {
   } else if (c || s.games) num = games(c ? c.games : s.games);
   return h("div", {class: "item"}, h("div", {class: "top"}, h("h3", {}, s.name), num && h("span", {class: "num"}, num)),
     s.note && h("p", {}, s.note), s.stage === "ready" && c && h("p", {}, lacking(c)), bar,
-    c && h("a", {class: "quiet", href: `/${s.id}`}, s.stage === "ready" ? "Look through them again" : "Open it anyway"));
+    c && h("a", {class: "quiet", href: href(s)}, s.stage === "ready" ? "Look through them again" : "Open it anyway"));
 }
 
 const section = (title, list, make = item) => list.length ? h("section", {}, h("h2", {}, title), list.map(make)) : null;
 
-const total = ready.reduce((sum, s) => sum + left(s), 0);
+const total = systems.reduce((sum, s) => sum + left(s), 0);
 const soon = at("working")[0] || at("next")[0];
 const rest = at("later");
 document.getElementById("main").append(...[
   h("h1", {}, total ? `${games(total)} ready for you` : "Nothing to review right now"),
   h("p", {class: "lead"}, total ? "Captured, checked and waiting for you to look through."
     : soon ? `${soon.name} should be next. It moves to the top of this page when it's ready.` : "New games show up here when they're ready."),
-  ...ready.map(readyCard),
+  ...samples.map(readyCard),
+  ...systems.map(readyCard),
   section("Being worked on", at("working")),
   section("Up next", at("next")),
   section("Reviewed", done),

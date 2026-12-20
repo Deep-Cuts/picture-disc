@@ -22,7 +22,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::{board, games, sheet, systems, verdicts};
+use sha2::{Digest, Sha256};
+
+use crate::{board, games, pixels, sheet, systems, verdicts};
 
 /// The header a post must carry.
 const ASKED: &str = "x-picture-disc";
@@ -73,6 +75,54 @@ fn known(system: &str) -> bool {
     systems::systems().iter().any(|s| s.id == system)
 }
 
+fn valid_set_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Read an ordered list of SHA1s for `system` from `<work>/review/<name>.txt`.
+/// Lines are blank, `#` comments, `<sha1>`, or `<system>\t<sha1>`.
+pub fn read_set(work: &Path, system: &str, name: &str) -> Result<Option<Vec<String>>, String> {
+    if !valid_set_name(name) {
+        return Ok(None);
+    }
+    let path = work.join("review").join(format!("{name}.txt"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let sha1 = match trimmed.split_once('\t') {
+            Some((sys, sha)) if sys == system => sha.trim(),
+            Some(_) => continue,
+            None => trimmed,
+        };
+        if is_sha1(sha1) {
+            let lower = sha1.to_ascii_lowercase();
+            if seen.insert(lower.clone()) {
+                out.push(lower);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Keep only the reports whose `sha1` is in `want`, in `want`'s order.
+pub fn filter_reports(picked: Vec<Value>, want: &[String]) -> Vec<Value> {
+    let mut by_sha: HashMap<String, Value> =
+        picked.into_iter().filter_map(|r| Some((r.get("sha1")?.as_str()?.to_ascii_lowercase(), r))).collect();
+    want.iter().filter_map(|s| by_sha.remove(s)).collect()
+}
+
+fn parse_query(query: &str) -> HashMap<&str, &str> {
+    query.split('&').filter(|p| !p.is_empty()).filter_map(|p| p.split_once('=')).collect()
+}
+
 impl Site {
     pub fn new(work: &Path, first: &str, hosts: &[String], by_game: bool) -> Site {
         Site { work: work.into(), first: first.into(), hosts: hosts.to_vec(), by_game, board: None, marks: Mutex::new(()) }
@@ -87,13 +137,13 @@ impl Site {
         if !self.hosts.iter().any(|h| h == ask.host) {
             return plain(403, "This page is served under another address.");
         }
-        let path = ask.url.split('?').next().unwrap_or("");
+        let (path, query) = ask.url.split_once('?').unwrap_or((ask.url, ""));
         let parts: Vec<&str> = path.split('/').skip(1).collect();
         let done = match (ask.method, parts.as_slice()) {
             ("GET", [""]) if self.board.is_some() => self.front(),
             ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "")),
             ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
-            ("GET", [system]) if known(system) => self.page(system),
+            ("GET", [system]) if known(system) => self.page(system, query),
             ("GET", [system, "marks"]) if known(system) => self.so_far(system),
             ("POST", ["marks"]) if ask.asked => return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
             ("POST", ["marks"]) => Ok(plain(403, "Not from this page.")),
@@ -113,14 +163,46 @@ impl Site {
         }
     }
 
-    fn page(&self, system: &str) -> Result<Reply, String> {
+    fn page(&self, system: &str, query: &str) -> Result<Reply, String> {
         let mut picked = sheet::reports(&self.work, Some(system));
         if self.by_game {
             picked = games::one_a_game(picked, &self.work)?;
         }
+        let params = parse_query(query);
+        let (sample, id_suffix) = if let Some(&name) = params.get("set") {
+            let Some(want) = read_set(&self.work, system, name)? else {
+                return Ok(plain(404, "No such review set."));
+            };
+            picked = filter_reports(picked, &want);
+            (true, Some(format!("set-{name}")))
+        } else if let Some(&csv) = params.get("only") {
+            let mut want = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for item in csv.split(',') {
+                let s = item.trim();
+                if is_sha1(s) {
+                    let lower = s.to_ascii_lowercase();
+                    if seen.insert(lower.clone()) {
+                        want.push(lower);
+                    }
+                }
+            }
+            if want.is_empty() {
+                return Ok(plain(400, "No valid sha1s in only."));
+            }
+            picked = filter_reports(picked, &want);
+            let short = pixels::hex(&Sha256::digest(want.join(",").as_bytes()))[..12].to_string();
+            (true, Some(format!("only-{short}")))
+        } else {
+            (false, None)
+        };
         let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         let out = sheet::resolve(&self.work).join(system);
-        Ok(reply(200, "text/html; charset=utf-8", sheet::html(&self.work, &out, Some(system), &picked, false, true)?))
+        Ok(reply(
+            200,
+            "text/html; charset=utf-8",
+            sheet::html(&self.work, &out, Some(system), &picked, sample, true, id_suffix.as_deref())?,
+        ))
     }
 
     fn front(&self) -> Result<Reply, String> {

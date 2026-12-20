@@ -47,6 +47,9 @@ pub struct Entry {
     pub both: Option<u64>,
     /// For one not started: about how many files the library has.
     pub files: Option<u64>,
+    /// Optional named subset under `<work>/review/<set>.txt` to show only those games.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<String>,
 }
 
 /// How far the review of a system is, a game each.
@@ -107,6 +110,10 @@ pub fn page(file: &Path, work: &Path, by_game: bool, marks: &[Verdict]) -> Resul
         let mut reports = sheet::reports(work, Some(id));
         if by_game {
             reports = games::one_a_game(reports, work)?;
+        }
+        if let Some(set_name) = e.set.as_deref() {
+            let want = crate::review::read_set(work, id, set_name)?.unwrap_or_default();
+            reports = crate::review::filter_reports(reports, &want);
         }
         Ok(Some(count(&reports, marks)))
     };

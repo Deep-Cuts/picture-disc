@@ -320,6 +320,47 @@ fn the_front_page_says_what_is_ready() {
 }
 
 #[test]
+fn the_served_page_filters_by_only_and_set_and_board_counts_sets() {
+    let s = Sheet::new("subset");
+    let file = s.work.join("board.toml");
+    std::fs::write(
+        &file,
+        "[[system]]\nname = \"NES sample\"\nid = \"nes\"\nset = \"sample1\"\nstage = \"ready\"\n\n[[system]]\nname = \"NES\"\nid = \"nes\"\nstage = \"ready\"\n",
+    )
+    .unwrap();
+    let review_dir = s.work.join("review");
+    std::fs::create_dir_all(&review_dir).unwrap();
+    std::fs::write(review_dir.join("sample1.txt"), format!("# sample comment\ngb\t{}\nnes\t{}\n{}\n", rep("f", 40), s.b, s.b)).unwrap();
+    let site = Site::new(&s.work, "nes", &[HOST.into()], false).with_board(Some(file));
+
+    let r_only = ask(&site, "GET", &format!("/nes?only={}", s.a), "");
+    assert_eq!(r_only.status, 200);
+    let d_only = sheet::page_data(&String::from_utf8(r_only.body).unwrap()).unwrap();
+    assert_eq!(d_only["sample"], json!(true));
+    assert!(d_only["id"].as_str().unwrap().starts_with("live-nes-only-"));
+    assert_eq!(d_only["dumps"].as_array().unwrap().len(), 1);
+    assert_eq!(d_only["dumps"][0]["sha1"], json!(s.a));
+
+    let r_set = ask(&site, "GET", "/nes?set=sample1", "");
+    assert_eq!(r_set.status, 200);
+    let d_set = sheet::page_data(&String::from_utf8(r_set.body).unwrap()).unwrap();
+    assert_eq!(d_set["sample"], json!(true));
+    assert_eq!(d_set["id"], json!("live-nes-set-sample1"));
+    assert_eq!(d_set["dumps"].as_array().unwrap().len(), 1);
+    assert_eq!(d_set["dumps"][0]["sha1"], json!(s.b));
+
+    assert_eq!(ask(&site, "GET", "/nes?set=missing", "").status, 404);
+    assert_eq!(ask(&site, "GET", "/nes?set=../foo", "").status, 404);
+    assert_eq!(ask(&site, "GET", "/nes?only=notasha", "").status, 400);
+
+    let r_front = ask(&site, "GET", "/", "");
+    assert_eq!(r_front.status, 200);
+    let systems = sheet::page_data(&String::from_utf8(r_front.body).unwrap()).unwrap()["systems"].clone();
+    assert_eq!((&systems[0]["set"], &systems[0]["count"]["games"]), (&json!("sample1"), &json!(1)));
+    assert_eq!(&systems[1]["count"]["games"], &json!(2));
+}
+
+#[test]
 fn the_server_gives_out_frames_and_nothing_else() {
     let s = Sheet::new("served-only");
     let site = Site::new(&s.work, "nes", &[HOST.into(), "audit.example".into()], false);

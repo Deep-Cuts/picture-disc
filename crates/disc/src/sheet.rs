@@ -305,7 +305,15 @@ impl Rng {
 
 /// The page itself. `live` is one picture-disc review serves: it sends each game's marks back as they
 /// are made, so its id is its system's and stays the same each time it is loaded.
-pub fn html(work: &Path, out: &Path, system: Option<&str>, picked: &[Value], sample: bool, live: bool) -> Result<String, String> {
+pub fn html(
+    work: &Path,
+    out: &Path,
+    system: Option<&str>,
+    picked: &[Value],
+    sample: bool,
+    live: bool,
+    id_suffix: Option<&str>,
+) -> Result<String, String> {
     let lines = |name: &str| {
         let path = work.join(name);
         if path.is_file() {
@@ -318,7 +326,12 @@ pub fn html(work: &Path, out: &Path, system: Option<&str>, picked: &[Value], sam
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
     page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
     if live {
-        page["id"] = format!("live-{}", system.unwrap_or("all")).into();
+        let base = format!("live-{}", system.unwrap_or("all"));
+        page["id"] = match id_suffix {
+            Some(s) => format!("{base}-{s}"),
+            None => base,
+        }
+        .into();
         page["live"] = true.into();
     }
     let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
@@ -349,7 +362,7 @@ pub fn build(
         Some(o) => o.to_path_buf(),
         None => work.join(format!("sheet-{}{}.html", system.unwrap_or("all"), if sample.is_some_and(|k| k > 0) { "-sample" } else { "" })),
     };
-    let html = html(work, &resolve(&out), system, &picked, sample.is_some(), false)?;
+    let html = html(work, &resolve(&out), system, &picked, sample.is_some(), false, None)?;
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
