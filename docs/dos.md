@@ -21,7 +21,10 @@ reached on freely licensed games. No owner's game was run.
   is read into memory (`UNPACKED`); a file of 16 MB or more (`BIG`: a CD
   image, its tracks) on disk, or stored in a zip, stays where it is and is
   read from there as needed (`dos.OnDisk`), up to 2 GB in all (`ON_DISK`).
-  A big file packed in a zip has to be read, so it counts toward the 64 MB.
+  Once 64 MB is read, smaller files stay on disk too (2026-12-20): eleven of
+  the owner's games are folders of 66 to 500 MB in small files, and had no
+  system at all before. A file packed in a zip has to be read, so it counts
+  toward the 64 MB.
 - **The hash is the files', not the zip's** (`dos.manifest`, decided
   2026-12-15 on the task). No public list names a DOS zip: libretro-database's
   only DOS list, `dat/DOS.dat`, names a game's main program by CRC32 and
@@ -93,7 +96,13 @@ it):
    program. Setup, install, sound setup, readme viewers, order forms, DOS
    extenders, drivers and archivers (`NOT_THE_GAME`) are left out, and so is
    anything in a folder of sources, documents or tools, or a FreeDOS
-   package's `APPINFO` and `BATLINKS`. Of several, a batch file that runs
+   package's `APPINFO` and `BATLINKS`. While another program is left, what
+   others put beside a game doesn't count either (`dos/pickers.rs`): its
+   trainer, crack or group intro, an unpacker, a sound driver's own tools.
+   When that leaves a lone program nearest the top (a map editor) but DOS.dat
+   names one deeper, that one starts. Sierra's interpreter
+   (`SIERRA`, `SCIV`, `SCIDUV`) goes before the batch files beside it, which
+   want floppies. Of several, a batch file that runs
    another of them and that none runs (Kiloblaster's `KILO.BAT`); then the
    ones nearest the top; then the one named as the dump is; then a `START`,
    `PLAY`, `GO`, `RUN` or `GAME`; then the one program DOS.dat names, by its
@@ -101,7 +110,8 @@ it):
    left; its why is "the one DOS.dat names"). The capture child is handed
    the kept list (`lists.program_list`, `--programs`) when `lists update`
    has fetched it; without it the rule is skipped. It comes last, so no
-   start the other rules made changes.
+   start the other rules made changes. Last, the first of a game's numbered
+   parts (`KEEN1` to `KEEN3`).
 
 A game on its disks (a CD image: an `.iso`, or a `.cue` with its tracks; a
 floppy image: an `.img` or `.ima` of a floppy's size) has them mounted by
@@ -143,8 +153,43 @@ the walk keeps a state a second, and its states are up to 11 MB (87 of
 them, 675 MB, in 90 s). A state of a megabyte or more is now kept in an
 unnamed temporary file (`core.Spill`), and the run peaks at 240 to 320 MB.
 A script that names a start and makes no presses is still
-walked (`batch.walked`). The report and the recipe say what started and why
-(`start`).
+walked (`batch.walked`), unless it names the pictures too (below). The report
+and the recipe say what started and why (`start`).
+
+## A script for one game
+
+Most old games want something of their own before they play: a disc in the
+drive, a sound card where their setup file says it is, a name, a click on a
+button. No rule knows those, so 185 of the owner's games have a script each
+(cause 14 of [missing-pictures.md](missing-pictures.md)). Beside options,
+inputs, `start` and `joystick` (`run/script.rs`), a DOS script may hold:
+
+- **`first`**: DOS commands run from `C:\` before the start, which may then be
+  a program they make (an archive that unpacks itself).
+- **`cd`**: `{"folder": "CD", "label": "GAME"}` makes a CD of the dump's own
+  files ("" for all of them) and puts it in drive D (`dos/iso.rs`, plain ISO
+  9660 with 8.3 names, read from where the files lie). The start may be on it.
+- **`seconds`**: how long to run, up to 900, in place of 90.
+- **`title`** and **`snaps`**: the frames to keep as the title and the
+  gameplay, chosen by eye, each a multiple of 6 from 78 on. An empty list says
+  there is none to take. They are rendered twice and checked as any take, and
+  one that doesn't repeat is turned down (`pick/hand.rs`). The report says
+  `by hand`.
+
+What cured more than one game, for the next script:
+
+| What the game does | What its script says |
+|---|---|
+| Quits or hangs while it sets up sound: "Failure to Detect DSP", "Incorrect DMA/IRQ", "Unable to open file (null)" (its setup file says IRQ 5, the old default) | `"dosbox_pure_sblaster_conf": "A220 I5 D1 H5"` |
+| Asks for its CD | `cd` with the label its program looks for (`strings` on the `.exe` finds it); Arena must start from `D:\` too |
+| Its installer insists on a floppy | `first`: `SUBST A: C:\`, `A:`, then the installer |
+| Looks for its files in the folder it was once installed in | `first`: write its config file again with `ECHO ...>>FILE`, or copy the game there |
+| "Not enough memory" with 600 KB free | `LOADFIX -128 GAME.EXE` in `first` |
+| "R6003 integer divide by 0", "Runtime error 200", or a black screen | fewer cycles: 7,800, then 3,000 |
+| Turns down expanded or extended memory (Ultima 7, Zone 66) | `"dosbox_pure_memory_size": "none"` |
+| Shows its title for less than a second | fewer cycles again (1,000 for Hugo 2 and 3) |
+| Unpacks itself for minutes | `"dosbox_pure_cycles": "200000"`. Not `max`, which follows the host's clock |
+| Doesn't take a click | hold it 20 to 40 frames: some games read the mouse a few times a second |
 
 ## How it runs
 
@@ -265,6 +310,19 @@ before trying Space, Return, 1, Y, N, 2 and right in turn:
   start" page, which any click leaves the same way, isn't. A DOS game
   can take a second or two to redraw, so a poke's effect is looked for over
   2.5 s (`System.settle`) where the consoles' is over 1.
+
+**Past the walk** (2026-12-20). A walk that found no play is searched past, as
+the C64's and the Spectrum's are (`pick/explore.rs`), with the hands of a PC
+(`pick/pc.rs`): the arrows with Ctrl and Space, and on a screen that waits
+Return, Space, Escape, the digits, Y and N, F1, and clicks where menus have
+their first buttons. It stops at DOS's prompt, after 25,000 frames, or 4,000
+after its first find. It looks for play only. Tried for titles too, it took
+Senet's board and Zmiy's GAME OVER. A DOS frame costs 4 ms and up to 10, so
+such a capture may take 330 s of CPU more than the 120 (`DOS_SEARCH_SECONDS`).
+On the 192 games that could run, before any had a script, it offered gameplay
+for 29 that had none, and 22 of those were right. The wrong ones: a title whose
+pointer the arrows move (King's Quest 6), a quiz for the manual (Keen 6), a
+story page, two character sheets, and a prompt, which it no longer types at.
 
 ## The screen's words
 

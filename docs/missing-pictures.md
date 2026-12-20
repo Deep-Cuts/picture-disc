@@ -40,7 +40,8 @@ Build them in this order:
 3. The text rule, which every system shares.
 4. The pad title rule.
 
-DOS gets nothing: the rule tried for it gained one title in 34 (cause 8).
+DOS gets nothing: the rule tried for it gained one title in 34 (cause 8). Its gaps were filled by
+scripts since (cause 14).
 
 Then capture everything again once, not once per change.
 
@@ -468,6 +469,94 @@ The 20 C64 games captured before and after are the same, take for take and byte 
 - **87 files ran out of their 120 s of CPU** and keep their old capture: tapes that Fuse runs
   slowly (Rescate Atlantida, Lazer Tag, Transformers) and the search on top of that.
 
+### 14. DOS: each game wants something of its own
+
+On 2026-12-20, 205 of the owner's 303 DOS games had no gameplay (127), no title (15) or
+neither (63), and eleven more had no system at all, as they are over 64 MB in small files. The
+walk got stuck in menus, stories, character creation and name entry, which take a mouse and keys
+of their own: 136 of the 185 scripts below do nothing but press them. 23 run an installer or write
+a setup file first, 15 want another speed, eight a CD and five a sound card at IRQ 5.
+
+Three rules went in ([dos.md](dos.md)): the game is told from the tools, cracks and trainers
+beside it, files past 64 MB stay on disk, and a walk with no play is searched past, as on the C64
+(cause 12). On the 192 games that could start, the search offered 29 gameplay and 22 of it was
+right. The rest is by hand: **185 games have a script that plays them to a picture chosen by
+eye**. The scripts name programs and frames, no game data, and are kept in the work folder's
+`scripts/dos`, not here. dos.md has what cured more than one game.
+
+Counted by game, and only if the new picture was seen to be right by eye (an agent's eye, on
+sheets):
+
+| Filled, of those that lacked it | The 205 | The 11 big ones |
+|---|---|---|
+| Gameplay | 153 of 190 (81%) | 10 |
+| Title | 59 of 78 (76%) | 8 |
+| Nothing missing any more | 167 of 205 (81%) | 8 |
+
+95 of the 127 games that lacked only gameplay also have another first title, the one chosen by eye.
+
+**On the 98 games that had both**, all captured again: 96 have the same takes, frame for frame.
+Ultima V and Duke Nukem 2 differ because they have scripts now: their first titles were a maker's
+logo and a page of text, and Ultima's gameplay was its menu. A first try lost Titus the Fox and
+Sango Fighter, as it let the program DOS.dat names start before the batch file or loader that runs
+it. It only does now where a lone program near the top would win otherwise.
+
+A scripted game costs 25 s of CPU on average (19 in the middle, 262 at most: X-Wing plays 42,000
+frames), a walked one 58 s (47 in the middle, 246 at most).
+
+**What was tried and failed:**
+
+- **Taking titles from the search**, as the C64 does. It took a board and a GAME OVER.
+- **Typing at DOS's prompt.** It reads words and answers, so it looked like an adventure.
+- **`max` cycles** for games that unpack for minutes. They follow the host's clock, so takes
+  don't repeat. 200,000 fixed ones do.
+- **A search as long as the Spectrum's.** Five of 192 games ran out of CPU and lost their title;
+  the limit is twice that on DOS.
+- **Rules for IRQ 5, for a made CD and for fewer cycles.** Each would mean capturing a game again
+  on a guess; a script states it once. Worth building if the library grows.
+
+**What is left**, 38 of the 205 and 3 of the big ones:
+
+| Game | Has | Cause |
+|---|---|---|
+| ES: Arena | title | A key on its title goes nowhere further |
+| King's Quest 6 | title | PLAY on its menu takes no click and no key |
+| Lands of Lore | title | Black after the champion is chosen, with every setting |
+| The Dig | title | Hangs when a game starts, and once missed `muscript.scr` |
+| TIE Fighter, The Settlers | title | Copy protection that asks for the manual |
+| EIS Hockey Manager, Chuck Yeager's Air Combat | no | Same, before the title |
+| Lost Vikings | no | Its protection stops it: "Kopierschutzfehler" |
+| Descent 2 | no | `GROUPA.PIG` isn't in the dump |
+| Star Trek 25th Anniversary | no | The CD's speech files aren't in the dump |
+| SLIPINST, Slipstream 5000 | no | Pieces of their installers aren't in the dump |
+| Raptor | no | Wants SETUP, which quits without `FILE_ID.DIZ` |
+| Test Drive III | no | Only the add-on kit of cars and roads |
+| Ancients DW (three zips) | no | One game split over zips; alone each shows a group's intro |
+| Toon Machine, Teen Agent | no | Same |
+| Comanche (`comhbd01.zip`) | no | Zips in a zip; the same game is whole in `comanche kill` |
+| Realms of Arkania 2 | no | Its installer asks for Disk #1 |
+| Castle of the Winds, Sim Town | no | Windows programs |
+| Golden Axe | title | A Mega Drive emulator with Golden Axe III |
+| Wipeout | no | A crack's page, then nothing |
+| Silent Service II | no | R6003, divide by 0, at every speed |
+| Dark Forces | no | Can't find `HelNum.fnt`, though `DARK.GOB` has it |
+| Wing Commander: Privateer | no | JEMM stops, and its INSTALL is damaged |
+| Pinball Fantasies | no | Asks for the Deluxe CD, under every label tried |
+| Hardball 5 | no | Stops with an error in `GMTOOLS.C` |
+| I Have No Mouth, and I Must Scream | no | "Resource error" |
+| Jagged Alliance: Deadly Games | no | "Problem reading CDRom" |
+| Theme Park, Flight Simulator 5 | no | Hang before their first picture |
+| Keen 1, The Incredible Machine | no | Print garbage and quit |
+| Retaliator | no | Quits |
+| Syndicate Wars, The Orion Conspiracy | gameplay | Big ones: no title of their own was seen |
+| Longbow (AH-64D) | no | Big one: it runs to its base, but no flight was found |
+
+Weak but kept: Jagged Alliance's gameplay is its page for hiring, King's Quest 7's title is plain
+words, Cosmic Crusader's its score page, and Crusader: No Remorse's its start menu. The other 32
+dumps with no system hold no DOS program: 24 zips of one Comanche set, Windows games (Battle
+Chess, Chips), and parts of Day of the Tentacle, Syndicate Wars, Teen Agent, Toon Machine and
+Ancients.
+
 ## Where the first guesses were wrong
 
 The task came with seven likely causes. Tested one by one:
@@ -497,7 +586,8 @@ The task came with seven likely causes. Tested one by one:
   further ahead fixed 4 and broke 2. Not worth it.
 - **Up and down on pads**: 7 right, 5 wrong. Only worth it with a way to tell a menu. The
   Game Boys have one since (cause 11), and the NES, the C64 (cause 12) and the Spectrum (cause 13).
-- **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens).
+- **DOS games that don't run**: 14 of 72 (installers, missing files, crack screens). Most do with a
+  script of their own (cause 14); 20 of 303 can't, for want of files, a manual or Windows.
 - **Menus kept as gameplay** are the main thing these changes get wrong, about one new
   picture in four. They are easy to see in review.
 
