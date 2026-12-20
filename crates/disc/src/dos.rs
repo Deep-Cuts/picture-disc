@@ -19,19 +19,21 @@
 //!   game that is one CD and nothing else is keyed by the CD's first data track instead, as a
 //!   disc is (`dump_key`).
 //! - **What to start** (`start`). A per-dump script's `start` first; else the game's own
-//!   `dosbox.conf` when its [autoexec] runs something (DOSBox Pure reads it and runs its
-//!   autoexec, CLOCK put first: `with_clock`); else a `DOSBOX.BAT` at the top, which DOSBox Pure
-//!   runs; else the one program it finds: a DOS `.exe`, `.com` or `.bat` (a Windows program
-//!   isn't one) that isn't a setup, installer, readme viewer, order form, DOS extender, driver
-//!   or archiver (NOT_THE_GAME), and isn't in a folder of sources, documents or tools (NOT_IN).
-//!   Of several, a batch file that runs another of them and that none runs is the way in; then
-//!   the ones nearest the top; then the one named as the dump is; then a START, PLAY, GO, RUN or
-//!   GAME; then the one program libretro-database's DOS.dat names as a game's main program, by
-//!   its CRC32 and size (`named`, the kept list lists::PROGRAMS). Still several is `NoStart`:
-//!   the dump needs a script naming one. The runner then adds a `DOSBOX.BAT` that sets the clock
-//!   (CLOCK), changes to the program's folder and runs it, which DOSBox Pure starts in place of
-//!   its own menu. A `dosbox.conf` with no [autoexec] lines still sets the machine up (its
-//!   cycles, its sound card) for that start.
+//!   `dosbox.conf` when its [autoexec] runs something (DOSBox Pure reads it and runs its autoexec,
+//!   CLOCK put first: `with_clock`); else a `DOSBOX.BAT` at the top, which DOSBox Pure runs; else
+//!   the one program it finds: a DOS `.exe`, `.com` or `.bat` (a Windows program isn't one) that
+//!   isn't a setup, installer, readme viewer, order form, DOS extender, driver or archiver
+//!   (NOT_THE_GAME), and isn't in a folder of sources, documents or tools (NOT_IN). Trainers,
+//!   cracks and what else was left beside a game don't count while there is another (pickers.rs).
+//!   Of several, a batch file that runs another of them and that none runs is the way in; then the
+//!   ones nearest the top; then the one named as the dump is; then a START, PLAY, GO, RUN or GAME;
+//!   then the one program libretro-database's DOS.dat names as a game's main program, by its CRC32
+//!   and size (`named`, the kept list lists::PROGRAMS); then the first of its numbered parts.
+//!   Sierra's interpreter goes before the batch files beside it. Still several is `NoStart`: the
+//!   dump needs a script naming one. The runner then adds a `DOSBOX.BAT` that sets the clock
+//!   (CLOCK), changes to the program's folder and runs it, which DOSBox Pure starts in place of its
+//!   own menu, after the DOS commands a script's `first` lists, if any. A `dosbox.conf` with no
+//!   [autoexec] lines still sets the machine up (its cycles, its sound card) for that start.
 //! - **Disk images** (`drives`, images.rs). A game on its disks (a CD image, a .cue with its
 //!   tracks, a floppy image), alone or beside its files, has the first CD mounted as D: and the
 //!   first floppy as A: by IMGMOUNT lines in that `DOSBOX.BAT` (DOSBox Pure mounts a game's
@@ -104,6 +106,7 @@ pub const CLOCK: [u8; 23] = [
 ];
 
 pub mod iso;
+mod pickers;
 mod text;
 pub use text::{banner, changed_words, letters, text};
 
@@ -622,6 +625,22 @@ pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(St
     if found.len() == 1 {
         return Ok((found[0].clone(), "the only program".into()));
     }
+    let games: Vec<String> = found.iter().filter(|p| !pickers::tool(p)).cloned().collect();
+    let dropped = !games.is_empty() && games.len() < found.len();
+    let found = if games.is_empty() { found } else { games };
+    if found.len() == 1 {
+        return Ok((found[0].clone(), "the only program but tools".into()));
+    }
+    // The one program among some that DOS.dat names.
+    let known = |among: &[&String]| -> Result<Option<String>, Error> {
+        let mut hit = Vec::new();
+        for p in among.iter().filter(|_| !named.is_empty()) {
+            if named.contains(&key(&files[*p])?) {
+                hit.push(p.to_string());
+            }
+        }
+        Ok(hit.pop().filter(|_| hit.is_empty()))
+    };
     let bats: Vec<&String> = found.iter().filter(|p| p.ends_with(".BAT")).collect();
     let mut run_by: BTreeMap<&String, BTreeSet<&String>> = found.iter().map(|p| (p, BTreeSet::new())).collect();
     let mut ran: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
@@ -639,6 +658,9 @@ pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(St
     if tops.len() == 1 {
         return Ok((tops[0].clone(), "the batch file that runs the rest".into()));
     }
+    if let Some(p) = pickers::sierra(&found.iter().filter(|p| !p.contains('/')).collect::<Vec<_>>()) {
+        return Ok((p.clone(), "Sierra's interpreter".into()));
+    }
     let mut left: Vec<&String> = found.iter().filter(|p| run_by[p].is_empty()).collect();
     if left.is_empty() {
         left = found.iter().collect();
@@ -646,6 +668,10 @@ pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(St
     let depth = left.iter().map(|p| p.matches('/').count()).min().unwrap_or(0);
     let near: Vec<&String> = left.iter().copied().filter(|p| p.matches('/').count() == depth).collect();
     if near.len() == 1 {
+        // With tools left out, a map editor can be all that is near the top: DOS.dat knows better.
+        if let Some(p) = known(&left)?.filter(|_| dropped) {
+            return Ok((p, "the one DOS.dat names".into()));
+        }
         return Ok((near[0].clone(), "the only program nearest the top".into()));
     }
     let want = plain(name);
@@ -663,18 +689,13 @@ pub fn choose(files: &Files, name: &str, named: &BTreeSet<String>) -> Result<(St
             return Ok(((*hit[0]).clone(), format!("named {word}")));
         }
     }
-    if !named.is_empty() {
-        for among in [&near, &left] {
-            let mut hit = Vec::new();
-            for p in among.iter() {
-                if named.contains(&key(&files[*p])?) {
-                    hit.push(*p);
-                }
-            }
-            if hit.len() == 1 {
-                return Ok((hit[0].clone(), "the one DOS.dat names".into()));
-            }
+    for among in [&near, &left] {
+        if let Some(p) = known(among)? {
+            return Ok((p, "the one DOS.dat names".into()));
         }
+    }
+    if let Some(p) = pickers::first_part(&near) {
+        return Ok((p.clone(), "the first of its parts".into()));
     }
     let shown: Vec<&str> = near.iter().take(8).map(|s| s.as_str()).collect();
     Err(no_start(

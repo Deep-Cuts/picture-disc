@@ -230,6 +230,14 @@ fn dos_dat_names_the_start() {
     // The earlier rules win: one program nearest the top, a launcher.
     assert_eq!(dos::choose(&files(&[("GAME.EXE", &e), ("BIN/EDIT.EXE", &main)]), "x", &only).unwrap().0, "GAME.EXE");
     assert_eq!(dos::choose(&files(&[("START.BAT", b""), ("TOOL.EXE", &main)]), "x", &only).unwrap().1, "named START");
+    // With a trainer left out, only an editor is near the top: DOS.dat names the game below it.
+    let beside = files(&[("LWMAP.EXE", &editor), ("CRACK.COM", &e), ("BIN/LW.EXE", &main)]);
+    assert_eq!(dos::choose(&beside, "x", &only).unwrap(), ("BIN/LW.EXE".into(), "the one DOS.dat names".into()));
+    // Not over the batch file that runs it (Titus the Fox), nor the one named as the dump is (Sango Fighter).
+    let batch = files(&[("RUNME.BAT", b"fox.com"), ("FOX.COM", &main), ("CRACK.COM", &e)]);
+    assert_eq!(dos::choose(&batch, "x", &only).unwrap().0, "RUNME.BAT");
+    let loader = files(&[("SANGO.COM", &e), ("SANGO_O.EXE", &main), ("CRACK.COM", &e)]);
+    assert_eq!(dos::choose(&loader, "sango fighter", &only).unwrap().0, "SANGO.COM");
     let (out, s) = launch(&f, "x", None, &only);
     assert_eq!((s.path.as_str(), s.why.as_str()), ("GAMES\\LW\\LW.EXE", "the one DOS.dat names"));
     assert!(bytes(&out, "DOSBOX.BAT").ends_with(b"LW.EXE\r\n"));
