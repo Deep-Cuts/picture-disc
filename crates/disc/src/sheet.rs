@@ -139,12 +139,16 @@ fn dirs(p: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(p).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default()
 }
 
-fn take(t: &Value, src: String) -> Value {
+fn take(t: &Value, src: String, size: Option<(u64, u64)>, base: (u64, u64)) -> Value {
     let mut out = Map::new();
     for k in ["kind", "take", "frame", "line"] {
         out.insert(k.into(), t.get(k).cloned().unwrap_or(Value::Null));
     }
     out.insert("src".into(), src.into());
+    if let Some((w, h)) = size.filter(|&sz| sz != base) {
+        out.insert("w".into(), w.into());
+        out.insert("h".into(), h.into());
+    }
     if let Some(rank) = t.get("rank") {
         out.insert("rank".into(), rank.clone());
     } else if truthy(t.get("by")) {
@@ -235,19 +239,30 @@ pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample
         let frames = root.join("frames").join(text(r, "system")).join(text(r, "sha1"));
         let rel = relpath(&frames, from);
         let list = |k: &str| r.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        let kept = list("takes");
         let mut rejects = list("rejects");
         let score = |t: &Value| t.get("score").filter(|s| truthy(Some(s))).and_then(Value::as_f64).unwrap_or(0.0);
         rejects.sort_by(|a, b| (text(a, "kind") != "title").cmp(&(text(b, "kind") != "title")).then((-score(a)).total_cmp(&-score(b))));
-        let takes: Vec<Value> = list("takes")
-            .iter()
-            .chain(&rejects)
-            .chain(&list("contributed"))
-            .map(|t| take(t, format!("{rel}/{}.png", text(t, "take"))))
+        let sent = list("contributed");
+        let frame_sizes: HashMap<&str, (u64, u64)> = r
+            .get("frames")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| Some((f.get("take")?.as_str()?, (f.get("width")?.as_u64()?, f.get("height")?.as_u64()?))))
             .collect();
         let av = r.get("av").filter(|a| truthy(Some(a))).cloned().unwrap_or(json!({}));
         let or = |k: &str, d: Value| av.get(k).cloned().unwrap_or(d);
+        let fallback = (or("width", 256.into()).as_u64().unwrap_or(256), or("height", 240.into()).as_u64().unwrap_or(240));
+        let base = kept.iter().chain(&rejects).chain(&sent).find_map(|t| frame_sizes.get(text(t, "take")).copied()).unwrap_or(fallback);
+        let takes: Vec<Value> = kept
+            .iter()
+            .chain(&rejects)
+            .chain(&sent)
+            .map(|t| take(t, format!("{rel}/{}.png", text(t, "take")), frame_sizes.get(text(t, "take")).copied(), base))
+            .collect();
         dumps.push(json!({"system": r["system"], "sha1": r["sha1"], "name": r.get("name").filter(|n| truthy(Some(n))).cloned().unwrap_or("".into()),
-                          "w": or("width", 256.into()), "h": or("height", 240.into()), "fps": or("fps", 60.into()), "takes": takes}));
+                          "w": base.0, "h": base.1, "fps": or("fps", 60.into()), "takes": takes}));
     }
     let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
     let marked = keyed(marks, &shown);

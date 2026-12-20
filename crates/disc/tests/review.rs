@@ -177,6 +177,34 @@ fn test_the_page_holds_each_dump_kept_first_then_its_rejects_best_first() {
 }
 
 #[test]
+fn test_the_page_sizes_mixed_aspect_takes_from_frames() {
+    let s = Sheet::new("aspect");
+    let sha = rep("12", 20);
+    let r = json!({
+        "ok": true,
+        "system": "dos",
+        "sha1": sha,
+        "name": "Mixed",
+        "av": {"width": 640, "height": 400, "fps": 70.0},
+        "takes": [kept("title", 1, 1), kept("snap", 2, 1)],
+        "rejects": [],
+        "frames": [
+            {"take": rep("1", 16), "width": 640, "height": 480},
+            {"take": rep("2", 16), "width": 256, "height": 224},
+        ],
+    });
+    let rp = s.work.join("takes/dos").join(&sha[..2]).join(format!("{sha}.json"));
+    std::fs::create_dir_all(rp.parent().unwrap()).unwrap();
+    std::fs::write(rp, r.to_string()).unwrap();
+    let (path, n) = sheet::build(&s.work, Some("dos"), None, None, None, false).unwrap();
+    assert_eq!(n, 1);
+    let d = &s.page(&path)["dumps"][0];
+    assert_eq!((&d["w"], &d["h"]), (&json!(640), &json!(480)));
+    assert!(d["takes"][0].get("w").is_none() && d["takes"][0].get("h").is_none());
+    assert_eq!((&d["takes"][1]["w"], &d["takes"][1]["h"]), (&json!(256), &json!(224)));
+}
+
+#[test]
 fn test_frames_are_named_from_where_the_page_is() {
     let s = Sheet::new("rel");
     let out = s.work.join("elsewhere").join("s.html");

@@ -183,7 +183,8 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .viewer { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center;
           gap: 18px; padding: 16px; background: rgba(8, 7, 5, .93); }
 .viewer[hidden] { display: none; }
-.viewer img { border-radius: 4px; image-rendering: pixelated; }
+.viewer img { border-radius: 4px; }
+.viewer img.px { image-rendering: pixelated; }
 .viewer .acts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .viewer .acts button { border: 1px solid var(--line2); border-radius: 999px; padding: 13px 20px; background: var(--panel2); font-size: 15px; }
 body.quick main { padding-bottom: 130px; }
@@ -507,6 +508,9 @@ function advance() {
   game(1);
 }
 
+const tw = (d, t) => (t && t.w) || d.w;
+const th = (d, t) => (t && t.h) || d.h;
+
 function scale(d, reject) {
   const base = (d.h <= 160 ? 2 : 1) * zoom;
   return reject ? base / 2 : base;
@@ -519,10 +523,11 @@ function clock(frame, fps) {
 
 function tile(d, t, di) {
   const reject = isReject(t);
-  const s = scale(d, reject);
-  const img = h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "",
+  const w = tw(d, t), ht = th(d, t);
+  const s = scale({h: ht}, reject);
+  const img = h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "",
                         loading: "lazy", decoding: "async",
-                        class: s >= 1 && Number.isInteger(s) ? "px" : null});
+                        class: s >= 1 && Number.isInteger(s) && w <= 512 ? "px" : null});
   const btn = (v, word) => h("button", {type: "button", onclick: (e) => { e.stopPropagation(); act(i, v, e.currentTarget); }}, word);
   const facts = [`take ${t.take}`, `frame ${t.frame} on the ${t.line} line`, t.how && `found by ${t.how}`,
                  t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`,
@@ -823,10 +828,11 @@ const viewer = document.getElementById("viewer");
 function view(d, take) {
   const t = pictures(d).get(take);
   const b = buckets(d);
-  const s = Math.min((innerWidth - 32) / d.w, (innerHeight - 170) / d.h);
+  const w = tw(d, t), ht = th(d, t);
+  const s = Math.min((innerWidth - 32) / w, (innerHeight - 170) / ht);
   const go = (word, kind) => h("button", {type: "button", onclick: () => move(d, take, kind)}, word);
   viewer.replaceChildren(
-    h("img", {src: t.src, width: Math.round(d.w * s), height: Math.round(d.h * s), alt: "", draggable: "false"}),
+    h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "", draggable: "false", class: w <= 512 ? "px" : null}),
     h("div", {class: "acts"}, b.title.includes(take) ? null : go("Use as title", "title"), b.snap.includes(take) ? null : go("Use as gameplay", "snap"),
       b.title.includes(take) || b.snap.includes(take) ? go("Take it out", null) : null, h("button", {type: "button"}, "Close")));
   viewer.hidden = false;
@@ -849,12 +855,22 @@ function board(d, di) {
   const all = pictures(d);
   const ar = d.w / d.h;
   const {title: tall, gap, card: low, upright} = fit(d);
-  const img = (t, height) => h("img", {src: t.src, width: Math.round(height * ar), height: Math.round(height), alt: "", decoding: "async",
-                                       draggable: "false", class: height >= d.h ? "px" : null});
+  const fitImg = (t, maxW, maxH) => {
+    const w = tw(d, t), ht = th(d, t);
+    const s = Math.min(maxW / w, maxH / ht);
+    return h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "", decoding: "async",
+                     draggable: "false", class: ht * s >= ht && w <= 512 ? "px" : null});
+  };
+  const img = (t, height) => {
+    const w = tw(d, t), ht = th(d, t);
+    return h("img", {src: t.src, width: Math.round(height * w / ht), height: Math.round(height), alt: "", decoding: "async",
+                     draggable: "false", class: height >= ht && w <= 512 ? "px" : null});
+  };
   const slot = (kind, i, height, empty) => {
     const t = all.get(b[kind][i]);
-    const size = `width:${Math.round(height * ar)}px;height:${Math.round(height)}px`;
-    const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`, "data-drop": `${kind}:${i}`}, t ? img(t, height) : empty,
+    const boxW = Math.round(height * ar), boxH = Math.round(height);
+    const size = `width:${boxW}px;height:${boxH}px`;
+    const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`, "data-drop": `${kind}:${i}`}, t ? fitImg(t, boxW, boxH) : empty,
       kind === "snap" ? h("span", {class: "n"}, i + 1) : null,
       t ? h("button", {type: "button", class: "x", title: "Take it out", onclick: () => move(d, t.take)}, "\u00d7") : null);
     return t ? lift(el, d, t.take) : el;
