@@ -379,6 +379,8 @@ const ALL: [System; 6] = [
         // its right (it starts mid-screen; about a pixel a unit at 320 by 200). Block Drop's
         // falling blocks land there, and its panel is to the right (2026-12-16).
         clicks: &[(-48, 64), (48, 64)],
+        // A walk that found no play is searched past (pick/pc.rs).
+        explore: true,
         ..BASE
     },
 ];

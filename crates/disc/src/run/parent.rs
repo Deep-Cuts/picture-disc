@@ -185,7 +185,8 @@ pub fn capture(
     started: Started,
 ) -> Value {
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
-    let long = seconds + system.and_then(crate::systems::get).filter(|s| s.search || s.explore).map_or(0.0, |_| SEARCH_SECONDS);
+    let searched = system.and_then(crate::systems::get).filter(|s| s.search || s.explore);
+    let long = seconds + searched.map_or(0.0, |s| if s.font == "dos" { DOS_SEARCH_SECONDS } else { SEARCH_SECONDS });
     let (cpu_seconds, wall) = limits(long);
     let job = Job {
         core: abs(core),

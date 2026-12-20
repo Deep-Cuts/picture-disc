@@ -238,7 +238,11 @@ impl<M: Machine> Session<M> {
                 self.step(&BTreeSet::new(), false)?;
             }
         }
-        let state = self.core.save()?;
+        let Ok(state) = self.core.save() else {
+            // The game has quit: nothing moves it.
+            self.phase(was);
+            return Ok(Answer::default().value());
+        };
         let mut answer = self.answer(&state, WATCH)?.value();
         if self.reads_rom() && spectrum::front(&self.text()) {
             answer["front"] = true.into();

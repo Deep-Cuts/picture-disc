@@ -893,7 +893,7 @@ pub fn decide_line(
     }
     result.play = play.map(|p| samples[p].frame);
     if name == "walk" {
-        super::explore::explored(&mut result, lines, fps, name, oracle, screens, machine, width)?;
+        super::explore::explored(&mut result, lines, fps, name, oracle, screens, machine, width, pictures)?;
     }
     Ok(result)
 }

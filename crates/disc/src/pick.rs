@@ -1137,6 +1137,7 @@ pub use decide::*;
 
 mod explore;
 pub mod hand;
+mod pc;
 pub use explore::Quest;
 
 mod replay;

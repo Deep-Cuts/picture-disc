@@ -654,7 +654,8 @@ impl<M: Machine> Session<M> {
         if page.letters < LETTERS || page.lines < ROWS || says(&explore::ASKED, &explore::prompt(&text).to_uppercase()) {
             return Ok(None);
         }
-        now.state = self.aside()?;
+        let Some(state) = self.aside()? else { return Ok(None) };
+        now.state = state;
         let mut on = now.clone();
         Ok(self.echoes(&mut on, "look")?.then_some(now))
     }

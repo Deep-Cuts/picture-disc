@@ -70,6 +70,9 @@ pub fn limits(seconds: f64) -> (u64, f64) {
 /// Seconds more of the machine's time a search for play may run (System.search): 150,000 frames at
 /// the 0.5 ms the slowest Game Boy Color games take, with room for a busy machine.
 pub const SEARCH_SECONDS: f64 = 165.0;
+/// ... and on DOS, whose frames cost 4 ms and up to 10: with 165 five games of 192 ran out of time
+/// and lost the title their walk had found (2026-12-20).
+pub const DOS_SEARCH_SECONDS: f64 = 330.0;
 /// Frames run twice from one state to check restores repeat.
 pub const STATE_CHECK: u64 = 60;
 /// What a report's `host` says.

@@ -67,6 +67,8 @@ pub(super) const RESTLESS: u64 = 4;
 const FULL: f64 = 800.0;
 /// How a title was found that had been turned down as a crack's intro, and came back after play.
 const BACK_AGAIN: &str = "back after play";
+/// Colours DOS's prompt shows at most, with what a game left above it.
+const DOS_SHOWS: usize = 6;
 /// Share of the characters drawn that are letters on a screen that says nothing, at most.
 const UNREAD: f64 = 0.06;
 /// Titles looked at on each line at most.
@@ -89,10 +91,10 @@ static C64: Ways = Ways { moves: &MOVES, pages: &PAGES, budget: 45_000, more: 9_
 
 /// The ways of a system.
 fn ways(system: &crate::systems::System) -> &'static Ways {
-    if system.font == "rom" {
-        &spectrum::WAYS
-    } else {
-        &C64
+    match system.font {
+        "rom" => &spectrum::WAYS,
+        "dos" => &pc::WAYS,
+        _ => &C64,
     }
 }
 
@@ -360,10 +362,11 @@ impl<M: Machine> Session<M> {
         Ok(self.core.restore(&bytes(state)?)?)
     }
 
-    /// The machine's state, written out: a search keeps hundreds.
-    pub(super) fn aside(&mut self) -> Result<State, Error> {
-        let state = self.core.save()?;
-        self.spill.put(&state).map_err(|e| Error::Other(format!("OSError: {e}")))
+    /// The machine's state, written out: a search keeps hundreds. None where it has stopped, as a
+    /// DOS game quits on a key and there is nothing left to save.
+    pub(super) fn aside(&mut self) -> Result<Option<State>, Error> {
+        let Ok(state) = self.core.save() else { return Ok(None) };
+        self.spill.put(&state).map(Some).map_err(|e| Error::Other(format!("OSError: {e}")))
     }
 
     /// Whether the screen shows crackers' words, as an intro and a trainer's menu do; before the
@@ -392,6 +395,9 @@ impl<M: Machine> Session<M> {
     fn owns(&mut self, sig: &[u32], machine: &[u32]) -> Result<bool, Error> {
         if self.sig_width().is_some_and(|w| probe::unpacking(sig, w)) {
             return Ok(true);
+        }
+        if self.system.font == "dos" {
+            return Ok(sig_colours(sig) <= DOS_SHOWS && pc::at_prompt(&self.text()));
         }
         if !shows_machine(sig, machine) {
             return Ok(false);
@@ -436,7 +442,8 @@ impl<M: Machine> Session<M> {
             restless = if flickers { RESTS } else { restless.max(1) - 1 };
             sig = now;
             if own && n.is_multiple_of(30) {
-                idle = if walk::at_ready(&self.text()) { idle + 1 } else { 0 };
+                let over = self.system.font == "dos" || walk::at_ready(&self.text());
+                idle = if over { idle + 1 } else { 0 };
                 if idle >= 3 {
                     return Ok((Seen::Machine, n));
                 }
@@ -665,7 +672,7 @@ impl<M: Machine> Session<M> {
         }
         // Port 1 types at BASIC's prompt, whatever letters that is drawn in.
         self.back(&at.state)?;
-        if self.core.ram().is_some_and(at_prompt) {
+        if self.listens() && self.core.ram().is_some_and(at_prompt) {
             return Ok(None);
         }
         quest.places[k].found = true;
@@ -742,7 +749,8 @@ impl<M: Machine> Session<M> {
             let (sig, moving) = match seen {
                 Seen::Machine => continue,
                 Seen::Dark(sig) => {
-                    at.state = self.aside()?;
+                    let Some(state) = self.aside()? else { continue };
+                    at.state = state;
                     let place = &mut quest.places[k];
                     if place.dark {
                         place.last = at;
@@ -755,7 +763,8 @@ impl<M: Machine> Session<M> {
                 }
                 Seen::Screen(sig, still) => (sig, !still),
             };
-            at.state = self.aside()?;
+            let Some(state) = self.aside()? else { continue };
+            at.state = state;
             if quest.places[k].dark {
                 quest.places[k].tried = WAITS;
             }
@@ -832,6 +841,7 @@ impl<M: Machine> Session<M> {
             if last.contains("REDO FROM")
                 || last.to_uppercase().contains("INVALID")
                 || asks(&prompt(&last))
+                || self.system.font == "dos" && pc::at_prompt(&last)
                 || pages.last().is_some_and(|p| prompt(p) != prompt(&last))
             {
                 return Ok(None);
@@ -844,7 +854,8 @@ impl<M: Machine> Session<M> {
         if !(turns || room) || letters(&pages[2]) < 60 {
             return Ok(None);
         }
-        now.state = self.aside()?;
+        let Some(state) = self.aside()? else { return Ok(None) };
+        now.state = state;
         Ok(Some(now))
     }
 
@@ -937,6 +948,11 @@ pub(super) fn at_play(moved: &Value) -> bool {
     played(moved) && crosses(moved) && !jolted(moved)
 }
 
+/// How many colours a signature has.
+fn sig_colours(sig: &[u32]) -> usize {
+    sig.iter().collect::<BTreeSet<_>>().len()
+}
+
 /// Whether a signature shows the machine's own screen, by its colours.
 fn shows_machine(sig: &[u32], machine: &[u32]) -> bool {
     !machine.is_empty() && sig.iter().filter(|c| machine.contains(c)).count() as f64 >= probe::MACHINES * sig.len() as f64
@@ -985,7 +1001,9 @@ impl Observer for Stick {
 
 // -- deciding ----------------------------------------------------------------------------
 
-/// Look past a walk whose takes show no play, or that has no title, for both.
+/// Look past a walk whose takes show no play, or that has no title, for both. `sure` takes the
+/// walk's word for the play it found and looks for no title: DOS's play answers the mouse as well
+/// (Session::poke), and the titles found there were a board (Senet) and a game over (Zmiy).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn explored(
     result: &mut Picked,
@@ -996,8 +1014,12 @@ pub(super) fn explored(
     screens: &[(String, String)],
     machine: &[u32],
     width: Option<usize>,
+    sure: bool,
 ) -> Result<(), Error> {
     if !oracle.explores() {
+        return Ok(());
+    }
+    if sure && result.takes.iter().any(|t| t.kind == "snap") {
         return Ok(());
     }
     let (mut snaps, mut plays) = (0, 0);
@@ -1097,7 +1119,9 @@ pub(super) fn explored(
     let page = |t: &Take| t.facts.get("moved").is_some_and(|m| m["slow"] == true) && wordy(&t.facts);
     found.sort_by(|a, b| page(a).cmp(&page(b)).then(on(b).total_cmp(&on(a))));
     found.truncate(takes::SNAPS);
-    titles(result, &lines, fps, &ends, &found, oracle, screens, machine, width)?;
+    if !sure {
+        titles(result, &lines, fps, &ends, &found, oracle, screens, machine, width)?;
+    }
     let (front, back): (Vec<Take>, Vec<Take>) = found.into_iter().partition(|t| on(t) > 0.0);
     let first = result.takes.iter().position(|t| t.kind == "snap").unwrap_or(result.takes.len());
     result.takes.splice(first..first, front);

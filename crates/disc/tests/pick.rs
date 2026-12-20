@@ -583,3 +583,56 @@ fn test_a_title_moving_all_over_still_doesnt_answer() {
     assert_eq!(snap, None);
     assert!(!r.poked.is_empty() && r.poked.iter().all(|p| p["answers"] == false), "{:?}", r.poked);
 }
+
+/// A DOS game at its title, which any key quits: the core then stops and can't save a state.
+struct Quits {
+    over: bool,
+    title: Vec<u8>,
+}
+
+impl Quits {
+    fn new() -> Quits {
+        let picture = |i: usize| ((i % 160 / 4 * 0x070B05) ^ (i / 160 / 4 * 0x110903)) as u32 & 0xFFFFFF;
+        Quits { over: false, title: (0..160 * 100).flat_map(|i| picture(i).to_le_bytes()).collect() }
+    }
+}
+
+impl pick::Machine for Quits {
+    fn run(&mut self, _: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
+        self.over |= !pressed.is_empty();
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, retro::CoreError> {
+        if self.over {
+            Err(retro::CoreError("core couldn't save a state".into()))
+        } else {
+            Ok(vec![0])
+        }
+    }
+
+    fn restore(&mut self, _: &[u8]) -> Result<(), retro::CoreError> {
+        self.over = false;
+        Ok(())
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        static BLACK: [u8; 160 * 100 * 4] = [0; 160 * 100 * 4];
+        let data = if self.over { &BLACK[..] } else { &self.title };
+        Some(f(&retro::Frame { width: 160, height: 100, pitch: 640, format: retro::PIXEL_XRGB8888, data }))
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+#[test]
+fn test_a_game_that_quits_while_play_is_looked_for_keeps_its_title() {
+    let system = disc::systems::get("dos").expect("a system");
+    let mut session = pick::Session::new(Quits::new(), 70.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let (r, _, _) = pick::walked(&mut session, pick::Line::new("walk"), 20 * 70, None, &[], false, &[], None).expect("picked");
+    let kinds: Vec<&str> = r.takes.iter().map(|t| t.kind).collect();
+    assert_eq!(kinds, ["title"]);
+    assert!(session.spent.get("search").is_some_and(|&n| n > 0), "play was looked for");
+}
