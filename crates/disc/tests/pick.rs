@@ -242,17 +242,25 @@ fn a_crack_intro_is_never_kept_as_a_title() {
     let mut data = fixture("c64-hopcut");
     let intro = &data["looks"]["walk"]["462"];
     assert_eq!((&intro["words"], &intro["bars"]), (&json!(["PRESENTS", "CRACKED", "GREETINGS"]), &json!(8)));
-    // Without the words it would have been kept, as the one title there is.
+    // Without the words (or memory crack markers) it would have been kept, as the one title there is.
     let words = data["looks"]["walk"]["462"]["words"].clone();
     for facts in data["looks"]["walk"].as_object_mut().expect("looks").values_mut() {
-        facts.as_object_mut().expect("facts").remove("words");
+        let map = facts.as_object_mut().expect("facts");
+        for key in ["words", "cracked", "cracked_for", "cracked_before", "cracked_shown"] {
+            map.remove(key);
+        }
     }
+    data["moved"]["walk"]["462"] = json!({"moved": [[0, 0, 0.0], [0, 0, 0.0], [0, 0, 0.0], [0, 0, 0.0]], "alone": 0});
     let first = |d: &Value| pick::summary(&replay(d))["takes"][0].clone();
     assert_eq!(first(&data), json!(["title", 1, "walk", 462, "e1392a0bd9c1ffcb"]));
     // PRESENTS alone over the bars is enough; PRESENTS on a plain border isn't.
+    // The intro itself stays rejected as `wrong` while Option A supplies a distinct gameplay frame.
     assert_eq!(words[0], "PRESENTS");
     data["looks"]["walk"]["462"]["words"] = json!(["PRESENTS"]);
-    assert!(pick::summary(&replay(&data))["takes"].as_array().expect("takes").iter().all(|t| t[0] != "title"));
+    let res = pick::summary(&replay(&data));
+    assert!(res["takes"].as_array().expect("takes").iter().all(|t| t[3] != 462));
+    assert!(res["rejects"].as_array().expect("rejects").contains(&json!(["title", "walk", 462, ["wrong"], "e1392a0bd9c1ffcb"])));
+    assert_eq!(res["takes"][0], json!(["title", 1, "walk", 2322, "8ab514b52ac77053"]));
     data["looks"]["walk"]["462"]["bars"] = json!(1);
     assert_eq!(first(&data).as_array().expect("a take")[..4], json!(["title", 1, "walk", 462]).as_array().expect("four")[..]);
 }

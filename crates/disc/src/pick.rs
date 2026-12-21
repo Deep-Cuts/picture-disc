@@ -1169,6 +1169,7 @@ pub(crate) use decide::sparse;
 pub use decide::*;
 
 mod explore;
+mod fallback;
 pub mod hand;
 mod pc;
 pub use explore::Quest;

@@ -44,7 +44,7 @@ const POKES: usize = 6;
 /// Frames let go between the presses of one move.
 const GAP: u64 = 10;
 /// ... and one under this far from a screen of play is another moment of play.
-const LEVEL: f64 = 0.5;
+pub(super) const LEVEL: f64 = 0.5;
 /// Share of what a moving screen shows that is in another's colours for it to be the same one,
 /// come round to elsewhere: a scroller, a swinging logo.
 const KIN: f64 = 0.75;
@@ -66,7 +66,7 @@ pub(super) const RESTLESS: u64 = 4;
 /// Characters drawn that fill a screen, of its 1,000 (litter).
 const FULL: f64 = 800.0;
 /// How a title was found that had been turned down as a crack's intro, and came back after play.
-const BACK_AGAIN: &str = "back after play";
+pub(super) const BACK_AGAIN: &str = "back after play";
 /// Colours DOS's prompt shows at most, with what a game left above it.
 const DOS_SHOWS: usize = 6;
 /// Share of the characters drawn that are letters on a screen that says nothing, at most.
@@ -1135,17 +1135,24 @@ pub(super) fn explored(
     let first = result.takes.iter().position(|t| t.kind == "snap").unwrap_or(result.takes.len());
     result.takes.splice(first..first, front);
     result.takes.extend(back);
-    for kind in ["title", "snap"] {
-        for (rank, t) in result.takes.iter_mut().filter(|t| t.kind == kind).enumerate() {
-            t.rank = rank + 1;
-        }
-    }
     let mut told: BTreeSet<String> = result.takes.iter().map(|t| t.id().to_string()).collect();
     result.rejects.retain(|t| !told.contains(t.id()));
     told.extend(result.rejects.iter().map(|t| t.id().to_string()));
     for t in rejects {
         if told.insert(t.id().to_string()) {
             result.rejects.push(t);
+        }
+    }
+    if !sure {
+        let moves = |t: &Take| t.facts.get("moved").is_some_and(at_play);
+        fallback::rescue_snaps(result, &lines, &moves);
+        fallback::title_fallback(result, &lines, oracle, screens)?;
+        let promoted: BTreeSet<String> = result.takes.iter().map(|t| t.id().to_string()).collect();
+        result.rejects.retain(|t| !promoted.contains(t.id()));
+        for kind in ["title", "snap"] {
+            for (rank, t) in result.takes.iter_mut().filter(|t| t.kind == kind).enumerate() {
+                t.rank = rank + 1;
+            }
         }
     }
     Ok(())
@@ -1258,6 +1265,15 @@ fn titles(
     };
     kept.retain(|t| spectrum::named(t, fps));
     kept.sort_by(|a, b| score(b).total_cmp(&score(a)).then(a.frame.cmp(&b.frame)));
+    let first_walk_snap = found
+        .iter()
+        .chain(result.takes.iter().filter(|t| t.kind == "snap" && moves(t)))
+        .filter(|t| t.line == "walk")
+        .map(|t| t.frame)
+        .min()
+        .unwrap_or(u64::MAX);
+    let (pre_k, post_k): (Vec<Take>, Vec<Take>) = kept.into_iter().partition(|k| k.line != "walk" || k.frame <= first_walk_snap);
+    let mut kept = [pre_k, post_k].concat();
     let there: BTreeSet<String> = result.takes.iter().chain(found).map(|t| t.id().to_string()).collect();
     kept.retain(|t| !there.contains(t.id()));
     let had: Vec<Take> = result.takes.iter().filter(|t| t.kind == "title").cloned().collect();
@@ -1266,6 +1282,7 @@ fn titles(
     let demote = |t: &Take| {
         plays(t)
             || animated(t)
+            || fallback::demote_sparse_had(t, &kept)
             || (t.how.as_deref() == Some("screen that stayed")
                 && kept.iter().any(|k| {
                     k.frame < t.frame
@@ -1275,42 +1292,12 @@ fn titles(
     };
     let (late, first): (Vec<Take>, Vec<Take>) = had.into_iter().partition(demote);
     if first.is_empty() && kept.is_empty() && late.is_empty() {
-        kept.extend(own_title(result, lines, fps, &moves));
+        kept.extend(fallback::own_title(result, lines, fps, &moves));
     }
     kept.truncate(takes::TITLES_SHOWN.saturating_sub(first.len() + late.len()));
     let all = first.into_iter().chain(kept).chain(late);
     result.takes.splice(0..0, all);
     Ok(())
-}
-
-/// A title among a walk's own takes, for a game with none: a screen turned down as a crack's
-/// intro that comes back once the game was played, which an intro never does, so the crackers
-/// wrote their line into the game's title; or else a take that no joystick plays on, from
-/// before all that one does and unlike them.
-fn own_title(result: &mut Picked, lines: &Lines, fps: u32, plays: &dyn Fn(&Take) -> bool) -> Option<Take> {
-    let on = |t: &&Take| t.kind == "snap" && t.line == "walk" && plays(t);
-    let play: Vec<&Take> = result.takes.iter().filter(on).collect();
-    let start = play.iter().map(|t| t.frame).min()?;
-    let samples = line_of(lines, "walk");
-    let unlike = |sig: &[u32]| play.iter().all(|t| apart(sig, &samples[t.index].sig) >= LEVEL);
-    let back = |t: &Take| {
-        let sig = &samples[t.index].sig;
-        let seen = samples.iter().filter(|s| s.frame > start && apart(&s.sig, sig) < takes::VARIETY).count() as u64;
-        t.frame < start && unlike(sig) && seen * SAMPLE >= fps as u64
-    };
-    if let Some(i) = result.rejects.iter().position(|t| t.kind == "title" && t.line == "walk" && t.reasons == ["wrong"] && back(t)) {
-        let mut t = result.rejects.remove(i);
-        t.reasons.clear();
-        t.how = Some(BACK_AGAIN.into());
-        return Some(t);
-    }
-    let before = |t: &Take| {
-        t.kind == "snap" && t.line == "walk" && t.frame < start && !plays(t) && unlike(&samples[t.index].sig) && spectrum::named(t, fps)
-    };
-    let i = result.takes.iter().position(before)?;
-    let mut t = result.takes.remove(i);
-    (t.kind, t.how, t.source, t.score, t.moving, t.parts) = ("title", Some(SHOWN.into()), None, None, None, None);
-    Some(t)
 }
 
 #[cfg(test)]

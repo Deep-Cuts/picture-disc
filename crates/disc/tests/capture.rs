@@ -185,8 +185,10 @@ fn pinned_cores_walk_the_made_up_c64_game() {
         return;
     }
     type Take<'a> = (u64, &'a str); // frame, take id
-    let made: [(&str, Option<Take>, Take); 2] =
-        [("c64-hop", Some((576, "0da839f3eb2d2dd0")), (888, "0101ba9e0e698fd8")), ("c64-hopcut", None, (726, "0101ba9e0e698fd8"))];
+    let made: [(&str, Option<Take>, Take); 2] = [
+        ("c64-hop", Some((576, "0da839f3eb2d2dd0")), (888, "0101ba9e0e698fd8")),
+        ("c64-hopcut", Some((2322, "8ab514b52ac77053")), (726, "0101ba9e0e698fd8")),
+    ];
     for (name, title, snap) in made {
         let (_dir, game) = made_up(name, name == "c64-hop");
         let Some((_work, r)) = capture(game.to_str().unwrap(), "vice_x64sc", &["--walk", "--seconds", "120"]) else { return };
