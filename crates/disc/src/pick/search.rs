@@ -259,8 +259,9 @@ const TAP_CONFIRM: Step = ("confirm", 6, 14);
 const TAP_START: Step = ("start", 6, 14);
 
 /// What is pressed on a screen, in turn: on through pages and menus, then past a menu whose way
-/// on is another line or button, or a name entry's END, most often at the bottom right.
-const ROUNDS: [&[Step]; 17] = [
+/// on is another line or button, or a name entry's END, most often at the bottom right (including
+/// grids that require at least one character before END or Start submits).
+const ROUNDS: [&[Step]; 20] = [
     &[TAP_CONFIRM],
     &[TAP_START],
     &[("down", 6, 14), TAP_CONFIRM],
@@ -278,6 +279,9 @@ const ROUNDS: [&[Step]; 17] = [
     &[("right", 90, 6), TAP_CONFIRM, TAP_START],
     &[("down", 6, 14), TAP_START],
     &[("up", 6, 14), ("left", 6, 14), TAP_CONFIRM, TAP_CONFIRM],
+    &[TAP_CONFIRM, ("left", 6, 14), ("up", 6, 14), TAP_CONFIRM],
+    &[TAP_CONFIRM, ("down", 90, 6), ("right", 90, 6), TAP_CONFIRM],
+    &[TAP_CONFIRM, TAP_START],
 ];
 
 /// Resolve `ROUNDS` for a system's button mapping, skipping `select` hotkeys when `no_select` is
@@ -426,7 +430,7 @@ impl<M: Machine> Session<M> {
     fn plays(&mut self, state: &[u8]) -> Result<(bool, bool), Error> {
         let none = self.watch(state, "", GLANCE)?.pop();
         let mut any = false;
-        for held in ["right", "down"] {
+        for held in ["right", "down", "left", "up"] {
             let with = self.watch(state, held, GLANCE)?.pop();
             any |= with.zip(none.as_ref()).is_some_and(|(a, b)| a.data != b.data);
         }
@@ -696,11 +700,13 @@ mod tests {
     fn rounds_match_legacy_for_standard_pads() {
         for id in ["gb", "gbc", "nes", "pcengine"] {
             let rounds = rounds_for(systems::get(id).unwrap());
-            assert_eq!(rounds.len(), 17, "{id}");
+            assert_eq!(rounds.len(), 20, "{id}");
             assert_eq!(rounds[0], vec![("a", 6, 14)], "{id}");
             assert_eq!(rounds[1], vec![("start", 6, 14)], "{id}");
             assert_eq!(rounds[10], vec![("select", 6, 14), ("a", 6, 14)], "{id}");
             assert_eq!(rounds[13], vec![("b", 6, 14)], "{id}");
+            assert_eq!(rounds[17], vec![("a", 6, 14), ("left", 6, 14), ("up", 6, 14), ("a", 6, 14)], "{id}");
+            assert_eq!(rounds[19], vec![("a", 6, 14), ("start", 6, 14)], "{id}");
         }
     }
 
@@ -711,6 +717,7 @@ mod tests {
         assert_eq!(ngpc[1], vec![("start", 6, 14)]);
         assert_eq!(ngpc[2], vec![("down", 6, 14), ("b", 6, 14)]);
         assert!(ngpc.contains(&vec![("a", 6, 14)]));
+        assert!(ngpc.contains(&vec![("b", 6, 14), ("left", 6, 14), ("up", 6, 14), ("b", 6, 14)]));
         assert!(!ngpc.iter().flatten().any(|(b, _, _)| *b == "select"));
         assert!(!ngpc.contains(&vec![("b", 6, 14); 4]));
 
@@ -718,6 +725,7 @@ mod tests {
         assert_eq!(gg[0], vec![("b", 6, 14)]);
         assert_eq!(gg[1], vec![("start", 6, 14)]);
         assert!(gg.contains(&vec![("a", 6, 14)]));
+        assert!(gg.contains(&vec![("b", 6, 14), ("start", 6, 14)]));
         assert!(!gg.iter().flatten().any(|(b, _, _)| *b == "select"));
 
         let jaguar = rounds_for(systems::get("jaguar").unwrap());
@@ -731,12 +739,15 @@ mod tests {
         assert_eq!(a5200[0], vec![("a", 6, 14)]);
         assert_eq!(a5200[1], vec![("start", 6, 14)]);
         assert_eq!(a5200[2], vec![("r2", 6, 14)]);
-        assert_eq!(a5200[3], vec![("x", 6, 14)]);
-        assert_eq!(a5200[4], vec![("y", 6, 14)]);
+        assert_eq!(a5200[3], vec![("r", 6, 14)]);
+        assert_eq!(a5200[4], vec![("x", 6, 14)]);
+        assert_eq!(a5200[5], vec![("y", 6, 14)]);
         assert!(!a5200.iter().flatten().any(|(b, _, _)| *b == "select"));
 
         for id in ["ws", "wsc", "lynx"] {
             let r = rounds_for(systems::get(id).unwrap());
+            assert!(r.contains(&vec![("l", 6, 14)]), "{id}");
+            assert!(r.contains(&vec![("r", 6, 14)]), "{id}");
             assert!(!r.iter().flatten().any(|(b, _, _)| *b == "select"), "{id}");
         }
     }

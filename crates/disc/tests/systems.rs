@@ -154,7 +154,9 @@ fn test_added_consoles_and_handhelds() {
     assert!(system("ngpc").no_select);
     assert_eq!(system("ngpc").search_seconds, 300.0);
     assert_eq!(system("ngpc").still_buttons(), ["b", "b", "start"]);
+    assert_eq!(system("ws").alt_buttons, ["l", "r"]);
     assert!(system("ws").no_select);
+    assert_eq!(system("wsc").alt_buttons, ["l", "r"]);
     assert!(system("wsc").no_select);
     assert_eq!(systems::liner_notes_id("a7800"), "atari7800");
     assert_eq!(systems::liner_notes_id("ws"), "wonderswan");
@@ -174,12 +176,13 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(of("game.rom"), Some("jaguar"));
     assert_eq!(of("game.gg"), Some("gg"));
     assert_eq!(system("lynx").start_button, "a");
+    assert_eq!(system("lynx").alt_buttons, ["l", "r"]);
     assert!(system("lynx").fullpath);
     assert!(system("lynx").no_select);
     assert_eq!(option("lynx", "handy_rot"), Some("None"));
     assert_eq!(system("a5200").memory_mb, 1536);
     assert!(system("a5200").no_select);
-    assert_eq!(system("a5200").alt_buttons, ["r2", "x", "y"]);
+    assert_eq!(system("a5200").alt_buttons, ["r2", "r", "x", "y"]);
     assert_eq!(system("jaguar").start_button, "b");
     assert_eq!(system("jaguar").confirm_button, "b");
     assert_eq!(system("jaguar").alt_buttons, ["a", "y", "start"]);

@@ -479,7 +479,9 @@ const ALL: [System; 15] = [
         menus: true,
         title_first: true,
         search: true,
-        // mednafen_wswan binds Select to screen rotation and D-pad remapping.
+        // mednafen_wswan binds Select to screen rotation and D-pad remapping; portrait games
+        // frequently navigate menus with the Y-pad buttons mapped to L/R.
+        alt_buttons: &["l", "r"],
         no_select: true,
         ..BASE
     },
@@ -498,6 +500,7 @@ const ALL: [System; 15] = [
         menus: true,
         title_first: true,
         search: true,
+        alt_buttons: &["l", "r"],
         no_select: true,
         ..BASE
     },
@@ -512,6 +515,9 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "a",
+        // Option 1 and Option 2 are mapped to L and R in handy; many games require Option 1 to
+        // skip intros, leave setup grids, or start play.
+        alt_buttons: &["l", "r"],
         fullpath: true,
         no_select: true,
         ..BASE
@@ -527,8 +533,8 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "start",
-        // Select pauses; R2 is NumPad 1, X is '#', and Y is '*'.
-        alt_buttons: &["r2", "x", "y"],
+        // Select pauses; R2 is NumPad 1, R is NumPad 0, X is '#', and Y is '*'.
+        alt_buttons: &["r2", "r", "x", "y"],
         no_select: true,
         memory_mb: 1536,
         ..BASE
