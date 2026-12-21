@@ -453,6 +453,9 @@ impl<M: Machine> Session<M> {
                 if turn > 0 && turn.is_multiple_of(ROUNDS.len()) { place.first.clone() } else { place.last.clone() };
             // The title wants Start first.
             let round = ROUNDS[(if k == 0 { turn + 1 } else { turn }) % ROUNDS.len()];
+            if self.system.no_select && round.iter().any(|(b, _, _)| *b == "select") {
+                continue;
+            }
             self.core.restore(&state)?;
             for &(buttons, hold, then) in round {
                 if hold > 0 {

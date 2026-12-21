@@ -154,6 +154,7 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::from_liner_notes("wonderswancolor"), Some("wsc"));
     assert_eq!(systems::from_liner_notes("a7800"), None);
     assert_eq!(of("game.lnx"), Some("lynx"));
+    assert_eq!(of("game.lyx"), Some("lynx"));
     assert_eq!(of("game.o"), Some("lynx"));
     assert_eq!(of("game.a52"), Some("a5200"));
     assert_eq!(of("game.j64"), Some("jaguar"));
@@ -163,7 +164,13 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(of("game.rom"), Some("jaguar"));
     assert_eq!(of("game.gg"), Some("gg"));
     assert_eq!(system("lynx").start_button, "a");
+    assert!(system("lynx").fullpath);
+    assert!(system("lynx").no_select);
+    assert_eq!(option("lynx", "handy_rot"), Some("None"));
+    assert_eq!(system("a5200").memory_mb, 1536);
     assert_eq!(system("jaguar").start_button, "b");
+    assert_eq!(system("jaguar").search_seconds, 480.0);
+    assert_eq!(system("dos").search_seconds, disc::run::DOS_SEARCH_SECONDS);
     assert_eq!(systems::liner_notes_id("a5200"), "atari5200");
     assert_eq!(systems::liner_notes_id("gg"), "gamegear");
     assert_eq!(systems::from_liner_notes("atari5200"), Some("a5200"));

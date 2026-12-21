@@ -187,7 +187,7 @@ pub fn capture(
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let searched = system.and_then(crate::systems::get).filter(|s| s.search || s.explore);
     let beside = script.filter(|s| s.beside).and(system.and_then(crate::systems::get)).map_or(0.0, |s| s.seconds);
-    let long = seconds + beside + searched.map_or(0.0, |s| if s.font == "dos" { DOS_SEARCH_SECONDS } else { SEARCH_SECONDS });
+    let long = seconds + beside + searched.map_or(0.0, |s| s.search_seconds);
     let (cpu_seconds, wall) = limits(long);
     let job = Job {
         core: abs(core),
@@ -197,7 +197,7 @@ pub fn capture(
         seconds,
         at: at.to_vec(),
         script: script.cloned(),
-        memory_mb: MEMORY_MB,
+        memory_mb: system.and_then(crate::systems::get).map_or(MEMORY_MB, |s| s.memory_mb),
         cpu_seconds,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),

@@ -105,6 +105,14 @@ pub struct System {
     pub aspect: bool,
     /// The button that starts play from the title (Start on most pads, B/1 on Atari 7800).
     pub start_button: &'static str,
+    /// Write the dump to disk and pass its path even when the core sets need_fullpath = false.
+    pub fullpath: bool,
+    /// Extra seconds of machine time added to child CPU/wall limits for search or explore.
+    pub search_seconds: f64,
+    /// Child RLIMIT_AS in MB.
+    pub memory_mb: u64,
+    /// Skip select rounds during search (for cores where Select is a non-state hotkey).
+    pub no_select: bool,
 }
 
 const BASE: System = System {
@@ -153,6 +161,10 @@ const BASE: System = System {
     alternates: &[],
     aspect: false,
     start_button: "start",
+    fullpath: false,
+    search_seconds: crate::run::SEARCH_SECONDS,
+    memory_mb: crate::run::MEMORY_MB,
+    no_select: false,
 };
 
 const GAMBATTE: &[(&str, &str)] =
@@ -396,6 +408,7 @@ const ALL: [System; 15] = [
         // A walk that found no play is searched past (pick/pc.rs).
         explore: true,
         aspect: true,
+        search_seconds: crate::run::DOS_SEARCH_SECONDS,
         ..BASE
     },
     System {
@@ -474,13 +487,15 @@ const ALL: [System; 15] = [
         id: "lynx",
         name: "Atari Lynx",
         core: "handy",
-        extensions: &[".lnx", ".o"],
-        options: &[],
+        extensions: &[".lnx", ".lyx", ".o"],
+        options: &[("handy_rot", "None")],
         lists: &["Atari - Lynx"],
         menus: true,
         title_first: true,
         search: true,
         start_button: "a",
+        fullpath: true,
+        no_select: true,
         ..BASE
     },
     System {
@@ -494,6 +509,7 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "start",
+        memory_mb: 1536,
         ..BASE
     },
     System {
@@ -507,6 +523,7 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "b",
+        search_seconds: 480.0,
         ..BASE
     },
     System {
