@@ -169,7 +169,8 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(option("lynx", "handy_rot"), Some("None"));
     assert_eq!(system("a5200").memory_mb, 1536);
     assert_eq!(system("jaguar").start_button, "b");
-    assert_eq!(system("jaguar").search_seconds, 480.0);
+    assert_eq!(system("jaguar").search_seconds, 1800.0);
+    assert_eq!(system("jaguar").memory_mb, 2048);
     assert_eq!(system("dos").search_seconds, disc::run::DOS_SEARCH_SECONDS);
     assert_eq!(systems::liner_notes_id("a5200"), "atari5200");
     assert_eq!(systems::liner_notes_id("gg"), "gamegear");

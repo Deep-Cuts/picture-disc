@@ -523,7 +523,8 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "b",
-        search_seconds: 480.0,
+        search_seconds: 1800.0,
+        memory_mb: 2048,
         ..BASE
     },
     System {
