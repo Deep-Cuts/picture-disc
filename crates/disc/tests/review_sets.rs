@@ -97,6 +97,9 @@ fn test_multi_system_review_set_and_board() {
     assert!(html.contains(&format!("frames/gb/{gb_sha}/")), "expected gb frame path in {html}");
     assert!(html.contains(&format!("frames/nes/{nes_a}/")), "expected nes frame path in {html}");
     assert!(html.contains("live-all-set-redo"));
+    assert!(html.contains("Use as title"));
+    assert!(html.contains("Move to gameplay"));
+    assert!(html.contains("gameplay fallback"));
     assert!(!html.contains(&nes_b));
     let gb_pos = html.find(&gb_sha).unwrap();
     let nes_pos = html.find(&nes_a).unwrap();

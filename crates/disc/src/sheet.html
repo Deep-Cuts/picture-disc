@@ -823,6 +823,9 @@ function board(d, di) {
     const el = h("div", {class: "slot" + (t ? " full" : ""), style: size, "data-slot": `${kind}${i + 1}`, "data-drop": `${kind}:${i}`}, t ? fitImg(t, boxW, boxH) : empty,
       kind === "snap" ? h("span", {class: "n"}, i + 1) : null,
       t && t.line && t.line.startsWith("more") ? h("span", {class: "new-badge"}, "new") : null,
+      kind === "title" && t && t.how === "gameplay fallback" ? h("span", {class: "fallback-badge"}, "gameplay fallback") : null,
+      t ? h("button", {type: "button", class: "swap", title: kind === "snap" ? "Use as title" : "Move to gameplay",
+        onclick: () => move(d, t.take, kind === "snap" ? "title" : "snap", 0)}, kind === "snap" ? "Title" : "Gameplay") : null,
       t ? h("button", {type: "button", class: "x", title: "Take it out", onclick: () => move(d, t.take)}, "\u00d7") : null);
     return t ? lift(el, d, t.take) : el;
   };

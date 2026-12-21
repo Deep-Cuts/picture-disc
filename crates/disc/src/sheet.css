@@ -162,6 +162,14 @@ body.quick .head h2 { font-size: 24px; }
 .slot .new-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 7px; border-radius: 999px;
                    font: 700 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase;
                    background: var(--good); color: #0f1a0e; pointer-events: none; }
+.slot .fallback-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 7px; border-radius: 999px;
+                        font: 700 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase;
+                        background: var(--accent); color: var(--accent-ink); pointer-events: none; }
+.slot .swap { position: absolute; right: 8px; bottom: 8px; border: 0; border-radius: 999px; padding: 6px 10px;
+              font: 600 11px/1 var(--sans); background: rgba(14, 12, 10, .9); color: var(--text);
+              box-shadow: 0 0 0 1px var(--line2); opacity: 0; }
+.slot:hover .swap { opacity: 1; }
+.slot .swap:hover { background: var(--accent); color: var(--accent-ink); }
 .slot .x { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%; font-size: 17px; line-height: 1;
            background: rgba(14, 12, 10, .86); color: var(--text); opacity: 0; }
 .slot:hover .x { opacity: 1; }
@@ -177,7 +185,7 @@ body.quick .head h2 { font-size: 24px; }
 .card .to button:hover { background: var(--accent); color: var(--accent-ink); }
 .lifted { opacity: .35; }
 .over { outline: 3px solid var(--accent) !important; outline-offset: 1px; }
-body.dragging .slot .x, body.dragging .card .to { opacity: 0; }
+body.dragging .slot .x, body.dragging .slot .swap, body.dragging .card .to { opacity: 0; }
 body.dragging, body.dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 .ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; border-radius: 4px; opacity: .92;
          box-shadow: 0 0 0 2px var(--accent), 0 14px 34px rgba(0, 0, 0, .6); }
@@ -211,7 +219,7 @@ body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden;
 body.live .save.clean { background: transparent; }
 body.live .save b { display: none; }
 @media (hover: none) {
-  .slot .x { opacity: 1; }
+  .slot .x, .slot .swap { opacity: 1; }
   .slot .x::after { content: ""; position: absolute; inset: -8px; }
   .card .to { display: none; }
 }
