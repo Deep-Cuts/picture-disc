@@ -255,30 +255,66 @@ impl<M: Machine> Session<M> {
 /// A press of a round: the buttons, the frames they are held and the frames let go after.
 type Step = (&'static str, u64, u64);
 
-const TAP_A: Step = ("a", 6, 14);
+const TAP_CONFIRM: Step = ("confirm", 6, 14);
 const TAP_START: Step = ("start", 6, 14);
 
 /// What is pressed on a screen, in turn: on through pages and menus, then past a menu whose way
 /// on is another line or button, or a name entry's END, most often at the bottom right.
 const ROUNDS: [&[Step]; 17] = [
-    &[TAP_A],
+    &[TAP_CONFIRM],
     &[TAP_START],
-    &[("down", 6, 14), TAP_A],
-    &[TAP_A, TAP_A, TAP_A, TAP_A, TAP_A, TAP_A],
+    &[("down", 6, 14), TAP_CONFIRM],
+    &[TAP_CONFIRM, TAP_CONFIRM, TAP_CONFIRM, TAP_CONFIRM, TAP_CONFIRM, TAP_CONFIRM],
     &[TAP_START, TAP_START, TAP_START, TAP_START],
-    &[("down", 90, 6), ("right", 90, 6), TAP_A],
-    &[("right", 6, 14), TAP_A],
+    &[("down", 90, 6), ("right", 90, 6), TAP_CONFIRM],
+    &[("right", 6, 14), TAP_CONFIRM],
     &[("", 0, 180)],
-    &[("up", 6, 14), TAP_A],
-    &[("down", 90, 6), TAP_A, TAP_START],
-    &[("select", 6, 14), TAP_A],
-    &[("down", 6, 14), ("down", 6, 14), TAP_A],
-    &[("left", 6, 14), TAP_A],
-    &[("b", 6, 14)],
-    &[("right", 90, 6), TAP_A, TAP_START],
+    &[("up", 6, 14), TAP_CONFIRM],
+    &[("down", 90, 6), TAP_CONFIRM, TAP_START],
+    &[("select", 6, 14), TAP_CONFIRM],
+    &[("down", 6, 14), ("down", 6, 14), TAP_CONFIRM],
+    &[("left", 6, 14), TAP_CONFIRM],
+    &[("other", 6, 14)],
+    &[("right", 90, 6), TAP_CONFIRM, TAP_START],
     &[("down", 6, 14), TAP_START],
-    &[("up", 6, 14), ("left", 6, 14), TAP_A, TAP_A],
+    &[("up", 6, 14), ("left", 6, 14), TAP_CONFIRM, TAP_CONFIRM],
 ];
+
+/// Resolve `ROUNDS` for a system's button mapping, skipping `select` hotkeys when `no_select` is
+/// set, inserting `alt_buttons` right after the single start/confirm taps, and deduplicating.
+fn rounds_for(system: &System) -> Vec<Vec<Step>> {
+    let other = if system.confirm_button == "b" { "a" } else { "b" };
+    let resolve = |button: &'static str| match button {
+        "confirm" => system.confirm_button,
+        "start" => system.start_button,
+        "other" => other,
+        b => b,
+    };
+    let mut out: Vec<Vec<Step>> = Vec::new();
+    let push_unique = |out: &mut Vec<Vec<Step>>, round: Vec<Step>| {
+        if !out.contains(&round) {
+            out.push(round);
+        }
+    };
+    for (idx, template) in ROUNDS.iter().enumerate() {
+        if system.no_select && template.iter().any(|(b, _, _)| *b == "select") {
+            continue;
+        }
+        // When confirm and start are the same button, the repeated start-tap round only duplicates
+        // the repeated confirm-tap round right before it.
+        if system.start_button == system.confirm_button && template.len() > 1 && template.iter().all(|(b, _, _)| *b == "start") {
+            continue;
+        }
+        let resolved: Vec<Step> = template.iter().map(|&(b, h, t)| (resolve(b), h, t)).collect();
+        push_unique(&mut out, resolved);
+        if idx == 1 {
+            for &alt in system.alt_buttons {
+                push_unique(&mut out, vec![(alt, 6, 14)]);
+            }
+        }
+    }
+    out
+}
 
 /// Frames a screen is given to settle after a press: at least, and at most.
 const SETTLE: (u64, u64) = (30, 240);
@@ -442,6 +478,8 @@ impl<M: Machine> Session<M> {
             let (sig, _) = self.settle()?;
             hunt.places.push(Place::new(sig, At { state, frame: hunt.from, presses: Vec::new(), through: BTreeSet::new() }));
         }
+        let rounds = rounds_for(self.system);
+        let start_first_diff = self.system.start_button != self.system.confirm_button;
         while hunt.spent + self.spent.get("search").copied().unwrap_or(0) - before < hunt.until {
             let wait = |p: &Place| p.tried + LED * p.led;
             let k = (0..hunt.places.len()).min_by_key(|&k| (wait(&hunt.places[k]), std::cmp::Reverse(k))).expect("a place");
@@ -450,12 +488,9 @@ impl<M: Machine> Session<M> {
             place.tried += 1;
             // Once all the rounds were tried, again from where the screen was first reached.
             let At { state, frame: mut at, mut presses, mut through } =
-                if turn > 0 && turn.is_multiple_of(ROUNDS.len()) { place.first.clone() } else { place.last.clone() };
-            // The title wants Start first.
-            let round = ROUNDS[(if k == 0 { turn + 1 } else { turn }) % ROUNDS.len()];
-            if self.system.no_select && round.iter().any(|(b, _, _)| *b == "select") {
-                continue;
-            }
+                if turn > 0 && turn.is_multiple_of(rounds.len()) { place.first.clone() } else { place.last.clone() };
+            // The title wants Start first when Start differs from the confirm button.
+            let round = &rounds[(if k == 0 && rounds.len() > 1 && start_first_diff { turn + 1 } else { turn }) % rounds.len()];
             self.core.restore(&state)?;
             for &(buttons, hold, then) in round {
                 if hold > 0 {
@@ -518,7 +553,7 @@ impl<M: Machine> Session<M> {
             line.press(p.frame, &p.buttons, p.hold);
         }
         self.extend(&mut line, at, None, None)?;
-        let mut policy = Policy::new(self.fps, at + 1, SAMPLE, self.system.start_button);
+        let mut policy = Policy::new(self.fps, at + 1, SAMPLE, self.system.still_buttons(), self.system.confirm_button);
         self.extend(&mut line, at + FOLLOW * self.fps as u64, Some(&mut policy), None)?;
         let looks: Vec<State> = line.states.range(at + 1..).map(|(_, s)| s.clone()).step_by(LOOKS).collect();
         let mut played = 0;
@@ -650,4 +685,59 @@ pub(super) fn searched(
     let told: BTreeSet<String> = result.takes.iter().chain(&result.rejects).map(|t| t.id().to_string()).collect();
     result.rejects.extend(rejects.into_iter().filter(|t| !told.contains(t.id())));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::systems;
+
+    #[test]
+    fn rounds_match_legacy_for_standard_pads() {
+        for id in ["gb", "gbc", "nes", "pcengine"] {
+            let rounds = rounds_for(systems::get(id).unwrap());
+            assert_eq!(rounds.len(), 17, "{id}");
+            assert_eq!(rounds[0], vec![("a", 6, 14)], "{id}");
+            assert_eq!(rounds[1], vec![("start", 6, 14)], "{id}");
+            assert_eq!(rounds[10], vec![("select", 6, 14), ("a", 6, 14)], "{id}");
+            assert_eq!(rounds[13], vec![("b", 6, 14)], "{id}");
+        }
+    }
+
+    #[test]
+    fn rounds_resolve_confirm_alts_and_skip_select() {
+        let ngpc = rounds_for(systems::get("ngpc").unwrap());
+        assert_eq!(ngpc[0], vec![("b", 6, 14)]);
+        assert_eq!(ngpc[1], vec![("start", 6, 14)]);
+        assert_eq!(ngpc[2], vec![("down", 6, 14), ("b", 6, 14)]);
+        assert!(ngpc.contains(&vec![("a", 6, 14)]));
+        assert!(!ngpc.iter().flatten().any(|(b, _, _)| *b == "select"));
+        assert!(!ngpc.contains(&vec![("b", 6, 14); 4]));
+
+        let gg = rounds_for(systems::get("gg").unwrap());
+        assert_eq!(gg[0], vec![("b", 6, 14)]);
+        assert_eq!(gg[1], vec![("start", 6, 14)]);
+        assert!(gg.contains(&vec![("a", 6, 14)]));
+        assert!(!gg.iter().flatten().any(|(b, _, _)| *b == "select"));
+
+        let jaguar = rounds_for(systems::get("jaguar").unwrap());
+        assert_eq!(jaguar[0], vec![("b", 6, 14)]);
+        assert_eq!(jaguar[1], vec![("a", 6, 14)]);
+        assert_eq!(jaguar[2], vec![("y", 6, 14)]);
+        assert_eq!(jaguar[3], vec![("start", 6, 14)]);
+        assert!(!jaguar.iter().flatten().any(|(b, _, _)| *b == "select"));
+
+        let a5200 = rounds_for(systems::get("a5200").unwrap());
+        assert_eq!(a5200[0], vec![("a", 6, 14)]);
+        assert_eq!(a5200[1], vec![("start", 6, 14)]);
+        assert_eq!(a5200[2], vec![("r2", 6, 14)]);
+        assert_eq!(a5200[3], vec![("x", 6, 14)]);
+        assert_eq!(a5200[4], vec![("y", 6, 14)]);
+        assert!(!a5200.iter().flatten().any(|(b, _, _)| *b == "select"));
+
+        for id in ["ws", "wsc", "lynx"] {
+            let r = rounds_for(systems::get(id).unwrap());
+            assert!(!r.iter().flatten().any(|(b, _, _)| *b == "select"), "{id}");
+        }
+    }
 }

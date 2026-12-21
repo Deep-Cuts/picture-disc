@@ -105,6 +105,11 @@ pub struct System {
     pub aspect: bool,
     /// The button that starts play from the title (Start on most pads, B/1 on Atari 7800).
     pub start_button: &'static str,
+    /// Primary menu-confirm and action button (A on most pads, B on cores that map it there).
+    pub confirm_button: &'static str,
+    /// Extra start or confirm buttons tried early in search, and the third tap of a still round
+    /// when `start_button == confirm_button`.
+    pub alt_buttons: &'static [&'static str],
     /// Write the dump to disk and pass its path even when the core sets need_fullpath = false.
     pub fullpath: bool,
     /// Extra seconds of machine time added to child CPU/wall limits for search or explore.
@@ -161,6 +166,8 @@ const BASE: System = System {
     alternates: &[],
     aspect: false,
     start_button: "start",
+    confirm_button: "a",
+    alt_buttons: &[],
     fullpath: false,
     search_seconds: crate::run::SEARCH_SECONDS,
     memory_mb: crate::run::MEMORY_MB,
@@ -422,6 +429,7 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "b",
+        confirm_button: "b",
         ..BASE
     },
     System {
@@ -434,6 +442,13 @@ const ALL: [System; 15] = [
         menus: true,
         title_first: true,
         search: true,
+        // mednafen_ngp maps RetroPad B to NGPC A (confirm/start), A to NGPC B (cancel), and
+        // Start to Option.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["start"],
+        no_select: true,
+        search_seconds: 300.0,
         ..BASE
     },
     System {
@@ -464,6 +479,8 @@ const ALL: [System; 15] = [
         menus: true,
         title_first: true,
         search: true,
+        // mednafen_wswan binds Select to screen rotation and D-pad remapping.
+        no_select: true,
         ..BASE
     },
     System {
@@ -481,6 +498,7 @@ const ALL: [System; 15] = [
         menus: true,
         title_first: true,
         search: true,
+        no_select: true,
         ..BASE
     },
     System {
@@ -509,6 +527,9 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "start",
+        // Select pauses; R2 is NumPad 1, X is '#', and Y is '*'.
+        alt_buttons: &["r2", "x", "y"],
+        no_select: true,
         memory_mb: 1536,
         ..BASE
     },
@@ -523,6 +544,10 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "b",
+        confirm_button: "b",
+        // Select pauses; A is btn_a, Y is btn_c, and Start is Option.
+        alt_buttons: &["a", "y", "start"],
+        no_select: true,
         search_seconds: 1800.0,
         memory_mb: 2048,
         ..BASE
@@ -538,6 +563,10 @@ const ALL: [System; 15] = [
         title_first: true,
         search: true,
         start_button: "start",
+        // gearsystem maps RetroPad B to Button 1 (confirm), A to Button 2 (cancel), and Select to
+        // a hard reset.
+        confirm_button: "b",
+        no_select: true,
         ..BASE
     },
 ];
@@ -607,6 +636,15 @@ impl System {
     /// Its wiring as a map.
     pub fn wiring_map(&self) -> BTreeMap<String, Vec<String>> {
         self.wiring.iter().map(|(b, keys)| (b.to_string(), keys.iter().map(|k| k.to_string()).collect())).collect()
+    }
+
+    /// The three button taps a still round tries in `play::Policy`.
+    pub fn still_buttons(&self) -> [&'static str; 3] {
+        match (self.confirm_button, self.start_button) {
+            ("b", "b") => ["b", "b", self.alt_buttons.first().copied().unwrap_or("x")],
+            ("a", "a") => ["a", self.alt_buttons.first().copied().unwrap_or("b"), "a"],
+            (c, s) => [c, c, s],
+        }
     }
 }
 

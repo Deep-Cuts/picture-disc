@@ -1037,13 +1037,18 @@ impl<M: Machine> Session<M> {
         Ok(line)
     }
 
-    /// The screens behind the first one: Start from state t, then A and Start in turn, one every
-    /// MENU_SECONDS, so a menu of languages or a publisher's page gives way to the title.
+    /// The screens behind the first one: Start from state t, then confirm and Start in turn, one
+    /// every MENU_SECONDS, so a menu of languages or a publisher's page gives way to the title.
     pub fn menus(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
         let mut line = self.fork(boot, t, "menus")?;
         let every = probe::MENU_SECONDS * self.fps as u64;
+        let second = if self.system.confirm_button != self.system.start_button {
+            self.system.confirm_button
+        } else {
+            self.system.alt_buttons.first().copied().unwrap_or(self.system.confirm_button)
+        };
         for k in 0..probe::MENU_PRESSES {
-            line.press(t + 1 + k * every, if k % 2 == 0 { self.system.start_button } else { "a" }, PRESS);
+            line.press(t + 1 + k * every, if k % 2 == 0 { self.system.start_button } else { second }, PRESS);
         }
         self.extend(&mut line, t + probe::MENU_PRESSES * every, None, None)?;
         Ok(line)
@@ -1214,7 +1219,8 @@ impl<M: Machine> Oracle for Live<'_, M> {
             let mut played = self.session.fork(&boot, branch, "played")?;
             let start_button = self.session.system.start_button;
             played.press(branch + 1, start_button, PRESS);
-            let mut policy = Policy::new(fps, branch + PRESS + 1, SAMPLE, start_button);
+            let mut policy =
+                Policy::new(fps, branch + PRESS + 1, SAMPLE, self.session.system.still_buttons(), self.session.system.confirm_button);
             self.session.extend(&mut played, branch + PLAY_SECONDS * fps as u64, Some(&mut policy), None)?;
             Ok(played)
         })();
