@@ -318,6 +318,7 @@ pub struct Render {
     pub words: Vec<String>,
     /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
     pub machine: bool,
+    pub noise: bool,
     pub intro: Option<crate::crack::Intro>,
 }
 
@@ -764,6 +765,7 @@ impl<M: Machine> Session<M> {
     fn pairs_answer(&mut self, line: &Line, t: u64, s: u64, moves: bool) -> Result<Option<bool>, Error> {
         let own = self.own(line, t, s);
         let still_dos = self.system.font == "dos" && !moves;
+        let zx = self.system.font == "rom";
         let pairs = self.pairs.clone();
         for (k, (one, other)) in pairs.iter().enumerate() {
             let mut screens: Vec<Shot> = Vec::new();
@@ -781,12 +783,19 @@ impl<M: Machine> Session<M> {
                     self.step(&p, f == s)?;
                 }
                 screens.push(self.shot()?);
-                if number {
+                if number || zx {
                     sigs.push(self.sig()?);
                 }
             }
             if screens[0].data == screens[1].data {
                 continue;
+            }
+            if !number && zx {
+                if let Some(nothing) = line.index.get(&s).map(|&idx| &line.samples[idx].sig) {
+                    if differ(&sigs[0], nothing) >= LEFT && differ(&sigs[1], nothing) >= LEFT && apart(&sigs[0], &sigs[1]) < 0.25 {
+                        continue; // both keys dismissed an animated title to the same screen
+                    }
+                }
             }
             let words = self.words(&screens[0])?;
             if still_dos && shots_apart(&screens[0], &screens[1])? > OTHER_SCREEN {
@@ -1020,8 +1029,32 @@ impl<M: Machine> Session<M> {
             self.run_at(&line.pressed, f, false)?;
         }
         self.run(j - p + 1, &BTreeSet::new())?;
+        let measure = |a: &[u32], b: &[u32], bg_b: f64| -> f64 {
+            let d = differ(a, b);
+            if self.system.explore && d < LEFT && bg_b >= 0.85 {
+                let ap = apart(a, b);
+                if ap >= 0.30 {
+                    return ap;
+                }
+            }
+            d
+        };
         let sig = self.sig()?;
-        let value = round(differ(&sig, &line.samples[k].sig), 4);
+        let mut value = measure(&sig, &line.samples[k].sig, line.samples[k].bg);
+        if self.system.explore && value < LEFT {
+            let after2 = (3.6 * self.fps as f64).round_ties_even() as u64;
+            let next_p = line.pressed.range(p + hold + 1..).next().map(|(&f, _)| f);
+            let max_j = next_p.map_or(u64::MAX, |np| np.saturating_sub(1) / SAMPLE * SAMPLE);
+            let j2 = ((p + hold + after2).div_ceil(SAMPLE) * SAMPLE).min(max_j);
+            if j2 > j {
+                if let Some(&k2) = line.index.get(&j2) {
+                    self.run(j2 - j, &BTreeSet::new())?;
+                    let sig2 = self.sig()?;
+                    value = value.max(measure(&sig2, &line.samples[k2].sig, line.samples[k2].bg));
+                }
+            }
+        }
+        let value = round(value, 4);
         keep(&mut self.record.effects, &line.name, p, float(value));
         Ok(Some(value))
     }
@@ -1079,6 +1112,9 @@ impl<M: Machine> Session<M> {
         if r.machine {
             facts.insert("machine".into(), true.into());
         }
+        if r.noise {
+            facts.insert("noise".into(), true.into());
+        }
         if !r.words.is_empty() {
             facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
         }
@@ -1099,7 +1135,7 @@ impl<M: Machine> Session<M> {
         let s = self.screen(true)?;
         let sig = self.sig_of(&s.px);
         let k = *line.index.get(&frame).ok_or_else(|| missing(frame))?;
-        let repeats = sig == line.samples[k].sig;
+        let repeats = sig == line.samples[k].sig || (self.system.font == "rom" && differ(&sig, &line.samples[k].sig) <= 0.04);
         let mut full = s.whole.expect("asked for whole");
         self.sampler.px = s.px;
         if self.system.greys {
@@ -1136,9 +1172,11 @@ impl<M: Machine> Session<M> {
         };
         let screen = pixels::screen(&full, nw, nh);
         let bars = pixels::bars(&full, nw, nh, self.system.border as usize);
+        let colours = self.sampler.colours(&full);
+        let noise = crate::noise::is_noise(self.system.id, &full, nw, nh, glyphs, text_words.map_or(0, |t| t.0), colours);
         let (width, height, pixels) =
             if self.system.aspect { pixels::scale_aspect(s.width, s.height, full, s.aspect) } else { (s.width, s.height, full) };
-        Ok(Render { width, height, pixels, repeats, glyphs, filled, text_words, screen, bars, words, machine, intro })
+        Ok(Render { width, height, pixels, repeats, glyphs, filled, text_words, screen, bars, words, machine, noise, intro })
     }
 }
 

@@ -791,7 +791,12 @@ pub fn decide_line(
         let emptied = oracle.emptied(name, t.index);
         // A picture many dumps open on, on the list of known bad screens.
         let known = !screens.is_empty() && takes::known_screen(&oracle.look(name, t.frame)?, screens).is_some();
-        if emptied == Some(Emptied::Worded) || known || oracle.intro(name, t.frame)? {
+        let noise = match oracle.look(name, t.frame) {
+            Ok(f) => takes::truthy(f.get("noise")),
+            Err(Error::Missing(_)) => false,
+            Err(e) => return Err(e),
+        };
+        if emptied == Some(Emptied::Worded) || known || noise || oracle.intro(name, t.frame)? {
             intros.push(Title { how: if emptied.is_some() { EMPTIED.into() } else { t.how.clone() }, ..t });
         } else if came_back(oracle, &intros, t.frame)? {
             intros.push(Title { how: AGAIN.into(), ..t });

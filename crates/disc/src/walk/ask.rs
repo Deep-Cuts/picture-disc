@@ -52,7 +52,7 @@ pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize
 }
 
 static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)"));
-static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| re(r"DISK|DRIVE|1541|SOUND|MUSIC"));
+static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| re(r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED"));
 static PRESS_KEY: LazyLock<Regex> = LazyLock::new(|| {
     re(r#"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
 });
@@ -213,7 +213,7 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
 
 static ZX_START: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:TO\s+|PARA\s+)?(?:START|PLAY|BEGIN|COMMENCE|JUGAR|COMENZAR|EMPEZAR|INICIAR|GIOCA)\b",
+        r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:TO\s+|PARA\s+)?(?:START|PLAY|BEGIN|COMMENCE|FINISH|JUGAR|COMENZAR|EMPEZAR|INICIAR|GIOCA)\b",
     )
 });
 static ZX_STICK: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?KEMPSTON\b"));
@@ -243,4 +243,19 @@ pub fn spectrum(text: &str, asked: Vec<Move>) -> Vec<Move> {
         }
     });
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_prompts_try_y_first_and_zx_finish_maps_key() {
+        let yn = prompts("Selection Ok ? (Y/N)", &KEYED, false, false, &[], 1);
+        assert_eq!(yn[0].0, "k:y,k:return");
+        let trainer = prompts("Unlimited lives (Y/N)?", &KEYED, false, false, &[], 1);
+        assert_eq!(trainer[0].0, "k:n,k:return");
+        let zx = spectrum("E Edit\nF Finish", prompts("E Edit\nF Finish", &KEYED, false, false, &[], 1));
+        assert_eq!(zx[0].0, "k:f");
+    }
 }

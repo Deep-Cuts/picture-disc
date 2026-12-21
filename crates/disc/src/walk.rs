@@ -69,7 +69,7 @@ use crate::pixels::{Grid, Tally};
 mod ask;
 mod boot;
 pub use ask::{disk_asked, prompts, side_number, spectrum};
-pub use boot::{c64_boot, t64_boot};
+pub use boot::{c64_boot, t64_boot, zx_boot};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -298,6 +298,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
             shown: true,
             text: Some(Reader::Zx),
             said: crate::zx::BASIC_SAID,
+            boot: Some(zx_boot),
             ..Walk::new(&[
                 ("k:space", 6),
                 ("a", 25),
@@ -938,6 +939,7 @@ pub struct Walker {
     pub machine_said: bool,
     pub blank: bool,
     flat: Option<u64>,
+    was_flat: Option<u64>,
     again: u32,
     moved: u64,
     pub frozen: bool,
@@ -998,6 +1000,7 @@ impl Walker {
             machine_said: false,
             blank: false,
             flat: None,
+            was_flat: None,
             again: 0,
             moved: 0,
             frozen: false,
@@ -1129,6 +1132,9 @@ impl Walker {
         }
         // BLANK is all of it: every cell one colour.
         let flat = !grid.cells.is_empty() && grid.cells.iter().all(|&c| c == grid.cells[0]);
+        if !flat && self.flat.is_some() {
+            self.was_flat = Some(f);
+        }
         self.flat = if flat { Some(self.flat.unwrap_or(f)) } else { None };
         let previous = if self.seen.len() > 1 { self.seen[self.seen.len() - 2].1.clone() } else { grid.clone() };
         if one.is_none() || differ(grid, &previous) > 0.0 {
@@ -1172,6 +1178,14 @@ impl Walker {
                 return Vec::new();
             }
             let mut took = self.change >= TOOK + self.idle;
+            if !took && !self.shown {
+                let mut tally = Tally::default();
+                tally.add_all(&before.cells);
+                let dark = tally.most_common().is_some_and(|(_, n)| n as f64 >= 0.85 * before.cells.len().max(1) as f64);
+                if dark && shown_apart(&before, grid) >= 0.50 {
+                    took = true;
+                }
+            }
             let mut reworded_ = false;
             if !took && self.read && !self.text.is_empty() {
                 let now = text();
@@ -1216,6 +1230,9 @@ impl Walker {
         }
         if self.flat.is_some_and(|fl| fi - (fl as i64) < self.frames(LOADING)) {
             return Vec::new(); // a blank screen is a load more often than a question: wait it out
+        }
+        if self.was_flat.is_some_and(|fl| fi - (fl as i64) < self.frames(2.0)) {
+            return Vec::new(); // let a screen emerging from a flat load show before pressing
         }
         let mut why = if settled { "still" } else { "patience" };
         let (mut buttons, mut hold) = self.moves[self.next].clone();

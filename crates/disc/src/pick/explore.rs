@@ -36,7 +36,7 @@ pub(super) const ELSEWHERE: f64 = 0.20;
 const LED: usize = 6;
 /// ... and one whose words changed, or that was come back to, is tried from the start again this
 /// many times.
-pub(super) const BACK: usize = 4;
+pub(super) const BACK: usize = 6;
 /// Places the walk's line gives at most, the last ones.
 const SEEDS: usize = 16;
 /// Pokes a find's line gets.
@@ -105,7 +105,7 @@ pub(crate) fn fire_of(system: &crate::systems::System, hand: usize) -> &'static 
 }
 
 /// What is pressed on a C64's screen after what its words ask for, in turn.
-const MOVES: [(&str, u64); 26] = [
+const MOVES: [(&str, u64); 28] = [
     ("b", 20),
     ("k:space", 6),
     ("k:return", 6),
@@ -116,6 +116,8 @@ const MOVES: [(&str, u64); 26] = [
     ("k:f3", 6),
     ("k:f5", 6),
     ("2:b", 20),
+    ("b+2:b", 20),
+    ("2:up+2:left", 20),
     ("k:n", 6),
     ("k:y", 6),
     ("k:down,k:return", 6),
@@ -323,7 +325,7 @@ static CHOICE: std::sync::LazyLock<fancy_regex::Regex> =
 /// A menu's line that starts the game, by the key before it ("B PLAY GAME", "F1 - START") or after
 /// it ("START THE GAME  F1").
 static STARTS: std::sync::LazyLock<[fancy_regex::Regex; 2]> = std::sync::LazyLock::new(|| {
-    const GOES: &str = r"\b(?:PLAY|START|BEGIN|RUN|LOAD|NEW|ONE|1) ?(?:THE )?(?:A )?(?:GAME|PLAYER|PLAY|NEW)?\b";
+    const GOES: &str = r"\b(?:PLAY|START|BEGIN|FINISH|RUN|LOAD|NEW|ONE|1) ?(?:THE )?(?:A )?(?:GAME|PLAYER|PLAY|NEW)?\b";
     [
         format!(r"(?m)^\W*(F[1357]|[A-Z0-9])(?:\W{{2,}}|[ .:=\-)>\]])\s*{GOES}"),
         format!(r"(?m)^\W*{GOES}.*?(?:\W{{2,}}|[:=\-(<\[])(F[1357]|[A-Z0-9])\W*$"),
@@ -858,6 +860,48 @@ impl<M: Machine> Session<M> {
         let told = pages[1].to_uppercase().contains("LOOK") || pages[2].to_uppercase().contains("LOOK");
         let turns = told && pages[0] != pages[1] && pages[1] != pages[2];
         if !(turns || room) || letters(&pages[2]) < 60 {
+            return self.parse_choice(at, page);
+        }
+        let Some(state) = self.aside()? else { return Ok(None) };
+        now.state = state;
+        Ok(Some(now))
+    }
+
+    /// A choice-menu text adventure whose bracketed single-letter options change the page.
+    fn parse_choice(&mut self, at: &At, page: &str) -> Result<Option<At>, Error> {
+        let letters = |t: &str| t.chars().filter(char::is_ascii_alphabetic).count();
+        let opts = choices(page);
+        if letters(page) < 60 || opts.len() < 2 {
+            return Ok(None);
+        }
+        let mut now = at.clone();
+        self.back(&at.state)?;
+        let (btn, hold) = &opts[0];
+        let p = Press::new(now.frame + 1, btn, *hold);
+        for _f in now.frame + 1..p.frame + p.hold {
+            self.step(&keys(&p.buttons), false)?;
+        }
+        now.frame = p.frame + p.hold - 1;
+        now.presses.push(p);
+        let (mut last, mut alike) = (String::new(), 0);
+        for _ in 0..24 {
+            for k in 1..=10 {
+                self.step(&BTreeSet::new(), k == 10)?;
+            }
+            now.frame += 10;
+            let text = self.text();
+            alike = if text == last { alike + 1 } else { 0 };
+            last = text;
+            if alike >= 5 {
+                break;
+            }
+        }
+        if letters(&last) < 60
+            || !walk::reworded(page, &last)
+            || last.contains("REDO FROM")
+            || last.to_uppercase().contains("INVALID")
+            || walk::at_ready(&last)
+        {
             return Ok(None);
         }
         let Some(state) = self.aside()? else { return Ok(None) };
@@ -1202,7 +1246,12 @@ fn titles(
             .take(LOOKED)
             .collect()
         } else {
-            probe::shown(&samples[..upto], fps)
+            let s = probe::shown(&samples[..upto], fps);
+            if s.is_empty() && !some && kept.is_empty() {
+                probe::shown(&samples[..upto], (fps / 2).max(1))
+            } else {
+                s
+            }
         };
         for (index, held) in shown {
             let s = &samples[index];

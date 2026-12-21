@@ -102,7 +102,7 @@ fn dos() -> Vec<(&'static str, Value, Value)> {
         (
             "zzt",
             json!({"title": {"line": "walk", "frame": 1620, "how": "last screen left"}, "snap": {"line": "walk", "frame": 3468}}),
-            json!({"takes": [["title", 1, "walk", 1620, "5d969e9897264fbc"], ["snap", 1, "walk", 3468, "75f56f16dc78a85d"]], "rejects": [["title", "walk", 1398, ["text"], "5c77e45e62f86a54"], ["snap", "walk", 3498, ["duplicate", "text"], "e2cc94baeb35cb10"]]}),
+            json!({"takes": [["title", 1, "walk", 1620, "5d969e9897264fbc"], ["snap", 1, "walk", 3468, "75f56f16dc78a85d"]], "rejects": [["title", "walk", 84, ["text"], "f43553e424ea4135"], ["title", "walk", 510, ["text"], "5178ef438f0406e0"], ["snap", "walk", 3498, ["duplicate", "text"], "e2cc94baeb35cb10"]]}),
         ),
         (
             "sayswho",

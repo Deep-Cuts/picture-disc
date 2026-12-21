@@ -108,8 +108,12 @@ pub const PRESENTED: [&str; 5] = ["PRESENTS", "PRESENT", "GREETINGS", "GREETS", 
 pub const BARS: f64 = 5.0;
 /// bg at or over this is a blank title.
 pub const BLANK_TITLE: f64 = 0.97;
+/// bg at or over this is a blank title even with many colours.
+pub const BLANK_TITLE_SPARSE: f64 = 0.99;
 /// ... unless the screen shows this many colours or more (sparse).
 pub const SPARSE: usize = 5;
+/// ... or, for a title, this many colours or more.
+pub const SPARSE_TITLE: usize = 4;
 
 /// One sample of a run: its measures and its signature.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,11 +132,10 @@ impl Sample {
         empty(self.bg, self.colours, BLANK_SNAP)
     }
 
-    /// Blank as a title is: BLANK_TITLE of it one colour, however many others show. A loading
-    /// page of a few words in a game's own font is sparse, and no title (Mirror Magic's,
-    /// 2026-12-16).
+    /// Blank as a title is: BLANK_TITLE_SPARSE of it one colour, or BLANK_TITLE with fewer than
+    /// SPARSE_TITLE colours, so sparse multicolour logos on black stay eligible.
     pub fn blank_title(&self) -> bool {
-        self.bg >= BLANK_TITLE
+        self.bg >= BLANK_TITLE_SPARSE || (self.bg >= BLANK_TITLE && self.colours < SPARSE_TITLE)
     }
 }
 
@@ -454,7 +457,7 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
     let mut out = Vec::new();
     let bg = num(facts, "bg").unwrap_or(0.0);
     if kind == "title" {
-        if bg >= BLANK_TITLE {
+        if bg >= BLANK_TITLE_SPARSE || (bg >= BLANK_TITLE && num(facts, "colours").unwrap_or(0.0) < SPARSE_TITLE as f64) {
             out.push("blank");
         }
     } else {
@@ -493,7 +496,7 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
     if kind == "snap" && facts.field("answers") == Some(&Value::Bool(false)) {
         out.push("story");
     }
-    if kind == "title" && crack_intro(facts) || kind == "snap" && crate::crack::intro(facts) {
+    if truthy(facts.field("noise")) || kind == "title" && crack_intro(facts) || kind == "snap" && crate::crack::intro(facts) {
         out.push("wrong");
     }
     out
@@ -968,12 +971,15 @@ mod tests {
         let sig = "123".repeat(192);
         let f = facts(json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.05, "moves": 0.8, "apart": 0.6}), json!({"screen": sig}));
         assert_eq!(judge(&f, "snap", &[(sig, "READY".into())]), ["boot"]);
-        // A sparse screen of many colours is play; a title is blank by its one colour alone.
+        // A sparse screen of many colours passes BLANK_TITLE until BLANK_TITLE_SPARSE.
         let sparse = Sample { frame: 6, bg: 0.98, detail: 0.01, colours: 13, diff: 0.0, sig: vec![0; 4] };
-        assert!(!sparse.blank() && sparse.blank_title());
+        assert!(!sparse.blank() && !sparse.blank_title());
+        let bare = Sample { frame: 6, bg: 0.992, detail: 0.01, colours: 13, diff: 0.0, sig: vec![0; 4] };
+        assert!(bare.blank_title());
         assert!(snap(json!({"bg": 0.9975, "colours": SPARSE})).is_empty());
         assert_eq!(snap(json!({"bg": 0.9975, "colours": SPARSE - 1})), ["blank"]);
-        assert_eq!(title(json!({"bg": 0.98, "colours": 13})), ["blank"]);
+        assert!(title(json!({"bg": 0.98, "colours": 13})).is_empty());
+        assert_eq!(title(json!({"bg": 0.98, "colours": SPARSE_TITLE - 1})), ["blank"]);
         // Play that stops moving after it; the still fallback; a board of words a poke moved.
         assert_eq!(snap(json!({"goes_on": 0.1})), ["still"]);
         assert!(snap(json!({"goes_on": 0.3})).is_empty());
@@ -989,7 +995,8 @@ mod tests {
     fn titles() {
         use serde_json::json;
         assert!(title(json!({})).is_empty());
-        assert_eq!(title(json!({"bg": 0.98})), ["blank"]);
+        assert_eq!(title(json!({"bg": 0.992})), ["blank"]);
+        assert_eq!(title(json!({"bg": 0.98, "colours": 3})), ["blank"]);
         // A page of text is a title when it is the only one (Libbet's), or when Start left it
         // and it is drawn in tiles (Ninja Gaiden's), else not (Hatris's copyright page).
         assert!(title(json!({"glyphs": 146, "filled": 146, "alone": true})).is_empty());
@@ -1078,7 +1085,8 @@ mod tests {
         assert_eq!(judge(&with(snap(), json!({"answers": false})), "snap", &[]), ["story"]);
         let title = json!({"bg": 0.5, "detail": 0.3, "colours": 8, "diff": 0.0});
         assert!(judge(&title, "title", &[]).is_empty());
-        assert_eq!(judge(&with(title.clone(), json!({"bg": 0.98})), "title", &[]), ["blank"]);
+        assert_eq!(judge(&with(title.clone(), json!({"bg": 0.992})), "title", &[]), ["blank"]);
+        assert_eq!(judge(&with(title.clone(), json!({"bg": 0.98, "colours": 3})), "title", &[]), ["blank"]);
         assert_eq!(judge(&with(title.clone(), json!({"glyphs": 50, "filled": 60})), "title", &[]), ["text"]);
         assert!(judge(&with(title.clone(), json!({"glyphs": 50, "filled": 60, "alone": true})), "title", &[]).is_empty());
         assert!(judge(&with(title.clone(), json!({"glyphs": 70, "filled": 100, "start": true})), "title", &[]).is_empty());
@@ -1128,5 +1136,21 @@ mod tests {
         assert!(mid_transition(&cut, 0));
         assert!(mid_transition(&cut, 1));
         assert!(!mid_transition(&cut, 2));
+    }
+
+    #[test]
+    fn blank_title_allows_sparse_multicolour_and_noise_is_wrong() {
+        use serde_json::json;
+        let mk = |bg: f64, colours: usize| Sample { frame: 6, bg, detail: 0.05, colours, diff: 0.0, sig: vec![0; 10] };
+        assert!(!mk(0.976, 16).blank_title());
+        assert!(!mk(0.978, 4).blank_title());
+        assert!(mk(0.976, 3).blank_title());
+        assert!(mk(0.992, 16).blank_title());
+        let title = json!({"bg": 0.976, "detail": 0.03, "colours": 16, "diff": 0.0});
+        assert!(judge(&title, "title", &[]).is_empty());
+        assert!(judge(&with(title.clone(), json!({"colours": 4})), "title", &[]).is_empty());
+        assert_eq!(judge(&with(title.clone(), json!({"colours": 3})), "title", &[]), ["blank"]);
+        assert_eq!(judge(&with(title, json!({"bg": 0.992})), "title", &[]), ["blank"]);
+        assert_eq!(judge(&with(snap_value(), json!({"noise": true})), "snap", &[]), ["wrong"]);
     }
 }

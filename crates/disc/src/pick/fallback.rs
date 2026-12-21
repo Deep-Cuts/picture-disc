@@ -137,8 +137,8 @@ pub(super) fn rescue_snaps(result: &mut Picked, lines: &Lines, plays: &dyn Fn(&T
             Some(1)
         } else if cur_snaps == 0 && r.reasons.iter().all(|x| matches!(x.as_str(), "still" | "story")) {
             Some(2)
-        } else if cur_snaps == 0
-            && r.reasons.iter().all(|x| matches!(x.as_str(), "still" | "story" | "text" | "fade"))
+        } else if (cur_snaps == 0 && r.reasons.iter().all(|x| matches!(x.as_str(), "still" | "story" | "text" | "fade" | "title"))
+            || cur_snaps == 1 && r.reasons == ["text"] && takes::truthy(r.facts.get("answers")))
             && diff < 0.20
             && bg < 0.90
         {
@@ -148,6 +148,17 @@ pub(super) fn rescue_snaps(result: &mut Picked, lines: &Lines, plays: &dyn Fn(&T
         };
         if let Some(tier) = tier {
             cands.push((tier, -r.score.unwrap_or(0.0), diff, idx));
+        }
+    }
+    if cur_snaps == 0 {
+        for (idx, r) in result.rejects.iter().enumerate() {
+            if used_ids.contains(r.id()) || !clean_snap_reject(r, lines, true) {
+                continue;
+            }
+            if r.reasons == ["duplicate"] && r.line.starts_with(super::search::SEARCHED) && takes::num(&r.facts, "bg").unwrap_or(1.0) < 0.90
+            {
+                cands.push((4, -r.score.unwrap_or(0.0), takes::num(&r.facts, "diff").unwrap_or(1.0), idx));
+            }
         }
     }
     cands.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.total_cmp(&b.2)));
@@ -462,5 +473,31 @@ mod tests {
         assert_eq!(res2.takes[0].kind, "title");
         assert_eq!(res2.takes[0].id(), "clean_s2");
         assert_eq!(res2.takes[0].how.as_deref(), Some(GAMEPLAY_FALLBACK));
+    }
+
+    #[test]
+    fn rescue_snaps_covers_round3_cases() {
+        let lines = Lines::new();
+        // Tier 3 with fade+title+still when cur_snaps == 0.
+        let mut r0 =
+            Picked { rejects: vec![mk_take("snap", "fts", 100, 0, 0.5, 4, 0.08, &["fade", "title", "still"])], ..Picked::default() };
+        rescue_snaps(&mut r0, &lines, &|_| false);
+        assert_eq!(r0.takes.len(), 1);
+        assert_eq!(r0.takes[0].id(), "fts");
+
+        // Tier 4 clean duplicate on searched* when cur_snaps == 0.
+        let mut dup = mk_take("snap", "dup_s", 200, 0, 0.5, 6, 0.1, &["duplicate"]);
+        dup.line = "searched1".into();
+        let mut r_dup = Picked { rejects: vec![dup], ..Picked::default() };
+        rescue_snaps(&mut r_dup, &lines, &|_| false);
+        assert_eq!(r_dup.takes.len(), 1);
+        assert_eq!(r_dup.takes[0].id(), "dup_s");
+
+        // cur_snaps == 1 allows answers == true text reject.
+        let mut txt = mk_take("snap", "ans_txt", 300, 0, 0.4, 7, 0.14, &["text"]);
+        txt.facts.insert("answers".into(), true.into());
+        let mut r1 = Picked { takes: vec![mk_take("snap", "s1", 100, 0, 0.5, 6, 0.2, &[])], rejects: vec![txt], ..Picked::default() };
+        rescue_snaps(&mut r1, &lines, &|_| false);
+        assert_eq!(r1.takes.iter().filter(|t| t.kind == "snap").count(), 2);
     }
 }

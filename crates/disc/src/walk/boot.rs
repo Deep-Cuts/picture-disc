@@ -115,3 +115,25 @@ pub fn t64_boot(data: &[u8]) -> Option<Vec<Press>> {
     out.extend(typed(done + 120, "RUN\n"));
     Some(out)
 }
+
+/// Pin 128K hardware for Spectrum tapes tagged `(128k)` in their filename.
+pub fn zx_boot(name: &str, _data: &[u8], _again: bool) -> Option<Booted> {
+    let lower = name.to_lowercase();
+    if (lower.ends_with(".tap") || lower.ends_with(".tzx")) && lower.contains("(128k)") {
+        return Some((vec![("fuse_machine".into(), "Spectrum 128K".into())], Vec::new()));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zx_boot_pins_128k_for_tagged_tapes() {
+        let got = zx_boot("Adventure (1991)(Author)(128k)(Part 1 of 3).tzx", &[], false).unwrap();
+        assert_eq!(got.0, vec![("fuse_machine".to_string(), "Spectrum 128K".to_string())]);
+        assert!(zx_boot("Adventure (1991)(Author).tap", &[], false).is_none());
+        assert!(zx_boot("Snapshot (128k).sna", &[], false).is_none());
+    }
+}
