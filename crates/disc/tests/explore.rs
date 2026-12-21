@@ -145,10 +145,10 @@ fn test_play_behind_a_menu_the_walk_didnt_open_is_found() {
     let mut s = ran.session;
     s.goto(line, first.frame).expect("gone to");
     assert!(s.core.shown() == again.shown());
-    // The walk's own title stays first, the screen no press left, and the page before it is offered too.
+    // The static title ranks first ahead of the animated menu, and the menu is still offered too.
     let titles: Vec<_> = ran.result.takes.iter().filter(|t| t.kind == "title").collect();
     assert!(titles.iter().all(|t| t.line == "walk"));
-    assert!(titles[0].frame > 306 && titles.iter().any(|t| t.frame <= 306));
+    assert!(titles[0].frame <= 306 && titles.iter().any(|t| t.frame > 306));
 }
 
 #[test]

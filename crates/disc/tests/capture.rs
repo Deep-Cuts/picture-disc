@@ -113,15 +113,14 @@ fn libbet_picks_its_fixtures_takes() {
     assert_eq!(
         kept,
         [
-            ("title", 408, "fa741a1d6fa17351"),
-            ("title", 462, "8b7144b4a09ab259"),
-            ("title", 60, "a1564160c8367d0c"),
+            ("title", 414, "fa741a1d6fa17351"),
+            ("title", 468, "8b7144b4a09ab259"),
+            ("title", 66, "68e9f2463a453aae"),
+            ("snap", 2682, "f4640f9919d0abf5"),
             ("snap", 588, "d1137061b7b6a731"),
-            ("snap", 1674, "13dbeee735b4aa7a"),
-            ("snap", 5670, "e04d99c2ab6d46f2")
         ]
     );
-    assert_eq!(r["picks"]["found"], serde_json::json!({"line": "boot", "frame": 408, "how": "probe"}));
+    assert_eq!(r["picks"]["found"], serde_json::json!({"line": "boot", "frame": 414, "how": "probe"}));
     assert_eq!(r["rejects"][0]["reasons"], serde_json::json!(["fade", "still"]));
     assert_eq!(r["state"]["repeats"], true);
     let frames = work.0.join("frames/gb").join(r["sha1"].as_str().unwrap());
@@ -601,10 +600,10 @@ fn test_pinned_cores_pick_the_pinned_takes() {
     // takes again from the fixtures with no core.
     type Pick = Option<(u64, &'static str)>;
     let picks: [(Pick, Pick); 4] = [
-        (Some((408, "fa741a1d6fa17351")), Some((588, "d1137061b7b6a731"))),
+        (Some((414, "fa741a1d6fa17351")), Some((2682, "f4640f9919d0abf5"))),
         (Some((60, "f2d186eafe5b0a40")), Some((4812, "aa84ca3fb63c7987"))),
         (Some((210, "49db4e2819688d5d")), Some((318, "f98d3090caf063a6"))),
-        (Some((18, "d6ee6bf875df716c")), Some((2364, "9caa0223fc2484a4"))),
+        (Some((24, "d6ee6bf875df716c")), Some((2364, "9caa0223fc2484a4"))),
     ];
     for ((rom, system, core, _), (title, snap)) in GAMES.into_iter().zip(picks) {
         if pinned(core).is_none() {

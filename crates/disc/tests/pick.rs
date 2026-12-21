@@ -35,36 +35,32 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
     vec![
         (
             "libbet",
-            json!({"title": {"line": "boot", "frame": 408, "how": "probe"}, "snap": {"line": "played", "frame": 588}}),
-            json!({"takes": [["title", 1, "boot", 408, "fa741a1d6fa17351"],
-                             ["title", 2, "menus", 462, "8b7144b4a09ab259"],
-                             ["title", 3, "boot", 60, "a1564160c8367d0c"],
-                             ["snap", 1, "played", 588, "d1137061b7b6a731"],
-                             ["snap", 2, "searched1", 1674, "13dbeee735b4aa7a"],
-                             ["snap", 3, "searched2", 5670, "e04d99c2ab6d46f2"]],
-                   "rejects": [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"],
-                               ["snap", "searched2", 5160, ["fade", "still"], "576b82df669fb704"],
-                               ["snap", "searched2", 5340, ["duplicate"], "6eaa7e237898b32b"],
-                               ["snap", "searched3", 3450, ["story"], "50a4d6b009538ad1"],
-                               ["snap", "searched3", 3870, ["still"], "5bbcd54935da4b3e"]]}),
+            json!({"title": {"line": "boot", "frame": 414, "how": "probe"}, "snap": {"line": "played", "frame": 588}}),
+            json!({"takes": [["title", 1, "boot", 414, "fa741a1d6fa17351"],
+                             ["title", 2, "menus", 468, "8b7144b4a09ab259"],
+                             ["title", 3, "boot", 66, "68e9f2463a453aae"],
+                             ["snap", 1, "searched1", 2682, "f4640f9919d0abf5"],
+                             ["snap", 2, "played", 588, "d1137061b7b6a731"]],
+                   "rejects": [["snap", "played", 438, ["fade", "still"], "854c7a29ac763bad"]]}),
         ),
         (
             "ucity",
             json!({"title": {"line": "boot", "frame": 60, "how": "probe"}, "snap": null}),
             json!({"takes": [["title", 1, "boot", 60, "f2d186eafe5b0a40"]],
-                   "rejects": [["snap", "boot", 1110, ["title", "still"], "a968ff1a80b14e61"],
-                               ["snap", "boot", 2070, ["title", "still"], "3492ba49b4fa2f7a"],
-                               ["snap", "boot", 72, ["fade", "title", "still"], "3cb0868508a563f2"],
+                   "rejects": [["snap", "boot", 1110, ["fade", "title", "still"], "a968ff1a80b14e61"],
+                               ["snap", "boot", 2070, ["fade", "title", "still"], "3492ba49b4fa2f7a"],
+                               ["snap", "boot", 594, ["title", "still"], "30d01a01c3707ab3"],
+                               ["snap", "boot", 240, ["title", "still"], "0042fa4f09d5cf36"],
                                ["snap", "played", 204, ["blank", "fade", "text"], "fce7729501bbb092"],
                                ["snap", "played", 408, ["blank", "fade", "text"], "c031e43288e4eba6"]]}),
         ),
         (
             "thwaite",
-            json!({"title": {"line": "boot", "frame": 12, "how": "probe"}, "snap": {"line": "played", "frame": 318}}),
+            json!({"title": {"line": "boot", "frame": 18, "how": "probe"}, "snap": {"line": "played", "frame": 318}}),
             json!({"takes": [["title", 1, "landing", 210, "49db4e2819688d5d"],
                              ["title", 2, "menus", 420, "cbf6699c731f8a59"],
                              ["title", 3, "menus", 1026, "c523d556687b5e5b"],
-                             ["title", 4, "boot", 12, "ee08422ed1f59892"],
+                             ["title", 4, "boot", 18, "ee08422ed1f59892"],
                              ["snap", 1, "played", 318, "f98d3090caf063a6"],
                              ["snap", 2, "played", 2376, "efa0e73e774c44f6"]],
                    "rejects": [["snap", "played", 150, ["story"], "868b012dda27283c"],
@@ -73,16 +69,16 @@ fn pads() -> Vec<(&'static str, Value, Value)> {
         ),
         (
             "nova",
-            json!({"title": {"line": "boot", "frame": 18, "how": "probe"}, "snap": {"line": "played", "frame": 2364}}),
-            json!({"takes": [["title", 1, "boot", 18, "d6ee6bf875df716c"],
+            json!({"title": {"line": "boot", "frame": 24, "how": "probe"}, "snap": {"line": "played", "frame": 2364}}),
+            json!({"takes": [["title", 1, "boot", 24, "d6ee6bf875df716c"],
                              ["title", 2, "menus", 312, "10902f1e1ed9eb23"],
-                             ["title", 3, "menus", 1518, "2e8757eef19b40e0"],
+                             ["title", 3, "menus", 1524, "2e8757eef19b40e0"],
                              ["title", 4, "menus", 72, "35f4614e40ec5b8b"],
                              ["snap", 1, "played", 2364, "9caa0223fc2484a4"],
                              ["snap", 2, "played", 2586, "f94ca58836a2c09c"], ["snap", 3, "played", 2154, "d1b2ea7575796f45"]],
                    "rejects": [["title", "landing", 210, ["duplicate", "text"], "18bf7bb17837c3fd"],
                                ["title", "menus", 1362, ["text"], "490899eae92785de"],
-                               ["title", "menus", 792, ["text"], "4c2b5c66fa6116af"],
+                               ["title", "menus", 798, ["text"], "4c2b5c66fa6116af"],
                                ["snap", "played", 2370, ["duplicate"], "af0398a0ae84d956"],
                                ["snap", "played", 2592, ["duplicate"], "ab6b75a1114bd0f4"],
                                ["snap", "played", 2058, ["fade"], "4a9fe2c940f7d9dd"],
@@ -110,8 +106,8 @@ fn dos() -> Vec<(&'static str, Value, Value)> {
         ),
         (
             "sayswho",
-            json!({"title": {"line": "walk", "frame": 90, "how": "still"}, "snap": {"line": "walk", "frame": 942}}),
-            json!({"takes": [["title", 1, "walk", 90, "db9686c0fd399e1c"], ["snap", 1, "walk", 942, "74cb5b2cfbeb1804"]], "rejects": [["snap", "walk", 618, ["story"], "becb9c1922d80078"], ["snap", "walk", 1932, ["story"], "2ca5cee02e4ab99a"], ["snap", "walk", 210, ["fade", "still"], "339757798ed451aa"]]}),
+            json!({"title": {"line": "walk", "frame": 96, "how": "still"}, "snap": {"line": "walk", "frame": 942}}),
+            json!({"takes": [["title", 1, "walk", 96, "db9686c0fd399e1c"], ["snap", 1, "walk", 942, "74cb5b2cfbeb1804"]], "rejects": [["snap", "walk", 618, ["story"], "becb9c1922d80078"], ["snap", "walk", 1932, ["story"], "2ca5cee02e4ab99a"], ["snap", "walk", 210, ["fade", "still"], "339757798ed451aa"]]}),
         ),
         (
             "smiley",
@@ -121,7 +117,7 @@ fn dos() -> Vec<(&'static str, Value, Value)> {
         (
             "mistral",
             json!({"title": {"line": "walk", "frame": 810, "how": "last screen left"}, "snap": null}),
-            json!({"takes": [["title", 1, "walk", 510, "3ce03f28ecb736bc"], ["title", 2, "walk", 810, "d9a99c80a35233d4"]], "rejects": [["title", "walk", 288, ["duplicate", "text"], "a8d728b698481ac2"], ["snap", "walk", 1098, ["title"], "16e06ffd8ad25e00"], ["snap", "walk", 1320, ["still"], "851a5fd8a060e4ca"], ["snap", "walk", 1608, ["title", "still"], "5b477375762a2213"]]}),
+            json!({"takes": [["title", 1, "walk", 510, "3ce03f28ecb736bc"], ["title", 2, "walk", 810, "d9a99c80a35233d4"]], "rejects": [["title", "walk", 288, ["duplicate", "text"], "a8d728b698481ac2"], ["snap", "walk", 1098, ["title"], "16e06ffd8ad25e00"], ["snap", "walk", 1320, ["fade", "still"], "851a5fd8a060e4ca"], ["snap", "walk", 1608, ["title", "still"], "5b477375762a2213"]]}),
         ),
         (
             "senet",
@@ -131,7 +127,7 @@ fn dos() -> Vec<(&'static str, Value, Value)> {
         (
             "zmiy",
             json!({"title": {"line": "walk", "frame": 5394, "how": "last press"}, "snap": null}),
-            json!({"takes": [["title", 1, "walk", 78, "609d5319742fa08c"]], "rejects": [["title", "walk", 4284, ["unstable"], "d03f7939b6239382"], ["title", "walk", 954, ["text"], "bf4caa9fdca5cd35"], ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "f533d04a8ead0823"]]}),
+            json!({"takes": [["title", 1, "walk", 84, "0661d0e76c6116f7"]], "rejects": [["title", "walk", 4284, ["unstable"], "d03f7939b6239382"], ["title", "walk", 954, ["text"], "bf4caa9fdca5cd35"], ["snap", "walk", 5466, ["blank", "fade", "title", "unstable", "text"], "f533d04a8ead0823"]]}),
         ),
         (
             "blkdrop",
@@ -157,8 +153,8 @@ fn spectrum() -> Vec<(&'static str, Value, Value)> {
         (
             "snakez80",
             json!({"title": {"line": "walk", "frame": 546, "how": "first screen left"}, "snap": {"line": "walk", "frame": 654}}),
-            json!({"takes": [["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"], ["snap", 2, "searched1", 3276, "4a55bae2442a7834"]],
-                   "rejects": [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"], ["snap", "walk", 1260, ["still"], "0343e41123b829f0"], ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
+            json!({"takes": [["title", 1, "walk", 546, "1e09e34fcb3d8612"], ["title", 2, "walk", 774, "0343e41123b829f0"], ["snap", 1, "walk", 654, "5bb8537e8c625a24"], ["snap", 2, "searched1", 3276, "4a55bae2442a7834"]],
+                   "rejects": [["snap", "walk", 672, ["duplicate"], "4a6a02c3da53d0f8"], ["snap", "walk", 1428, ["still"], "fa7e30534fb97a6a"],
                                ["snap", "searched1", 3288, ["duplicate"], "9ffba2f0b93df5c0"], ["snap", "searched1", 3486, ["story", "still"], "ef9c92438625ad71"], ["snap", "searched2", 720, ["duplicate"], "c7a7862422cb90c2"]]}),
         ),
         (
@@ -235,9 +231,9 @@ fn a_known_bad_screen_is_turned_down() {
     // Nova's first title named a known bad screen goes as `boot`, and the screen Start led to,
     // turned down as its near copy and a page of text, is the first title after all.
     let data = fixture("nova");
-    let shown = data["looks"]["boot"]["18"]["screen"].as_str().expect("a signature").to_string();
+    let shown = data["looks"]["boot"]["24"]["screen"].as_str().expect("a signature").to_string();
     let r = pick::summary(&pick::replay(&data, &[(shown, "made-up bad screen".into())]).expect("answers"));
-    assert!(r["rejects"].as_array().expect("rejects").contains(&json!(["title", "boot", 18, ["boot"], "d6ee6bf875df716c"])));
+    assert!(r["rejects"].as_array().expect("rejects").contains(&json!(["title", "boot", 24, ["boot"], "d6ee6bf875df716c"])));
     assert_eq!(r["takes"][0], json!(["title", 1, "landing", 210, "18bf7bb17837c3fd"]));
 }
 

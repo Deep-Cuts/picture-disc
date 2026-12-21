@@ -946,7 +946,10 @@ fn crosses(moved: &Value) -> bool {
 fn jolted(moved: &Value) -> bool {
     let m = |k: usize, i: usize| moved["moved"][k][i].as_f64().unwrap_or(0.0);
     let near = |i: usize, by: f64| (1..4).all(|k| (m(k, i) - m(0, i)).abs() <= by);
-    moved["alone"].as_u64().unwrap_or(0) >= WATCH / 2 && m(0, 2) >= 0.03 && near(0, 4.0) && near(1, 8.0) && near(2, 0.02)
+    let alone = moved["alone"].as_u64().unwrap_or(0);
+    let port1_bleed =
+        moved["hand"].as_u64() == Some(1) && alone >= 4 && m(0, 0) <= alone as f64 && near(0, 2.0) && near(1, 4.0) && near(2, 0.01);
+    port1_bleed || alone >= WATCH / 2 && m(0, 2) >= 0.03 && near(0, 4.0) && near(1, 8.0) && near(2, 0.02)
 }
 
 /// Whether a joystick plays: it moves something, and not only up and down.
@@ -1036,11 +1039,10 @@ pub(super) fn explored(
         t.facts.insert("moved".into(), moved);
     }
     let lacks = plays == 0 || plays * 2 < snaps;
-    if !lacks && result.takes.iter().any(|t| t.kind == "title") {
-        return Ok(());
-    }
+    // Always populate `moved` on existing title takes and run `titles()` for non-DOS systems so
+    // missed title screens are surfaced even when the walk already has playing snaps.
     // A title that plays is the game's first screen of play.
-    for t in result.takes.iter_mut().filter(|t| t.kind == "title") {
+    for t in result.takes.iter_mut().filter(|t| t.kind == "title" && t.line != "loading") {
         if let Some(moved) = oracle.answer(&t.line, t.frame)? {
             t.facts.insert("moved".into(), moved);
         }
@@ -1073,7 +1075,8 @@ pub(super) fn explored(
         every.retain(|c| !width.is_some_and(|w| flickers(&samples, c.index, w)));
         for c in &mut every {
             let sparse = sparse(&c.facts);
-            c.reasons.retain(|r| *r != "still" && !(sparse && ["blank", "fade"].contains(r)));
+            let transition = takes::mid_transition(&samples, c.index);
+            c.reasons.retain(|r| *r != "still" && !(sparse && (*r == "blank" || (*r == "fade" && !transition))));
         }
         let mut walk = Walk::new(&lines, fps, screens, false);
         walk.asks = if typed || reach { Asks::Nothing } else { Asks::Play };
@@ -1180,10 +1183,17 @@ fn titles(
         let upto = samples.partition_point(|s| s.frame <= *end);
         let mut looked = 0;
         let shown = if restless {
-            // Screens that flicker or move, the last ones first.
+            // Screens that flicker or move, the last ones first; pick the most settled frame in each run.
             let long = |&(i, j): &(usize, usize)| samples[j].frame - samples[i].frame >= fps as u64;
             let all = stays(&samples[..upto]).into_iter().rev().filter(long);
-            all.map(|(i, j)| ((i + j) / 2, samples[j].frame - samples[i].frame)).take(LOOKED).collect()
+            all.filter_map(|(i, j)| {
+                let best = (i..=j)
+                    .filter(|&k| !samples[k].blank_title() && !takes::mid_transition(samples, k) && samples[k].diff < 0.30)
+                    .min_by(|&a, &b| samples[a].diff.total_cmp(&samples[b].diff))?;
+                Some((best, samples[j].frame - samples[i].frame))
+            })
+            .take(LOOKED)
+            .collect()
         } else {
             probe::shown(&samples[..upto], fps)
         };
@@ -1191,7 +1201,13 @@ fn titles(
             let s = &samples[index];
             let near = |o: &[u32]| apart(o, &s.sig) < takes::VARIETY;
             let own = width.is_some_and(|w| probe::unpacking(&s.sig, w) || flickers(samples, index, w));
-            if own || s.colours < 2 || seen.iter().any(|o| near(o)) || kept.iter().any(|t| near(&sig(t))) || looked >= LOOKED {
+            if own
+                || takes::mid_transition(samples, index)
+                || s.colours < 2
+                || seen.iter().any(|o| near(o))
+                || kept.iter().any(|t| near(&sig(t)))
+                || looked >= LOOKED
+            {
                 continue;
             }
             looked += 1;
@@ -1229,14 +1245,35 @@ fn titles(
             });
         }
     }
-    let score = |t: &Take| takes::title_score(&t.facts);
+    let still_clean = |t: &Take| {
+        takes::num(&t.facts, "diff").unwrap_or(1.0) <= 0.01 && t.facts.get("moved").and_then(|m| m["alone"].as_u64()).unwrap_or(0) == 0
+    };
+    let score = |t: &Take| {
+        let base = takes::title_score(&t.facts);
+        if still_clean(t) {
+            base + 0.5
+        } else {
+            base
+        }
+    };
     kept.retain(|t| spectrum::named(t, fps));
-    kept.sort_by(|a, b| score(b).total_cmp(&score(a)));
+    kept.sort_by(|a, b| score(b).total_cmp(&score(a)).then(a.frame.cmp(&b.frame)));
     let there: BTreeSet<String> = result.takes.iter().chain(found).map(|t| t.id().to_string()).collect();
     kept.retain(|t| !there.contains(t.id()));
     let had: Vec<Take> = result.takes.iter().filter(|t| t.kind == "title").cloned().collect();
     result.takes.retain(|t| t.kind != "title");
-    let (late, first): (Vec<Take>, Vec<Take>) = had.into_iter().partition(plays);
+    let animated = |t: &Take| t.facts.get("moved").and_then(|m| m["alone"].as_u64()).unwrap_or(0) > 0;
+    let demote = |t: &Take| {
+        plays(t)
+            || animated(t)
+            || (t.how.as_deref() == Some("screen that stayed")
+                && kept.iter().any(|k| {
+                    k.frame < t.frame
+                        && takes::num(&k.facts, "diff").unwrap_or(1.0) <= 0.05
+                        && k.facts.get("moved").and_then(|m| m["alone"].as_u64()).unwrap_or(0) == 0
+                }))
+    };
+    let (late, first): (Vec<Take>, Vec<Take>) = had.into_iter().partition(demote);
     if first.is_empty() && kept.is_empty() && late.is_empty() {
         kept.extend(own_title(result, lines, fps, &moves));
     }
@@ -1311,6 +1348,8 @@ mod tests {
         // An intro, put a little out of step by any of them; a player does the same on little of it.
         assert!(!on([(94, 79, 0.139), (93, 78, 0.133), (94, 79, 0.139), (93, 78, 0.139)], 95, 0));
         assert!(on([(95, 95, 0.002), (95, 94, 0.002), (95, 95, 0.002), (94, 95, 0.002)], 95, 0));
+        // Port 1 keyboard bleed on an animated loop: all four directions perturb similarly.
+        assert!(!on([(4, 12, 0.024), (4, 12, 0.024), (4, 12, 0.024), (4, 12, 0.024)], 10, 1));
     }
 
     #[test]

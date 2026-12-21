@@ -211,11 +211,15 @@ pub(super) fn unlike_titles(found: &mut Vec<Take>, takes: &[Take], lines: &Lines
     found.retain(|t| !like(t) || !some && on(t) >= STAYS);
 }
 
-/// Whether a Spectrum's screen may be a title: it is there in the first seconds or has the words of
-/// one. Every other system's may.
+/// Whether a Spectrum's screen may be a title: it is there in the first seconds, has the words of
+/// one, or is a graphical non-text screen (for custom-font titles loaded past the first 5 s).
+/// Every other system's may.
 pub(super) fn named(t: &Take, fps: u32) -> bool {
     let says = |k: &str| t.facts.get("moved").is_some_and(|m| m[k] == true);
-    !says("slow") || says("front") || t.frame <= OPENS * fps as u64
+    let graphical = takes::num(&t.facts, "colours").unwrap_or(0.0) >= 3.0
+        && takes::num(&t.facts, "bg").unwrap_or(1.0) < 0.90
+        && !super::search::wordy(&t.facts);
+    !says("slow") || says("front") || t.frame <= OPENS * fps as u64 || graphical
 }
 
 /// Whether a screen's words are a menu's or a title's.

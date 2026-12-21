@@ -55,13 +55,17 @@ impl Title {
     }
 }
 
-/// The most detailed non-blank sample in the second up to `frame`.
+/// The most detailed non-blank sample in the second up to `frame`, preferring settled non-partial frames.
 pub fn best_before(samples: &[Sample], frame: i64, fps: u32) -> Option<usize> {
-    let window = (0..samples.len()).filter(|&i| {
-        let f = samples[i].frame as i64;
-        frame - (fps as i64) < f && f <= frame && !samples[i].blank_title()
-    });
-    most_detailed(samples, window)
+    let window: Vec<usize> = (0..samples.len())
+        .filter(|&i| {
+            let f = samples[i].frame as i64;
+            frame - (fps as i64) < f && f <= frame && !samples[i].blank_title()
+        })
+        .collect();
+    most_detailed(samples, window.iter().copied().filter(|&i| !crate::takes::mid_transition(samples, i) && samples[i].diff <= 0.15))
+        .or_else(|| most_detailed(samples, window.iter().copied().filter(|&i| !crate::takes::partial_draw(samples, i))))
+        .or_else(|| most_detailed(samples, window))
 }
 
 /// The first state frame t (a second in or later) where holding Start from t + 1 leaves
@@ -144,8 +148,20 @@ pub fn shown(samples: &[Sample], fps: u32) -> Vec<(usize, u64)> {
                 *counts.entry(&s.sig).or_default() += 1;
             }
             let most = counts.values().copied().max().unwrap_or(0);
+            if most == 1
+                && !(i..=j).any(|k| !samples[k].blank_title() && samples[k].diff <= 0.15 && !crate::takes::partial_draw(samples, k))
+            {
+                i = j + 1;
+                continue;
+            }
             let often = |k: &usize| !samples[*k].blank_title() && 2 * counts[samples[*k].sig.as_slice()] >= most;
-            out.extend(most_detailed(samples, (i..=j).filter(often)).map(|k| (k, samples[j].frame - samples[i].frame)));
+            let settled = |k: &usize| {
+                !crate::takes::mid_transition(samples, *k) && samples[*k].diff <= 0.05 && samples.get(*k + 1).is_none_or(|n| n.diff <= 0.05)
+            };
+            let ok = |k: &usize| !crate::takes::mid_transition(samples, *k) && samples[*k].diff < 0.30;
+            let picked = most_detailed(samples, (i..=j).filter(often).filter(settled))
+                .or_else(|| most_detailed(samples, (i..=j).filter(often).filter(ok)));
+            out.extend(picked.map(|k| (k, samples[j].frame - samples[i].frame)));
         }
         i = j + 1;
     }
@@ -670,5 +686,32 @@ mod tests {
         let title = title_from_presses(&samples, &presses, FPS, play, &mut |_| Ok(Some(0.0)), false).unwrap().unwrap();
         assert!(title.frame < 300);
         assert_eq!(title.how, "last press");
+    }
+
+    #[test]
+    fn test_shown_skips_unstable_and_partial_frames() {
+        // Unique-sig noisy/decrunch run where every frame changes wildly -> skipped.
+        let noisy: Vec<Sample> = (0..15)
+            .map(|i| Sample {
+                frame: (i as u64 + 1) * 6,
+                bg: 0.5,
+                detail: 0.4,
+                colours: 8,
+                diff: 0.4,
+                sig: cells(&[((i % 5) as u32 + 1, 10), (0, 90)]),
+            })
+            .collect();
+        assert!(shown(&noisy, FPS).is_empty());
+
+        // Settled screen following a sharp cut picks a settled frame, never the cut frame.
+        let pic = cells(&[(2, 50), (0, 50)]);
+        let mut settled_run = vec![sample(6, cells(&[(1, 50), (0, 50)]), 0.0)];
+        settled_run.push(Sample { frame: 12, bg: 0.5, detail: 0.9, colours: 8, diff: 0.8, sig: pic.clone() });
+        for f in (18..=90).step_by(6) {
+            settled_run.push(Sample { frame: f, bg: 0.5, detail: 0.3, colours: 8, diff: 0.0, sig: pic.clone() });
+        }
+        let picked = shown(&settled_run, FPS);
+        assert_eq!(picked.len(), 1);
+        assert!(settled_run[picked[0].0].frame >= 18, "should skip cut frame f=12, got f={}", settled_run[picked[0].0].frame);
     }
 }

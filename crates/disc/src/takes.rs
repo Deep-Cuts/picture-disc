@@ -186,6 +186,44 @@ pub fn apart(a: &[u32], b: &[u32]) -> f64 {
     }
 }
 
+/// Whether sample `i` is a strict partial subset of a nearby sample (within ~0.7 s): a screen
+/// mid-draw (e.g. painted top-down, line-by-line, or by scanline) or mid-clear/mid-wipe, where a
+/// neighbor holds at least 15% more non-background cells while >= 80% of `i`'s drawn cells stay in
+/// place. Scrolling gameplay moves drawn cells instead of growing them in place from background.
+pub fn partial_draw(samples: &[Sample], i: usize) -> bool {
+    let Some(cur) = samples.get(i) else { return false };
+    let n = cur.sig.len();
+    if n == 0 {
+        return false;
+    }
+    let lo = i.saturating_sub(5);
+    let hi = (i + 5).min(samples.len() - 1);
+    for (j, other) in samples.iter().enumerate().take(hi + 1).skip(lo) {
+        if j == i || other.sig.len() != n || other.frame.abs_diff(cur.frame) > 36 {
+            continue;
+        }
+        let bg = most_common(&[&other.sig]);
+        let (mut i_drawn, mut j_drawn, mut same_drawn) = (0usize, 0usize, 0usize);
+        for (&a, &b) in cur.sig.iter().zip(&other.sig) {
+            let a_on = a != bg;
+            let b_on = b != bg;
+            i_drawn += usize::from(a_on);
+            j_drawn += usize::from(b_on);
+            same_drawn += usize::from(a_on && a == b);
+        }
+        if j_drawn >= i_drawn + (0.15 * n as f64).ceil() as usize && (i_drawn == 0 || same_drawn * 5 >= i_drawn * 4) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether sample `i` sits on a hard cut, wipe, decrunch, or progressive draw.
+pub fn mid_transition(samples: &[Sample], i: usize) -> bool {
+    let Some(cur) = samples.get(i) else { return false };
+    cur.diff > MOVE_HIGH || samples.get(i + 1).is_some_and(|n| n.diff > MOVE_HIGH) || partial_draw(samples, i)
+}
+
 /// The samples within `frames` of sample i, either side, i included.
 pub fn near(samples: &[Sample], i: usize, frames: u64) -> &[Sample] {
     let f = samples[i].frame;
@@ -508,7 +546,11 @@ pub fn judged(
             facts.insert("detail".into(), float(s.detail));
             facts.insert("colours".into(), s.colours.into());
             facts.insert("diff".into(), float(s.diff));
-            facts.insert("fade".into(), around.iter().any(Sample::blank).into());
+            let partial = partial_draw(samples, i);
+            facts.insert("fade".into(), (around.iter().any(Sample::blank) || mid_transition(samples, i)).into());
+            if partial {
+                facts.insert("partial".into(), true.into());
+            }
             facts.insert("moves".into(), float(round(around.iter().filter(|n| moves(n)).count() as f64 / around.len() as f64, 4)));
             facts.insert("steady".into(), steady(&around[1..]).into());
             if !later.is_empty() {
@@ -616,7 +658,9 @@ pub fn still_title(samples: &[Sample], fps: u32, after: u64) -> Option<usize> {
         }
         let length = samples[j].frame - samples[i].frame;
         if length >= fps as u64 {
-            let k = most_detailed(samples, i..=j).expect("a stretch has samples");
+            let k = most_detailed(samples, (i..=j).filter(|&k| !mid_transition(samples, k) && samples[k].diff <= STILL))
+                .or_else(|| most_detailed(samples, (i..=j).filter(|&k| !partial_draw(samples, k))))
+                .unwrap_or_else(|| most_detailed(samples, i..=j).expect("a stretch has samples"));
             let score = samples[k].detail * (1.0 - samples[k].bg) * (length as f64 / fps as f64).min(8.0);
             if score > best_score {
                 best = Some(k);
@@ -1055,5 +1099,34 @@ mod tests {
         assert_eq!(known_screen(&json!({"screen": b}), &screens), None);
         assert_eq!(known_screen(&json!({"screen": ""}), &screens), None);
         assert_eq!(judge(&with(snap_value(), json!({"screen": a})), "snap", &screens), ["boot"]);
+    }
+
+    #[test]
+    fn partial_draw_and_mid_transition_detect_incomplete_frames() {
+        let mk = |frame: u64, sig: Vec<u32>, diff: f64| Sample { frame, bg: 0.5, detail: 0.2, colours: 4, diff, sig };
+        let mut half = vec![0u32; 100];
+        let mut full = vec![0u32; 100];
+        half[..20].fill(1);
+        full[..20].fill(1);
+        full[20..45].fill(2);
+        let samples = vec![mk(6, half, 0.2), mk(12, full.clone(), 0.25), mk(18, full.clone(), 0.0), mk(24, full, 0.0)];
+        assert!(partial_draw(&samples, 0));
+        assert!(mid_transition(&samples, 0));
+        assert!(!partial_draw(&samples, 2));
+        assert!(!mid_transition(&samples, 2));
+
+        // Scrolling content (drawn cells shift rather than growing in place) is not partial_draw.
+        let mut s1 = vec![0u32; 100];
+        let mut s2 = vec![0u32; 100];
+        s1[..20].fill(1);
+        s2[30..70].fill(1);
+        let scroll = vec![mk(6, s1, 0.4), mk(12, s2, 0.4)];
+        assert!(!partial_draw(&scroll, 0));
+
+        // Cut/wipe boundary with diff > MOVE_HIGH flags both sides of the cut.
+        let cut = vec![mk(6, vec![1; 100], 0.0), mk(12, vec![2; 100], 0.8), mk(18, vec![2; 100], 0.0)];
+        assert!(mid_transition(&cut, 0));
+        assert!(mid_transition(&cut, 1));
+        assert!(!mid_transition(&cut, 2));
     }
 }
