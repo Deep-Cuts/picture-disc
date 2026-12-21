@@ -38,7 +38,10 @@ fn test_every_system_runs_a_pinned_core() {
             assert!(runs.iter().any(|x| x.as_str() == Some(s.id)), "{}", s.id);
         }
     }
-    assert_eq!(cores::used(), ["gambatte", "fceumm", "vice_x64sc", "fuse", "dosbox_pure"]);
+    assert_eq!(
+        cores::used(),
+        ["gambatte", "fceumm", "vice_x64sc", "fuse", "dosbox_pure", "prosystem", "mednafen_ngp", "mednafen_pce_fast", "mednafen_wswan"]
+    );
 }
 
 #[test]
@@ -325,5 +328,5 @@ fn test_the_command_refuses_a_core_with_no_pin() {
         Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure (and cwsdpmi)"));
+        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan (and cwsdpmi)"));
 }

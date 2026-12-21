@@ -103,6 +103,8 @@ pub struct System {
     /// Scale rendered takes to the core's reported display aspect ratio before hashing and PNG
     /// encoding, while leaving native pixels untouched for sampling and pixel rules.
     pub aspect: bool,
+    /// The button that starts play from the title (Start on most pads, B/1 on Atari 7800).
+    pub start_button: &'static str,
 }
 
 const BASE: System = System {
@@ -150,6 +152,7 @@ const BASE: System = System {
     sides: false,
     alternates: &[],
     aspect: false,
+    start_button: "start",
 };
 
 const GAMBATTE: &[(&str, &str)] =
@@ -163,7 +166,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 6] = [
+const ALL: [System; 11] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -395,6 +398,78 @@ const ALL: [System; 6] = [
         aspect: true,
         ..BASE
     },
+    System {
+        id: "a7800",
+        name: "Atari 7800",
+        core: "prosystem",
+        extensions: &[".a78"],
+        options: &[],
+        lists: &["Atari - 7800"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "b",
+        ..BASE
+    },
+    System {
+        id: "ngpc",
+        name: "Neo Geo Pocket Color",
+        core: "mednafen_ngp",
+        extensions: &[".ngc", ".ngp"],
+        options: &[("ngp_language", "english")],
+        lists: &["SNK - Neo Geo Pocket Color", "SNK - Neo Geo Pocket"],
+        menus: true,
+        title_first: true,
+        search: true,
+        ..BASE
+    },
+    System {
+        id: "pcengine",
+        name: "PC Engine",
+        core: "mednafen_pce_fast",
+        extensions: &[".pce"],
+        options: &[("pce_fast_palette", "RGB"), ("pce_fast_frameskip", "disabled")],
+        lists: &["NEC - PC Engine - TurboGrafx 16", "NEC - PC Engine SuperGrafx"],
+        menus: true,
+        title_first: true,
+        search: true,
+        ..BASE
+    },
+    System {
+        id: "ws",
+        name: "WonderSwan",
+        core: "mednafen_wswan",
+        extensions: &[".ws"],
+        options: &[
+            ("wswan_language", "english"),
+            ("wswan_rotate_display", "landscape"),
+            ("wswan_mono_palette", "default"),
+            ("wswan_gfx_colors", "16bit"),
+            ("wswan_frameskip", "disabled"),
+        ],
+        lists: &["Bandai - WonderSwan", "Bandai - WonderSwan Color"],
+        menus: true,
+        title_first: true,
+        search: true,
+        ..BASE
+    },
+    System {
+        id: "wsc",
+        name: "WonderSwan Color",
+        core: "mednafen_wswan",
+        extensions: &[".wsc"],
+        options: &[
+            ("wswan_language", "english"),
+            ("wswan_rotate_display", "landscape"),
+            ("wswan_gfx_colors", "16bit"),
+            ("wswan_frameskip", "disabled"),
+        ],
+        lists: &["Bandai - WonderSwan Color", "Bandai - WonderSwan"],
+        menus: true,
+        title_first: true,
+        search: true,
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -428,7 +503,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 1] = [("zx", "zxspectrum")];
+pub const LINER_NOTES: [(&str, &str); 4] = [("zx", "zxspectrum"), ("a7800", "atari7800"), ("ws", "wonderswan"), ("wsc", "wonderswancolor")];
 
 /// The id Liner Notes and masters give one of these systems.
 pub fn liner_notes_id(system: &str) -> &str {
@@ -506,6 +581,9 @@ mod tests {
         assert!(by_extension("x", None).is_none());
         assert_eq!(core_for(get("c64").unwrap(), Some("vice_x64")), "vice_x64");
         assert_eq!(core_for(get("nes").unwrap(), Some("vice_x64")), "fceumm");
-        assert_eq!(systems().iter().map(|s| s.id).collect::<Vec<_>>(), ["gb", "gbc", "nes", "c64", "zx", "dos"]);
+        assert_eq!(
+            systems().iter().map(|s| s.id).collect::<Vec<_>>(),
+            ["gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc"]
+        );
     }
 }

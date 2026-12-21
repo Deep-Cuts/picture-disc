@@ -515,7 +515,7 @@ impl<M: Machine> Session<M> {
             line.press(p.frame, &p.buttons, p.hold);
         }
         self.extend(&mut line, at, None, None)?;
-        let mut policy = Policy::new(self.fps, at + 1, SAMPLE);
+        let mut policy = Policy::new(self.fps, at + 1, SAMPLE, self.system.start_button);
         self.extend(&mut line, at + FOLLOW * self.fps as u64, Some(&mut policy), None)?;
         let looks: Vec<State> = line.states.range(at + 1..).map(|(_, s)| s.clone()).step_by(LOOKS).collect();
         let mut played = 0;

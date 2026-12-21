@@ -136,3 +136,21 @@ fn test_runs_repeat() {
 fn test_its_border_is_read_for_raster_bars() {
     assert_eq!(system("c64").border, 32); // VICE's, left and right of the screen
 }
+
+#[test]
+fn test_added_consoles_and_handhelds() {
+    assert_eq!(of("game.a78"), Some("a7800"));
+    assert_eq!(of("game.ngc"), Some("ngpc"));
+    assert_eq!(of("game.ngp"), Some("ngpc"));
+    assert_eq!(of("game.pce"), Some("pcengine"));
+    assert_eq!(of("game.ws"), Some("ws"));
+    assert_eq!(of("game.wsc"), Some("wsc"));
+    assert_eq!(system("a7800").start_button, "b");
+    assert_eq!(systems::liner_notes_id("a7800"), "atari7800");
+    assert_eq!(systems::liner_notes_id("ws"), "wonderswan");
+    assert_eq!(systems::liner_notes_id("wsc"), "wonderswancolor");
+    assert_eq!(systems::from_liner_notes("atari7800"), Some("a7800"));
+    assert_eq!(systems::from_liner_notes("wonderswan"), Some("ws"));
+    assert_eq!(systems::from_liner_notes("wonderswancolor"), Some("wsc"));
+    assert_eq!(systems::from_liner_notes("a7800"), None);
+}

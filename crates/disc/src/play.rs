@@ -67,10 +67,11 @@ pub struct Policy {
     quiet: i64,
     /// Still rounds started.
     pub rounds: u64,
+    start_button: &'static str,
 }
 
 impl Policy {
-    pub fn new(fps: u32, start: u64, every: u64) -> Policy {
+    pub fn new(fps: u32, start: u64, every: u64, start_button: &'static str) -> Policy {
         let start = start as i64;
         Policy {
             fps: fps as i64,
@@ -83,6 +84,7 @@ impl Policy {
             next: start,
             quiet: start,
             rounds: 0,
+            start_button,
         }
     }
 
@@ -148,9 +150,11 @@ impl Observer for Policy {
         if still && nxt >= self.quiet {
             self.rounds += 1;
             self.before = Some(grid.clone());
-            self.round = VecDeque::from(["a", "start"]);
+            let (first, rest): (&'static str, [&'static str; 2]) =
+                if self.start_button == "b" { ("b", ["b", "x"]) } else { ("a", ["a", self.start_button]) };
+            self.round = VecDeque::from(rest);
             self.next = nxt + self.fps / 2;
-            return vec![Self::press(nxt, "a", TAP as i64)];
+            return vec![Self::press(nxt, first, TAP as i64)];
         }
         if nxt < self.next {
             return Vec::new();
@@ -192,10 +196,21 @@ mod tests {
     #[test]
     fn test_a_frozen_page_gets_a_then_start() {
         let page = grid(30, 40, |_, _| 1);
-        let presses = drive(&mut Policy::new(FPS, 1, 6), |_, _| page.clone(), 4 * FPS as u64);
+        let presses = drive(&mut Policy::new(FPS, 1, 6, "start"), |_, _| page.clone(), 4 * FPS as u64);
         let starts: Vec<&Press> = presses.iter().filter(|p| p.buttons == "start").collect();
         assert!(!starts.is_empty());
         assert!(presses.contains(&Press::new(starts[0].frame - FPS as u64 / 2, "a", TAP)));
+    }
+
+    #[test]
+    fn test_a_frozen_page_with_b_start_uses_b_then_x() {
+        let page = grid(30, 40, |_, _| 1);
+        let presses = drive(&mut Policy::new(FPS, 1, 6, "b"), |_, _| page.clone(), 4 * FPS as u64);
+        let resets: Vec<&Press> = presses.iter().filter(|p| p.buttons == "x").collect();
+        assert!(!resets.is_empty());
+        assert!(!presses.iter().any(|p| p.buttons == "start"));
+        assert!(presses.contains(&Press::new(resets[0].frame - FPS as u64 / 2, "b", TAP)));
+        assert!(presses.contains(&Press::new(resets[0].frame - FPS as u64, "b", TAP)));
     }
 
     #[test]
@@ -204,7 +219,7 @@ mod tests {
             let pressed_a = presses.iter().any(|p| p.buttons == "a" && p.frame > 2 * FPS as u64);
             grid(30, 40, move |_, _| if pressed_a { 2 } else { 1 })
         };
-        let presses = drive(&mut Policy::new(FPS, 1, 6), at, 4 * FPS as u64);
+        let presses = drive(&mut Policy::new(FPS, 1, 6, "start"), at, 4 * FPS as u64);
         assert!(!presses.iter().any(|p| p.buttons == "start"));
     }
 
@@ -214,7 +229,7 @@ mod tests {
             let (y0, x0) = ((f / 6) as usize % 30, (f / 60) as usize % 40);
             grid(30, 40, move |y, x| u32::from(y == y0 && x == x0))
         };
-        let presses = drive(&mut Policy::new(FPS, 1, 6), at, 10 * FPS as u64);
+        let presses = drive(&mut Policy::new(FPS, 1, 6, "start"), at, 10 * FPS as u64);
         assert!(!presses.iter().any(|p| p.buttons == "start"));
         assert!(presses.iter().any(|p| p.buttons == "right"));
     }
