@@ -30,12 +30,14 @@ use serde_json::{json, Map, Value};
 use crate::adult::{self, Adult};
 use crate::json::{dumps_with, Dumps};
 use crate::library::Hashes;
+use crate::rotate::{self, Rotate};
 use crate::takes::truthy;
 use crate::verdicts::{self, Verdict};
 use crate::verify;
 
-/// The page, with `__TITLE__` and `__DATA__` to fill.
+/// The page, with `__STYLE__`, `__TITLE__`, and `__DATA__` to fill.
 pub const TEMPLATE: &str = include_str!("sheet.html");
+pub const STYLE: &str = include_str!("sheet.css");
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -240,7 +242,24 @@ fn keyed_adult(entries: &[Adult], shown: &BTreeSet<(&str, &str)>) -> Vec<String>
         .collect()
 }
 
-fn data_with(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], adult_entries: &[Adult], sample: bool) -> Value {
+/// Display rotations on the dumps shown, by "system:sha1" -> degrees.
+fn keyed_rotate(entries: &[Rotate], shown: &BTreeSet<(&str, &str)>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for r in entries.iter().filter(|r| shown.contains(&(r.system.as_str(), r.sha1.as_str()))) {
+        out.insert(format!("{}:{}", r.system, r.sha1), json!(r.degrees));
+    }
+    out
+}
+
+fn data_with(
+    work: &Path,
+    out: &Path,
+    picked: &[Value],
+    marks: &[Verdict],
+    adult_entries: &[Adult],
+    rotate_entries: &[Rotate],
+    sample: bool,
+) -> Value {
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
     let root = resolve(work);
     let from = out.parent().unwrap_or(Path::new("/"));
@@ -277,14 +296,16 @@ fn data_with(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], adult
     let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
     let marked = keyed(marks, &shown);
     let adult = keyed_adult(adult_entries, &shown);
-    json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked, "adult": adult})
+    let rotate = keyed_rotate(rotate_entries, &shown);
+    json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked, "adult": adult, "rotate": rotate})
 }
 
 /// What the page shows: the dumps, their takes with each frame's path from the page, and the
-/// marks and adult flags so far on them. `out` is the page's resolved path.
+/// marks, adult flags, and rotations so far on them. `out` is the page's resolved path.
 pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample: bool) -> Value {
     let adult_entries = adult::read(&work.join("adult.tsv")).unwrap_or_default();
-    data_with(work, out, picked, marks, &adult_entries, sample)
+    let rotate_entries = rotate::read(&work.join("rotate.tsv")).unwrap_or_default();
+    data_with(work, out, picked, marks, &adult_entries, &rotate_entries, sample)
 }
 
 /// A small generator for `--sample` (splitmix64): the same seed, the same sample.
@@ -341,7 +362,8 @@ pub fn html(
         }
     };
     let adult_entries = adult::read(&work.join("adult.tsv"))?;
-    let mut page = data_with(work, out, picked, &lines("verdicts.tsv")?, &adult_entries, sample);
+    let rotate_entries = rotate::read(&work.join("rotate.tsv"))?;
+    let mut page = data_with(work, out, picked, &lines("verdicts.tsv")?, &adult_entries, &rotate_entries, sample);
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
     page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
     if live {
@@ -355,7 +377,7 @@ pub fn html(
     }
     let blob = dumps_with(&page, Dumps { compact: true, ..Dumps::default() }).replace("</", "<\\/");
     let title = format!("Picture Disc contact sheet: {}", system.unwrap_or("every system"));
-    Ok(TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob))
+    Ok(TEMPLATE.replace("__STYLE__", STYLE).replace("__TITLE__", &title).replace("__DATA__", &blob))
 }
 
 /// Write the contact sheet; returns its path and how many dumps it shows. `sample` picks

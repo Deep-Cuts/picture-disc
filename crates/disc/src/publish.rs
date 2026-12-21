@@ -63,7 +63,8 @@ use crate::adult::{self, Adult};
 use crate::batch::py_str;
 use crate::library::Hashes;
 use crate::lists::Lists;
-use crate::pixels::{credit, hex};
+use crate::pixels::{self, credit, hex};
+use crate::rotate::{self, Rotate};
 use crate::takedowns::{self, Gone, Takedown};
 use crate::takes::truthy;
 use crate::verdicts::{self, Verdict};
@@ -386,6 +387,15 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     let bare = headerless(&hashes);
     let progs = hashes.programs();
     let pins = cores::pins();
+    let adult_lines = adult::read(&work.join("adult.tsv")).map_err(Error::Value)?;
+    if let Some(first) = adult::check(&adult_lines, None).first() {
+        return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
+    }
+    let rotate_lines = rotate::read(&work.join("rotate.tsv")).map_err(Error::Value)?;
+    if let Some(first) = rotate::check(&rotate_lines, None).first() {
+        return Err(Error::Value(format!("{}: {first}", work.join("rotate.tsv").display())));
+    }
+    let rotate_map: HashMap<(String, String), u16> = rotate_lines.iter().map(|r| (r.key(), r.degrees)).collect();
     let mut marks: HashMap<(String, String, String, String), String> = HashMap::new();
     for v in &lines {
         marks.insert(v.key(), v.verdict.clone());
@@ -481,6 +491,10 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
                 refuse(&mut pub_.refused, kind, take, "credit");
                 continue;
             }
+            let (data, w, h) = match rotate_map.get(&(sid.clone(), sha1.clone())) {
+                Some(&deg) => pixels::rotate_png(&data, deg).map_err(|e| Error::Value(format!("{sid}/{sha1}/{take}.png: {e}")))?,
+                None => (data, w, h),
+            };
             let Ok(rid) = run::recipe_id(&made) else {
                 refuse(&mut pub_.refused, kind, take, "no line");
                 continue;
@@ -515,12 +529,8 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         (&a.system, &a.sha1, kind_order(&a.kind), a.rank, &a.take).cmp(&(&b.system, &b.sha1, kind_order(&b.kind), b.rank, &b.take))
     });
     write_refused(work, &pub_.refused).map_err(|e| Error::Value(e.to_string()))?;
-    let adult_lines = adult::read(&work.join("adult.tsv")).map_err(Error::Value)?;
-    if let Some(first) = adult::check(&adult_lines, None).first() {
-        return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
-    }
     if own {
-        write_own(&mut pub_, &pngs, &adult_lines).map_err(|e| Error::Value(e.to_string()))?;
+        write_own(&mut pub_, &pngs, &adult_lines, &rotate_lines).map_err(|e| Error::Value(e.to_string()))?;
     } else {
         let systems: Vec<String> = if only.is_empty() {
             let mut all: Vec<String> = systems::systems().iter().map(|s| s.id.to_string()).collect();
@@ -529,7 +539,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         } else {
             only.to_vec()
         };
-        write_masters(&mut pub_, &pngs, &lines, &adult_lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
+        write_masters(&mut pub_, &pngs, &lines, &adult_lines, &rotate_lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
     }
     Ok(pub_)
 }
@@ -567,15 +577,16 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Bring masters' frames, verdicts and adult flags of each system in `only` to what was chosen:
-/// PNGs copied in (only those that differ), the ones no take names removed, the manifest, the
-/// verdict list and the adult list written whole. A system with no take loses its manifest and
-/// folder, and a system with no adult flags loses its adult list.
+/// Bring masters' frames, verdicts, adult flags, and rotations of each system in `only` to what
+/// was chosen: PNGs copied in (only those that differ), the ones no take names removed, the
+/// manifest, verdict list, adult list, and rotate list written whole. A system with no take loses
+/// its manifest and folder; a system with no adult flags or rotations loses those lists.
 pub fn write_masters(
     pub_: &mut Published,
     pngs: &BTreeMap<String, Vec<u8>>,
     lines: &[Verdict],
     adult_lines: &[Adult],
+    rotate_lines: &[Rotate],
     only: &[String],
 ) -> std::io::Result<()> {
     let root = pub_.root.clone();
@@ -645,12 +656,27 @@ pub fn write_masters(
         } else if adult_path.exists() {
             std::fs::remove_file(&adult_path)?;
         }
+        let mut rotate_mine: Vec<Rotate> =
+            rotate_lines.iter().filter(|r| r.system == sid).map(|r| Rotate { system: lid.clone(), ..r.clone() }).collect();
+        rotate_mine.sort_by_key(Rotate::key);
+        let rotate_path = root.join("rotate").join(format!("{lid}.tsv"));
+        if !rotate_mine.is_empty() {
+            let text: Vec<String> = std::iter::once(rotate::HEADER.to_string()).chain(rotate_mine.iter().map(Rotate::line)).collect();
+            write_whole(&rotate_path, (text.join("\n") + "\n").as_bytes())?;
+        } else if rotate_path.exists() {
+            std::fs::remove_file(&rotate_path)?;
+        }
     }
     Ok(())
 }
 
 /// Write the --own folder whole: into a fresh folder beside it, then moved in place.
-pub fn write_own(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>, adult_lines: &[Adult]) -> std::io::Result<()> {
+pub fn write_own(
+    pub_: &mut Published,
+    pngs: &BTreeMap<String, Vec<u8>>,
+    adult_lines: &[Adult],
+    rotate_lines: &[Rotate],
+) -> std::io::Result<()> {
     let folder = pub_.root.clone();
     let tmp = folder.with_file_name(format!("{}.tmp", folder.file_name().unwrap_or_default().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -667,6 +693,16 @@ pub fn write_own(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>, adult_l
     if !adult_mine.is_empty() {
         let text: Vec<String> = std::iter::once(adult::HEADER.to_string()).chain(adult_mine.iter().map(Adult::line)).collect();
         std::fs::write(tmp.join("adult.tsv"), text.join("\n") + "\n")?;
+    }
+    let mut rotate_mine: Vec<Rotate> = rotate_lines
+        .iter()
+        .map(|r| Rotate { system: systems::liner_notes_id(&r.system).to_string(), ..r.clone() })
+        .filter(|r| published_systems.contains(r.system.as_str()))
+        .collect();
+    rotate_mine.sort_by_key(Rotate::key);
+    if !rotate_mine.is_empty() {
+        let text: Vec<String> = std::iter::once(rotate::HEADER.to_string()).chain(rotate_mine.iter().map(Rotate::line)).collect();
+        std::fs::write(tmp.join("rotate.tsv"), text.join("\n") + "\n")?;
     }
     for (name, data) in pngs {
         let p = tmp.join(name);

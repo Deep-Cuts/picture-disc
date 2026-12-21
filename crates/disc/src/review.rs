@@ -9,6 +9,7 @@
 //! - `/frames/<system>/<sha1>/<take>.png` is a frame. Nothing else in the work folder is served.
 //! - `GET /<system>/marks` is the marks so far, for a page that was left open; `POST /marks` adds to them.
 //! - `GET /<system>/adult` is the adult-flagged dumps for a system; `POST /adult` toggles one.
+//! - `GET /<system>/rotate` is the rotated dumps for a system; `POST /rotate` sets or clears one.
 //!
 //! There is no login: whoever is on the network can see the page and mark. Pages of other sites can't,
 //! even in a browser here: a request must name this server as its host, and a post must carry a header
@@ -25,7 +26,7 @@ use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
-use crate::{adult, board, games, pixels, publish, sheet, systems, verdicts};
+use crate::{adult, board, games, pixels, publish, rotate, sheet, systems, verdicts};
 
 /// The header a post must carry.
 const ASKED: &str = "x-picture-disc";
@@ -156,10 +157,15 @@ impl Site {
             ("GET", [system]) if known(system) => self.page(system, query),
             ("GET", [system, "marks"]) if known(system) => self.so_far(system),
             ("GET", [system, "adult"]) if known(system) => self.adult_so_far(system),
+            ("GET", [system, "rotate"]) if known(system) => self.rotate_so_far(system),
             ("POST", ["marks"]) if ask.asked => return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
             ("POST", ["marks"]) => Ok(plain(403, "Not from this page.")),
             ("POST", ["adult"]) if ask.asked => return self.set_adult(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
             ("POST", ["adult"]) => Ok(plain(403, "Not from this page.")),
+            ("POST", ["rotate"]) if ask.asked => {
+                return self.set_rotate(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved"))
+            }
+            ("POST", ["rotate"]) => Ok(plain(403, "Not from this page.")),
             _ => Ok(plain(404, "Nothing here.")),
         };
         done.unwrap_or_else(|e| plain(500, &e))
@@ -260,6 +266,35 @@ impl Site {
         }
         let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         adult::toggle(&self.work, system, &sha1, is_adult, &publish::today())
+    }
+
+    fn rotate_so_far(&self, system: &str) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = serde_json::Map::new();
+        for r in rotate::read(&self.work.join("rotate.tsv"))?.into_iter().filter(|r| r.system == system) {
+            map.insert(format!("{}:{}", r.system, r.sha1), Value::from(r.degrees));
+        }
+        Ok(reply(200, "application/json", Value::Object(map).to_string()))
+    }
+
+    fn set_rotate(&self, body: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(body).map_err(|e| format!("invalid json: {e}"))?;
+        let system = v.get("system").and_then(Value::as_str).ok_or("missing system")?;
+        let sha1_raw = v.get("sha1").and_then(Value::as_str).ok_or("missing sha1")?;
+        let deg_raw = v.get("degrees").and_then(Value::as_u64).ok_or("missing degrees")?;
+        let degrees = u16::try_from(deg_raw).map_err(|_| format!("invalid degrees: {deg_raw}"))?;
+        if !matches!(degrees, 0 | 90 | 180 | 270) {
+            return Err(format!("degrees must be 0, 90, 180 or 270, not {degrees}"));
+        }
+        if !known(system) || !is_sha1(sha1_raw) {
+            return Err(format!("no captures of {system} {sha1_raw} here"));
+        }
+        let sha1 = sha1_raw.to_ascii_lowercase();
+        if !self.work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json")).is_file() {
+            return Err(format!("no captures of {system} {sha1} here"));
+        }
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        rotate::set(&self.work, system, &sha1, degrees, &publish::today())
     }
 
     /// Join what the page sent to verdicts.tsv: the file Save writes, naming only the games it is about.

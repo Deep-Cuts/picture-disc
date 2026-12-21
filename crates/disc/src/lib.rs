@@ -24,6 +24,7 @@ pub mod publish;
 pub mod purity;
 pub mod repeats;
 pub mod review;
+pub mod rotate;
 pub mod run;
 pub mod sheet;
 pub mod systems;

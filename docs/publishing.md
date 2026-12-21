@@ -28,9 +28,11 @@ for a NES dump known by its headerless sha1 and a DOS game's programs) and
 
 | Path | What it holds |
 |---|---|
-| `frames/<system>/<sha1>/<take>.png` | Each take that passes, its PNG byte for byte as capture wrote it |
+| `frames/<system>/<sha1>/<take>.png` | Each take that passes, losslessly rotated when `rotate.tsv` sets a rotation for its dump (otherwise byte for byte as capture wrote it) |
 | `frames/<system>.tsv` | The manifest: index format 1 with the PNG's `sha256` added, sorted by sha1, kind (title first), rank and take |
 | `verdicts/<system>.tsv` | The verdicts, masters' and the work folder's together |
+| `adult/<system>.tsv` | Adult flags from the work folder's `adult.tsv` |
+| `rotate/<system>.tsv` | Display rotations (`90`, `180`, `270`) from the work folder's `rotate.tsv` |
 
 and removes the PNGs of takes that no longer pass (a system left with none
 loses its manifest and folder). It copies a PNG only when it differs, and

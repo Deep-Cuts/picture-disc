@@ -16,6 +16,8 @@ use flate2::write::ZlibEncoder;
 use flate2::{Compression, Crc};
 use sha2::{Digest, Sha256};
 
+pub use crate::rotate::{decode_png, rotate, rotate_png};
+
 use crate::json::round;
 use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 
@@ -721,7 +723,7 @@ pub fn credit(system: &str, sha1: &str) -> String {
 
 // -- PNG -------------------------------------------------------------------------------
 
-fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+pub(crate) fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(kind);
     out.extend_from_slice(data);

@@ -111,6 +111,7 @@ the next game. A game that is right as it stands is one key.
 | right, down | Skip | next game, marking nothing |
 | left, up | Back | the game before |
 | U or Ctrl+Z | | undo the last drag or Done, and go back to its game |
+| R / Shift+R | Rotate | rotate the game's display 90 deg CCW / CW (`rotate.tsv`; raw captures stay untouched) |
 
 A game nobody has marked opens with an agent's picks in the buckets when the
 work folder's `suggestions.tsv` has some ([suggestions.md](suggestions.md)), and says

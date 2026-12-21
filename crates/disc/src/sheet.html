@@ -4,262 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>__TITLE__</title>
-<style>
-/* A contact sheet: Liner Notes' dark sleeve and amber accent, frames at whole-pixel sizes. */
-:root {
-  --bg: #0e0c0a; --panel: #16130f; --panel2: #1d1915; --line: #2c2721; --line2: #3a342b;
-  --text: #ece7dc; --dim: #aaa294; --faint: #857d70;
-  --accent: #f2a65a; --accent-ink: #1b1206; --good: #8fc98b; --bad: #e5797b;
-  --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --serif: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-}
-* { box-sizing: border-box; }
-html { background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); }
-body { margin: 0; }
-button { font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
-kbd { font: 11px var(--mono); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 4px;
-      padding: 0 5px; color: var(--dim); background: var(--panel); }
-
-.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 22px; padding: 12px 28px;
-       background: rgba(14, 12, 10, .94); backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 10px; font: 600 17px var(--serif); white-space: nowrap; }
-.brand .disc { width: 22px; height: 22px; border-radius: 50%; flex: none;
-               background: radial-gradient(circle, var(--bg) 0 2px, var(--accent) 3px 5px, #3a2a18 6px 7px,
-               var(--accent) 8px 9px, #6b4a26 10px 11px); }
-.brand small { font: 400 13px var(--sans); color: var(--dim); }
-.meta { color: var(--dim); font-size: 13px; white-space: nowrap; }
-.progress { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 13px; white-space: nowrap; }
-.meter { width: 140px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.meter i { display: block; height: 100%; width: 0; background: var(--good); transition: width .2s; }
-.spacer { flex: 1; }
-@media (max-width: 1400px) { .meta { display: none; } }
-.chip-btn { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 5px 13px;
-            color: var(--dim); font-size: 13px; }
-a.chip-btn { text-decoration: none; white-space: nowrap; }
-.chip-btn:hover, .chip-btn[aria-pressed="true"] { color: var(--text); border-color: var(--dim); }
-.save { border: 0; border-radius: 999px; padding: 7px 16px; background: var(--accent); color: var(--accent-ink);
-        font-weight: 600; font-size: 13px; }
-.save b { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 6px; border-radius: 999px;
-          background: rgba(27, 18, 6, .18); font-weight: 600; }
-.save.clean { background: var(--panel2); color: var(--dim); }
-.save.clean b { background: transparent; }
-
-main { padding: 6px 28px 120px; }
-.empty-sheet { margin: 80px auto; max-width: 520px; text-align: center; color: var(--dim); font-size: 15px; }
-.dump { padding: 22px 0 26px; border-bottom: 1px solid var(--line); scroll-margin-top: 70px; }
-.dump[hidden] { display: none; }
-.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
-.state { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none;
-         align-self: center; }
-.dump.touched .state { border-color: var(--accent); background: var(--accent); }
-.dump.done .state { border-color: var(--good); background: var(--good); }
-.head h2 { margin: 0; font: 600 19px var(--serif); letter-spacing: .005em; }
-.head .id { font: 12px var(--mono); color: var(--faint); }
-.head .all { margin-left: auto; }
-.head .adult-btn { flex: none; padding: 3px 11px; font-size: 12px; align-self: center; }
-.adult-btn[aria-pressed="true"] { color: #fff5ec; border-color: #e07b5f; background: #c8563a; font-weight: 600; }
-.adult-btn[aria-pressed="true"]:hover { border-color: #f29a7f; background: #d96446; }
-.dump.current .head h2 { color: var(--accent); }
-
-.kinds { display: flex; flex-wrap: wrap; gap: 18px 44px; align-items: flex-start; }
-.kind { min-width: 0; }
-.label { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; letter-spacing: .08em;
-         text-transform: uppercase; color: var(--dim); }
-.label .none { border: 1px solid var(--line2); background: transparent; border-radius: 999px; padding: 1px 9px;
-               font-size: 11px; letter-spacing: .02em; text-transform: none; color: var(--faint); }
-.label .none:hover { color: var(--text); border-color: var(--dim); }
-.kind.nonefit .label .none { color: var(--bad); border-color: var(--bad); }
-.kind.nonefit .take { opacity: .3; }
-.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
-.turned { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line2); }
-.turned .row { gap: 10px; }
-.turned-label { font-size: 11px; color: var(--faint); margin-bottom: 6px; }
-.missing { display: grid; place-items: center; border: 1px dashed var(--line2); border-radius: 3px;
-           color: var(--faint); font-size: 12px; }
-
-.take { margin: 0; position: relative; outline: none; }
-.frame { position: relative; display: block; width: fit-content; border-radius: 3px; line-height: 0;
-         box-shadow: 0 0 0 1px var(--line2); transition: box-shadow .12s, opacity .12s, filter .12s; }
-.frame img { display: block; border-radius: 3px; }
-.frame img.px { image-rendering: pixelated; }
-.take figcaption { display: flex; gap: 8px; margin-top: 6px; font: 11px var(--mono); color: var(--faint);
-                   white-space: nowrap; overflow: hidden; }
-.take.reject .frame { opacity: .5; filter: saturate(.35); }
-.take.reject:hover .frame, .take.reject:focus .frame { opacity: .85; filter: none; }
-
-.why, .mark { position: absolute; left: 6px; white-space: nowrap; font: 600 10px/1 var(--sans); letter-spacing: .03em; padding: 4px 7px;
-              border-radius: 999px; pointer-events: none; }
-.why { top: 6px; background: rgba(14, 12, 10, .86); color: #f0b1b2; border: 1px solid rgba(229, 121, 123, .45); }
-.why i { font-style: normal; opacity: .65; }
-.why.by { color: var(--text); border-color: var(--line2); }
-.why.new { background: var(--good); color: #0f1a0e; border-color: var(--good); text-transform: uppercase; }
-.mark { bottom: 6px; display: none; }
-
-.take.ok .frame { box-shadow: 0 0 0 2px var(--good); }
-.take.best .frame { box-shadow: 0 0 0 3px var(--accent); }
-.take.bad .frame { box-shadow: 0 0 0 2px var(--bad); opacity: .45; filter: grayscale(.8); }
-.take.ok .frame, .take.best .frame { opacity: 1; filter: none; }
-.take.ok .mark { display: block; background: var(--good); color: #0f1a0e; }
-.take.best .mark { display: block; background: var(--accent); color: var(--accent-ink); }
-.take.bad .mark { display: block; background: var(--bad); color: #220a0a; }
-.take.bad .why { display: none; }
-.take:focus .frame, .take.focus .frame { outline: 2px solid var(--text); outline-offset: 4px; }
-
-.btns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; opacity: 0; transition: opacity .12s;
-        line-height: 1; }
-.take:hover .btns, .take:focus .btns, .take.focus .btns { opacity: 1; }
-.btns button { border: 0; border-radius: 999px; padding: 4px 8px; font: 600 10px/1 var(--sans);
-               background: rgba(14, 12, 10, .88); color: var(--text); box-shadow: 0 0 0 1px var(--line2); }
-.btns button:hover { background: var(--text); color: var(--bg); }
-.reject .btns { right: 4px; bottom: 4px; gap: 3px; }
-.reject .btns button { padding: 3px 6px; }
-
-.picker { position: absolute; z-index: 10; width: 236px; padding: 12px; border-radius: 10px; background: var(--panel2);
-          border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
-.picker[hidden] { display: none; }
-.picker h3 { margin: 0 0 9px; font: 600 12px var(--sans); color: var(--dim); }
-.picker .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.picker .chips button { border: 1px solid var(--line2); background: var(--panel); border-radius: 999px;
-                        padding: 3px 10px; font-size: 12px; color: var(--text); }
-.picker .chips button u { text-decoration-color: var(--accent); text-underline-offset: 2px; }
-.picker .chips button:hover, .picker .chips button.hot { border-color: var(--bad); background: rgba(229, 121, 123, .16); }
-.picker .chips button.skip { color: var(--dim); }
-.picker p { margin: 9px 0 0; font-size: 11px; color: var(--faint); }
-
-.keys { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 18px;
-        justify-content: center; padding: 10px 20px; font-size: 12px; color: var(--faint);
-        background: rgba(14, 12, 10, .94); border-top: 1px solid var(--line); }
-.keys span { white-space: nowrap; }
-.toast { position: fixed; left: 50%; bottom: 58px; z-index: 20; transform: translate(-50%, 20px); opacity: 0;
-         pointer-events: none; max-width: min(760px, 92vw); padding: 13px 18px; border-radius: 10px;
-         background: var(--panel2); border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .5);
-         transition: opacity .2s, transform .2s; }
-.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
-.toast code { display: block; margin-top: 6px; font: 12px var(--mono); color: var(--accent); user-select: all; }
-.toast small { display: block; margin-top: 6px; color: var(--dim); }
-/* Quick view: one game at a time, sized to the window. */
-body.quick .keys.sheet-keys { display: none; }
-body.quick main { padding-top: 0; }
-body.quick .dump { border-bottom: 0; padding-top: 4px; }
-body.quick .head h2 { font-size: 24px; }
-.where { display: flex; align-items: baseline; gap: 16px; padding: 14px 0 0; font-size: 13px; color: var(--dim); }
-.board { display: flex; gap: 40px; align-items: flex-start; }
-.bucket h3, .pool h3 { margin: 0 0 8px; font: 600 13px var(--sans); color: var(--text); }
-.bucket h3 small, .pool h3 small { margin-left: 8px; font: 400 12px var(--sans); color: var(--dim); }
-.head .ai { font-size: 12px; color: var(--accent); }
-.need { margin-left: 12px; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 11px; background: transparent;
-        font: 500 12px var(--sans); color: var(--dim); }
-.need:hover { color: var(--text); border-color: var(--dim); }
-.need[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.slots { display: grid; gap: 12px; }
-.slot { position: relative; display: grid; place-items: center; border-radius: 4px; background: var(--panel);
-        outline: 1px dashed var(--line2); color: var(--faint); font-size: 13px; text-align: center; }
-.slot.full { outline: 1px solid var(--line2); cursor: grab; }
-.slot img, .card img { display: block; border-radius: 4px; -webkit-user-drag: none; user-select: none; }
-.slot img.px, .card img.px { image-rendering: pixelated; }
-.slot .n { position: absolute; left: 8px; top: 8px; min-width: 22px; padding: 5px 7px; border-radius: 999px; text-align: center;
-           font: 600 12px/1 var(--sans); background: rgba(14, 12, 10, .86); color: var(--text); pointer-events: none; }
-.slot .new-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 7px; border-radius: 999px;
-                   font: 700 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase;
-                   background: var(--good); color: #0f1a0e; pointer-events: none; }
-.slot .x { position: absolute; right: 8px; top: 8px; width: 28px; height: 28px; border: 0; border-radius: 50%; font-size: 17px; line-height: 1;
-           background: rgba(14, 12, 10, .86); color: var(--text); opacity: 0; }
-.slot:hover .x { opacity: 1; }
-.slot .x:hover { background: var(--bad); color: #220a0a; }
-.pool { margin-top: 20px; padding: 12px 14px 14px; border-radius: 8px; background: var(--panel); min-height: 110px; }
-.cards { display: flex; flex-wrap: wrap; gap: 10px; }
-.card { position: relative; cursor: grab; border-radius: 4px; box-shadow: 0 0 0 1px var(--line2); }
-.card .why { opacity: .9; }
-.card .to { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; gap: 5px; justify-content: center; opacity: 0; }
-.card:hover .to { opacity: 1; }
-.card .to button { border: 0; border-radius: 999px; padding: 6px 10px; font: 600 11px/1 var(--sans);
-                   background: rgba(14, 12, 10, .9); color: var(--text); box-shadow: 0 0 0 1px var(--line2); }
-.card .to button:hover { background: var(--accent); color: var(--accent-ink); }
-.lifted { opacity: .35; }
-.over { outline: 3px solid var(--accent) !important; outline-offset: 1px; }
-body.dragging .slot .x, body.dragging .card .to { opacity: 0; }
-body.dragging, body.dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
-.ghost { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; border-radius: 4px; opacity: .92;
-         box-shadow: 0 0 0 2px var(--accent), 0 14px 34px rgba(0, 0, 0, .6); }
-/* A finger on a placed picture drags it; on a turned-down one it drags up and scrolls the strip sideways. */
-.slot.full { touch-action: none; }
-.card { touch-action: pan-x; }
-.slot, .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.viewer { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; align-items: center; justify-content: center;
-          gap: 18px; padding: 16px; background: rgba(8, 7, 5, .93); }
-.viewer[hidden] { display: none; }
-.viewer img { border-radius: 4px; }
-.viewer img.px { image-rendering: pixelated; }
-.viewer .acts { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-.viewer .acts button { border: 1px solid var(--line2); border-radius: 999px; padding: 13px 20px; background: var(--panel2); font-size: 15px; }
-body.quick main { padding-bottom: 130px; }
-.done-bar { display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; align-items: center; gap: 12px; padding: 12px 28px;
-            background: rgba(14, 12, 10, .96); border-top: 1px solid var(--line); }
-body.quick .done-bar { display: flex; }
-.done-bar .short { display: none; }
-.done-bar .tip { flex: 1; text-align: center; font-size: 13px; color: var(--dim); }
-.done-bar .chip-btn { padding: 11px 18px; font-size: 14px; }
-.done-bar .big { border: 0; border-radius: 10px; padding: 15px 64px; font: 700 19px/1 var(--sans); background: var(--good); color: #0f1a0e; }
-.done-bar .big:hover { filter: brightness(1.1); }
-body.at-end .done-bar .big, body.at-end .done-bar .nothing { visibility: hidden; }
-.end { margin: 80px auto; max-width: 560px; text-align: center; color: var(--dim); font-size: 15px; }
-.end h2 { font: 600 22px var(--serif); color: var(--text); }
-.end .act { display: flex; gap: 10px; justify-content: center; margin-top: 18px; }
-.more { height: 1px; }
-.save.waiting { background: var(--bad); color: #220a0a; }
-body.live .save.clean { background: transparent; }
-body.live .save b { display: none; }
-@media (hover: none) {
-  .slot .x { opacity: 1; }
-  .slot .x::after { content: ""; position: absolute; inset: -8px; }
-  .card .to { display: none; }
-}
-/* A phone: everything on one screen, so a drag never has to scroll. fit() picks the sizes. */
-@media (max-width: 700px), (max-height: 500px) {
-  html, body { overscroll-behavior: none; }
-  .brand, .meta, #mode, #filter, body.quick .where, .done-bar .tip, .done-bar .long, .bucket h3 small, .pool h3 small, .head .id,
-  .head .ai i { display: none; }
-  .bar { gap: 10px; padding: 7px 12px; padding-top: max(7px, env(safe-area-inset-top)); }
-  .meter { width: 70px; }
-  .done-bar .short { display: inline; }
-  .save { padding: 5px 10px; font-size: 12px; }
-  body.quick main { padding: 0 12px calc(72px + env(safe-area-inset-bottom)); }
-  body.quick .dump { padding: 6px 0 0; }
-  .head { gap: 8px; margin-bottom: 6px; align-items: center; }
-  body.quick .head h2 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .head .ai { flex: none; margin-left: auto; }
-  .board { gap: 8px; }
-  .bucket h3 { display: flex; align-items: center; min-height: 28px; margin: 0 0 5px; }
-  .need { margin-left: auto; padding: 6px 12px; }
-  .slots { gap: 8px; justify-content: start; }
-  .slot { font-size: 12px; }
-  .pool { margin-top: 8px; padding: 7px 10px 9px; min-height: 0; }
-  .pool h3 { margin-bottom: 5px; font-size: 12px; }
-  .cards { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; min-height: 40px; scrollbar-width: none; }
-  .card { flex: none; }
-  .done-bar { gap: 8px; padding: 9px 12px calc(9px + env(safe-area-inset-bottom)); }
-  .done-bar .chip-btn { padding: 0 13px; height: 50px; font-size: 14px; color: var(--text); }
-  .done-bar .big { flex: 1; height: 50px; padding: 0; }
-  .toast { bottom: calc(80px + env(safe-area-inset-bottom)); width: max-content; }
-}
-@media (max-height: 500px) and (orientation: landscape) {
-  body.quick .dump { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: stretch; }
-  .head { grid-column: 1 / -1; }
-  .bucket .need { margin-left: 8px; padding: 6px 9px; font-size: 11px; }
-  .pool { margin-top: 0; position: relative; }
-  .cards { position: absolute; inset: 30px 10px 8px; flex-wrap: wrap; align-content: flex-start; overflow: hidden auto; }
-  .card { touch-action: pan-y; }
-}
-@media (max-width: 700px) and (orientation: portrait) {
-  .board { flex-direction: column; }
-  .bucket { width: 100%; }
-  .bucket.title { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 12px; }
-  .bucket.title h3 { flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px; }
-  .bucket.title .need { margin-left: 0; }
-}
-</style>
+<style>__STYLE__</style>
 </head>
 <body>
 <header class="bar">
@@ -280,7 +25,7 @@ body.live .save b { display: none; }
   <button class="chip-btn" id="back" title="Left arrow" aria-label="Back">&larr;<span class="long"> Back</span></button>
   <button class="chip-btn" id="undo" title="U" aria-label="Undo">&#8630;<span class="long"> Undo</span></button>
   <button class="chip-btn nothing" id="nothing" title="B" aria-label="Nothing usable here"><span class="long">Nothing usable here</span><span class="short">None</span></button>
-  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>M</kbd> adult. <kbd>U</kbd> undoes.</span>
+  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>R</kbd> rotate. <kbd>M</kbd> adult. <kbd>U</kbd> undoes.</span>
   <button class="chip-btn" id="skip" title="Right arrow">Skip<span class="long"> &rarr;</span></button>
   <button class="big" id="finish">Done</button>
 </footer>
@@ -293,6 +38,7 @@ body.live .save b { display: none; }
   <span><kbd>N</kbd> none fit</span>
   <span><kbd>A</kbd> all kept are good, next game</span>
   <span><kbd>B</kbd> game bad, next game</span>
+  <span><kbd>R</kbd> rotate</span>
   <span><kbd>M</kbd> adult</span>
   <span><kbd>C</kbd> clear</span>
   <span><kbd>U</kbd> undo</span>
@@ -335,8 +81,10 @@ const saved = JSON.parse(localStorage.getItem(STORE) || "null") || {};
 const LIVE = !!DATA.live;
 const waiting = LIVE && saved.waiting || {};
 const waitingAdult = LIVE && saved.waitingAdult || {};
+const waitingRotate = LIVE && saved.waitingRotate || {};
 const marks = LIVE ? {...DATA.marks} : saved.marks || {...DATA.marks};
 const adultSet = new Set(LIVE ? (DATA.adult || []) : (saved.adult || DATA.adult || []));
+const rotateMap = LIVE ? {...(DATA.rotate || {})} : saved.rotate || {...(DATA.rotate || {})};
 let unsaved = saved.unsaved || 0;
 let zoom = saved.zoom || 1;           // the whole sheet's size
 let qzoom = saved.qzoom || 1;         // the quick view's, on top of fitting the window
@@ -346,7 +94,7 @@ let filtering = saved.filtering ?? LIVE;
 function persist() {
   try {
     localStorage.setItem(STORE, JSON.stringify({
-      ...(LIVE ? {waiting, waitingAdult} : {marks, unsaved, adult: [...adultSet]}),
+      ...(LIVE ? {waiting, waitingAdult, waitingRotate} : {marks, unsaved, adult: [...adultSet], rotate: rotateMap}),
       zoom, qzoom, quick, at, filtering, drafts,
     }));
   } catch (e) {   // the browser's storage is full: the marks live on in this tab until saved
@@ -455,8 +203,62 @@ function toggleAdult(d) {
   note(isAdult ? "Marked adult" : "Unmarked adult");
 }
 
+let sendingRotate = false, stuckRotate = false, againRotate;
+function sendRotate(d, deg) {
+  if (!LIVE) return;
+  waitingRotate[dumpKey(d)] = deg;
+  persist();
+  flushRotate();
+}
+async function flushRotate() {
+  clearTimeout(againRotate);
+  const keys = Object.keys(waitingRotate);
+  if (!LIVE || sendingRotate || !keys.length) return status();
+  sendingRotate = true;
+  let wrong = "";
+  stuckRotate = false;
+  for (const k of keys) {
+    const val = waitingRotate[k];
+    const [system, sha1] = k.split(":");
+    try {
+      const r = await fetch("rotate", {
+        method: "POST",
+        headers: {"X-Picture-Disc": "1", "Content-Type": "application/json"},
+        body: JSON.stringify({system, sha1, degrees: val}),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) {
+        wrong = `The PC refused the rotation: ${await r.text()}`;
+        stuckRotate = true;
+        break;
+      }
+      if (waitingRotate[k] === val) delete waitingRotate[k];
+    } catch (e) {
+      stuckRotate = true;
+      break;
+    }
+  }
+  sendingRotate = false;
+  persist();
+  status();
+  if (wrong) note(wrong);
+  if (stuckRotate) againRotate = setTimeout(flushRotate, 5000);
+  else if (Object.keys(waitingRotate).length) flushRotate();
+}
+function stepRotate(d, delta) {
+  const k = dumpKey(d);
+  const next = (rotOf(d) + delta + 360) % 360;
+  if (next) rotateMap[k] = next;
+  else delete rotateMap[k];
+  sendRotate(d, next);
+  persist();
+  relayout();
+  note(next === 270 ? "Rotated 90\u00b0 CCW" : next === 90 ? "Rotated 90\u00b0 CW" : next === 180 ? "Rotated 180\u00b0" : "Rotation cleared");
+}
+
 async function flush() {
   flushAdult();
+  flushRotate();
   clearTimeout(again);
   const keys = Object.keys(waiting).slice(0, 200);
   if (!LIVE || sending || !keys.length) return status();
@@ -483,13 +285,14 @@ async function flush() {
 
 // Back on a page left open: what was marked elsewhere since.
 async function refresh() {
-  await Promise.all([flush(), flushAdult()]);
-  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || !DATA.systems.length) return;
-  let now, nowAdult;
+  await Promise.all([flush(), flushAdult(), flushRotate()]);
+  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || Object.keys(waitingRotate).length || !DATA.systems.length) return;
+  let now, nowAdult, nowRotate;
   try {
-    const [mr, ar] = await Promise.all([
+    const [mr, ar, rr] = await Promise.all([
       fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)}),
       fetch(`${DATA.systems[0]}/adult`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${DATA.systems[0]}/rotate`, {signal: AbortSignal.timeout(10000)}),
     ]);
     const shown = new Set(DATA.dumps.map(dumpKey));
     if (mr.ok) {
@@ -499,11 +302,16 @@ async function refresh() {
     if (ar.ok) {
       nowAdult = (await ar.json()).filter((k) => shown.has(k));
     }
+    if (rr.ok) {
+      const allRot = await rr.json();
+      nowRotate = Object.fromEntries(Object.entries(allRot).filter(([k]) => shown.has(k)));
+    }
   } catch (e) { return; }
-  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || carried || picking) return;
+  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || Object.keys(waitingRotate).length || carried || picking) return;
   const marksChanged = now && JSON.stringify(Object.entries(now).sort()) !== JSON.stringify(Object.entries(marks).sort());
   const adultChanged = nowAdult && JSON.stringify([...nowAdult].sort()) !== JSON.stringify([...adultSet].sort());
-  if (!marksChanged && !adultChanged) return;
+  const rotateChanged = nowRotate && JSON.stringify(Object.entries(nowRotate).sort()) !== JSON.stringify(Object.entries(rotateMap).sort());
+  if (!marksChanged && !adultChanged && !rotateChanged) return;
   if (marksChanged) {
     for (const k of Object.keys(marks)) delete marks[k];
     Object.assign(marks, now);
@@ -513,8 +321,12 @@ async function refresh() {
     adultSet.clear();
     for (const k of nowAdult) adultSet.add(k);
   }
+  if (rotateChanged) {
+    for (const k of Object.keys(rotateMap)) delete rotateMap[k];
+    Object.assign(rotateMap, nowRotate);
+  }
   for (const d of DATA.dumps) paint(d, true);
-  if (marksChanged) relayout();
+  if (marksChanged || rotateChanged) relayout();
   status();
 }
 
@@ -594,9 +406,28 @@ function advance() {
 
 const tw = (d, t) => (t && t.w) || d.w;
 const th = (d, t) => (t && t.h) || d.h;
+const rotOf = (d) => rotateMap[dumpKey(d)] || 0;
+const swapped = (deg) => deg === 90 || deg === 270;
+const dw = (d, t) => swapped(rotOf(d)) ? th(d, t) : tw(d, t);
+const dh = (d, t) => swapped(rotOf(d)) ? tw(d, t) : th(d, t);
+const dW = (d) => swapped(rotOf(d)) ? d.h : d.w;
+const dH = (d) => swapped(rotOf(d)) ? d.w : d.h;
+const rotLabel = (deg) => deg === 270 ? "\u21ba 90\u00b0" : deg === 90 ? "\u21bb 90\u00b0" : deg === 180 ? "180\u00b0" : "Rotate";
+const rotMedia = (t, dispW, dispH, deg, px, attrs = {}) => {
+  if (!deg) return h("img", {src: t.src, width: dispW, height: dispH, alt: "", class: px ? "px" : null, ...attrs});
+  const rawW = swapped(deg) ? dispH : dispW, rawH = swapped(deg) ? dispW : dispH;
+  return h("span", {class: "rot", style: `width:${dispW}px;height:${dispH}px`},
+    h("img", {src: t.src, width: rawW, height: rawH, alt: "", style: `transform:rotate(${deg}deg)`, class: px ? "px" : null, ...attrs}));
+};
+const rotateButton = (d) => {
+  const deg = rotOf(d);
+  return h("button", {type: "button", class: "chip-btn rotate-btn", "aria-pressed": String(deg !== 0),
+    title: "Rotate 90\u00b0 CCW (R; Shift+R for CW)",
+    onclick: (e) => { e.currentTarget.blur(); stepRotate(d, e.shiftKey ? 90 : 270); }}, rotLabel(deg));
+};
 
 function scale(d, reject) {
-  const base = (d.h <= 160 ? 2 : 1) * zoom;
+  const base = (Math.min(d.w || d.h, d.h) <= 160 ? 2 : 1) * zoom;
   return reject ? base / 2 : base;
 }
 
@@ -608,10 +439,10 @@ function clock(frame, fps) {
 function tile(d, t, di) {
   const reject = isReject(t);
   const w = tw(d, t), ht = th(d, t);
-  const s = scale({h: ht}, reject);
-  const img = h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "",
-                        loading: "lazy", decoding: "async",
-                        class: s >= 1 && Number.isInteger(s) && w <= 512 ? "px" : null});
+  const s = scale({w, h: ht}, reject);
+  const deg = rotOf(d);
+  const dispW = Math.round((swapped(deg) ? ht : w) * s), dispH = Math.round((swapped(deg) ? w : ht) * s);
+  const img = rotMedia(t, dispW, dispH, deg, s >= 1 && Number.isInteger(s) && w <= 512, {loading: "lazy", decoding: "async"});
   const btn = (v, word) => h("button", {type: "button", onclick: (e) => { e.stopPropagation(); act(i, v, e.currentTarget); }}, word);
   const facts = [`take ${t.take}`, `frame ${t.frame} on the ${t.line} line`, t.how && `found by ${t.how}`,
                  t.score != null && `score ${t.score}`, reject && `turned down: ${t.reasons.join(", ")}`,
@@ -645,7 +476,7 @@ function band(d, di) {
       h("div", {class: "label"}, kindName(kind),
         h("button", {type: "button", class: "none", onclick: (e) => noneFit(d, kind, e.currentTarget)}, "none fit")),
       h("div", {class: "row"}, kept.length ? kept.map((t) => tile(d, t, di))
-        : h("div", {class: "missing", style: `width:${Math.round(d.w * s)}px;height:${Math.round(d.h * s)}px`},
+        : h("div", {class: "missing", style: `width:${Math.round(dW(d) * s)}px;height:${Math.round(dH(d) * s)}px`},
             kind === "title" ? "No title kept" : "No gameplay kept")),
       sent.length ? h("div", {class: "turned sent"}, h("div", {class: "turned-label"}, `Sent by contributors (${sent.length})`),
         h("div", {class: "row"}, sent.map((t) => tile(d, t, di)))) : null,
@@ -658,7 +489,7 @@ function band(d, di) {
   const act = h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
-      h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), adultBtn, act),
+      h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), rotateButton(d), adultBtn, act),
     h("div", {class: "kinds"}, kinds));
   paint(d);
   return d.el;
@@ -693,6 +524,12 @@ function paint(d, quiet = false) {
     d.el.classList.toggle("adult", isAdult);
     const ab = d.el.querySelector(".adult-btn");
     if (ab) ab.setAttribute("aria-pressed", String(isAdult));
+    const deg = rotOf(d);
+    const rb = d.el.querySelector(".rotate-btn");
+    if (rb) {
+      rb.setAttribute("aria-pressed", String(deg !== 0));
+      rb.textContent = rotLabel(deg);
+    }
     d.el.classList.toggle("touched", any && !done);
     d.el.classList.toggle("done", done);
   }
@@ -714,8 +551,8 @@ function status() {
   const btn = document.getElementById("save");
   document.getElementById("home").hidden = !LIVE;
   if (LIVE) {
-    const n = Object.keys(waiting).length + Object.keys(waitingAdult).length;
-    const anyStuck = stuck || stuckAdult;
+    const n = Object.keys(waiting).length + Object.keys(waitingAdult).length + Object.keys(waitingRotate).length;
+    const anyStuck = stuck || stuckAdult || stuckRotate;
     btn.textContent = !n ? "Saved" : anyStuck ? `${n} waiting for the PC` : "Saving";
     btn.classList.toggle("waiting", anyStuck && n > 0);
     btn.classList.toggle("clean", !anyStuck || !n);
@@ -865,8 +702,9 @@ let carried = null;   // the take being dragged
 function lift(el, d, take) {
   el.addEventListener("pointerdown", (e) => {
     if (e.button || !e.isPrimary || e.target.closest("button")) return;
+    const rotEl = el.querySelector(".rot");
     const img = el.querySelector("img");
-    let ghost = null, over = null;
+    let ghost = null, over = null, gw = 0, gh = 0;
     const stop = new AbortController();
     const on = (name, go) => window.addEventListener(name, (m) => { if (m.pointerId === e.pointerId) go(m); }, {signal: stop.signal});
     const end = () => {
@@ -883,16 +721,33 @@ function lift(el, d, take) {
         if (Math.hypot(x, y) < 7) return;
         if (e.pointerType === "touch" && (x > y ? "pan-x" : "pan-y") === getComputedStyle(el).touchAction) return end();   // scrolling
         carried = take;
-        ghost = img.cloneNode();
-        ghost.className = "ghost";
-        const grow = Math.max(1, 110 / img.width);
-        ghost.width = img.width * grow;
-        ghost.height = img.height * grow;
+        if (rotEl) {
+          ghost = rotEl.cloneNode(true);
+          ghost.className = "rot ghost";
+          const ow = parseFloat(rotEl.style.width) || img.width;
+          const oh = parseFloat(rotEl.style.height) || img.height;
+          const grow = Math.max(1, 110 / ow);
+          gw = ow * grow;
+          gh = oh * grow;
+          ghost.style.width = `${gw}px`;
+          ghost.style.height = `${gh}px`;
+          const gi = ghost.querySelector("img");
+          gi.width = img.width * grow;
+          gi.height = img.height * grow;
+        } else {
+          ghost = img.cloneNode();
+          ghost.className = "ghost";
+          const grow = Math.max(1, 110 / img.width);
+          gw = img.width * grow;
+          gh = img.height * grow;
+          ghost.width = gw;
+          ghost.height = gh;
+        }
         document.body.append(ghost);
         el.classList.add("lifted");
         document.body.classList.add("dragging");
       }
-      ghost.style.transform = `translate(${m.clientX - ghost.width / 2}px, ${m.clientY - ghost.height / 2}px)`;
+      ghost.style.transform = `translate(${m.clientX - gw / 2}px, ${m.clientY - gh / 2}px)`;
       const at = document.elementFromPoint(m.clientX, m.clientY);
       const to = at && at.closest("[data-drop]");
       if (to === over) return;
@@ -921,11 +776,12 @@ const viewer = document.getElementById("viewer");
 function view(d, take) {
   const t = pictures(d).get(take);
   const b = buckets(d);
-  const w = tw(d, t), ht = th(d, t);
+  const deg = rotOf(d);
+  const w = dw(d, t), ht = dh(d, t);
   const s = Math.min((innerWidth - 32) / w, (innerHeight - 170) / ht);
   const go = (word, kind) => h("button", {type: "button", onclick: () => move(d, take, kind)}, word);
   viewer.replaceChildren(
-    h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "", draggable: "false", class: w <= 512 ? "px" : null}),
+    rotMedia(t, Math.round(w * s), Math.round(ht * s), deg, tw(d, t) <= 512, {draggable: "false"}),
     h("div", {class: "acts"}, b.title.includes(take) ? null : go("Use as title", "title"), b.snap.includes(take) ? null : go("Use as gameplay", "snap"),
       b.title.includes(take) || b.snap.includes(take) ? go("Take it out", null) : null, h("button", {type: "button"}, "Close")));
   viewer.hidden = false;
@@ -936,28 +792,28 @@ viewer.addEventListener("click", () => { viewer.hidden = true; });
 // anywhere else it is as tall as both rows of gameplay, and they fill the window above the rest.
 const small = matchMedia("(max-width: 700px), (max-height: 500px)");
 function fit(d) {
-  const ar = d.w / d.h;
+  const ar = dW(d) / dH(d);
   const W = document.documentElement.clientWidth;
   if (small.matches && W <= innerHeight) return {title: Math.max(84, Math.min((innerHeight - 318) / 3, (W - 32) / (2 * ar))), gap: 8, card: 76, upright: true};
   if (small.matches) return {title: Math.max(130, Math.min(innerHeight - 192, (W * .7 - 44) / (2 * ar))), gap: 8, card: 66};
-  return {title: Math.max(220, Math.min(innerHeight - 450, (W - 56 - 40 - 12) / (2 * ar))) * qzoom, gap: 12, card: Math.min(130, d.h) * qzoom};
+  return {title: Math.max(220, Math.min(innerHeight - 450, (W - 56 - 40 - 12) / (2 * ar))) * qzoom, gap: 12, card: Math.min(130, dH(d)) * qzoom};
 }
 
 function board(d, di) {
   const b = buckets(d);
   const all = pictures(d);
-  const ar = d.w / d.h;
+  const deg = rotOf(d);
+  const ar = dW(d) / dH(d);
   const {title: tall, gap, card: low, upright} = fit(d);
   const fitImg = (t, maxW, maxH) => {
-    const w = tw(d, t), ht = th(d, t);
+    const w = dw(d, t), ht = dh(d, t);
     const s = Math.min(maxW / w, maxH / ht);
-    return h("img", {src: t.src, width: Math.round(w * s), height: Math.round(ht * s), alt: "", decoding: "async",
-                     draggable: "false", class: ht * s >= ht && w <= 512 ? "px" : null});
+    return rotMedia(t, Math.round(w * s), Math.round(ht * s), deg, s >= 1 && tw(d, t) <= 512, {decoding: "async", draggable: "false"});
   };
   const img = (t, height) => {
-    const w = tw(d, t), ht = th(d, t);
-    return h("img", {src: t.src, width: Math.round(height * w / ht), height: Math.round(height), alt: "", decoding: "async",
-                     draggable: "false", class: height >= ht && w <= 512 ? "px" : null});
+    const w = dw(d, t), ht = dh(d, t);
+    const s = height / ht;
+    return rotMedia(t, Math.round(w * s), Math.round(height), deg, s >= 1 && tw(d, t) <= 512, {decoding: "async", draggable: "false"});
   };
   const slot = (kind, i, height, empty) => {
     const t = all.get(b[kind][i]);
@@ -985,6 +841,7 @@ function board(d, di) {
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
+      rotateButton(d),
       adultBtn,
       suggested(d) ? h("span", {class: "ai"}, returned(d) ? "new pictures, picked by AI" : "picked by AI", h("i", {}, ", not saved until Done")) : null),
     h("div", {class: "board"},
@@ -1289,6 +1146,7 @@ document.addEventListener("keydown", (e) => {
     s: save, u: undo, q: () => setMode(!quick),
     k: () => x && act(focus, "best"), x: () => x && act(focus, "bad"), c: () => x && act(focus, "clear"),
     m: () => { const d = quick ? (at < N ? DATA.dumps[at] : null) : x ? x.d : null; if (d) toggleAdult(d); },
+    r: (e) => { const d = quick ? (at < N ? DATA.dumps[at] : null) : x ? x.d : null; if (d) stepRotate(d, e && e.shiftKey ? 90 : 270); },
     n: () => x && noneFit(x.d, x.t.kind, x.el.closest(".kind").querySelector(".none")),
   };
   const keys = quick ? {
@@ -1309,11 +1167,11 @@ document.addEventListener("keydown", (e) => {
   };
   if (!keys[k]) return;
   e.preventDefault();
-  if ((quick || k === "m") && e.repeat && !k.startsWith("arrow")) return;   // a key held down is one game done or one toggle
-  keys[k]();
+  if ((quick || k === "m" || k === "r") && e.repeat && !k.startsWith("arrow")) return;   // a key held down is one game done or one toggle
+  keys[k](e);
 });
 document.addEventListener("click", (e) => { if (picking && !picker.contains(e.target)) picking.close(null); }, true);
-window.addEventListener("beforeunload", (e) => { if (LIVE ? (Object.keys(waiting).length || Object.keys(waitingAdult).length) : unsaved) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (LIVE ? (Object.keys(waiting).length || Object.keys(waitingAdult).length || Object.keys(waitingRotate).length) : unsaved) e.preventDefault(); });
 let resized;
 window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (quick && !carried) show(at); }, 150); });
 
@@ -1329,6 +1187,10 @@ if (LIVE) {
     if (Object.prototype.hasOwnProperty.call(waitingAdult, dk)) {
       if (waitingAdult[dk]) adultSet.add(dk);
       else adultSet.delete(dk);
+    }
+    if (Object.prototype.hasOwnProperty.call(waitingRotate, dk)) {
+      if (waitingRotate[dk]) rotateMap[dk] = waitingRotate[dk];
+      else delete rotateMap[dk];
     }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
