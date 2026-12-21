@@ -407,6 +407,9 @@ enum Dev {
         want: usize,
         #[arg(long, default_value_t = 4)]
         jobs: usize,
+        /// top up already-reviewed games from verdicts.tsv instead of unreviewed suggestions
+        #[arg(long)]
+        reviewed: bool,
     },
     /// check that every state a core saves repeats the run it was saved in (repeats.rs)
     Repeats {
@@ -1393,7 +1396,7 @@ fn cmd_dev(d: Dev) -> i32 {
             let under = under.as_deref().and_then(|u| u.split_once('='));
             crate::intros::intros(&work, &core, &only, under, jobs, &mut std::io::stdout())
         }
-        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs } => {
+        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs, reviewed } => {
             let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
             match list.as_deref().map(std::fs::read_to_string).transpose() {
                 Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
@@ -1416,6 +1419,7 @@ fn cmd_dev(d: Dev) -> i32 {
                 seconds,
                 want,
                 jobs,
+                reviewed,
             };
             crate::more::more(&opts, &mut std::io::stdout())
         }

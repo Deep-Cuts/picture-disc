@@ -251,7 +251,8 @@ fn branch_candidates(line: &Line, fps: u32, from: u64, title_sample: Option<&Sam
     every.retain(|c| !width.is_some_and(|w| pick::flickers(&line.samples, c.index, w)));
     for c in &mut every {
         let sparse = pick::sparse(&c.facts);
-        c.reasons.retain(|r| *r != "still" && !(sparse && ["blank", "fade"].contains(r)));
+        let transition = takes::mid_transition(&line.samples, c.index);
+        c.reasons.retain(|r| *r != "still" && !(sparse && (*r == "blank" || (*r == "fade" && !transition))));
     }
     every.into_iter().filter(|c| c.reasons.is_empty()).collect()
 }
@@ -304,7 +305,10 @@ fn verify_candidate<M: Machine>(
     if dead_frames.iter().any(|(l, f)| l == &line.name && frame.abs_diff(*f) < DEAD_GAP * fps) {
         return Ok((None, false));
     }
-    if takes::num(&cand.facts, "bg").unwrap_or(0.0) >= 0.90 && takes::num(&cand.facts, "diff").unwrap_or(0.0) >= 0.20 {
+    if takes::mid_transition(&line.samples, cand.index)
+        || takes::num(&cand.facts, "bg").unwrap_or(0.0) >= 0.70 && line.samples[cand.index].diff >= 0.30
+        || takes::num(&cand.facts, "bg").unwrap_or(0.0) >= 0.90 && takes::num(&cand.facts, "diff").unwrap_or(0.0) >= 0.20
+    {
         return Ok((None, false));
     }
     let sample = &line.samples[cand.index];
@@ -628,6 +632,7 @@ pub struct Options {
     pub seconds: u64,
     pub want: usize,
     pub jobs: usize,
+    pub reviewed: bool,
 }
 
 fn held_upto(inputs: &Value, frame: u64) -> BTreeMap<u64, BTreeSet<String>> {
@@ -860,10 +865,18 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
         return 2;
     }
     let mut reviewed: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut verdicts_by_dump: BTreeMap<String, Vec<Verdict>> = BTreeMap::new();
     let vpath = opts.work.join("verdicts.tsv");
     if vpath.is_file() {
         match verdicts::read(&vpath) {
-            Ok(vs) => reviewed.extend(vs.into_iter().map(|v| (v.system, v.sha1))),
+            Ok(vs) => {
+                for v in vs {
+                    if v.system == opts.system {
+                        verdicts_by_dump.entry(v.sha1.clone()).or_default().push(v.clone());
+                    }
+                    reviewed.insert((v.system, v.sha1));
+                }
+            }
             Err(e) => {
                 eprintln!("dev more: {e}");
                 return 2;
@@ -913,13 +926,28 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
             s.spawn(|| {
                 while let Some(path) = reports.get(next.fetch_add(1, Ordering::SeqCst)) {
                     let sha1 = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                    if reviewed.contains(&(opts.system.clone(), sha1.clone())) {
+                    let is_reviewed = reviewed.contains(&(opts.system.clone(), sha1.clone()));
+                    if opts.reviewed {
+                        if !is_reviewed {
+                            continue;
+                        }
+                    } else if is_reviewed {
                         eprintln!("{sha1}: already in verdicts.tsv, skipping");
                         continue;
                     }
-                    let dump_sugs = by_dump.get(&sha1).map_or(&[][..], Vec::as_slice);
-                    let real_snaps: Vec<&Verdict> =
-                        dump_sugs.iter().filter(|v| v.kind == "snap" && matches!(v.verdict.as_str(), "best" | "ok") && !v.more()).collect();
+                    let dump_sugs = if opts.reviewed {
+                        verdicts_by_dump.get(&sha1).map_or(&[][..], Vec::as_slice)
+                    } else {
+                        by_dump.get(&sha1).map_or(&[][..], Vec::as_slice)
+                    };
+                    let real_snaps: Vec<&Verdict> = if opts.reviewed {
+                        dump_sugs
+                            .iter()
+                            .filter(|v| v.kind == "snap" && matches!(v.verdict.as_str(), "best" | "ok") && v.take != "*")
+                            .collect()
+                    } else {
+                        dump_sugs.iter().filter(|v| v.kind == "snap" && matches!(v.verdict.as_str(), "best" | "ok") && !v.more()).collect()
+                    };
                     if real_snaps.is_empty() || real_snaps.len() >= opts.want {
                         continue;
                     }
@@ -1108,17 +1136,19 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
     let _ = std::fs::remove_dir_all(&tmp);
     let (ran_count, failed, added_all, mut summary_rows) = state.into_inner().unwrap_or_else(|e| e.into_inner());
     summary_rows.sort();
-    all_sugs = merge_suggestions_batch(&all_sugs, &opts.system, &added_all, opts.want, &day);
-    if let Err(e) = verdicts::write(&staged_sug, &all_sugs) {
-        eprintln!("dev more: failed writing suggestions.tsv: {e}");
-        return 2;
-    }
-    let issues = verdicts::check(&all_sugs, None);
-    if !issues.is_empty() {
-        for i in &issues {
-            eprintln!("dev more: suggestions check: {i}");
+    if !opts.reviewed {
+        all_sugs = merge_suggestions_batch(&all_sugs, &opts.system, &added_all, opts.want, &day);
+        if let Err(e) = verdicts::write(&staged_sug, &all_sugs) {
+            eprintln!("dev more: failed writing suggestions.tsv: {e}");
+            return 2;
         }
-        return 2;
+        let issues = verdicts::check(&all_sugs, None);
+        if !issues.is_empty() {
+            for i in &issues {
+                eprintln!("dev more: suggestions check: {i}");
+            }
+            return 2;
+        }
     }
     let tsv_path = opts.out.join(format!("more-{}.tsv", opts.system));
     let mut tsv = String::from("# sha1\tname\tbefore\tadded\tafter\thand\tmode\tcpu\ttakes\n");
