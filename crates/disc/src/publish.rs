@@ -19,6 +19,7 @@
 //! frames/<system>.tsv                the manifest: index format 1 with the PNG's sha256 added,
 //!                                    sorted by sha1, kind (title first), rank and take
 //! verdicts/<system>.tsv              the verdicts, masters' and the work folder's together
+//! adult/<system>.tsv                 adult-flagged dumps from the work folder's adult.tsv
 //! ```
 //!
 //! and removes the PNGs of takes that no longer pass. The system ids there are Liner Notes'
@@ -58,6 +59,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::adult::{self, Adult};
 use crate::batch::py_str;
 use crate::library::Hashes;
 use crate::lists::Lists;
@@ -513,8 +515,12 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         (&a.system, &a.sha1, kind_order(&a.kind), a.rank, &a.take).cmp(&(&b.system, &b.sha1, kind_order(&b.kind), b.rank, &b.take))
     });
     write_refused(work, &pub_.refused).map_err(|e| Error::Value(e.to_string()))?;
+    let adult_lines = adult::read(&work.join("adult.tsv")).map_err(Error::Value)?;
+    if let Some(first) = adult::check(&adult_lines, None).first() {
+        return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
+    }
     if own {
-        write_own(&mut pub_, &pngs).map_err(|e| Error::Value(e.to_string()))?;
+        write_own(&mut pub_, &pngs, &adult_lines).map_err(|e| Error::Value(e.to_string()))?;
     } else {
         let systems: Vec<String> = if only.is_empty() {
             let mut all: Vec<String> = systems::systems().iter().map(|s| s.id.to_string()).collect();
@@ -523,7 +529,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         } else {
             only.to_vec()
         };
-        write_masters(&mut pub_, &pngs, &lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
+        write_masters(&mut pub_, &pngs, &lines, &adult_lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
     }
     Ok(pub_)
 }
@@ -561,10 +567,17 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Bring masters' frames and verdicts of each system in `only` to what was chosen: PNGs
-/// copied in (only those that differ), the ones no take names removed, the manifest and the
-/// verdict list written whole. A system with no take loses its manifest and folder.
-pub fn write_masters(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>, lines: &[Verdict], only: &[String]) -> std::io::Result<()> {
+/// Bring masters' frames, verdicts and adult flags of each system in `only` to what was chosen:
+/// PNGs copied in (only those that differ), the ones no take names removed, the manifest, the
+/// verdict list and the adult list written whole. A system with no take loses its manifest and
+/// folder, and a system with no adult flags loses its adult list.
+pub fn write_masters(
+    pub_: &mut Published,
+    pngs: &BTreeMap<String, Vec<u8>>,
+    lines: &[Verdict],
+    adult_lines: &[Adult],
+    only: &[String],
+) -> std::io::Result<()> {
     let root = pub_.root.clone();
     let frames = root.join("frames");
     let mut order = only.to_vec();
@@ -622,18 +635,39 @@ pub fn write_masters(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>, lin
             std::fs::remove_file(&path)?;
         }
         pub_.verdicts += mine.len();
+        let mut adult_mine: Vec<Adult> =
+            adult_lines.iter().filter(|a| a.system == sid).map(|a| Adult { system: lid.clone(), ..a.clone() }).collect();
+        adult_mine.sort_by_key(Adult::key);
+        let adult_path = root.join("adult").join(format!("{lid}.tsv"));
+        if !adult_mine.is_empty() {
+            let text: Vec<String> = std::iter::once(adult::HEADER.to_string()).chain(adult_mine.iter().map(Adult::line)).collect();
+            write_whole(&adult_path, (text.join("\n") + "\n").as_bytes())?;
+        } else if adult_path.exists() {
+            std::fs::remove_file(&adult_path)?;
+        }
     }
     Ok(())
 }
 
 /// Write the --own folder whole: into a fresh folder beside it, then moved in place.
-pub fn write_own(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+pub fn write_own(pub_: &mut Published, pngs: &BTreeMap<String, Vec<u8>>, adult_lines: &[Adult]) -> std::io::Result<()> {
     let folder = pub_.root.clone();
     let tmp = folder.with_file_name(format!("{}.tmp", folder.file_name().unwrap_or_default().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
     let rows: Vec<&Row> = pub_.rows.iter().collect();
     std::fs::write(tmp.join("index.tsv"), table(&index_header(), &INDEX, &rows))?;
+    let published_systems: std::collections::BTreeSet<&str> = pub_.rows.iter().map(|r| r.system.as_str()).collect();
+    let mut adult_mine: Vec<Adult> = adult_lines
+        .iter()
+        .map(|a| Adult { system: systems::liner_notes_id(&a.system).to_string(), ..a.clone() })
+        .filter(|a| published_systems.contains(a.system.as_str()))
+        .collect();
+    adult_mine.sort_by_key(Adult::key);
+    if !adult_mine.is_empty() {
+        let text: Vec<String> = std::iter::once(adult::HEADER.to_string()).chain(adult_mine.iter().map(Adult::line)).collect();
+        std::fs::write(tmp.join("adult.tsv"), text.join("\n") + "\n")?;
+    }
     for (name, data) in pngs {
         let p = tmp.join(name);
         std::fs::create_dir_all(p.parent().expect("a folder"))?;

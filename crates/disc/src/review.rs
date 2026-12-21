@@ -8,6 +8,7 @@
 //!   named at the start.
 //! - `/frames/<system>/<sha1>/<take>.png` is a frame. Nothing else in the work folder is served.
 //! - `GET /<system>/marks` is the marks so far, for a page that was left open; `POST /marks` adds to them.
+//! - `GET /<system>/adult` is the adult-flagged dumps for a system; `POST /adult` toggles one.
 //!
 //! There is no login: whoever is on the network can see the page and mark. Pages of other sites can't,
 //! even in a browser here: a request must name this server as its host, and a post must carry a header
@@ -24,7 +25,7 @@ use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
-use crate::{board, games, pixels, sheet, systems, verdicts};
+use crate::{adult, board, games, pixels, publish, sheet, systems, verdicts};
 
 /// The header a post must carry.
 const ASKED: &str = "x-picture-disc";
@@ -154,8 +155,11 @@ impl Site {
             ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
             ("GET", [system]) if known(system) => self.page(system, query),
             ("GET", [system, "marks"]) if known(system) => self.so_far(system),
+            ("GET", [system, "adult"]) if known(system) => self.adult_so_far(system),
             ("POST", ["marks"]) if ask.asked => return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
             ("POST", ["marks"]) => Ok(plain(403, "Not from this page.")),
+            ("POST", ["adult"]) if ask.asked => return self.set_adult(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
+            ("POST", ["adult"]) => Ok(plain(403, "Not from this page.")),
             _ => Ok(plain(404, "Nothing here.")),
         };
         done.unwrap_or_else(|e| plain(500, &e))
@@ -228,6 +232,34 @@ impl Site {
         let lines = board::marks(&self.work)?;
         let of = lines.iter().filter(|v| v.system == system).map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
         Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
+    }
+
+    fn adult_so_far(&self, system: &str) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list: Vec<String> = adult::read(&self.work.join("adult.tsv"))?
+            .into_iter()
+            .filter(|a| a.system == system)
+            .map(|a| format!("{}:{}", a.system, a.sha1))
+            .collect();
+        list.sort();
+        list.dedup();
+        Ok(reply(200, "application/json", Value::from(list).to_string()))
+    }
+
+    fn set_adult(&self, body: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(body).map_err(|e| format!("invalid json: {e}"))?;
+        let system = v.get("system").and_then(Value::as_str).ok_or("missing system")?;
+        let sha1_raw = v.get("sha1").and_then(Value::as_str).ok_or("missing sha1")?;
+        let is_adult = v.get("adult").and_then(Value::as_bool).ok_or("missing adult flag")?;
+        if !known(system) || !is_sha1(sha1_raw) {
+            return Err(format!("no captures of {system} {sha1_raw} here"));
+        }
+        let sha1 = sha1_raw.to_ascii_lowercase();
+        if !self.work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json")).is_file() {
+            return Err(format!("no captures of {system} {sha1} here"));
+        }
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        adult::toggle(&self.work, system, &sha1, is_adult, &publish::today())
     }
 
     /// Join what the page sent to verdicts.tsv: the file Save writes, naming only the games it is about.

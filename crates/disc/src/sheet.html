@@ -57,6 +57,9 @@ main { padding: 6px 28px 120px; }
 .head h2 { margin: 0; font: 600 19px var(--serif); letter-spacing: .005em; }
 .head .id { font: 12px var(--mono); color: var(--faint); }
 .head .all { margin-left: auto; }
+.head .adult-btn { flex: none; padding: 3px 11px; font-size: 12px; align-self: center; }
+.adult-btn[aria-pressed="true"] { color: #fff5ec; border-color: #e07b5f; background: #c8563a; font-weight: 600; }
+.adult-btn[aria-pressed="true"]:hover { border-color: #f29a7f; background: #d96446; }
 .dump.current .head h2 { color: var(--accent); }
 
 .kinds { display: flex; flex-wrap: wrap; gap: 18px 44px; align-items: flex-start; }
@@ -277,7 +280,7 @@ body.live .save b { display: none; }
   <button class="chip-btn" id="back" title="Left arrow" aria-label="Back">&larr;<span class="long"> Back</span></button>
   <button class="chip-btn" id="undo" title="U" aria-label="Undo">&#8630;<span class="long"> Undo</span></button>
   <button class="chip-btn nothing" id="nothing" title="B" aria-label="Nothing usable here"><span class="long">Nothing usable here</span><span class="short">None</span></button>
-  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>U</kbd> undoes.</span>
+  <span class="tip">Drag pictures where they belong, then press <kbd>Enter</kbd> or Done. <kbd>N</kbd> still needs gameplay. <kbd>M</kbd> adult. <kbd>U</kbd> undoes.</span>
   <button class="chip-btn" id="skip" title="Right arrow">Skip<span class="long"> &rarr;</span></button>
   <button class="big" id="finish">Done</button>
 </footer>
@@ -290,6 +293,7 @@ body.live .save b { display: none; }
   <span><kbd>N</kbd> none fit</span>
   <span><kbd>A</kbd> all kept are good, next game</span>
   <span><kbd>B</kbd> game bad, next game</span>
+  <span><kbd>M</kbd> adult</span>
   <span><kbd>C</kbd> clear</span>
   <span><kbd>U</kbd> undo</span>
   <span><kbd>Q</kbd> quick view</span>
@@ -330,7 +334,9 @@ const saved = JSON.parse(localStorage.getItem(STORE) || "null") || {};
 // remembers only the games whose marks haven't reached it: waiting is "system:sha1" -> {mark key: mark}.
 const LIVE = !!DATA.live;
 const waiting = LIVE && saved.waiting || {};
+const waitingAdult = LIVE && saved.waitingAdult || {};
 const marks = LIVE ? {...DATA.marks} : saved.marks || {...DATA.marks};
+const adultSet = new Set(LIVE ? (DATA.adult || []) : (saved.adult || DATA.adult || []));
 let unsaved = saved.unsaved || 0;
 let zoom = saved.zoom || 1;           // the whole sheet's size
 let qzoom = saved.qzoom || 1;         // the quick view's, on top of fitting the window
@@ -339,7 +345,10 @@ let at = Number.isInteger(saved.at) ? Math.min(Math.max(saved.at, 0), N) : -1;  
 let filtering = saved.filtering ?? LIVE;
 function persist() {
   try {
-    localStorage.setItem(STORE, JSON.stringify({...(LIVE ? {waiting} : {marks, unsaved}), zoom, qzoom, quick, at, filtering, drafts}));
+    localStorage.setItem(STORE, JSON.stringify({
+      ...(LIVE ? {waiting, waitingAdult} : {marks, unsaved, adult: [...adultSet]}),
+      zoom, qzoom, quick, at, filtering, drafts,
+    }));
   } catch (e) {   // the browser's storage is full: the marks live on in this tab until saved
     if (!persist.warned) note(LIVE ? "The browser can't remember this page's place." : "The browser can't remember more marks for this page. Save now and import them.");
     persist.warned = true;
@@ -393,7 +402,61 @@ function send(d) {
   persist();
   flush();
 }
+let sendingAdult = false, stuckAdult = false, againAdult;
+function sendAdult(d, isAdult) {
+  if (!LIVE) return;
+  waitingAdult[dumpKey(d)] = isAdult;
+  persist();
+  flushAdult();
+}
+async function flushAdult() {
+  clearTimeout(againAdult);
+  const keys = Object.keys(waitingAdult);
+  if (!LIVE || sendingAdult || !keys.length) return status();
+  sendingAdult = true;
+  let wrong = "";
+  stuckAdult = false;
+  for (const k of keys) {
+    const val = waitingAdult[k];
+    const [system, sha1] = k.split(":");
+    try {
+      const r = await fetch("adult", {
+        method: "POST",
+        headers: {"X-Picture-Disc": "1", "Content-Type": "application/json"},
+        body: JSON.stringify({system, sha1, adult: val}),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!r.ok) {
+        wrong = `The PC refused the adult flag: ${await r.text()}`;
+        stuckAdult = true;
+        break;
+      }
+      if (waitingAdult[k] === val) delete waitingAdult[k];
+    } catch (e) {
+      stuckAdult = true;
+      break;
+    }
+  }
+  sendingAdult = false;
+  persist();
+  status();
+  if (wrong) note(wrong);
+  if (stuckAdult) againAdult = setTimeout(flushAdult, 5000);
+  else if (Object.keys(waitingAdult).length) flushAdult();
+}
+function toggleAdult(d) {
+  const k = dumpKey(d);
+  const isAdult = !adultSet.has(k);
+  if (isAdult) adultSet.add(k);
+  else adultSet.delete(k);
+  sendAdult(d, isAdult);
+  persist();
+  paint(d);
+  note(isAdult ? "Marked adult" : "Unmarked adult");
+}
+
 async function flush() {
+  flushAdult();
   clearTimeout(again);
   const keys = Object.keys(waiting).slice(0, 200);
   if (!LIVE || sending || !keys.length) return status();
@@ -420,23 +483,38 @@ async function flush() {
 
 // Back on a page left open: what was marked elsewhere since.
 async function refresh() {
-  await flush();
-  if (Object.keys(waiting).length) return;
-  let now;
+  await Promise.all([flush(), flushAdult()]);
+  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || !DATA.systems.length) return;
+  let now, nowAdult;
   try {
-    const r = await fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)});
-    if (!r.ok) return;
-    now = await r.json();
+    const [mr, ar] = await Promise.all([
+      fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${DATA.systems[0]}/adult`, {signal: AbortSignal.timeout(10000)}),
+    ]);
     const shown = new Set(DATA.dumps.map(dumpKey));
-    now = Object.fromEntries(Object.entries(now).filter(([k]) => shown.has(k.split(":").slice(0, 2).join(":"))));
+    if (mr.ok) {
+      now = await mr.json();
+      now = Object.fromEntries(Object.entries(now).filter(([k]) => shown.has(k.split(":").slice(0, 2).join(":"))));
+    }
+    if (ar.ok) {
+      nowAdult = (await ar.json()).filter((k) => shown.has(k));
+    }
   } catch (e) { return; }
-  if (Object.keys(waiting).length || carried || picking) return;
-  if (JSON.stringify(Object.entries(now).sort()) === JSON.stringify(Object.entries(marks).sort())) return;
-  for (const k of Object.keys(marks)) delete marks[k];
-  Object.assign(marks, now);
-  undos.length = 0;
+  if (Object.keys(waiting).length || Object.keys(waitingAdult).length || carried || picking) return;
+  const marksChanged = now && JSON.stringify(Object.entries(now).sort()) !== JSON.stringify(Object.entries(marks).sort());
+  const adultChanged = nowAdult && JSON.stringify([...nowAdult].sort()) !== JSON.stringify([...adultSet].sort());
+  if (!marksChanged && !adultChanged) return;
+  if (marksChanged) {
+    for (const k of Object.keys(marks)) delete marks[k];
+    Object.assign(marks, now);
+    undos.length = 0;
+  }
+  if (adultChanged) {
+    adultSet.clear();
+    for (const k of nowAdult) adultSet.add(k);
+  }
   for (const d of DATA.dumps) paint(d, true);
-  relayout();
+  if (marksChanged) relayout();
   status();
 }
 
@@ -574,10 +652,13 @@ function band(d, di) {
       rejects.length ? h("div", {class: "turned"}, h("div", {class: "turned-label"}, `Turned down by rule (${rejects.length})`),
         h("div", {class: "row"}, rejects.map((t) => tile(d, t, di)))) : null);
   });
+  const adultBtn = h("button", {type: "button", class: "chip-btn adult-btn",
+    "aria-pressed": String(adultSet.has(dumpKey(d))), title: "Mark adult (M)",
+    onclick: (e) => { e.currentTarget.blur(); toggleAdult(d); }}, "Adult");
   const act = h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
-      h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), act),
+      h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), adultBtn, act),
     h("div", {class: "kinds"}, kinds));
   paint(d);
   return d.el;
@@ -608,6 +689,10 @@ function paint(d, quiet = false) {
       box.classList.toggle("nonefit", !!n);
       box.querySelector(".none").textContent = n ? (n.reason ? `none fit: ${n.reason}` : "none fit") : "none fit";
     }
+    const isAdult = adultSet.has(dumpKey(d));
+    d.el.classList.toggle("adult", isAdult);
+    const ab = d.el.querySelector(".adult-btn");
+    if (ab) ab.setAttribute("aria-pressed", String(isAdult));
     d.el.classList.toggle("touched", any && !done);
     d.el.classList.toggle("done", done);
   }
@@ -629,10 +714,11 @@ function status() {
   const btn = document.getElementById("save");
   document.getElementById("home").hidden = !LIVE;
   if (LIVE) {
-    const n = Object.keys(waiting).length;
-    btn.textContent = !n ? "Saved" : stuck ? `${n} waiting for the PC` : "Saving";
-    btn.classList.toggle("waiting", stuck && n > 0);
-    btn.classList.toggle("clean", !stuck || !n);
+    const n = Object.keys(waiting).length + Object.keys(waitingAdult).length;
+    const anyStuck = stuck || stuckAdult;
+    btn.textContent = !n ? "Saved" : anyStuck ? `${n} waiting for the PC` : "Saving";
+    btn.classList.toggle("waiting", anyStuck && n > 0);
+    btn.classList.toggle("clean", !anyStuck || !n);
     return;
   }
   document.getElementById("unsaved").textContent = unsaved;
@@ -893,9 +979,13 @@ function board(d, di) {
     "aria-pressed": String(!b[kind].length || b.more.includes(kind))}, word);
   d.tiles = [];
   drawn.add(d);
+  const adultBtn = h("button", {type: "button", class: "chip-btn adult-btn",
+    "aria-pressed": String(adultSet.has(dumpKey(d))), title: "Mark adult (M)",
+    onclick: (e) => { e.currentTarget.blur(); toggleAdult(d); }}, "Adult");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
+      adultBtn,
       suggested(d) ? h("span", {class: "ai"}, returned(d) ? "new pictures, picked by AI" : "picked by AI", h("i", {}, ", not saved until Done")) : null),
     h("div", {class: "board"},
       h("div", {class: "bucket title"}, h("h3", {}, "Title", flag("title", "Still needs a title", "T")), slot("title", 0, tall, "Drop the title screen here")),
@@ -1198,6 +1288,7 @@ document.addEventListener("keydown", (e) => {
     "+": () => common["="](),
     s: save, u: undo, q: () => setMode(!quick),
     k: () => x && act(focus, "best"), x: () => x && act(focus, "bad"), c: () => x && act(focus, "clear"),
+    m: () => { const d = quick ? (at < N ? DATA.dumps[at] : null) : x ? x.d : null; if (d) toggleAdult(d); },
     n: () => x && noneFit(x.d, x.t.kind, x.el.closest(".kind").querySelector(".none")),
   };
   const keys = quick ? {
@@ -1218,21 +1309,27 @@ document.addEventListener("keydown", (e) => {
   };
   if (!keys[k]) return;
   e.preventDefault();
-  if (quick && e.repeat && !k.startsWith("arrow")) return;   // a key held down is one game done
+  if ((quick || k === "m") && e.repeat && !k.startsWith("arrow")) return;   // a key held down is one game done or one toggle
   keys[k]();
 });
 document.addEventListener("click", (e) => { if (picking && !picker.contains(e.target)) picking.close(null); }, true);
-window.addEventListener("beforeunload", (e) => { if (LIVE ? Object.keys(waiting).length : unsaved) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (LIVE ? (Object.keys(waiting).length || Object.keys(waitingAdult).length) : unsaved) e.preventDefault(); });
 let resized;
 window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (quick && !carried) show(at); }, 150); });
 
 if (LIVE) {
   document.body.classList.add("live");
   for (const d of DATA.dumps) {
-    const m = waiting[dumpKey(d)];
-    if (!m) continue;
-    for (const k of keysOf(d)) delete marks[k];
-    Object.assign(marks, m);
+    const dk = dumpKey(d);
+    const m = waiting[dk];
+    if (m) {
+      for (const k of keysOf(d)) delete marks[k];
+      Object.assign(marks, m);
+    }
+    if (Object.prototype.hasOwnProperty.call(waitingAdult, dk)) {
+      if (waitingAdult[dk]) adultSet.add(dk);
+      else adultSet.delete(dk);
+    }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 }

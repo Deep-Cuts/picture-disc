@@ -27,6 +27,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use crate::adult::{self, Adult};
 use crate::json::{dumps_with, Dumps};
 use crate::library::Hashes;
 use crate::takes::truthy;
@@ -228,9 +229,18 @@ pub fn keyed(lines: &[Verdict], shown: &BTreeSet<(&str, &str)>) -> Map<String, V
     out
 }
 
-/// What the page shows: the dumps, their takes with each frame's path from the page, and the
-/// marks so far on them. `out` is the page's resolved path.
-pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample: bool) -> Value {
+/// Adult flags on the dumps shown, sorted as "system:sha1".
+fn keyed_adult(entries: &[Adult], shown: &BTreeSet<(&str, &str)>) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|a| shown.contains(&(a.system.as_str(), a.sha1.as_str())))
+        .map(|a| format!("{}:{}", a.system, a.sha1))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn data_with(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], adult_entries: &[Adult], sample: bool) -> Value {
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
     let root = resolve(work);
     let from = out.parent().unwrap_or(Path::new("/"));
@@ -266,7 +276,15 @@ pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample
     }
     let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
     let marked = keyed(marks, &shown);
-    json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked})
+    let adult = keyed_adult(adult_entries, &shown);
+    json!({"id": page_id(), "header": verdicts::HEADER, "sample": sample, "systems": systems, "dumps": dumps, "marks": marked, "adult": adult})
+}
+
+/// What the page shows: the dumps, their takes with each frame's path from the page, and the
+/// marks and adult flags so far on them. `out` is the page's resolved path.
+pub fn data(work: &Path, out: &Path, picked: &[Value], marks: &[Verdict], sample: bool) -> Value {
+    let adult_entries = adult::read(&work.join("adult.tsv")).unwrap_or_default();
+    data_with(work, out, picked, marks, &adult_entries, sample)
 }
 
 /// A small generator for `--sample` (splitmix64): the same seed, the same sample.
@@ -322,7 +340,8 @@ pub fn html(
             Ok(Vec::new())
         }
     };
-    let mut page = data(work, out, picked, &lines("verdicts.tsv")?, sample);
+    let adult_entries = adult::read(&work.join("adult.tsv"))?;
+    let mut page = data_with(work, out, picked, &lines("verdicts.tsv")?, &adult_entries, sample);
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
     page["suggest"] = keyed(&lines("suggestions.tsv")?, &shown).into();
     if live {

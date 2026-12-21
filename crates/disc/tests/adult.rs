@@ -1,0 +1,220 @@
+//! Integration tests for adult-content flagging across contact sheets, the review server, and
+//! publishing to masters and `--own` folders.
+
+use std::path::PathBuf;
+
+use serde_json::{json, Value};
+
+use disc::review::{Ask, Reply, Site};
+use disc::verdicts::{self, Verdict};
+use disc::{adult, batch, cores, lists, pixels, publish, run, sheet, systems};
+
+const DAY: &str = "2026-12-15";
+const HOST: &str = "192.168.1.2:8450";
+const FAIR_USE: &str = "## Fair use\n\nPictures ship only as fair use, for criticism, review, news reporting or teaching, never for\n\
+commercial use. We claim no rights in them. A takedown request is honoured at once.\n";
+const WITHDRAWN_HEADER: &str = "# The takedown log: kind, system, key, day, ref, why\n";
+
+const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const C: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const Z: &str = "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1";
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("pd-adult-it-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn ask(site: &Site, method: &str, url: &str, body: &str) -> Reply {
+    site.answer(&Ask { method, url, host: HOST, asked: method == "POST", body })
+}
+
+fn write_report(work: &std::path::Path, system: &str, sha1: &str, name: &str) {
+    let take = "1".repeat(16);
+    let r = json!({
+        "ok": true,
+        "system": system,
+        "sha1": sha1,
+        "name": name,
+        "av": {"width": 256, "height": 240, "fps": 60.0},
+        "takes": [{"kind": "title", "frame": 60, "line": "played", "take": take, "rank": 1, "facts": {}}],
+        "rejects": [],
+    });
+    let path = work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, r.to_string()).unwrap();
+}
+
+#[test]
+fn the_page_embeds_adult_flags_for_shown_dumps() {
+    let work = tmp("sheet");
+    write_report(&work, "nes", A, "alpha.nes");
+    write_report(&work, "nes", B, "beta.nes");
+    write_report(&work, "gb", C, "gamma.gb");
+    let picked = sheet::reports(&work, Some("nes"));
+    let page = || {
+        sheet::page_data(&std::fs::read_to_string(sheet::build(&work, Some("nes"), None, None, None, false).unwrap().0).unwrap()).unwrap()
+    };
+    assert_eq!(page()["adult"], json!([]));
+    assert_eq!(sheet::data(&work, &work.join("sheet-nes.html"), &picked, &[], false)["adult"], json!([]));
+
+    adult::toggle(&work, "nes", B, true, DAY).unwrap();
+    adult::toggle(&work, "nes", A, true, DAY).unwrap();
+    adult::toggle(&work, "gb", C, true, DAY).unwrap();
+    let expected = json!([format!("nes:{A}"), format!("nes:{B}")]);
+    assert_eq!(page()["adult"], expected);
+    assert_eq!(sheet::data(&work, &work.join("sheet-nes.html"), &picked, &[], false)["adult"], expected);
+
+    std::fs::write(work.join("adult.tsv"), "bad\tline\n").unwrap();
+    assert!(sheet::html(&work, &work.join("sheet-nes.html"), Some("nes"), &picked, false, false, None).is_err());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn the_served_page_toggles_adult_flags() {
+    let work = tmp("served");
+    write_report(&work, "nes", A, "alpha.nes");
+    write_report(&work, "gb", C, "gamma.gb");
+    let site = Site::new(&work, "nes", &[HOST.into()], false);
+    let get_adult = |sys: &str| -> Value {
+        let r = ask(&site, "GET", &format!("/{sys}/adult"), "");
+        assert_eq!((r.status, r.what.as_str()), (200, "application/json"));
+        serde_json::from_slice(&r.body).unwrap()
+    };
+    assert_eq!(get_adult("nes"), json!([]));
+    assert_eq!(ask(&site, "GET", "/adult", "").status, 404);
+
+    let body = json!({"system": "nes", "sha1": A.to_uppercase(), "adult": true}).to_string();
+    assert_eq!(site.answer(&Ask { method: "POST", url: "/adult", host: HOST, asked: false, body: &body }).status, 403);
+    assert_eq!(site.answer(&Ask { method: "POST", url: "/adult", host: "elsewhere.example", asked: true, body: &body }).status, 403);
+    for bad in [
+        "not json".to_string(),
+        json!({"system": "nes", "sha1": A}).to_string(),
+        json!({"system": "snes", "sha1": A, "adult": true}).to_string(),
+        json!({"system": "nes", "sha1": "short", "adult": true}).to_string(),
+        json!({"system": "nes", "sha1": "e".repeat(40), "adult": true}).to_string(),
+    ] {
+        assert_eq!(ask(&site, "POST", "/adult", &bad).status, 400, "{bad}");
+    }
+    assert!(!work.join("adult.tsv").exists());
+
+    let r = ask(&site, "POST", "/adult", &body);
+    assert_eq!((r.status, String::from_utf8(r.body).unwrap().as_str()), (200, "saved\n"));
+    assert_eq!(get_adult("nes"), json!([format!("nes:{A}")]));
+    assert_eq!(get_adult("gb"), json!([]));
+    let page = sheet::page_data(&String::from_utf8(ask(&site, "GET", "/nes", "").body).unwrap()).unwrap();
+    assert_eq!(page["adult"], json!([format!("nes:{A}")]));
+
+    let off = json!({"system": "nes", "sha1": A, "adult": false}).to_string();
+    assert_eq!(ask(&site, "POST", "/adult", &off).status, 200);
+    assert_eq!(get_adult("nes"), json!([]));
+    assert!(adult::read(&work.join("adult.tsv")).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+fn setup_dump(work: &std::path::Path, repo: &std::path::Path, system: &str, sha1: &str, lst: &str, n: u32) {
+    let core = systems::get(system).unwrap().core;
+    let pins = cores::pins();
+    let mut recipe =
+        json!({"runner": run::RUNNER, "core": core, "core_commit": pins[core].commit, "options": {}, "inputs": [], "bios": null});
+    let patches: Vec<Value> =
+        pins[core].patches.iter().filter(|p| p.changes_frames).map(|p| json!({"name": p.name(), "sha256": p.sha256[..12]})).collect();
+    if !patches.is_empty() {
+        recipe["core_patches"] = patches.into();
+    }
+    let (w, h) = if system == "gb" { (160, 144) } else { (256, 240) };
+    let px: Vec<u32> = (0..w * h).map(|i| (n.wrapping_mul(0x10101) + (i % 7) * 0x20) & 0xFFFFFF).collect();
+    let take = pixels::take_id(w, h, &px);
+    let report = json!({
+        "ok": true,
+        "system": system,
+        "sha1": sha1,
+        "name": "sample",
+        "recipe": recipe,
+        "recipe_id": run::recipe_id(&recipe).unwrap(),
+        "takes": [{"kind": "title", "frame": 60, "line": "played", "take": take, "rank": 1, "facts": {}}],
+        "rejects": [],
+    });
+    let out = work.join("frames").join(system).join(sha1).join(format!("{take}.png"));
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    std::fs::write(out, pixels::png(w, h, &px, Some(&pixels::credit(system, sha1))).unwrap()).unwrap();
+    batch::save_report(work, &report).unwrap();
+
+    lists::write(
+        &lists::kept(work, lst, systems::get(system).unwrap().lists[0]),
+        "test",
+        &"0".repeat(40),
+        &[sha1.to_string()],
+        lists::HEADER,
+    )
+    .unwrap();
+
+    let lid = systems::liner_notes_id(system);
+    let path = repo.join("verdicts").join(format!("{lid}.tsv"));
+    let old = if path.is_file() { verdicts::read(&path).unwrap() } else { Vec::new() };
+    let new = Verdict {
+        system: lid.into(),
+        sha1: sha1.into(),
+        kind: "title".into(),
+        take,
+        verdict: "ok".into(),
+        reason: String::new(),
+        r#ref: String::new(),
+        day: DAY.into(),
+    };
+    verdicts::write(&path, &verdicts::merge(&old, &[new], &Default::default())).unwrap();
+}
+
+#[test]
+fn publish_writes_and_removes_masters_adult_and_own_adult() {
+    let root = tmp("publish");
+    let (work, repo) = (root.join("work"), root.join("masters"));
+    for d in ["data", "frames", "verdicts"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
+    std::fs::write(repo.join("README.md"), format!("# Masters\n\n{FAIR_USE}")).unwrap();
+    std::fs::write(repo.join("withdrawn.tsv"), WITHDRAWN_HEADER).unwrap();
+
+    setup_dump(&work, &repo, "nes", A, "no-intro", 1);
+    setup_dump(&work, &repo, "gb", C, "tosec", 2);
+    setup_dump(&work, &repo, "zx", Z, "tosec", 3);
+
+    adult::toggle(&work, "nes", A, true, DAY).unwrap();
+    adult::toggle(&work, "zx", Z, true, DAY).unwrap();
+    adult::toggle(&work, "gb", C, true, DAY).unwrap();
+    publish::build(&work, Some(&repo), &[], false, None, DAY).unwrap();
+
+    assert_eq!(std::fs::read_to_string(repo.join("adult/nes.tsv")).unwrap(), format!("{}\nnes\t{A}\t{DAY}\n", adult::HEADER));
+    assert_eq!(std::fs::read_to_string(repo.join("adult/zxspectrum.tsv")).unwrap(), format!("{}\nzxspectrum\t{Z}\t{DAY}\n", adult::HEADER));
+    assert_eq!(std::fs::read_to_string(repo.join("adult/gb.tsv")).unwrap(), format!("{}\ngb\t{C}\t{DAY}\n", adult::HEADER));
+    assert!(!repo.join("adult/zx.tsv").exists());
+
+    adult::toggle(&work, "gb", C, false, DAY).unwrap();
+    publish::build(&work, Some(&repo), &["gb".to_string()], false, None, DAY).unwrap();
+    assert!(!repo.join("adult/gb.tsv").exists());
+    assert!(repo.join("adult/nes.tsv").is_file());
+    assert!(repo.join("adult/zxspectrum.tsv").is_file());
+
+    let own = root.join("own-adult");
+    publish::build(&work, Some(&repo), &["zx".to_string(), "nes".to_string()], true, Some(&own), DAY).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(own.join("adult.tsv")).unwrap(),
+        format!("{}\nnes\t{A}\t{DAY}\nzxspectrum\t{Z}\t{DAY}\n", adult::HEADER)
+    );
+
+    adult::toggle(&work, "nes", A, false, DAY).unwrap();
+    adult::toggle(&work, "zx", Z, false, DAY).unwrap();
+    adult::toggle(&work, "gb", C, true, DAY).unwrap();
+    let own_other = root.join("own-adult-other");
+    publish::build(&work, Some(&repo), &["nes".to_string()], true, Some(&own_other), DAY).unwrap();
+    assert!(!own_other.join("adult.tsv").exists());
+
+    std::fs::remove_file(work.join("adult.tsv")).unwrap();
+    let own_none = root.join("own-adult-none");
+    publish::build(&work, Some(&repo), &[], true, Some(&own_none), DAY).unwrap();
+    assert!(!own_none.join("adult.tsv").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
