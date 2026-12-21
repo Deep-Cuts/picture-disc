@@ -148,6 +148,45 @@ pub fn page(file: &Path, work: &Path, by_game: bool, marks: &[Verdict], counts: 
     let board: Board = toml::from_str(&std::fs::read_to_string(file).map_err(|e| said(&e))?).map_err(|e| said(&e))?;
     let changed = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     let counted = |e: &Entry| -> Result<Option<Count>, String> {
+        if e.id.as_deref() == Some("all") {
+            let Some(set_name) = e.set.as_deref() else { return Ok(None) };
+            let want = crate::review::read_set_all(work, set_name)?.unwrap_or_default();
+            let mut systems_in_set: Vec<String> = Vec::new();
+            for (sys, _) in &want {
+                if !systems_in_set.contains(sys) {
+                    systems_in_set.push(sys.clone());
+                }
+            }
+            let mut h = Sha256::new();
+            let set_path = work.join("review").join(format!("{set_name}.txt"));
+            h.update(set_path.as_os_str().as_encoded_bytes());
+            if let Ok(m) = set_path.metadata() {
+                h.update(m.len().to_le_bytes());
+                let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+                h.update(t.as_nanos().to_le_bytes());
+            }
+            for sys in &systems_in_set {
+                h.update(fingerprint(work, sys, None, marks));
+            }
+            let print: [u8; 32] = h.finalize().into();
+            let key = ("all".to_string(), Some(set_name.to_string()));
+            let kept = counts.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(p, _)| *p == print).map(|(_, c)| c.clone());
+            if kept.is_some() {
+                return Ok(kept);
+            }
+            let mut pool = Vec::new();
+            for sys in &systems_in_set {
+                let mut reps = sheet::reports(work, Some(sys));
+                if by_game {
+                    reps = games::one_a_game(reps, work)?;
+                }
+                pool.extend(reps);
+            }
+            let reports = crate::review::filter_reports_all(pool, &want);
+            let c = count(&reports, marks);
+            counts.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
+            return Ok(Some(c));
+        }
         let Some(id) = e.id.as_deref().filter(|id| work.join("takes").join(id).is_dir()) else { return Ok(None) };
         let key = (id.to_string(), e.set.clone());
         let print = fingerprint(work, id, e.set.as_deref(), marks);

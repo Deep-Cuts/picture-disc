@@ -115,6 +115,49 @@ pub fn read_set(work: &Path, system: &str, name: &str) -> Result<Option<Vec<Stri
     Ok(Some(out))
 }
 
+/// Read an ordered list of `(system, sha1)` pairs from `<work>/review/<name>.txt`.
+/// Lines are blank, `#` comments, or `<system>\t<sha1>`.
+pub fn read_set_all(work: &Path, name: &str) -> Result<Option<Vec<(String, String)>>, String> {
+    if !valid_set_name(name) {
+        return Ok(None);
+    }
+    let path = work.join("review").join(format!("{name}.txt"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((sys, sha)) = trimmed.split_once('\t') else { continue };
+        let (sys, sha1) = (sys.trim(), sha.trim());
+        if known(sys) && is_sha1(sha1) {
+            let key = (sys.to_string(), sha1.to_ascii_lowercase());
+            if seen.insert(key.clone()) {
+                out.push(key);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// Keep only the reports whose `(system, sha1)` is in `want`, in `want`'s order.
+pub fn filter_reports_all(picked: Vec<Value>, want: &[(String, String)]) -> Vec<Value> {
+    let mut by_key: HashMap<(String, String), Value> = picked
+        .into_iter()
+        .filter_map(|r| {
+            let sys = r.get("system")?.as_str()?.to_string();
+            let sha = r.get("sha1")?.as_str()?.to_ascii_lowercase();
+            Some(((sys, sha), r))
+        })
+        .collect();
+    want.iter().filter_map(|k| by_key.remove(k)).collect()
+}
+
 /// Keep only the reports whose `sha1` is in `want`, in `want`'s order.
 pub fn filter_reports(picked: Vec<Value>, want: &[String]) -> Vec<Value> {
     let mut by_sha: HashMap<String, Value> =
@@ -154,6 +197,10 @@ impl Site {
             ("GET", [""]) if self.board.is_some() => self.front(),
             ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "")),
             ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
+            ("GET", ["all"]) => self.page_all(query),
+            ("GET", ["all", "marks"]) => self.so_far_all(),
+            ("GET", ["all", "adult"]) => self.adult_so_far_all(),
+            ("GET", ["all", "rotate"]) => self.rotate_so_far_all(),
             ("GET", [system]) if known(system) => self.page(system, query),
             ("GET", [system, "marks"]) if known(system) => self.so_far(system),
             ("GET", [system, "adult"]) if known(system) => self.adult_so_far(system),
@@ -231,6 +278,60 @@ impl Site {
         };
         let file = self.board.as_deref().unwrap_or(Path::new(""));
         Ok(reply(200, "text/html; charset=utf-8", board::page(file, &self.work, self.by_game, &marks, &self.counts)?))
+    }
+
+    fn page_all(&self, query: &str) -> Result<Reply, String> {
+        let params = parse_query(query);
+        let Some(&name) = params.get("set") else {
+            return Ok(plain(400, "Missing set parameter."));
+        };
+        let Some(want) = read_set_all(&self.work, name)? else {
+            return Ok(plain(404, "No such review set."));
+        };
+        let mut systems: Vec<String> = Vec::new();
+        for (sys, _) in &want {
+            if !systems.contains(sys) {
+                systems.push(sys.clone());
+            }
+        }
+        let mut pool = Vec::new();
+        for sys in &systems {
+            let mut reps = sheet::reports(&self.work, Some(sys));
+            if self.by_game {
+                reps = games::one_a_game(reps, &self.work)?;
+            }
+            pool.extend(reps);
+        }
+        let picked = filter_reports_all(pool, &want);
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let out = sheet::resolve(&self.work).join("all");
+        let id_suffix = format!("set-{name}");
+        Ok(reply(200, "text/html; charset=utf-8", sheet::html(&self.work, &out, None, &picked, true, true, Some(&id_suffix))?))
+    }
+
+    fn so_far_all(&self) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let lines = board::marks(&self.work)?;
+        let of = lines.iter().map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
+        Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
+    }
+
+    fn adult_so_far_all(&self) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list: Vec<String> =
+            adult::read(&self.work.join("adult.tsv"))?.into_iter().map(|a| format!("{}:{}", a.system, a.sha1)).collect();
+        list.sort();
+        list.dedup();
+        Ok(reply(200, "application/json", Value::from(list).to_string()))
+    }
+
+    fn rotate_so_far_all(&self) -> Result<Reply, String> {
+        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = serde_json::Map::new();
+        for r in rotate::read(&self.work.join("rotate.tsv"))? {
+            map.insert(format!("{}:{}", r.system, r.sha1), Value::from(r.degrees));
+        }
+        Ok(reply(200, "application/json", Value::Object(map).to_string()))
     }
 
     fn so_far(&self, system: &str) -> Result<Reply, String> {

@@ -289,10 +289,11 @@ async function refresh() {
   if (Object.keys(waiting).length || Object.keys(waitingAdult).length || Object.keys(waitingRotate).length || !DATA.systems.length) return;
   let now, nowAdult, nowRotate;
   try {
+    const base = DATA.systems.length > 1 ? "all" : DATA.systems[0];
     const [mr, ar, rr] = await Promise.all([
-      fetch(`${DATA.systems[0]}/marks`, {signal: AbortSignal.timeout(10000)}),
-      fetch(`${DATA.systems[0]}/adult`, {signal: AbortSignal.timeout(10000)}),
-      fetch(`${DATA.systems[0]}/rotate`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/marks`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/adult`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/rotate`, {signal: AbortSignal.timeout(10000)}),
     ]);
     const shown = new Set(DATA.dumps.map(dumpKey));
     if (mr.ok) {
