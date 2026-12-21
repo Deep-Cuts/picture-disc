@@ -153,4 +153,21 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::from_liner_notes("wonderswan"), Some("ws"));
     assert_eq!(systems::from_liner_notes("wonderswancolor"), Some("wsc"));
     assert_eq!(systems::from_liner_notes("a7800"), None);
+    assert_eq!(of("game.lnx"), Some("lynx"));
+    assert_eq!(of("game.o"), Some("lynx"));
+    assert_eq!(of("game.a52"), Some("a5200"));
+    assert_eq!(of("game.j64"), Some("jaguar"));
+    assert_eq!(of("game.jag"), Some("jaguar"));
+    assert_eq!(of("game.abs"), Some("jaguar"));
+    assert_eq!(of("game.cof"), Some("jaguar"));
+    assert_eq!(of("game.rom"), Some("jaguar"));
+    assert_eq!(of("game.gg"), Some("gg"));
+    assert_eq!(system("lynx").start_button, "a");
+    assert_eq!(system("jaguar").start_button, "b");
+    assert_eq!(systems::liner_notes_id("a5200"), "atari5200");
+    assert_eq!(systems::liner_notes_id("gg"), "gamegear");
+    assert_eq!(systems::from_liner_notes("atari5200"), Some("a5200"));
+    assert_eq!(systems::from_liner_notes("gamegear"), Some("gg"));
+    assert_eq!(systems::from_liner_notes("a5200"), None);
+    assert_eq!(systems::from_liner_notes("gg"), None);
 }

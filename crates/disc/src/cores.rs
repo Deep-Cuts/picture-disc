@@ -238,8 +238,15 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
         if commit.len() != 40 || !commit.chars().all(|c| "0123456789abcdef".contains(c)) {
             return Err(format!("{name}: commit is 40 lower-case hex digits"));
         }
-        if pin["output"].as_str() != Some(&format!("{name}_libretro.so")) {
-            return Err(format!("{name}: output is {name}_libretro.so"));
+        let want = format!("{name}_libretro.so");
+        let output_ok = pin["output"].as_str().is_some_and(|o| {
+            let p = Path::new(o);
+            !p.is_absolute()
+                && p.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+                && p.file_name().is_some_and(|f| f == want.as_str())
+        });
+        if !output_ok {
+            return Err(format!("{name}: output is {want}"));
         }
         let make_ok = pin["make"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(toml::Value::is_str));
         if !make_ok {
@@ -458,16 +465,17 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
         return Err(format!("error: {name}: the build left no {output}"));
     }
     let io = |e: std::io::Error| format!("error: {name}: {e}");
+    let out_name = Path::new(&output).file_name().ok_or_else(|| format!("error: {name}: bad output path {output}"))?.to_string_lossy();
     std::fs::create_dir_all(out).map_err(io)?;
-    let so = out.join(&output);
-    let part = so.with_file_name(format!("{output}.part"));
+    let so = out.join(out_name.as_ref());
+    let part = so.with_file_name(format!("{out_name}.part"));
     std::fs::copy(&built, &part).map_err(io)?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
     }
     std::fs::rename(&part, &so).map_err(io)?; // a capture running now keeps the file it opened
-    let licence = so.with_file_name(format!("{}.LICENSE", output.strip_suffix(".so").unwrap_or(&output)));
+    let licence = so.with_file_name(format!("{}.LICENSE", out_name.strip_suffix(".so").unwrap_or(&out_name)));
     std::fs::copy(src.join(text("licence_file")), licence).map_err(io)?;
     let digest = sha256(&so).map_err(io)?;
     let bytes = std::fs::metadata(&so).map_err(io)?.len();

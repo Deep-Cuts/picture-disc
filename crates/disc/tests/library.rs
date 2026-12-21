@@ -46,7 +46,7 @@ fn test_zip_with_two_games() {
 #[test]
 fn test_unknown_extension_needs_a_system() {
     let dir = Tmp::new("unknown");
-    let p = dir.put("game.rom", b"x");
+    let p = dir.put("game.xyz", b"x");
     assert!(library::read(&p, None).unwrap().system.is_none());
     assert_eq!(library::read(&p, Some("gb")).unwrap().system.unwrap().id, "gb");
 }

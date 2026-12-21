@@ -150,8 +150,11 @@ impl Observer for Policy {
         if still && nxt >= self.quiet {
             self.rounds += 1;
             self.before = Some(grid.clone());
-            let (first, rest): (&'static str, [&'static str; 2]) =
-                if self.start_button == "b" { ("b", ["b", "x"]) } else { ("a", ["a", self.start_button]) };
+            let (first, rest): (&'static str, [&'static str; 2]) = match self.start_button {
+                "b" => ("b", ["b", "x"]),
+                "a" => ("a", ["b", "a"]),
+                other => ("a", ["a", other]),
+            };
             self.round = VecDeque::from(rest);
             self.next = nxt + self.fps / 2;
             return vec![Self::press(nxt, first, TAP as i64)];

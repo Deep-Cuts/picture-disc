@@ -22,7 +22,7 @@ fn test_the_pins_parse() {
         let c = s("committed");
         assert!(c.len() == 10 && c.as_bytes()[4] == b'-' && c.as_bytes()[7] == b'-', "{name}");
         let l = s("licence");
-        assert!(["GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later"].contains(&l.as_str()), "{name}");
+        assert!(["GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "Zlib"].contains(&l.as_str()), "{name}");
         assert!(!s("licence_file").is_empty(), "{name}");
     }
     let order: Vec<String> = cores::pin_order().into_iter().map(|(n, _)| n).collect();
@@ -40,7 +40,21 @@ fn test_every_system_runs_a_pinned_core() {
     }
     assert_eq!(
         cores::used(),
-        ["gambatte", "fceumm", "vice_x64sc", "fuse", "dosbox_pure", "prosystem", "mednafen_ngp", "mednafen_pce_fast", "mednafen_wswan"]
+        [
+            "gambatte",
+            "fceumm",
+            "vice_x64sc",
+            "fuse",
+            "dosbox_pure",
+            "prosystem",
+            "mednafen_ngp",
+            "mednafen_pce_fast",
+            "mednafen_wswan",
+            "handy",
+            "a5200",
+            "virtualjaguar",
+            "gearsystem"
+        ]
     );
 }
 
@@ -328,5 +342,5 @@ fn test_the_command_refuses_a_core_with_no_pin() {
         Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan (and cwsdpmi)"));
+        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem (and cwsdpmi)"));
 }

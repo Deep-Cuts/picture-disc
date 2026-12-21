@@ -166,7 +166,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 11] = [
+const ALL: [System; 15] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -470,6 +470,58 @@ const ALL: [System; 11] = [
         search: true,
         ..BASE
     },
+    System {
+        id: "lynx",
+        name: "Atari Lynx",
+        core: "handy",
+        extensions: &[".lnx", ".o"],
+        options: &[],
+        lists: &["Atari - Lynx"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "a",
+        ..BASE
+    },
+    System {
+        id: "a5200",
+        name: "Atari 5200",
+        core: "a5200",
+        extensions: &[".a52"],
+        options: &[("a5200_bios", "internal")],
+        lists: &["Atari - 5200"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        ..BASE
+    },
+    System {
+        id: "jaguar",
+        name: "Atari Jaguar",
+        core: "virtualjaguar",
+        extensions: &[".j64", ".jag", ".abs", ".cof", ".rom"],
+        options: &[("virtualjaguar_bios", "disabled")],
+        lists: &["Atari - Jaguar"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "b",
+        ..BASE
+    },
+    System {
+        id: "gg",
+        name: "Game Gear",
+        core: "gearsystem",
+        extensions: &[".gg"],
+        options: &[],
+        lists: &["Sega - Game Gear"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -503,7 +555,14 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 4] = [("zx", "zxspectrum"), ("a7800", "atari7800"), ("ws", "wonderswan"), ("wsc", "wonderswancolor")];
+pub const LINER_NOTES: [(&str, &str); 6] = [
+    ("zx", "zxspectrum"),
+    ("a5200", "atari5200"),
+    ("a7800", "atari7800"),
+    ("gg", "gamegear"),
+    ("ws", "wonderswan"),
+    ("wsc", "wonderswancolor"),
+];
 
 /// The id Liner Notes and masters give one of these systems.
 pub fn liner_notes_id(system: &str) -> &str {
@@ -583,7 +642,7 @@ mod tests {
         assert_eq!(core_for(get("nes").unwrap(), Some("vice_x64")), "fceumm");
         assert_eq!(
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
-            ["gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc"]
+            ["gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg"]
         );
     }
 }
