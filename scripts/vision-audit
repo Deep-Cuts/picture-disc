@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Reusable vision title and junk-snap auditor for Picture Disc contact sheets.
+
+Subcommands:
+  sheets  Build badged cap-16 contact sheets, key.json, batches.json, and GUIDE.md.
+  lint    Validate a 4-column diff TSV (game_num, title_action, snap_action, needs).
+  apply   Resolve '=' keep-defaults into format-1 suggestions.tsv and validate via verdicts check.
+  score   Compare baseline vs audited suggestions.tsv against verdicts.tsv.
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections import defaultdict
+
+VERDICT_HEADER = "# Picture Disc verdicts, format 1: system, sha1, kind, take, verdict, reason, ref, day\n"
+ORDER = {"duplicate": 1, "wrong": 2}
+SKIP_REASONS = {"blank", "boot", "unstable"}
+DEFAULT_BIN = "/scratch/picture-disc/bin/picture-disc"
+
+
+def load_list(path, expected_system=None):
+    out = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) == 1:
+                if expected_system is None:
+                    raise SystemExit(f"error: plain sha1 line requires --system: {line!r}")
+                out.append((expected_system, cols[0]))
+            else:
+                if expected_system is None or cols[0] == expected_system:
+                    out.append((cols[0], cols[1]))
+    return out
+
+
+def load_picks_tsv(path):
+    m = defaultdict(lambda: {"title": None, "snaps": [], "more": False})
+    if not os.path.exists(path):
+        return m
+    with open(path) as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            c = (line.rstrip("\n").split("\t") + [""] * 8)[:8]
+            k = (c[0], c[1])
+            kind, take, verdict, ref = c[2], c[3], c[4], c[6]
+            if kind == "title":
+                if verdict == "best" and take != "*":
+                    m[k]["title"] = take
+                if "more" in ref.split():
+                    m[k]["more"] = True
+            elif kind == "snap":
+                if verdict in ("best", "ok") and take != "*":
+                    order = 1
+                    if verdict != "best":
+                        for w in ref.split():
+                            if w.startswith("@") and w[1:].isdigit():
+                                order = int(w[1:])
+                                break
+                    m[k]["snaps"].append((order, take))
+                if "more" in ref.split():
+                    m[k]["more"] = True
+    out = {}
+    for k, d in m.items():
+        out[k] = {
+            "title": d["title"],
+            "snaps": [t for _, t in sorted(d["snaps"])],
+            "more": d["more"],
+        }
+    return out
+
+
+def sorted_rejects(rep, already):
+    rej = {}
+    for r in rep.get("rejects") or []:
+        why = r.get("reasons") or ["?"]
+        if any(w in SKIP_REASONS for w in why):
+            continue
+        t = r["take"]
+        if t in already:
+            continue
+        key = (max(ORDER.get(w, 0) for w in why), r.get("frame", 0))
+        if t not in rej or key < rej[t]:
+            rej[t] = key
+    return sorted(rej, key=rej.get)
+
+
+def build_candidates(rep, sug_entry, cap):
+    items = []
+    seen = set()
+
+    def add(t, badge, color):
+        if t and t not in seen and len(items) < cap:
+            seen.add(t)
+            items.append((t, badge, color))
+
+    if sug_entry and sug_entry["title"]:
+        add(sug_entry["title"], "[T]", "#1d6f42")
+    if sug_entry:
+        for idx, t in enumerate(sug_entry["snaps"][:4], 1):
+            add(t, f"[G{idx}]", "#1b5e8a")
+
+    kept = sorted(
+        rep.get("takes") or [],
+        key=lambda t: (0 if t.get("kind") == "title" else 1, t.get("rank", 999)),
+    )
+    for t in kept:
+        badge = "[T-alt]" if t.get("kind") == "title" else "[G-alt]"
+        add(t.get("take"), badge, "#7a5c12")
+
+    for t in sorted_rejects(rep, seen):
+        add(t, "[rej]", "#4a4a4a")
+    return items
+
+
+def cmd_sheets(args):
+    from PIL import Image, ImageDraw, ImageFont
+
+    w, h = 192, 136
+    gap = 4
+    label_h = 18
+    hdr_h = 22
+    cols = 8
+    max_rows = 8
+
+    font_path = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
+    try:
+        font_hdr = ImageFont.truetype(font_path, 13)
+        font_lbl = ImageFont.truetype(font_path, 12)
+    except OSError:
+        font_hdr = ImageFont.load_default()
+        font_lbl = ImageFont.load_default()
+
+    os.makedirs(args.out, exist_ok=True)
+    for old in os.listdir(args.out):
+        if old.startswith("sheet") and old.endswith(".png"):
+            os.remove(os.path.join(args.out, old))
+
+    # Never read verdicts.tsv here: only suggestions.tsv and reports.
+    sug_map = load_picks_tsv(os.path.join(args.work, "suggestions.tsv"))
+    entries = load_list(args.list, expected_system=args.system)
+    if not entries:
+        raise SystemExit(f"error: no entries for {args.system} in {args.list}")
+
+    key = {}
+    sheets = []
+    cur = []
+    cur_rows = 0
+
+    for gnum, (sys_name, sha) in enumerate(entries, 1):
+        rep_path = os.path.join(args.work, "takes", sys_name, sha[:2], f"{sha}.json")
+        with open(rep_path) as f:
+            rep = json.load(f)
+        name = rep.get("name", sha)
+        sug_entry = sug_map.get((sys_name, sha))
+        items = build_candidates(rep, sug_entry, args.cap)
+        rows = max(1, (len(items) + cols - 1) // cols)
+        if cur and cur_rows + rows > max_rows:
+            sheets.append(cur)
+            cur = []
+            cur_rows = 0
+        cur.append((gnum, sys_name, sha, name, items, rows))
+        cur_rows += rows
+        key[str(gnum)] = {
+            "sha1": sha,
+            "sys": sys_name,
+            "name": name,
+            "takes": [t for t, _, _ in items],
+            "sug_title": sug_entry["title"] if sug_entry else None,
+            "sug_snaps": list(sug_entry["snaps"][:4]) if sug_entry else [],
+        }
+    if cur:
+        sheets.append(cur)
+
+    for snum, games in enumerate(sheets, 1):
+        cell_w = w + gap
+        cell_h = label_h + h + gap
+        total_w = cols * cell_w + gap
+        total_h = gap + sum(hdr_h + r * cell_h + gap for *_, r in games)
+        img = Image.new("RGB", (total_w, total_h), "#262626")
+        draw = ImageDraw.Draw(img)
+        y = gap
+        for gnum, sys_name, sha, name, items, rows in games:
+            draw.rectangle((gap, y, total_w - gap, y + hdr_h), fill="#103050")
+            draw.text((gap + 6, y + 3), f"GAME {gnum}: {name[:100]}", fill="#ffd080", font=font_hdr)
+            y += hdr_h + 2
+            for idx, (take, badge, color) in enumerate(items):
+                col = idx % cols
+                row = idx // cols
+                x = gap + col * cell_w
+                ty = y + row * cell_h
+                letter = chr(65 + idx)
+                draw.rectangle((x, ty, x + w - 1, ty + label_h - 1), fill=color)
+                draw.text((x + 5, ty + 2), f"{letter}  {badge}", fill="#ffffff", font=font_lbl)
+                fpath = os.path.join(args.work, "frames", sys_name, sha, f"{take}.png")
+                try:
+                    tile = Image.open(fpath).convert("RGB").resize((w, h), Image.LANCZOS)
+                    img.paste(tile, (x, ty + label_h))
+                except OSError:
+                    draw.rectangle((x, ty + label_h, x + w - 1, ty + label_h + h - 1), fill="#500000")
+                    draw.text((x + 10, ty + label_h + 60), "MISSING", fill="#ffffff", font=font_lbl)
+            y += rows * cell_h + gap - 2
+        img.save(os.path.join(args.out, f"sheet{snum:03d}.png"))
+
+    nb = max(1, min(args.batches, len(sheets)))
+    batches = {}
+    base, rem = divmod(len(sheets), nb)
+    pos = 0
+    for i in range(nb):
+        size = base + (1 if i < rem else 0)
+        chunk = sheets[pos : pos + size]
+        batches[f"b{i + 1}"] = {
+            "sheets": list(range(pos + 1, pos + size + 1)),
+            "games": [chunk[0][0], chunk[-1][0]],
+        }
+        pos += size
+
+    with open(os.path.join(args.out, "key.json"), "w") as f:
+        json.dump(key, f, indent=2)
+    with open(os.path.join(args.out, "batches.json"), "w") as f:
+        json.dump(batches, f, indent=2)
+
+    guide_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "vision-audit.md")
+    if os.path.isfile(guide_src):
+        shutil.copyfile(guide_src, os.path.join(args.out, "GUIDE.md"))
+
+    print(f"{args.system}: {len(entries)} games, {len(sheets)} sheets, batches={batches}")
+
+
+def resolve_row(info, t_act, g_act):
+    takes = info["takes"]
+    sug_t = info.get("sug_title")
+    sug_s = list(info.get("sug_snaps") or [])
+    if t_act == "=":
+        title = sug_t
+    elif t_act == "-":
+        title = None
+    else:
+        title = takes[ord(t_act) - 65]
+
+    if g_act == "=":
+        snaps = [t for t in sug_s if t != title]
+    elif g_act == "-":
+        snaps = []
+    else:
+        snaps = [takes[ord(c) - 65] for c in g_act if takes[ord(c) - 65] != title]
+    return title, snaps
+
+
+def parse_and_check_tsv(key, lo, hi, picks_path):
+    if not os.path.exists(picks_path):
+        return {}, [f"missing file {picks_path}"], list(range(lo, hi + 1))
+
+    seen = {}
+    errors = []
+    with open(picks_path) as f:
+        for lno, raw in enumerate(f, 1):
+            line = raw.rstrip("\r\n")
+            if not line or line.startswith("#"):
+                continue
+            cols = line.split("\t")
+            if len(cols) != 4:
+                errors.append(f"L{lno}: expected 4 tab-separated cols, got {len(cols)}: {line!r}")
+                continue
+            gnum, t_act, g_act, needs = cols
+            if not gnum.isdigit() or not (lo <= int(gnum) <= hi):
+                errors.append(f"L{lno}: game {gnum!r} out of range [{lo}, {hi}]")
+                continue
+            if gnum in seen:
+                errors.append(f"L{lno}: duplicate game {gnum}")
+                continue
+            if needs not in ("yes", "no"):
+                errors.append(f"L{lno} G{gnum}: invalid needs {needs!r} (expected yes|no)")
+                continue
+
+            info = key[gnum]
+            n = len(info["takes"])
+            if t_act == "=":
+                if not info.get("sug_title"):
+                    errors.append(f"L{lno} G{gnum}: title '=' invalid because no [T] exists")
+                    continue
+                res_t = info["sug_title"]
+            elif t_act == "-":
+                res_t = None
+            elif len(t_act) == 1 and "A" <= t_act <= "Z" and ord(t_act) - 65 < n:
+                res_t = info["takes"][ord(t_act) - 65]
+            else:
+                hi_ch = chr(64 + n) if n else "-"
+                errors.append(f"L{lno} G{gnum}: invalid title {t_act!r} (expected =, -, or A..{hi_ch})")
+                continue
+
+            if g_act == "=":
+                pass
+            elif g_act == "-":
+                pass
+            else:
+                if not (1 <= len(g_act) <= 4):
+                    errors.append(f"L{lno} G{gnum}: gameplay {g_act!r} must be =, -, or 1..4 letters")
+                    continue
+                bad_ch = [c for c in g_act if not ("A" <= c <= "Z") or ord(c) - 65 >= n]
+                if bad_ch:
+                    hi_ch = chr(64 + n) if n else "-"
+                    errors.append(f"L{lno} G{gnum}: invalid gameplay letter(s) {bad_ch} (game has A..{hi_ch})")
+                    continue
+                if len(set(g_act)) != len(g_act):
+                    errors.append(f"L{lno} G{gnum}: duplicate letter in gameplay {g_act!r}")
+                    continue
+                if res_t is not None and any(info["takes"][ord(c) - 65] == res_t for c in g_act):
+                    errors.append(f"L{lno} G{gnum}: gameplay {g_act!r} repeats title {t_act!r}")
+                    continue
+
+            seen[gnum] = (t_act, g_act, needs)
+
+    missing = [i for i in range(lo, hi + 1) if str(i) not in seen]
+    return seen, errors, missing
+
+
+def cmd_lint(args):
+    with open(os.path.join(args.dir, "key.json")) as f:
+        key = json.load(f)
+    with open(os.path.join(args.dir, "batches.json")) as f:
+        binfo = json.load(f)[args.batch]
+    lo, hi = binfo["games"]
+    seen, errors, missing = parse_and_check_tsv(key, lo, hi, args.picks)
+    for e in errors:
+        print("ERR:", e)
+    if missing:
+        print("MISSING:", missing)
+
+    sys_name = key[str(lo)]["sys"] if str(lo) in key else "?"
+    t_chg = sum(1 for t, _, _ in seen.values() if t != "=")
+    g_chg = sum(1 for _, g, _ in seen.values() if g != "=")
+    kept_both = sum(1 for t, g, _ in seen.values() if t == "=" and g == "=")
+    needs_yes = sum(1 for _, _, n in seen.values() if n == "yes")
+    print(
+        f"{sys_name}-{args.batch}: {len(seen)}/{hi - lo + 1} games, {len(errors)} errors, {len(missing)} missing "
+        f"(title_changed={t_chg}, snaps_changed={g_chg}, kept_both={kept_both}, needs_yes={needs_yes})"
+    )
+    sys.exit(0 if (not errors and not missing) else 1)
+
+
+def find_bin(explicit):
+    if explicit:
+        return explicit
+    if os.path.isfile(DEFAULT_BIN) and os.access(DEFAULT_BIN, os.X_OK):
+        return DEFAULT_BIN
+    return "picture-disc"
+
+
+def cmd_apply(args):
+    with open(os.path.join(args.dir, "key.json")) as f:
+        key = json.load(f)
+    all_nums = sorted(int(k) for k in key)
+    merged_picks = {}
+    for p in args.picks:
+        seen, errors, missing_any = parse_and_check_tsv(key, all_nums[0], all_nums[-1], p)
+        if errors:
+            for e in errors:
+                print("ERR:", e, file=sys.stderr)
+            raise SystemExit(1)
+        for gnum, val in seen.items():
+            if gnum in merged_picks:
+                raise SystemExit(f"error: duplicate game {gnum} across picks files")
+            merged_picks[gnum] = val
+
+    missing = [n for n in all_nums if str(n) not in merged_picks]
+    if missing:
+        raise SystemExit(f"error: missing games in picks files: {missing}")
+
+    out_path = args.out or os.path.join(args.work, "suggestions.tsv")
+    day = args.day or datetime.date.today().isoformat()
+    replaced = set()
+    new_rows = []
+    t_chg = g_chg = kept_both = 0
+    needs_list = []
+
+    for n in all_nums:
+        gnum = str(n)
+        info = key[gnum]
+        sys_name, sha = info["sys"], info["sha1"]
+        t_act, g_act, needs = merged_picks[gnum]
+        if t_act != "=":
+            t_chg += 1
+        if g_act != "=":
+            g_chg += 1
+        if t_act == "=" and g_act == "=":
+            kept_both += 1
+        if needs == "yes":
+            needs_list.append((n, sha[:8], info["name"]))
+
+        title, snaps = resolve_row(info, t_act, g_act)
+        replaced.add((sys_name, sha))
+        if title is None:
+            new_rows.append(f"{sys_name}\t{sha}\ttitle\t*\tnone\t\t\t{day}\n")
+        else:
+            new_rows.append(f"{sys_name}\t{sha}\ttitle\t{title}\tbest\t\t\t{day}\n")
+        if not snaps:
+            new_rows.append(f"{sys_name}\t{sha}\tsnap\t*\tnone\t\t\t{day}\n")
+        else:
+            for idx, st in enumerate(snaps, 1):
+                if idx == 1:
+                    ref = "more" if (args.mark_more and needs == "yes") else ""
+                    new_rows.append(f"{sys_name}\t{sha}\tsnap\t{st}\tbest\t\t{ref}\t{day}\n")
+                else:
+                    new_rows.append(f"{sys_name}\t{sha}\tsnap\t{st}\tok\t\t@{idx}\t{day}\n")
+
+    kept_lines = []
+    if args.merge and os.path.isfile(out_path):
+        with open(out_path) as f:
+            for line in f:
+                if not line.strip() or line.startswith("#"):
+                    continue
+                c = line.split("\t")
+                if len(c) >= 2 and (c[0], c[1]) in replaced:
+                    continue
+                kept_lines.append(line if line.endswith("\n") else line + "\n")
+
+    combined = sorted(kept_lines + new_rows)
+    parent = os.path.dirname(os.path.abspath(out_path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(out_path)}.tmp.{os.getpid()}")
+    with open(tmp_path, "w") as f:
+        f.write(VERDICT_HEADER)
+        f.writelines(combined)
+
+    pd_bin = find_bin(args.bin)
+    chk = subprocess.run([pd_bin, "verdicts", "check", tmp_path], capture_output=True, text=True)
+    if chk.returncode != 0:
+        os.remove(tmp_path)
+        print(chk.stdout, chk.stderr, file=sys.stderr)
+        raise SystemExit(chk.returncode)
+
+    os.replace(tmp_path, out_path)
+    print(
+        f"applied {len(all_nums)} games to {out_path}: "
+        f"title_changed={t_chg}, snaps_changed={g_chg}, kept_both={kept_both}, needs_yes={len(needs_list)}"
+    )
+    for n, sha8, name in needs_list:
+        print(f"  needs: G{n} {sha8} {name}")
+
+
+def edit_count(pred, usr):
+    e = 0
+    if (pred["title"] or "*") != (usr["title"] or "*"):
+        e += 1
+    ps, us = set(pred["snaps"]), set(usr["snaps"])
+    e += len(us - ps) + len(ps - us)
+    if ps == us and pred["snaps"] != usr["snaps"]:
+        e += 1
+    return e
+
+
+def cmd_score(args):
+    entries = load_list(args.list)
+    usr = load_picks_tsv(os.path.join(args.work, "verdicts.tsv"))
+    base = load_picks_tsv(args.baseline)
+    aud = load_picks_tsv(args.audited)
+    reviewed = [k for k in entries if k in usr]
+    if not reviewed:
+        raise SystemExit("error: no reviewed entries found in verdicts.tsv")
+
+    print(f"scoring {len(reviewed)}/{len(entries)} reviewed dumps from {args.list}")
+    print(f"{'method':10s} {'zero':>6s} {'z/reord':>7s} {'title':>6s} {'snap':>6s} {'s_set':>6s} {'<=1ed':>6s} {'edits':>6s}")
+    for label, mmap in (("baseline", base), ("audited", aud)):
+        zero = zreord = t_ex = s_ex = ss_ex = le1 = edits = 0
+        for k in reviewed:
+            p = mmap.get(k, {"title": None, "snaps": [], "more": False})
+            u = usr[k]
+            t_ok = (p["title"] or "*") == (u["title"] or "*")
+            s_ok = p["snaps"] == u["snaps"]
+            ss_ok = set(p["snaps"]) == set(u["snaps"])
+            m_ok = bool(p["more"]) == bool(u["more"])
+            ec = edit_count(p, u)
+            zero += int(t_ok and s_ok and m_ok)
+            zreord += int(t_ok and ss_ok and m_ok)
+            t_ex += int(t_ok)
+            s_ex += int(s_ok)
+            ss_ex += int(ss_ok)
+            le1 += int(ec <= 1)
+            edits += ec
+        print(f"{label:10s} {zero:6d} {zreord:7d} {t_ex:6d} {s_ex:6d} {ss_ex:6d} {le1:6d} {edits:6d}")
+
+    t_wins = sum(
+        1
+        for k in reviewed
+        if (aud.get(k, {"title": None})["title"] or "*") == (usr[k]["title"] or "*")
+        and (base.get(k, {"title": None})["title"] or "*") != (usr[k]["title"] or "*")
+    )
+    t_losses = sum(
+        1
+        for k in reviewed
+        if (base.get(k, {"title": None})["title"] or "*") == (usr[k]["title"] or "*")
+        and (aud.get(k, {"title": None})["title"] or "*") != (usr[k]["title"] or "*")
+    )
+    print(f"title wins={t_wins} losses={t_losses}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Vision title and junk-snap auditor for Picture Disc")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_sh = sub.add_parser("sheets", help="generate badged contact sheets")
+    p_sh.add_argument("--work", required=True)
+    p_sh.add_argument("--system", required=True)
+    p_sh.add_argument("--list", required=True)
+    p_sh.add_argument("--out", required=True)
+    p_sh.add_argument("--batches", type=int, default=2)
+    p_sh.add_argument("--cap", type=int, default=16)
+    p_sh.set_defaults(func=cmd_sheets)
+
+    p_ln = sub.add_parser("lint", help="validate an audit picks TSV")
+    p_ln.add_argument("--dir", required=True)
+    p_ln.add_argument("--batch", required=True)
+    p_ln.add_argument("--picks", required=True)
+    p_ln.set_defaults(func=cmd_lint)
+
+    p_ap = sub.add_parser("apply", help="resolve picks TSV(s) into suggestions.tsv")
+    p_ap.add_argument("--dir", required=True)
+    p_ap.add_argument("--picks", nargs="+", required=True)
+    p_ap.add_argument("--work", required=True)
+    p_ap.add_argument("--out")
+    p_ap.add_argument("--merge", action="store_true")
+    p_ap.add_argument("--day")
+    p_ap.add_argument("--mark-more", action="store_true")
+    p_ap.add_argument("--bin")
+    p_ap.set_defaults(func=cmd_apply)
+
+    p_sc = sub.add_parser("score", help="compare baseline vs audited suggestions against verdicts.tsv")
+    p_sc.add_argument("--work", required=True)
+    p_sc.add_argument("--list", required=True)
+    p_sc.add_argument("--baseline", required=True)
+    p_sc.add_argument("--audited", required=True)
+    p_sc.set_defaults(func=cmd_score)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
