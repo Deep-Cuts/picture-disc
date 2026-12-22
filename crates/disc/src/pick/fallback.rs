@@ -261,7 +261,7 @@ pub(super) fn title_fallback(
             .enumerate()
             .filter(|(i, s)| {
                 s.diff <= 0.15
-                    && s.bg < 0.95
+                    && !s.blank()
                     && s.colours >= 2
                     && !takes::mid_transition(samples, *i)
                     && snap_frames.iter().all(|&f| s.frame.abs_diff(f) >= 18)
@@ -280,6 +280,7 @@ pub(super) fn title_fallback(
                 || facts.get("repeats").and_then(Value::as_bool) == Some(false)
                 || takes::known_screen(&facts, screens).is_some()
                 || takes::crack_intro(&facts)
+                || takes::truthy(facts.get("noise"))
             {
                 continue;
             }
@@ -453,21 +454,26 @@ mod tests {
         title_fallback(&mut with_title, &empty, &mut oracle, &[]).expect("ok");
         assert_eq!(with_title.takes[0].id(), "real_t");
 
-        // Source 2 skips crack intro and picks the next distinct settled frame.
+        // Source 2 skips crack intro and noise frames and accepts sparse multicolour frames.
         let samples = vec![
             Sample { frame: 600, bg: 0.5, detail: 0.2, colours: 6, diff: 0.01, sig: vec![1; 10] },
             Sample { frame: 624, bg: 0.5, detail: 0.2, colours: 6, diff: 0.01, sig: vec![2; 10] },
             Sample { frame: 648, bg: 0.5, detail: 0.2, colours: 6, diff: 0.01, sig: vec![3; 10] },
+            Sample { frame: 672, bg: 0.98, detail: 0.02, colours: 8, diff: 0.01, sig: vec![4; 10] },
         ];
         let lines = vec![("walk".into(), Rc::new(samples))];
         let mut intro_facts = Facts::new();
         intro_facts.insert("take".into(), "intro_t".into());
         intro_facts.insert("repeats".into(), true.into());
         intro_facts.insert("words".into(), json!(["CRACKED"]));
+        let mut noise_facts = Facts::new();
+        noise_facts.insert("take".into(), "noise_t".into());
+        noise_facts.insert("repeats".into(), true.into());
+        noise_facts.insert("noise".into(), true.into());
         let mut clean_facts = Facts::new();
         clean_facts.insert("take".into(), "clean_s2".into());
         clean_facts.insert("repeats".into(), true.into());
-        let mut oracle2 = DummyOracle { looks: BTreeMap::from([(624, intro_facts), (648, clean_facts)]) };
+        let mut oracle2 = DummyOracle { looks: BTreeMap::from([(624, intro_facts), (648, noise_facts), (672, clean_facts)]) };
         let mut res2 = Picked { takes: vec![mk_take("snap", "s1", 600, 0, 0.5, 6, 0.2, &[])], ..Picked::default() };
         title_fallback(&mut res2, &lines, &mut oracle2, &[]).expect("ok");
         assert_eq!(res2.takes[0].kind, "title");
