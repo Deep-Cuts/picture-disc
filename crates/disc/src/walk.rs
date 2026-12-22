@@ -288,6 +288,10 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:ctrl", 6),
                 ("k:f5", 6),
                 ("k:f3", 6),
+                ("k:s", 6),
+                ("k:0", 6),
+                ("k:3", 6),
+                ("k:down", 6),
             ])
         }),
         // The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
@@ -313,6 +317,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:a", 6),
                 ("k:2", 6),
                 ("k:7", 6),
+                ("k:s", 6),
+                ("k:3", 6),
             ])
         }),
         // DOS (docs/dos.md): Space and Enter (a title's "press any key", a menu's start), 1 (a
@@ -766,6 +772,10 @@ pub fn typed(mut at: u64, text: &str) -> Vec<Press> {
         if ch == '"' {
             out.push(Press::new(at, "k:shift", 8));
             out.push(Press::new(at + 1, "k:2", 6));
+            at += 1;
+        } else if ch == '?' {
+            out.push(Press::new(at, "k:shift", 8));
+            out.push(Press::new(at + 1, "k:slash", 6));
             at += 1;
         } else {
             let name = match ch {
@@ -1343,8 +1353,10 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let Some(rules) = first["system"].as_str().and_then(walk_of) else { return first };
     let w = &first["walk"];
     let walked = w.as_object().is_some_and(|o| !o.is_empty());
-    if !(first["ok"] == true && walked && !rules.retry.is_empty() && rules.retry_for.contains(&suffix_lower(path).as_str()))
-        || !(!crate::takes::truthy(w.get("ran")) || crate::takes::truthy(w.get("stuck")))
+    let has_snaps = |r: &Value| r["takes"].as_array().is_some_and(|a| a.iter().any(|t| t["kind"] == "snap"));
+    let ext = suffix_lower(path);
+    if !(first["ok"] == true && walked && !rules.retry.is_empty() && rules.retry_for.contains(&ext.as_str()))
+        || !(!crate::takes::truthy(w.get("ran")) || crate::takes::truthy(w.get("stuck")) || (ext == ".m3u" && !has_snaps(&first)))
     {
         return first;
     }
@@ -1359,7 +1371,6 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let _ = std::fs::remove_dir_all(&side);
     let again = capture(&side, seconds + RETRY_SECONDS, &pin);
     let again_walked = again.get("walk").is_some_and(|w| w.as_object().is_some_and(|o| !o.is_empty()));
-    let has_snaps = |r: &Value| r["takes"].as_array().is_some_and(|a| a.iter().any(|t| t["kind"] == "snap"));
     let rank = |r: &Value| (has_snaps(r), further(r));
     let (mut keep, other) = if again["ok"] == true && again_walked && rank(&again) > rank(&first) {
         let _ = std::fs::remove_dir_all(out);

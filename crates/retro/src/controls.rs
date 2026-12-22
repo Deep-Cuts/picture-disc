@@ -42,11 +42,15 @@ pub const BUTTONS: [(&str, u32); 16] = [
 /// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
 /// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
 /// Caps Shift and Symbol Shift in Fuse.
-pub const KEYS: [(&str, u32); 34] = [
+pub const KEYS: [(&str, u32); 38] = [
     ("return", 13),
     ("space", 32),
     ("comma", 44),
+    ("leftbracket", 91),
     ("rightbracket", 93),
+    ("caret", 94),
+    ("backquote", 96),
+    ("tilde", 126),
     ("escape", 27),
     ("backspace", 8),
     ("up", 273),
@@ -78,7 +82,7 @@ pub const KEYS: [(&str, u32); 34] = [
     ("pageup", 280),
     ("pagedown", 281),
 ];
-const SHIFTS: [(&str, u32); 3] = [("shift", 304), ("ctrl", 306), ("alt", 308)];
+const SHIFTS: [(&str, u32); 4] = [("shift", 304), ("rshift", 303), ("ctrl", 306), ("alt", 308)];
 
 /// What a held name stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -171,6 +175,11 @@ mod tests {
         assert_eq!(control("k:s").map(|c| c.id), Some(b's' as u32));
         assert_eq!(control("k:f1").map(|c| c.id), Some(282));
         assert_eq!(control("k:shift").map(|c| c.id), Some(304));
+        assert_eq!(control("k:rshift").map(|c| c.id), Some(303));
+        assert_eq!(control("k:leftbracket").map(|c| c.id), Some(91));
+        assert_eq!(control("k:caret").map(|c| c.id), Some(94));
+        assert_eq!(control("k:backquote").map(|c| c.id), Some(96));
+        assert_eq!(control("k:tilde").map(|c| c.id), Some(126));
         assert_eq!(control("m:click").map(|c| c.id), Some(2));
         assert_eq!(control("m:x12").map(|c| c.id), Some(MOUSE_X));
         assert_eq!(control("m:y-8").map(|c| c.id), Some(MOUSE_Y));

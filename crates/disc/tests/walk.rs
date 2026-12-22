@@ -663,7 +663,9 @@ fn test_a_first_program_basic_cant_run_is_passed_over() {
     assert!(walk::c64_boot("game.d64", &disk(&picture), false).is_none()); // not on the first walk
                                                                            // a name with a key the runner can't type is cut short, unless another file starts so too
     assert_eq!(typed(&[("DATA", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]), loads("4x4*"));
-    assert!(boot(&[("4X4 DATA", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]).is_none());
+    let q_only = boot(&[("4X4 DATA", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]).expect("? wildcard fallback");
+    assert!(q_only.1.windows(2).any(|w| w[0].buttons == "k:shift" && w[1].buttons == "k:slash"));
+    assert!(boot(&[("4X4-OFF ROAD", 0x2000, 500), ("4X4/OFF ROAD", 0x0801, 9000)]).is_none());
     // one that starts itself as it loads, and a disk with nothing BASIC runs
     assert!(boot(&[("AUTO", 0x02A7, 90), ("GAME", 0x0801, 30000)]).is_none());
     assert!(boot(&[("OVER", 0x0400, 5000), ("GAME", 0x0801, 30000)]).is_none());
@@ -1133,5 +1135,25 @@ fn test_walk_again_prefers_report_with_snaps_over_higher_took() {
     let kept = again(&work, first, "game.d64", second, &calls);
     assert_eq!(kept["takes"][0]["take"], "s1");
     assert_eq!(names(&work.join("frames")), ["first.png"]);
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn test_walk_again_retries_m3u_without_snaps_even_when_not_stuck() {
+    let work = scratch("m3u-no-snaps");
+    let calls = Calls::default();
+    let mut first = report(false, 2);
+    first["takes"] = json!([]);
+    let mut second = report(false, 4);
+    second["takes"] = json!([{"kind": "snap", "take": "s1"}]);
+    let kept = again(&work, first, "game.m3u", second, &calls);
+    assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(kept["takes"][0]["take"], "s1");
+
+    let calls2 = Calls::default();
+    let mut d64_first = report(false, 2);
+    d64_first["takes"] = json!([]);
+    again(&work, d64_first, "game.d64", report(false, 4), &calls2);
+    assert_eq!(calls2.borrow().len(), 0);
     let _ = std::fs::remove_dir_all(&work);
 }

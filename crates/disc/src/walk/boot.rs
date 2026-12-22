@@ -144,27 +144,35 @@ fn basic(at: u32, head: &[u8]) -> bool {
 }
 
 /// Names of programs on a game's disk that aren't the game.
-static BESIDE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b"));
+static BESIDE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b| P\.(?:/|\z)"));
 /// Names of a first program that is documentation rather than the game itself.
 static DOC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:INFO|DOCS?|DOX|NOTES?|READ(?:ME)?|INSTR\w*|MANUAL)\b"));
+/// Names of a first BASIC-runnable program that is a standalone picture viewer before the game.
+static PIC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PICS?|PICTURE)\b| P\.(?:/|\z)"));
+
+/// Whether a 1541 `?`-wildcard pattern of the same length matches `candidate`.
+fn matches_1541(pattern: &str, candidate: &str) -> bool {
+    pattern.chars().count() == candidate.chars().count() && pattern.chars().zip(candidate.chars()).all(|(p, c)| p == '?' || p == c)
+}
 
 /// How to start a disk whose first program isn't one BASIC can run, or is clearly a doc/info
-/// viewer sitting in front of a larger game PRG.
+/// or standalone picture viewer sitting in front of a larger game PRG.
 fn runs(data: &[u8], again: bool) -> Option<Booted> {
     let files = d64_files(data);
     let ((first_name, at, size), head) = files.first()?;
-    let doc_first = found(&DOC_FIRST, &upper(first_name));
+    let skip_first = found(&DOC_FIRST, &upper(first_name)) || (basic(*at, head) && found(&PIC_FIRST, &upper(first_name)));
     // Below $0400 it may take over as it loads, and one that loads over BASIC's start is run.
     let over = *at < 0x0801 && at + size > 0x0801;
     if *at < 0x0400 && *size > 0 || over {
         return None;
     }
-    if !doc_first && (!again || basic(*at, head) && *size > 254) {
+    if !skip_first && (!again || basic(*at, head) && *size > 254) {
         return None;
     }
     let games: Vec<usize> = (1..files.len()).filter(|&i| basic(files[i].0 .1, &files[i].1)).collect();
     let beside = |i: &&usize| !found(&BESIDE, &upper(&files[**i].0 .0));
-    let game = if doc_first {
+    let game = if skip_first {
         *games.iter().filter(beside).filter(|&&i| files[i].0 .2 > *size).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i)))?
     } else {
         *games.iter().filter(beside).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or(games.first())?
@@ -174,17 +182,26 @@ fn runs(data: &[u8], again: bool) -> Option<Booted> {
         name.clone()
     } else {
         let prefix: String = name.chars().take_while(|c| typeable(&c.to_string())).collect();
-        if prefix.trim().is_empty() || files[..game].iter().any(|f| f.0 .0.starts_with(&prefix)) {
-            return None;
+        if !prefix.trim().is_empty() && !files[..game].iter().any(|f| f.0 .0.starts_with(&prefix)) {
+            format!("{prefix}*")
+        } else {
+            let pat: String = name.chars().map(|c| if typeable(&c.to_string()) { c } else { '?' }).collect();
+            if !pat.chars().any(|c| c.is_ascii_alphanumeric()) || files[..game].iter().any(|f| matches_1541(&pat, &f.0 .0)) {
+                return None;
+            }
+            pat
         }
-        format!("{prefix}*")
     };
     let load = typed(BOOT, &format!("LOAD\"{typed_name}\",8,1\n"));
     let done = load.last()?.frame;
     // Typed while a slow drive loads, RUN waits in the keyboard's buffer.
     let run = typed(done + 60, "RUN\n");
-    let pins = [("vice_autostart", "disabled"), ("vice_drive_true_emulation", "disabled")];
-    Some((pins.map(|(k, v)| (k.into(), v.into())).to_vec(), load.into_iter().chain(run).collect()))
+    let pins: Vec<(String, String)> = if skip_first {
+        vec![("vice_autostart".into(), "disabled".into())]
+    } else {
+        vec![("vice_autostart".into(), "disabled".into()), ("vice_drive_true_emulation".into(), "disabled".into())]
+    };
+    Some((pins, load.into_iter().chain(run).collect()))
 }
 
 /// How to start a tape image whose first program isn't the game: one of several programs that
@@ -321,5 +338,55 @@ mod tests {
 
         let normal_disk = make_d64(&[("GAME", 0x0801, 2048), ("DATA", 0x0801, 4096)]);
         assert!(c64_boot("game.d64", &normal_disk, false).is_none());
+    }
+
+    #[test]
+    fn c64_boot_skips_pic_first_and_uses_question_wildcards() {
+        let render = |inputs: &[Press]| -> String {
+            let mut out = String::new();
+            let mut i = 0;
+            while i < inputs.len() {
+                if inputs[i].buttons == "k:shift" && i + 1 < inputs.len() {
+                    out.push(match inputs[i + 1].buttons.as_str() {
+                        "k:2" => '"',
+                        "k:slash" => '?',
+                        _ => '#',
+                    });
+                    i += 2;
+                    continue;
+                }
+                let b = &inputs[i].buttons;
+                out.push(match b.as_str() {
+                    "k:space" => ' ',
+                    "k:comma" => ',',
+                    "k:return" => '\n',
+                    "k:rightbracket" => '*',
+                    _ => b.strip_prefix("k:").and_then(|s| s.chars().next()).unwrap_or('#'),
+                });
+                i += 1;
+            }
+            out
+        };
+
+        let plus_disk = make_d64(&[("HERO PIC./3532", 0x0801, 4000), ("HERO+6   /3532", 0x0801, 20000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &plus_disk, false).expect("skip pic first");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"hero?6   ?3532\",8,1\nrun\n");
+
+        let quote_disk = make_d64(&[("SKATE' PIC/3532", 0x0801, 3000), ("SKATE' ++ /3532", 0x0801, 20000)]);
+        let (pins, inputs) = c64_boot("skate.d64", &quote_disk, false).expect("skip pic with quotes");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"skate? ?? ?3532\",8,1\nrun\n");
+
+        let dot_p = make_d64(&[("GAME P.", 0x0801, 3000), ("GAME", 0x0801, 15000)]);
+        let (_, inputs) = c64_boot("game.d64", &dot_p, false).expect("skip trailing P.");
+        assert_eq!(render(&inputs), "load\"game\",8,1\nrun\n");
+
+        let star_disk = make_d64(&[("HERO P./3532", 0x0801, 4000), ("HERO2 +4/3532", 0x0801, 15000)]);
+        let (_, inputs) = c64_boot("hero2.d64", &star_disk, false).expect("prefix wildcard");
+        assert_eq!(render(&inputs), "load\"hero2 *\",8,1\nrun\n");
+
+        let non_basic_pic = make_d64(&[("PIC", 0x6000, 10000), ("GAME", 0x0801, 30000)]);
+        assert!(c64_boot("game.d64", &non_basic_pic, false).is_none());
     }
 }

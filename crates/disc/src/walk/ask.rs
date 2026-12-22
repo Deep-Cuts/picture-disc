@@ -9,7 +9,7 @@ use super::*;
 /// A screen asking for another disk or side: INSERT SIDE 2, PLEASE INSERT DISK B, USE SIDE ONE;
 /// and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK, CHANGE DISK
 /// SIDE (Street Rod).
-const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|TURN TO|FLIP TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
+const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|(?:TURN|FLIP)(?:\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE))?\s+TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
 const DISK_TURNED: &str = r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b|\bCHANGE\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE)\s+SIDE\b|\bCHANGE\s+SIDES?\b";
 static DISK_ASKED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_ASKED}")));
 static DISK_TURNED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_TURNED}")));
@@ -54,12 +54,19 @@ pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize
 static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)|(?<![A-Z])[SJO]/N(?![A-Z])|\([SJO],N\)"));
 static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED|\bNEW GAME\b|\bSTART (?:A )?GAME\b|\bPLAY AGAIN\b|\bPLAY A NEW GAME\b",
+        r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED|\bNEW GAME\b|\bSTART (?:A )?GAME\b|\bPLAY AGAIN\b|\bPLAY A NEW GAME\b|\bNOCHMAL\b",
     )
 });
+static RUN_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"\[?RUN/STOP\]?\s*(?:TO\s+(?:START|PLAY|BEGIN|CONTINUE|EXIT|SKIP|LEAVE)|KEY)"));
 static PRESS_KEY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r#"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
+    re(r#"\b(?:PRESS(?:ING)?|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
 });
+static PRESS_PLUS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PRESS|HIT|PUSH)\s+\+(?=[ .,!:;)\-]|\n?\z)"));
+static PAREN_START: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?:^|[\s(])(?:\(([A-Z0-9])\)|\[([A-Z0-9])\]|([A-Z])=)\s*(?:TO\s+)?(?:START|BEGIN|PLAY\b|COMMENCE|JOUER|SPIELEN|JUGAR|GIOCA)")
+});
+static LETTER_MENU_A: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*A\)\s+\S"));
+static LETTER_MENU_B: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*B\)\s+\S"));
 static BRACKETED: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\(([A-Z0-9])\)|\b([A-Z0-9])\))([A-Z]*)"));
 static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^[ \t]*([A-Z0-9])[ \t]{2,}([A-Z]+)\b"));
 static CARDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -154,6 +161,9 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     if found(&TRAINER_Q, &t) {
         add(&mut out, &[("k:n,k:return", 6), ("k:y,k:return", 6)]);
     }
+    if found(&RUN_STOP, &t) {
+        add(&mut out, &[("k:escape", 6)]);
+    }
     for c in PRESS_KEY.captures_iter(&t).filter_map(Result::ok) {
         let quoted = c.get(1).map_or("", |g| g.as_str());
         let key = c.get(2).map_or("", |g| g.as_str());
@@ -163,6 +173,9 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
         }
         add(&mut out, &[(&format!("k:{}", key.to_lowercase()), 6)]);
     }
+    if !keyboard && found(&PRESS_PLUS, &t) {
+        add(&mut out, &[("k:minus", 6)]);
+    }
     // (J)OYSTICK, or as DOS games often wrote it, K)EYBOARD
     let mut keyed: HashMap<String, String> = HashMap::new();
     let mut bracket_choices: Vec<(String, String)> = Vec::new();
@@ -171,7 +184,7 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
         let rest = c.get(3).map_or("", |g| g.as_str());
         let word = format!("{k}{rest}");
         keyed.insert(word.clone(), k.clone());
-        if rest.len() >= 2 && rest.bytes().all(|b| b.is_ascii_uppercase()) {
+        if (rest.len() >= 2 || word == "GO") && rest.bytes().all(|b| b.is_ascii_uppercase()) {
             bracket_choices.push((word, k));
         }
     }
@@ -191,6 +204,11 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     }
     for c in TO_START.captures_iter(&t).filter_map(Result::ok) {
         add(&mut out, &[(&format!("k:{}", c[1].to_lowercase()), 6)]);
+    }
+    for c in PAREN_START.captures_iter(&t).filter_map(Result::ok) {
+        if let Some(k) = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map(|g| g.as_str()) {
+            add(&mut out, &[(&format!("k:{}", k.to_lowercase()), 6)]);
+        }
     }
     if found(&FIRE, &t) {
         // the C64's port 1 is pad 2
@@ -260,6 +278,9 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
             if !SKIP.contains(&word.as_str()) {
                 add(&mut out, &[(&format!("k:{}", k.to_lowercase()), 6)]);
             }
+        }
+        if out.is_empty() && found(&LETTER_MENU_A, &t) && found(&LETTER_MENU_B, &t) {
+            add(&mut out, &[("k:a", 6), ("k:b", 6)]);
         }
     }
     out
@@ -346,11 +367,11 @@ pub fn is_load_error(text: &str) -> bool {
 /// Whether a screen is a short non-interactive loading/wait banner worth waiting out.
 pub fn loading_wait(text: &str) -> bool {
     let lines: Vec<&str> = py_splitlines(text).into_iter().map(py_strip).filter(|l| !l.is_empty()).collect();
-    if lines.is_empty() || lines.len() > 4 {
+    if lines.is_empty() || lines.len() > 6 {
         return false;
     }
     let letters = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
-    if letters > 60 {
+    if letters > 180 {
         return false;
     }
     let t = spaced(&upper(text));
@@ -358,8 +379,19 @@ pub fn loading_wait(text: &str) -> bool {
     if INTERACTIVE.iter().any(|w| t.contains(w)) {
         return false;
     }
-    const WAIT: [&str; 6] = ["PLEASE WAIT", "NOW LOADING", "LOADING GAME", "DECRUNCHING", "UNPACKING", "LOADING..."];
-    WAIT.iter().any(|w| t.contains(w)) || t.trim() == "LOADING"
+    const WAIT: [&str; 10] = [
+        "PLEASE WAIT",
+        "NOW LOADING",
+        "LOADING GAME",
+        "GAME LOADER",
+        "CREATING GAME",
+        "SORTING DATA",
+        "DECRUNCHING",
+        "UNPACKING",
+        "LOADING...",
+        "LOADING .",
+    ];
+    WAIT.iter().any(|w| t.contains(w)) || (lines.len() <= 4 && letters <= 60 && t.trim() == "LOADING")
 }
 
 #[cfg(test)]
@@ -447,5 +479,38 @@ mod tests {
 
         assert!(prompt_changed("LINE1 [Y/N]", "LINE1 [Y/N]\nLINE2 [Y/N]", &trainer_play, &trainer_play));
         assert!(!prompt_changed("ENTER NAME:", "ENTER NAME:\nAAA", &[], &[]));
+    }
+
+    #[test]
+    fn round8_disk_turn_run_stop_plus_paren_german_and_waits() {
+        let two = vec![String::new(), String::new()];
+        assert_eq!(disk_asked("TURN DISK TO SIDE 2 THEN HIT RETURN.", &two, 1), Some(2));
+        assert_eq!(prompts("TURN DISK TO SIDE 2 THEN HIT RETURN.", &KEYED, false, false, &two, 1)[0].0, "d:2");
+
+        let rs = prompts("[SPACE] TO READ OR [RUN/STOP] TO START\nPRESS [O] TO TOGGLE", &KEYED, false, false, &[], 1);
+        assert_eq!(rs[0].0, "k:escape");
+
+        assert_eq!(prompts("PRESS +", &KEYED, false, false, &[], 1), vec![("k:minus".into(), 6)]);
+        assert!(prompts("PRESS +", &KEYED, true, false, &[], 1).is_empty());
+
+        let pe = prompts("PRESSING 'E'\n(E) START THE GAME", &KEYED, false, false, &[], 1);
+        assert_eq!(pe[0].0, "k:e");
+
+        assert_eq!(prompts("S=START", &KEYED, false, false, &[], 1), vec![("k:s".into(), 6)]);
+
+        let de = prompts("NOCHMAL (J/N)", &KEYED, false, false, &[], 1);
+        assert_eq!(de, vec![("k:j,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
+
+        let go = prompts("G)O ADVENTURING", &KEYED, false, false, &[], 1);
+        assert_eq!(go, vec![("k:g".into(), 6)]);
+
+        let ab = prompts("A) FIRST\nB) SECOND", &KEYED, false, false, &[], 1);
+        assert_eq!(ab, vec![("k:a".into(), 6), ("k:b".into(), 6)]);
+
+        assert!(loading_wait("GAME LOADER\nMAKE SURE ONLY ONE DISK DRIVE"));
+        assert!(loading_wait("NOW CREATING GAME\n12%"));
+        assert!(loading_wait("SORTING DATA - PLEASE WAIT 1-250"));
+        assert!(loading_wait("VERSION 1.1\nLOADING ."));
+        assert!(!loading_wait("LINE1\nLINE2\nLINE3\nLINE4\nLOADING"));
     }
 }
