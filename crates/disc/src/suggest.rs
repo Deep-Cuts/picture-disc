@@ -1,6 +1,6 @@
 //! `picture-disc dev suggest`: deterministic suggestions.tsv generation from capture reports.
 //!
-//! Reads `<work>/reports/<system>/*.json` (post-`capture` and post-`dev more`) and emits a
+//! Reads `<work>/takes/<system>/<xx>/<sha1>.json` (post-`capture` and post-`dev more`) and emits a
 //! validated `suggestions.tsv`. When a dump has fewer than `want` kept gameplay takes and
 //! substitution is enabled (the default), remaining slots are filled with clean rejected
 //! title/story gameplay candidates and alternate title takes ranked richest-first (`detail`).
@@ -197,18 +197,38 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
     out
 }
 
-fn report_paths_for(work: &Path, system: &str, only: &BTreeSet<String>) -> Vec<PathBuf> {
-    let dir = work.join("reports").join(system);
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else { return out };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+/// Parse a `--list` file containing plain SHA-1 lines or `<system>\t<sha1>` review list lines.
+pub fn parse_list(text: &str, system: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if only.is_empty() || only.contains(stem) {
-            out.push(path);
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        match cols.as_slice() {
+            [sha1] => {
+                out.insert((*sha1).to_string());
+            }
+            [sys, sha1, ..] if *sys == system => {
+                out.insert((*sha1).to_string());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn report_paths_for(work: &Path, system: &str, only: &BTreeSet<String>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in std::fs::read_dir(work.join("takes").join(system)).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.extension().is_some_and(|e| e == "json")
+                && (only.is_empty() || p.file_stem().is_some_and(|s| only.contains(&*s.to_string_lossy())))
+            {
+                out.push(p);
+            }
         }
     }
     out.sort();
@@ -219,7 +239,7 @@ fn report_paths_for(work: &Path, system: &str, only: &BTreeSet<String>) -> Vec<P
 pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
     let reports = report_paths_for(&opts.work, &opts.system, &opts.only);
     if reports.is_empty() {
-        eprintln!("dev suggest: no reports found under {}", opts.work.join("reports").join(&opts.system).display());
+        eprintln!("dev suggest: no reports found under {}", opts.work.join("takes").join(&opts.system).display());
         return 2;
     }
 
@@ -472,7 +492,7 @@ mod tests {
     #[test]
     fn suggest_merge_preserves_other_systems_and_dumps() {
         let dir = crate::run::temp_dir("pd-suggest-test-").expect("temp dir");
-        let rep_dir = dir.join("reports").join("c64");
+        let rep_dir = dir.join("takes").join("c64").join(&SHA1[..2]);
         std::fs::create_dir_all(&rep_dir).expect("mkdir");
         let report = json!({
             "ok": true,
@@ -513,5 +533,18 @@ mod tests {
         assert!(merged.iter().any(|v| v.sha1 == SHA1 && v.take == "r_story" && v.r#ref == "@2"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_list_accepts_plain_and_system_tab_sha1_lines() {
+        let text = concat!(
+            "# comment\n",
+            "\n",
+            "0123456789abcdef0123456789abcdef01234567\n",
+            "c64\tfedcba9876543210fedcba9876543210fedcba98\n",
+            "zx\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        );
+        let got = parse_list(text, "c64");
+        assert_eq!(got, BTreeSet::from([SHA1.to_string(), OTHER_SHA1.to_string()]));
     }
 }

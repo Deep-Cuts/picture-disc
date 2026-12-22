@@ -416,7 +416,7 @@ enum Dev {
         /// dumps to include (all reports for --system by default)
         #[arg(value_name = "SHA1")]
         sha1s: Vec<String>,
-        #[arg(long)]
+        #[arg(long, value_parser = system_names())]
         system: String,
         /// file of dump sha1s, one per line
         #[arg(long, value_name = "FILE")]
@@ -1451,7 +1451,7 @@ fn cmd_dev(d: Dev) -> i32 {
         Dev::Suggest { sha1s, system, list, work, out, merge, want, raw } => {
             let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
             match list.as_deref().map(std::fs::read_to_string).transpose() {
-                Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
+                Ok(t) => only.extend(crate::suggest::parse_list(&t.unwrap_or_default(), &system)),
                 Err(e) => {
                     eprintln!("dev suggest: {e}");
                     return 2;
