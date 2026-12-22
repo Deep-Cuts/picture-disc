@@ -1,7 +1,7 @@
 //! Pure-pixel detectors for broken or noisy computer frames (decrunch snow and
 //! C64 BASIC-blue PETSCII garbage screens).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::pixels::Tally;
 
@@ -153,9 +153,45 @@ pub fn c64_petscii_garbage(pixels: &[u32], width: usize, height: usize, glyphs: 
     blues as f64 >= 0.70 * total && b_lb as f64 >= 0.60 * b_total.max(1) as f64 && c_db as f64 >= 0.45 * c_total.max(1) as f64
 }
 
+/// Whether a C64 core area is filled almost entirely by one repeated non-flat 8x8 tile
+/// (for example a uniform repeated-glyph decrunch fill screen).
+pub fn uniform_tile_fill(pixels: &[u32], width: usize, height: usize) -> bool {
+    if width < C64_CORE_W || height < C64_CORE_H || pixels.len() != width * height {
+        return false;
+    }
+    let (cx0, cy0) = ((width - C64_CORE_W) / 2, (height - C64_CORE_H) / 2);
+    let (tc, tr) = (C64_CORE_W / 8, C64_CORE_H / 8);
+    let mut counts: HashMap<u64, (usize, bool)> = HashMap::new();
+    let mut tile = [0u32; 64];
+    for ty in 0..tr {
+        for tx in 0..tc {
+            let mut non_flat = false;
+            let mut first = 0u32;
+            for r in 0..8 {
+                let src = (cy0 + ty * 8 + r) * width + cx0 + tx * 8;
+                let row = &pixels[src..src + 8];
+                tile[r * 8..(r + 1) * 8].copy_from_slice(row);
+                if r == 0 {
+                    first = row[0];
+                }
+                if !non_flat && row.iter().any(|&p| p != first) {
+                    non_flat = true;
+                }
+            }
+            let e = counts.entry(hash_tile(&tile)).or_insert((0, non_flat));
+            e.0 += 1;
+            e.1 |= non_flat;
+        }
+    }
+    counts.len() <= 2 && counts.values().max_by_key(|(n, _)| *n).is_some_and(|&(n, non_flat)| non_flat && n >= (tc * tr * 9) / 10)
+}
+
 /// Whether a rendered native frame is noise or crashed machine garbage for `system`.
 pub fn is_noise(system: &str, pixels: &[u32], width: usize, height: usize, glyphs: usize, letters: usize, colours: usize) -> bool {
-    system == "c64" && (decrunch_snow(pixels, width, height) || c64_petscii_garbage(pixels, width, height, glyphs, letters, colours))
+    system == "c64"
+        && (decrunch_snow(pixels, width, height)
+            || uniform_tile_fill(pixels, width, height)
+            || c64_petscii_garbage(pixels, width, height, glyphs, letters, colours))
 }
 
 /// Uppercase text and collapse runs of 3+ space-separated single ASCII alphanumeric chars per segment.
@@ -253,8 +289,12 @@ pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, fil
         "FLIP THE TAPE",
         "ARRETEZ LA CASSETTE",
         "FERMA IL NASTRO",
+        "DECRUNCHING",
     ];
     if colours <= 4 && letters <= 160 && wait_msg.iter().any(|m| t.contains(m)) {
+        return true;
+    }
+    if colours <= 6 && letters <= 160 && t.contains("CRUNCH") && (t.contains("WAIT") || t.contains("WAS HERE") || t.contains("BY")) {
         return true;
     }
     let again_msg = ["OTRA PARTIDA", "ALTRA PARTITA", "PLAY AGAIN", "ANOTHER GAME", "NOCH EINMAL", "UNE AUTRE PARTIE"];
@@ -335,6 +375,11 @@ pub fn is_title_prompt(
     }
     let bare_presents = bg >= 0.97 && detail < 0.02 && lines <= 3 && filled <= 80 && (t.contains("PRESENTS") || t.contains("PRESENT"));
     if bare_presents {
+        return true;
+    }
+    let freezer =
+        bg >= 0.80 && colours <= 4 && lines <= 4 && (t.contains("ISEPIC") || t.contains("ACTION REPLAY") || t.contains("FINAL CARTRIDGE"));
+    if freezer {
         return true;
     }
     bg >= 0.95
@@ -466,5 +511,32 @@ mod tests {
         // Rich colourful title art that mentions PRESENTS is spared.
         assert!(!is_title_prompt("SYSTEMS PRESENTS...\nBIG GAME\nBY AUTHOR\nCOPYRIGHT 1991", 0.95, 0.038, 16, 94, 192, 55, 4));
         assert!(!is_title_prompt("HERO\nP R E S E N T S", 0.85, 0.08, 12, 30, 200, 12, 2));
+        // Cartridge freezer splash screens.
+        assert!(is_title_prompt("ISEPIC V1.0", 0.90, 0.02, 2, 11, 11, 7, 1));
+        assert!(is_title_prompt("ACTION REPLAY V6", 0.88, 0.02, 3, 16, 16, 12, 1));
+        assert!(!is_title_prompt("BIG GAME\nISEPIC EDITION", 0.60, 0.12, 12, 30, 120, 20, 2));
+    }
+
+    #[test]
+    fn uniform_tile_fill_and_cruncher_wait_filters() {
+        let mut fill = vec![0x6F4F25u32; C64_WIDTH * C64_HEIGHT];
+        for ty in 0..C64_CORE_H / 8 {
+            for tx in 0..C64_CORE_W / 8 {
+                for r in 2..6 {
+                    let y = C64_CORE_Y0 + ty * 8 + r;
+                    let x = C64_CORE_X0 + tx * 8 + 2;
+                    fill[y * C64_WIDTH + x] = 0xFFFFFF;
+                }
+            }
+        }
+        assert!(uniform_tile_fill(&fill, C64_WIDTH, C64_HEIGHT));
+        assert!(is_noise("c64", &fill, C64_WIDTH, C64_HEIGHT, 0, 0, 2));
+
+        let flat = vec![0x6F4F25u32; C64_WIDTH * C64_HEIGHT];
+        assert!(!uniform_tile_fill(&flat, C64_WIDTH, C64_HEIGHT));
+
+        assert!(is_utility_screen("SOME CRUNCHER WAS HERE TO CRUNCH THIS!\nPLEASE WAIT", 0.80, 5, 45, 45, 36, 2));
+        assert!(is_utility_screen("DECRUNCHING...", 0.90, 2, 14, 14, 11, 1));
+        assert!(is_utility_screen("CRUNCHED BY TEAM\nWAIT", 0.85, 6, 20, 20, 17, 2));
     }
 }

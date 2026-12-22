@@ -67,9 +67,15 @@ static PORT_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"PORT\s*(?:1(?!\d)|ONE\b
 static SPACE: LazyLock<Regex> = LazyLock::new(|| re(r"\bSPACE"));
 static RETURN: LazyLock<Regex> = LazyLock::new(|| re(r"\bRETURN\b"));
 static CLICK: LazyLock<Regex> = LazyLock::new(|| re(r"\bCLICK"));
-static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS)\b"));
-static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT"));
-static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b"));
+static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS|NOMBRE)\b"));
+static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT|TECLEE|ESCRIBA|INTRODUCE|DIME"));
+static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b|\bCUANT[OA]S\b"));
+static TRAINER_Q: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(?:UNLIMITED|INFINITE|ENDLESS|INVINCIBLE|IMMORTAL|TRAINER|LEVEL ?SKIP|CHEAT)\b[^\n]*\?"));
+static CASH_BET: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:STARTING CASH|CASH|BET|STAKE|WAGER)\b[^\n]*[?:]"));
+static CHOICE_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:UNO O DOS|JUGADORES|YOUR CHOICE|WHICH LEVEL|NIVEL)\b[^\n]*[?:]"));
+static ZX_INPUT_CURSOR: LazyLock<Regex> = LazyLock::new(|| re(r#"(?:^|\s|")[LC]"?\z"#));
+static LOAD_ERR: LazyLock<Regex> = LazyLock::new(|| re(r"\?LOAD +ERROR|FILE NOT FOUND"));
 static ONE_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*\(?1\)"));
 static NUMBERED: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)\(1\s*-\s*\d\)|\b1\s*-\s*\d\b|^\s*\(?1\s*[.)]"));
 static GO: LazyLock<Regex> = LazyLock::new(|| re(r"\A(?:(?:START|BEGIN|PLAY|COMMENCE)\b.*(?:GAME|PLAY)|START(?=\n?\z))"));
@@ -135,6 +141,9 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
             add(&mut out, &[no, yes]);
         }
     }
+    if found(&TRAINER_Q, &t) {
+        add(&mut out, &[("k:n,k:return", 6), ("k:y,k:return", 6)]);
+    }
     for c in PRESS_KEY.captures_iter(&t).filter_map(Result::ok) {
         let quoted = c.get(1).map_or("", |g| g.as_str());
         let key = c.get(2).map_or("", |g| g.as_str());
@@ -194,7 +203,13 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
         add(&mut out, &[("k:a,k:a,k:a,k:return", 6)]);
     }
     if found(&HOW_MANY, &t) {
-        add(&mut out, &[("k:1,k:0,k:return", 6)]);
+        add(&mut out, &[("k:1,k:0,k:return", 6), ("k:1,k:return", 6)]);
+    }
+    if found(&CASH_BET, &t) {
+        add(&mut out, &[("k:1,k:0,k:0,k:return", 6), ("k:1,k:0,k:return", 6)]);
+    }
+    if found(&CHOICE_ONE, &t) {
+        add(&mut out, &[("k:1,k:return", 6)]);
     }
     if found(&ONE_PAREN, &t) {
         add(&mut out, &[("k:1", 6)]);
@@ -264,6 +279,15 @@ pub fn spectrum(text: &str, asked: Vec<Move>) -> Vec<Move> {
     if found(&ZX_ENTER, &t) {
         out.push(("k:return".into(), 6));
     }
+    if out.is_empty() {
+        let lines: Vec<&str> = py_splitlines(&t).into_iter().map(py_strip).filter(|l| !l.is_empty()).collect();
+        if let Some(&last) = lines.last() {
+            if found(&ZX_INPUT_CURSOR, last) && lines.iter().any(|l| l.contains('?') || l.contains(':')) {
+                out.push(("k:1,k:return".into(), 6));
+                out.push(("k:n,k:return".into(), 6));
+            }
+        }
+    }
     let mut seen: Vec<Move> = Vec::new();
     out.retain(|m| {
         !seen.contains(m) && {
@@ -290,8 +314,32 @@ pub fn prompt_changed(before: &str, after: &str, before_asked: &[Move], after_as
         }
         let ca: Vec<char> = a.chars().filter(|c| !py_space(*c)).collect();
         let cb: Vec<char> = b.chars().filter(|c| !py_space(*c)).collect();
-        ca.iter().zip(&cb).filter(|(x, y)| x != y).count() + ca.len().abs_diff(cb.len()) >= 6
+        ca.iter().zip(&cb).filter(|(x, y)| x != y).count() + ca.len().abs_diff(cb.len()) >= 4
     })
+}
+
+/// Whether a screen's text reports a C64 load error or missing file.
+pub fn is_load_error(text: &str) -> bool {
+    found(&LOAD_ERR, &upper(text))
+}
+
+/// Whether a screen is a short non-interactive loading/wait banner worth waiting out.
+pub fn loading_wait(text: &str) -> bool {
+    let lines: Vec<&str> = py_splitlines(text).into_iter().map(py_strip).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() || lines.len() > 4 {
+        return false;
+    }
+    let letters = text.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    if letters > 60 {
+        return false;
+    }
+    let t = spaced(&upper(text));
+    const INTERACTIVE: [&str; 11] = ["PRESS", "HIT", "KEY", "FIRE", "SPACE", "RETURN", "ENTER", "?", "Y/N", "CLICK", "START"];
+    if INTERACTIVE.iter().any(|w| t.contains(w)) {
+        return false;
+    }
+    const WAIT: [&str; 6] = ["PLEASE WAIT", "NOW LOADING", "LOADING GAME", "DECRUNCHING", "UNPACKING", "LOADING..."];
+    WAIT.iter().any(|w| t.contains(w)) || t.trim() == "LOADING"
 }
 
 #[cfg(test)]
@@ -321,5 +369,42 @@ mod tests {
 
         let adv = prompts("BY AUTHOR (C) 1988\nYOU MAY:\n(C)ONTINUE ONWARDS\n(Q)UIT", &KEYED, false, false, &[], 1);
         assert_eq!(adv, vec![("k:c".into(), 6)]);
+    }
+
+    #[test]
+    fn trainer_spanish_cash_and_input_cursor_prompts() {
+        let tr = prompts("UNLIMITED LIVES ??", &KEYED, false, false, &[], 1);
+        assert_eq!(tr, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+        assert!(prompt_changed("UNLIMITED LIVES ?", "UNLIMITED TIME ?", &tr, &tr));
+        assert!(prompt_changed("UNLIMITED LIVES ??", "UNLIMITED TIME ?", &tr, &tr));
+        assert!(!prompt_changed("SOUND ON", "SOUND OFF", &[], &[]));
+
+        assert_eq!(prompts("TECLEE SU NOMBRE:", &KEYED, false, false, &[], 1), vec![("k:a,k:a,k:a,k:return".into(), 6)]);
+        assert_eq!(
+            prompts("CUANTOS JUGADORES?", &KEYED, false, false, &[], 1),
+            vec![("k:1,k:0,k:return".into(), 6), ("k:1,k:return".into(), 6)]
+        );
+        assert_eq!(prompts("UNO O DOS?", &KEYED, false, false, &[], 1), vec![("k:1,k:return".into(), 6)]);
+        assert_eq!(
+            prompts("STARTING CASH:", &KEYED, false, false, &[], 1),
+            vec![("k:1,k:0,k:0,k:return".into(), 6), ("k:1,k:0,k:return".into(), 6)]
+        );
+
+        let zx_in = spectrum("LEVEL?\nL", prompts("LEVEL?\nL", &KEYED, false, false, &[], 1));
+        assert_eq!(zx_in, vec![("k:1,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
+        let zx_quote = spectrum("GUESS:\n\"C\"", prompts("GUESS:\n\"C\"", &KEYED, false, false, &[], 1));
+        assert_eq!(zx_quote, vec![("k:1,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
+
+        assert!(is_load_error("?LOAD  ERROR IN 0\nREADY."));
+        assert!(is_load_error("FILE NOT FOUND"));
+        assert!(!is_load_error("READY."));
+
+        assert!(loading_wait("LOADING PLEASE WAIT"));
+        assert!(loading_wait("NOW LOADING"));
+        assert!(loading_wait("DECRUNCHING"));
+        assert!(loading_wait("LOADING"));
+        assert!(!loading_wait("LOADING PLEASE WAIT\nPRESS SPACE"));
+        assert!(!loading_wait("LOADING?"));
+        assert!(!loading_wait("LINE1\nLINE2\nLINE3\nLINE4\nLOADING"));
     }
 }

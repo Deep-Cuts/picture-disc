@@ -68,8 +68,8 @@ use crate::pixels::{Grid, Tally};
 
 mod ask;
 mod boot;
-pub use ask::{disk_asked, prompt_changed, prompts, side_number, spectrum};
-pub use boot::{c64_boot, t64_boot, zx_boot};
+pub use ask::{disk_asked, is_load_error, loading_wait, prompt_changed, prompts, side_number, spectrum};
+pub use boot::{c64_boot, d64_id, d64_name, d64_programs, t64_boot, t64_programs, zx_boot, D64_SIZES};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -285,6 +285,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:n", 6),
                 ("k:y", 6),
                 ("2:b", 25),
+                ("k:ctrl", 6),
             ])
         }),
         // The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
@@ -309,6 +310,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:y", 6),
                 ("k:a", 6),
                 ("k:2", 6),
+                ("k:7", 6),
             ])
         }),
         // DOS (docs/dos.md): Space and Enter (a title's "press any key", a menu's start), 1 (a
@@ -718,86 +720,6 @@ pub fn read_text(reader: Reader, ram: Option<&[u8]>, width: usize, height: usize
 
 // -- disks and tapes --------------------------------------------------------------------------
 
-/// A 1541 disk image's sizes: 35 tracks (40 on some), with an error byte a sector on some.
-pub const D64_SIZES: [usize; 4] = [174848, 175531, 196608, 197376];
-
-/// The programs in a .d64's directory, in its order: (name, the address it loads at, how
-/// many bytes it loads), followed along each file's chain of sectors. Empty for an image of
-/// another size.
-pub fn d64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
-    d64_files(data).into_iter().map(|f| f.0).collect()
-}
-
-/// The programs of `d64_programs`, each with the first bytes it loads.
-fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
-    if !D64_SIZES.contains(&data.len()) {
-        return Vec::new();
-    }
-    let mut zones = vec![0usize];
-    zones.extend([21; 17]);
-    zones.extend([19; 7]);
-    zones.extend([18; 6]);
-    zones.extend([17; 10]);
-    let sector = |t: usize, s: usize| -> Option<&[u8]> {
-        if !(1 <= t && t < zones.len()) || s >= zones[t] {
-            return None;
-        }
-        let at = (zones[1..t].iter().sum::<usize>() + s) * 256;
-        (at + 256 <= data.len()).then(|| &data[at..at + 256])
-    };
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let (mut t, mut s) = (18usize, 1usize);
-    while t != 0 && !seen.contains(&(t, s)) {
-        let Some(d) = sector(t, s) else { break };
-        seen.insert((t, s));
-        for e in (0..256).step_by(32) {
-            let entry = &d[e..e + 32];
-            if entry[2] & 0x87 != 0x82 {
-                continue; // not a closed PRG
-            }
-            let name = latin1(rstrip_a0(&entry[5..21]));
-            let (mut size, mut ft, mut fs) = (0usize, entry[3] as usize, entry[4] as usize);
-            let mut chain = std::collections::HashSet::new();
-            let first = sector(ft, fs);
-            while ft != 0 && !chain.contains(&(ft, fs)) {
-                let Some(b) = sector(ft, fs) else { break };
-                chain.insert((ft, fs));
-                size += if b[0] != 0 { 254 } else { (b[1] as usize).saturating_sub(1) };
-                ft = b[0] as usize;
-                fs = b[1] as usize;
-            }
-            if let Some(first) = first {
-                if size >= 2 {
-                    let at = u32::from(first[2]) | u32::from(first[3]) << 8;
-                    out.push(((name, at, (size - 2) as u32), first[4..].to_vec()));
-                }
-            }
-        }
-        t = d[0] as usize;
-        s = d[1] as usize;
-    }
-    out
-}
-
-/// A .d64's own name, from its header: "GAME DISK 2". Empty for an image of another size.
-pub fn d64_name(data: &[u8]) -> String {
-    if !D64_SIZES.contains(&data.len()) {
-        return String::new();
-    }
-    let at = 357 * 256;
-    py_strip(&latin1(rstrip_a0(&data[at + 0x90..at + 0xA0]))).to_string()
-}
-
-/// A .d64's id, the two characters after its name in the header ("S2").
-pub fn d64_id(data: &[u8]) -> String {
-    if !D64_SIZES.contains(&data.len()) {
-        return String::new();
-    }
-    let at = 357 * 256;
-    py_strip(&latin1(&data[at + 0xA2..at + 0xA4])).to_string()
-}
-
 fn side_word(word: &str) -> Option<usize> {
     match word {
         "one" | "i" | "a" => Some(1),
@@ -854,28 +776,6 @@ pub fn typed(mut at: u64, text: &str) -> Vec<Press> {
             out.push(Press::new(at, &name, 6));
         }
         at += 6 + GAP;
-    }
-    out
-}
-
-/// The programs on a .t64 tape image, in its directory's order: (name, the address it loads
-/// at, how many bytes it loads). Empty for bytes that aren't one.
-pub fn t64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
-    if !data.starts_with(b"C64") || data.len() < 64 {
-        return Vec::new();
-    }
-    let count = u16::from_le_bytes([data[34], data[35]]) as usize;
-    let mut out = Vec::new();
-    for i in 0..count {
-        let (a, b) = (64 + 32 * i, 96 + 32 * i);
-        if b > data.len() || data[a] == 0 {
-            continue; // past the end, or a free slot
-        }
-        let entry = &data[a..b];
-        let at = u32::from(u16::from_le_bytes([entry[2], entry[3]]));
-        let end = u32::from(u16::from_le_bytes([entry[4], entry[5]]));
-        let name = latin1(&entry[16..32]);
-        out.push((name.trim_end_matches([' ', '\u{a0}']).to_string(), at, end.wrapping_sub(at) & 0xFFFF));
     }
     out
 }
@@ -937,6 +837,11 @@ pub struct Walker {
     read: bool,
     text: String,
     pub machine_said: bool,
+    load_error: bool,
+    loading_since: Option<u64>,
+    loading_next: u64,
+    disk_probed: bool,
+    pending_probe: Option<Move>,
     pub blank: bool,
     flat: Option<u64>,
     was_flat: Option<u64>,
@@ -1001,6 +906,11 @@ impl Walker {
             read: walk.text.is_some() && look,
             text: String::new(),
             machine_said: false,
+            load_error: false,
+            loading_since: None,
+            loading_next: 0,
+            disk_probed: false,
+            pending_probe: None,
             blank: false,
             flat: None,
             was_flat: None,
@@ -1136,7 +1046,7 @@ impl Walker {
     /// title no key leaves looks the same, and is only walked again for nothing). A walk that
     /// ran out of presses on a still screen isn't stuck.
     pub fn stuck(&self) -> bool {
-        self.machine_said || self.blank || self.frozen
+        self.machine_said || self.load_error || self.blank || self.frozen
     }
 
     /// The report's `walk`: whether it ran, whether it is stuck, and its presses.
@@ -1236,13 +1146,15 @@ impl Walker {
             );
             let now_s = now_text.as_deref().unwrap_or("");
             let check_revert = !self.shown || buttons == "k:n";
+            let self_reverted = !self.shown && !reworded_ && self.same_screen(grid, now_s, &before, &self.text);
             let reverted = check_revert
                 && took
                 && why != "prompt"
-                && self
-                    .visited
-                    .iter()
-                    .any(|(vg, vt)| !self.same_screen(&before, &self.text, vg, vt) && self.same_screen(grid, now_s, vg, vt));
+                && (self_reverted
+                    || self
+                        .visited
+                        .iter()
+                        .any(|(vg, vt)| !self.same_screen(&before, &self.text, vg, vt) && self.same_screen(grid, now_s, vg, vt)));
             if reverted {
                 if self.cycled.len() < 32 && !self.cycled.iter().any(|(cg, cb)| cb == &buttons && differ(&before, cg) <= SETTLED) {
                     self.cycled.push((before.clone(), buttons.clone()));
@@ -1259,6 +1171,11 @@ impl Walker {
                 *self.spent.entry((self.asked.clone(), (buttons, hold))).or_insert(0) += 1;
             } else {
                 self.next = (self.next + 1) % self.moves.len();
+                if self.next == 0 && self.disks.len() >= 2 && self.inserted == 1 && !self.disk_probed && !self.shown && self.text.is_empty()
+                {
+                    self.disk_probed = true;
+                    self.pending_probe = Some(("d:2,k:space".into(), 6));
+                }
             }
             self.before = None;
         }
@@ -1276,6 +1193,22 @@ impl Walker {
         if self.was_flat.is_some_and(|fl| fi - (fl as i64) < self.frames(2.0)) {
             return Vec::new(); // let a screen emerging from a flat load show before pressing
         }
+        if self.loading_since.is_some() && f < self.loading_next {
+            return Vec::new();
+        }
+        self.text = if self.read { text() } else { String::new() };
+        if !self.shown && loading_wait(&self.text) {
+            let since_load = *self.loading_since.get_or_insert(f);
+            if fi - since_load as i64 >= self.frames(LOADING) {
+                self.loading_next = 0;
+            } else {
+                self.loading_next = f + self.frames(2.0).max(1) as u64;
+                return Vec::new();
+            }
+        } else {
+            self.loading_since = None;
+            self.loading_next = 0;
+        }
         let mut why = if settled { "still" } else { "patience" };
         for _ in 0..self.moves.len() {
             let cand = &self.moves[self.next].0;
@@ -1285,11 +1218,17 @@ impl Walker {
             self.next = (self.next + 1) % self.moves.len();
         }
         let (mut buttons, mut hold) = self.moves[self.next].clone();
-        self.text = if self.read { text() } else { String::new() };
         if self.visited.len() < 16 && !self.visited.iter().any(|(vg, vt)| self.same_screen(grid, &self.text, vg, vt)) {
             self.visited.push((grid.clone(), self.text.clone()));
         }
         self.machine_said = machine_text(&self.text, self.said);
+        if !self.shown {
+            if is_load_error(&self.text) {
+                self.load_error = true;
+            } else if !self.text.trim().is_empty() && !self.machine_said && !found(&C64_ERROR, &self.text) {
+                self.load_error = false;
+            }
+        }
         self.asked = self.ask_for(&self.text);
         let mut tries: HashMap<&Move, usize> = HashMap::new();
         for m in &self.asked {
@@ -1299,6 +1238,11 @@ impl Walker {
                 (buttons, hold) = m.clone();
                 why = "prompt";
                 break;
+            }
+        }
+        if why != "prompt" {
+            if let Some(probe) = self.pending_probe.take() {
+                (buttons, hold) = probe;
             }
         }
         let mut made = Vec::new();

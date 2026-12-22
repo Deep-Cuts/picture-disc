@@ -2,6 +2,108 @@
 
 use super::*;
 
+/// A 1541 disk image's sizes: 35 tracks (40 on some), with an error byte a sector on some.
+pub const D64_SIZES: [usize; 4] = [174848, 175531, 196608, 197376];
+
+/// The programs in a .d64's directory, in its order: (name, the address it loads at, how
+/// many bytes it loads), followed along each file's chain of sectors. Empty for an image of
+/// another size.
+pub fn d64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
+    d64_files(data).into_iter().map(|f| f.0).collect()
+}
+
+/// The programs of `d64_programs`, each with the first bytes it loads.
+fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
+    if !D64_SIZES.contains(&data.len()) {
+        return Vec::new();
+    }
+    let mut zones = vec![0usize];
+    zones.extend([21; 17]);
+    zones.extend([19; 7]);
+    zones.extend([18; 6]);
+    zones.extend([17; 10]);
+    let sector = |t: usize, s: usize| -> Option<&[u8]> {
+        if !(1 <= t && t < zones.len()) || s >= zones[t] {
+            return None;
+        }
+        let at = (zones[1..t].iter().sum::<usize>() + s) * 256;
+        (at + 256 <= data.len()).then(|| &data[at..at + 256])
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let (mut t, mut s) = (18usize, 1usize);
+    while t != 0 && !seen.contains(&(t, s)) {
+        let Some(d) = sector(t, s) else { break };
+        seen.insert((t, s));
+        for e in (0..256).step_by(32) {
+            let entry = &d[e..e + 32];
+            if entry[2] & 0x87 != 0x82 {
+                continue; // not a closed PRG
+            }
+            let name = latin1(rstrip_a0(&entry[5..21]));
+            let (mut size, mut ft, mut fs) = (0usize, entry[3] as usize, entry[4] as usize);
+            let mut chain = std::collections::HashSet::new();
+            let first = sector(ft, fs);
+            while ft != 0 && !chain.contains(&(ft, fs)) {
+                let Some(b) = sector(ft, fs) else { break };
+                chain.insert((ft, fs));
+                size += if b[0] != 0 { 254 } else { (b[1] as usize).saturating_sub(1) };
+                ft = b[0] as usize;
+                fs = b[1] as usize;
+            }
+            if let Some(first) = first {
+                if size >= 2 {
+                    let at = u32::from(first[2]) | u32::from(first[3]) << 8;
+                    out.push(((name, at, (size - 2) as u32), first[4..].to_vec()));
+                }
+            }
+        }
+        t = d[0] as usize;
+        s = d[1] as usize;
+    }
+    out
+}
+
+/// A .d64's own name, from its header: "GAME DISK 2". Empty for an image of another size.
+pub fn d64_name(data: &[u8]) -> String {
+    if !D64_SIZES.contains(&data.len()) {
+        return String::new();
+    }
+    let at = 357 * 256;
+    py_strip(&latin1(rstrip_a0(&data[at + 0x90..at + 0xA0]))).to_string()
+}
+
+/// A .d64's id, the two characters after its name in the header ("S2").
+pub fn d64_id(data: &[u8]) -> String {
+    if !D64_SIZES.contains(&data.len()) {
+        return String::new();
+    }
+    let at = 357 * 256;
+    py_strip(&latin1(&data[at + 0xA2..at + 0xA4])).to_string()
+}
+
+/// The programs on a .t64 tape image, in its directory's order: (name, the address it loads
+/// at, how many bytes it loads). Empty for bytes that aren't one.
+pub fn t64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
+    if !data.starts_with(b"C64") || data.len() < 64 {
+        return Vec::new();
+    }
+    let count = u16::from_le_bytes([data[34], data[35]]) as usize;
+    let mut out = Vec::new();
+    for i in 0..count {
+        let (a, b) = (64 + 32 * i, 96 + 32 * i);
+        if b > data.len() || data[a] == 0 {
+            continue; // past the end, or a free slot
+        }
+        let entry = &data[a..b];
+        let at = u32::from(u16::from_le_bytes([entry[2], entry[3]]));
+        let end = u32::from(u16::from_le_bytes([entry[4], entry[5]]));
+        let name = latin1(&entry[16..32]);
+        out.push((name.trim_end_matches([' ', '\u{a0}']).to_string(), at, end.wrapping_sub(at) & 0xFFFF));
+    }
+    out
+}
+
 fn typeable(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ' ')
 }
@@ -27,7 +129,7 @@ pub fn c64_boot(name: &str, data: &[u8], again: bool) -> Option<Booted> {
     let programs = d64_programs(data);
     let first = programs.first()?;
     if first.1 < 0x0400 || first.1 + first.2 <= 0x10000 {
-        return runs(data).filter(|_| again);
+        return runs(data, again);
     }
     let loads = programs[1..].iter().find(|(_, at, size)| at + size <= 0x10000).map(|p| p.0.clone())?;
     if !typeable(&loads) {
@@ -43,23 +145,30 @@ fn basic(at: u32, head: &[u8]) -> bool {
 
 /// Names of programs on a game's disk that aren't the game.
 static BESIDE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b"));
+/// Names of a first program that is documentation rather than the game itself.
+static DOC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:INFO|DOCS?|DOX|NOTES?|READ(?:ME)?|INSTR\w*|MANUAL)\b"));
 
-/// How to start a disk whose first program isn't one BASIC can run, where another is: the first
-/// is data or a line of a decorated directory, and LOAD"*" then RUN leaves READY. None when every
-/// program is like the first. By the directory alone a loader of one block looks the same (Gato's),
-/// so this is for a disk that LOAD"*" got nowhere with, and not on the true 1541 it is otherwise
-/// walked again with: what ails it isn't the drive.
-fn runs(data: &[u8]) -> Option<Booted> {
+/// How to start a disk whose first program isn't one BASIC can run, or is clearly a doc/info
+/// viewer sitting in front of a larger game PRG.
+fn runs(data: &[u8], again: bool) -> Option<Booted> {
     let files = d64_files(data);
-    let ((_, at, size), head) = files.first()?;
+    let ((first_name, at, size), head) = files.first()?;
+    let doc_first = found(&DOC_FIRST, &upper(first_name));
     // Below $0400 it may take over as it loads, and one that loads over BASIC's start is run.
     let over = *at < 0x0801 && at + size > 0x0801;
-    if *at < 0x0400 && *size > 0 || over || basic(*at, head) && *size > 254 {
+    if *at < 0x0400 && *size > 0 || over {
+        return None;
+    }
+    if !doc_first && (!again || basic(*at, head) && *size > 254) {
         return None;
     }
     let games: Vec<usize> = (1..files.len()).filter(|&i| basic(files[i].0 .1, &files[i].1)).collect();
     let beside = |i: &&usize| !found(&BESIDE, &upper(&files[**i].0 .0));
-    let game = *games.iter().filter(beside).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or(games.first())?;
+    let game = if doc_first {
+        *games.iter().filter(beside).filter(|&&i| files[i].0 .2 > *size).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i)))?
+    } else {
+        *games.iter().filter(beside).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or(games.first())?
+    };
     let name = &files[game].0 .0;
     let typed_name = if typeable(name) && name.len() < 16 {
         name.clone()
@@ -135,5 +244,82 @@ mod tests {
         assert_eq!(got.0, vec![("fuse_machine".to_string(), "Spectrum 128K".to_string())]);
         assert!(zx_boot("Adventure (1991)(Author).tap", &[], false).is_none());
         assert!(zx_boot("Snapshot (128k).sna", &[], false).is_none());
+    }
+
+    fn make_d64(files: &[(&str, usize, usize)]) -> Vec<u8> {
+        let mut zones = vec![0usize];
+        zones.extend([21; 17]);
+        zones.extend([19; 7]);
+        zones.extend([18; 6]);
+        zones.extend([17; 10]);
+        let off = |t: usize, s: usize| (zones[1..t].iter().sum::<usize>() + s) * 256;
+        let mut img = vec![0u8; D64_SIZES[0]];
+        let (mut nt, mut ns) = (1usize, 0usize);
+        for (i, (name, at, size)) in files.iter().enumerate() {
+            let entry = off(18, 1) + i * 32;
+            img[entry + 2] = 0x82;
+            img[entry + 3] = nt as u8;
+            img[entry + 4] = ns as u8;
+            let bytes = name.as_bytes();
+            img[entry + 5..entry + 21].fill(0xA0);
+            img[entry + 5..entry + 5 + bytes.len().min(16)].copy_from_slice(&bytes[..bytes.len().min(16)]);
+            let mut left = size + 2;
+            let mut first = true;
+            while left > 0 {
+                let pos = off(nt, ns);
+                let chunk = left.min(254);
+                let mut payload = vec![0u8; chunk];
+                if first {
+                    payload[0] = (at & 0xFF) as u8;
+                    payload[1] = (at >> 8) as u8;
+                    if chunk > 4 {
+                        payload[2] = 0x10;
+                        payload[3] = 0x08;
+                        payload[4] = 0x00;
+                        payload[5] = 0x00;
+                        if chunk > 6 {
+                            payload[6] = 0x9E;
+                        }
+                    }
+                    first = false;
+                }
+                left -= chunk;
+                if left > 0 {
+                    let (mut tt, mut ts) = (nt, ns + 1);
+                    if ts >= zones[tt] {
+                        tt += 1;
+                        ts = 0;
+                    }
+                    img[pos] = tt as u8;
+                    img[pos + 1] = ts as u8;
+                    img[pos + 2..pos + 2 + chunk].copy_from_slice(&payload);
+                    nt = tt;
+                    ns = ts;
+                } else {
+                    img[pos] = 0;
+                    img[pos + 1] = (chunk + 1) as u8;
+                    img[pos + 2..pos + 2 + chunk].copy_from_slice(&payload);
+                    ns += 1;
+                    if ns >= zones[nt] {
+                        nt += 1;
+                        ns = 0;
+                    }
+                }
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn c64_boot_skips_doc_first_disk_on_first_walk() {
+        let doc_disk = make_d64(&[("(INFO)GAME", 0x0801, 512), ("GAME", 0x0801, 2048)]);
+        let (pins, inputs) = c64_boot("game.d64", &doc_disk, false).expect("skip doc first");
+        assert!(pins.contains(&("vice_autostart".to_string(), "disabled".to_string())));
+        let typed_keys: String = inputs.iter().map(|p| p.buttons.as_str()).collect::<Vec<_>>().join(",");
+        assert!(typed_keys.contains("k:g,k:a,k:m,k:e"), "got {typed_keys}");
+        assert!(typed_keys.ends_with("k:r,k:u,k:n,k:return"), "got {typed_keys}");
+
+        let normal_disk = make_d64(&[("GAME", 0x0801, 2048), ("DATA", 0x0801, 4096)]);
+        assert!(c64_boot("game.d64", &normal_disk, false).is_none());
     }
 }

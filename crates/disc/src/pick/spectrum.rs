@@ -280,6 +280,11 @@ fn answers(text: &str) -> Vec<Move> {
         out.push("al".into());
     }
     for c in RANGE.captures_iter(&asked).filter_map(Result::ok) {
+        if let (Ok(lo), Ok(hi)) = (c[1].parse::<u32>(), c[2].parse::<u32>()) {
+            if lo <= 1 && hi >= 4 {
+                out.push(hi.min(4).to_string());
+            }
+        }
         out.extend([c[1].to_string(), c[2].to_string()]);
     }
     for c in LISTED.captures_iter(&said).filter_map(Result::ok).take(6) {
@@ -794,5 +799,13 @@ mod tests {
         assert!(edits(6));
         // A question's INPUT gets the letter.
         assert!(!edits(1));
+    }
+
+    #[test]
+    fn range_answer_prefers_mid_value_before_one() {
+        let got = answers("CUANTOS DIGITOS (1 A 9)?");
+        assert_eq!(got[0].0, format!("{EDIT},k:4,k:return"));
+        assert_eq!(got[1].0, format!("{EDIT},k:1,k:return"));
+        assert_eq!(got[2].0, format!("{EDIT},k:9,k:return"));
     }
 }
