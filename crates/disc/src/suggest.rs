@@ -73,7 +73,46 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
         .collect();
     title_items.sort_by_key(|(rank, _)| *rank);
 
-    let title_id = title_items.iter().find_map(|(_, t)| t["take"].as_str().filter(|s| !s.is_empty()).map(String::from));
+    let mut title_id = title_items.iter().find_map(|(_, t)| t["take"].as_str().filter(|s| !s.is_empty()).map(String::from));
+
+    let mut snap_items: Vec<(u64, &Value)> = takes_arr
+        .iter()
+        .filter(|t| t["kind"].as_str() == Some("snap") && is_clean_facts(&t["facts"]))
+        .map(|t| (t["rank"].as_u64().unwrap_or(u64::MAX), t))
+        .collect();
+    snap_items.sort_by_key(|(rank, _)| *rank);
+
+    if title_id.is_none() && substitute {
+        let mut dup_cands: Vec<(f64, f64, u64, String)> = Vec::new();
+        for r in rejects_arr {
+            if r["kind"].as_str() != Some("snap") {
+                continue;
+            }
+            let Some(id) = r["take"].as_str().filter(|s| !s.is_empty()) else { continue };
+            if sorted_reasons(r).as_slice() != ["duplicate"] {
+                continue;
+            }
+            let facts = &r["facts"];
+            if !is_clean_facts(facts) {
+                continue;
+            }
+            let bg = metric(facts, "bg", 1.0);
+            let detail = metric(facts, "detail", 0.0);
+            let colours = metric(facts, "colours", 0.0);
+            if bg < 0.90 && detail >= 0.025 && colours >= 2.0 {
+                let score = r["score"].as_f64().unwrap_or(0.0);
+                let frame = r["frame"].as_u64().unwrap_or(u64::MAX);
+                dup_cands.push((detail, score, frame, id.to_string()));
+            }
+        }
+        dup_cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
+        title_id = dup_cands
+            .into_iter()
+            .next()
+            .map(|(_, _, _, id)| id)
+            .or_else(|| snap_items.get(want).and_then(|(_, t)| t["take"].as_str().filter(|s| !s.is_empty()).map(String::from)))
+            .or_else(|| snap_items.first().and_then(|(_, t)| t["take"].as_str().filter(|s| !s.is_empty()).map(String::from)));
+    }
 
     let mut out = Vec::new();
     let mut used: BTreeSet<String> = BTreeSet::new();
@@ -86,13 +125,6 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
             out.push(verdict(system, sha1, "title", "*", "none", "", day));
         }
     }
-
-    let mut snap_items: Vec<(u64, &Value)> = takes_arr
-        .iter()
-        .filter(|t| t["kind"].as_str() == Some("snap") && is_clean_facts(&t["facts"]))
-        .map(|t| (t["rank"].as_u64().unwrap_or(u64::MAX), t))
-        .collect();
-    snap_items.sort_by_key(|(rank, _)| *rank);
 
     let mut snaps: Vec<String> = Vec::new();
     for (_, t) in snap_items {
@@ -546,5 +578,49 @@ mod tests {
         );
         let got = parse_list(text, "c64");
         assert_eq!(got, BTreeSet::from([SHA1.to_string(), OTHER_SHA1.to_string()]));
+    }
+
+    #[test]
+    fn no_title_falls_back_to_duplicate_or_gameplay_snap() {
+        let with_dup = json!({
+            "ok": true,
+            "takes": [
+                item("snap", "s1", 1, 200, &[], 0.5, 0.2, 8),
+                item("snap", "s2", 2, 250, &[], 0.5, 0.2, 8),
+                item("snap", "s3", 3, 300, &[], 0.5, 0.2, 8),
+                item("snap", "s4", 4, 350, &[], 0.5, 0.2, 8),
+            ],
+            "rejects": [
+                item("snap", "d_low", 0, 120, &["duplicate"], 0.6, 0.08, 4),
+                item("snap", "d_hi", 0, 150, &["duplicate"], 0.5, 0.25, 8),
+            ]
+        });
+        let lines_dup = suggest_report(&with_dup, "zx", SHA1, 4, true, DAY);
+        let t_dup: Vec<&str> = lines_dup.iter().filter(|v| v.kind == "title").map(|v| v.take.as_str()).collect();
+        assert_eq!(t_dup, ["d_hi"]);
+        assert_eq!(snap_picks(&lines_dup), [("s1", "best", ""), ("s2", "ok", "@2"), ("s3", "ok", "@3"), ("s4", "ok", "@4")]);
+        assert!(verdicts::check(&lines_dup, Some("zx")).is_empty());
+
+        let no_dup = json!({
+            "ok": true,
+            "takes": [
+                item("snap", "s1", 1, 200, &[], 0.5, 0.2, 8),
+                item("snap", "s2", 2, 250, &[], 0.5, 0.2, 8),
+                item("snap", "s3", 3, 300, &[], 0.5, 0.2, 8),
+                item("snap", "s4", 4, 350, &[], 0.5, 0.2, 8),
+            ],
+            "rejects": []
+        });
+        let lines_nodup = suggest_report(&no_dup, "c64", SHA1, 4, true, DAY);
+        let t_nodup: Vec<&str> = lines_nodup.iter().filter(|v| v.kind == "title").map(|v| v.take.as_str()).collect();
+        assert_eq!(t_nodup, ["s1"]);
+        assert_eq!(snap_picks(&lines_nodup), [("s2", "best", ""), ("s3", "ok", "@2"), ("s4", "ok", "@3")]);
+        assert!(verdicts::check(&lines_nodup, Some("c64")).is_empty());
+
+        let lines_raw = suggest_report(&with_dup, "zx", SHA1, 4, false, DAY);
+        let t_raw: Vec<(&str, &str)> =
+            lines_raw.iter().filter(|v| v.kind == "title").map(|v| (v.take.as_str(), v.verdict.as_str())).collect();
+        assert_eq!(t_raw, [("*", "none")]);
+        assert_eq!(snap_picks(&lines_raw), [("s1", "best", ""), ("s2", "ok", "@2"), ("s3", "ok", "@3"), ("s4", "ok", "@4")]);
     }
 }

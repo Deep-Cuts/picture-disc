@@ -39,7 +39,7 @@ Always inspect `[T]` strictly by eye; never rubber-stamp bad rule picks.
 
 1. Pick the best complete, un-faded title screen or loading art showing the game's name as a logo matching the filename in the blue header bar (not a cracker crew logo or another game).
 2. If no logo exists, pick a clean named menu, credits page, or key art (NOT a dense plain-text wall of controls/instructions or a `Y/N` prompt).
-3. If neither exists (for example, a snapshot starting straight in play, or only a plain-text instructions wall before play), promote a clean, representative opening gameplay frame to Title. Write `-` only if every single picture is junk.
+3. When no real title screen is possible (for example, a snapshot starting straight in play, or only a plain-text instructions wall before play), **any clean gameplay image (including a duplicate gameplay image from `[G-alt]` or `[rej]`) is fine for Title**. Prefer a clean duplicate or extra gameplay frame from `[G-alt]` or `[rej]` for Title when available so Gameplay can still keep 4 images; otherwise promote a clean representative opening gameplay frame (such as `[G1]`) to Title and pad Gameplay up to 4 from remaining clean frames if available. Never leave Title as `-` when clean gameplay frames exist; write `-` only if every single picture is junk.
 4. **Never replace clean gameplay with a bare keyboard/joystick controls diagram or a copyright-only box** unless the screen displays a true game title logo.
 5. Write `=` when `[T]` is already the best available Title.
 

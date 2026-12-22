@@ -269,7 +269,7 @@ pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, fil
         return false;
     }
     let t = normalize_text(text);
-    if walk_input_garbage(&t) {
+    if colours <= 4 && bg >= 0.75 && walk_input_garbage(&t) {
         return true;
     }
     let wait_msg = [
@@ -487,6 +487,8 @@ mod tests {
         assert!(is_utility_screen("10nL", 0.90, 2, 4, 4, 2, 1));
         assert!(is_utility_screen("ENTER NAME: PPQQPPPAAOOOPPQQ", 0.90, 2, 28, 28, 25, 1));
         assert!(!is_utility_screen("ENTER NAME: AAQQOOBB", 0.90, 2, 20, 20, 18, 1));
+        // Colourful custom-charset screens whose RAM bytes look like Q/A/O/P are spared.
+        assert!(!is_utility_screen("QQQQAAAAOOOOPPPP", 0.57, 11, 354, 1025, 7, 1));
     }
 
     #[test]
