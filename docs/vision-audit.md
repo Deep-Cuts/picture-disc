@@ -30,7 +30,7 @@ Examples:
 
 - `<title_action>`: `=` to keep `[T]` (only valid when `[T]` exists), a single letter `A`..`P` to replace Title, or `-` only if every picture is junk.
 - `<snap_action>`: `=` to keep `[G1]`..`[G4]` in order (if you promoted one of `[G1]`..`[G4]` to Title, `=` drops it from Gameplay automatically without reshuffling the rest), 1 to 4 distinct letters `A`..`P` with no separator, or `-` for none.
-- `<needs>`: `yes` when none of the resulting gameplay picks shows real play (or gameplay is `-`), else `no`.
+- `<needs>`: `yes` whenever none of the chosen Gameplay images shows real active play (even if story/intro art or menus were used to fill Gameplay slots, or Gameplay is `-`), else `no`.
 - Never repeat the resolved Title letter inside `<snap_action>`.
 
 ## Title rules
@@ -45,11 +45,15 @@ Always inspect `[T]` strictly by eye; never rubber-stamp bad rule picks.
 
 ## Gameplay rules (conservative junk-snap audit)
 
-**Default is `=`.** Do NOT swap or reorder already-good `[G1]`..`[G4]` gameplay frames just to pick a slightly different moment of the same scene.
+Target **4 images** in Gameplay whenever 4 distinct clean frames exist.
 
-Override `<snap_action>` with explicit letters ONLY when:
+**Default is `=`.** When 4 good, distinct gameplay frames are already picked, do NOT swap or reorder `[G1]`..`[G4]` just to pick a slightly different moment of the same scene.
+
+Override `<snap_action>` with explicit letters when:
 1. One or more of `[G1]`..`[G4]` is genuinely broken or junk: completely black/empty frame, cracker intro, trainer menu, BASIC listing or error footer, `LOADING` banner, half-drawn/garbled screen, or identical duplicate.
-2. Fewer than 4 gameplay picks are currently set and clearly distinct, clean gameplay or in-game screens sit in `[G-alt]` or `[rej]`.
+2. Fewer than 4 Gameplay images are currently set (including when promoting one of `[G1]`..`[G4]` to Title reduces the count below 4) and distinct, clean frames sit in `[G-alt]` or `[rej]`: prefer distinct real gameplay frames first, and when shy on gameplay, pad remaining slots up to 4 with clean distinct in-game screens (menus, maps, selects, high scores) or **story/intro art pictures**.
+
+**Story pictures can pad Gameplay when shy on real play, but do NOT qualify as gameplay.** If none of the chosen Gameplay images shows real active play, set `<needs>` to `yes`.
 
 ## Never Title, Never Gameplay
 

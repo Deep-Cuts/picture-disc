@@ -51,11 +51,12 @@ def load_picks_tsv(path):
             c = (line.rstrip("\n").split("\t") + [""] * 8)[:8]
             k = (c[0], c[1])
             kind, take, verdict, ref = c[2], c[3], c[4], c[6]
+            entry = m[k]
             if kind == "title":
                 if verdict == "best" and take != "*":
-                    m[k]["title"] = take
+                    entry["title"] = take
                 if "more" in ref.split():
-                    m[k]["more"] = True
+                    entry["more"] = True
             elif kind == "snap":
                 if verdict in ("best", "ok") and take != "*":
                     order = 1
@@ -64,9 +65,9 @@ def load_picks_tsv(path):
                             if w.startswith("@") and w[1:].isdigit():
                                 order = int(w[1:])
                                 break
-                    m[k]["snaps"].append((order, take))
+                    entry["snaps"].append((order, take))
                 if "more" in ref.split():
-                    m[k]["more"] = True
+                    entry["more"] = True
     out = {}
     for k, d in m.items():
         out[k] = {
