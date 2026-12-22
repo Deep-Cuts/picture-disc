@@ -209,12 +209,33 @@ pub fn normalize_text(text: &str) -> String {
     out_lines.join(" ")
 }
 
+fn walk_input_garbage(t: &str) -> bool {
+    if t.contains("10NYA") || t.contains("10?NYA") || t.contains("10NL") {
+        return true;
+    }
+    let mut run = 0usize;
+    for b in t.bytes() {
+        if matches!(b, b'Q' | b'A' | b'O' | b'P') {
+            run += 1;
+            if run >= 12 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
 /// Whether a frame is a sparse wait/stop-tape or play-again utility prompt screen.
 pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, filled: usize, letters: usize, lines: usize) -> bool {
     if text.trim().is_empty() {
         return false;
     }
     let t = normalize_text(text);
+    if walk_input_garbage(&t) {
+        return true;
+    }
     let wait_msg = [
         "PLEASE WAIT",
         "STOP YOUR CASSETTE",
@@ -224,16 +245,23 @@ pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, fil
         "PARA LA CINTA",
         "PARAR LA CINTA",
         "DETENGA LA CINTA",
+        "PARA EL CASETTE",
+        "PARA EL CASSETTE",
+        "TURN TAPE TO SIDE",
+        "TURN THE TAPE",
+        "TURN CASSETTE",
+        "FLIP THE TAPE",
         "ARRETEZ LA CASSETTE",
         "FERMA IL NASTRO",
     ];
     if colours <= 4 && letters <= 160 && wait_msg.iter().any(|m| t.contains(m)) {
         return true;
     }
-    let again_msg = ["OTRA PARTIDA", "ALTRA PARTITA", "PLAY AGAIN", "ANOTHER GAME", "TRY AGAIN", "NOCH EINMAL", "UNE AUTRE PARTIE"];
+    let again_msg = ["OTRA PARTIDA", "ALTRA PARTITA", "PLAY AGAIN", "ANOTHER GAME", "NOCH EINMAL", "UNE AUTRE PARTIE"];
+    let short_try_again = t.contains("TRY AGAIN") && !t.contains("COMMAND") && !t.contains("UNDERSTAND") && lines <= 4;
     let text_dominated =
         (colours <= 4 && bg >= 0.85 && filled > 0 && glyphs * 2 >= filled) || (colours <= 3 && lines <= 7 && letters <= 140);
-    text_dominated && again_msg.iter().any(|m| t.contains(m))
+    text_dominated && (again_msg.iter().any(|m| t.contains(m)) || short_try_again)
 }
 
 /// Whether a frame is a boilerplate prompt/splash that should not be picked as a title.
@@ -257,9 +285,33 @@ pub fn is_title_prompt(
         && lines <= 4
         && filled > 0
         && glyphs * 10 >= filled * 7
-        && t.contains("INSTRUCT")
-        && (t.contains("Y/N") || t.contains("J/N") || t.contains("S/N") || t.contains("YES OR NO"));
+        && ((t.contains("INSTRUCT") && (t.contains("Y/N") || t.contains("J/N") || t.contains("S/N") || t.contains("YES OR NO")))
+            || t.contains("DO YOU WANT INSTRUCTIONS")
+            || t.contains("DO YOU REQUIRE INSTRUCTIONS")
+            || t.contains("WOULD YOU LIKE INSTRUCTIONS")
+            || t.contains("NEED INSTRUCTIONS"));
     if instr_yn {
+        return true;
+    }
+    let joy_kbd = bg >= 0.85
+        && colours <= 4
+        && detail < 0.05
+        && lines <= 6
+        && filled > 0
+        && glyphs * 10 >= filled * 5
+        && t.contains("JOYSTICK")
+        && t.contains("KEYBOARD")
+        && (t.contains("OPTIONS") || t.contains("SELECT") || t.contains("DEFINE KEYS") || t.contains("J/K") || t.contains("?"));
+    if joy_kbd {
+        return true;
+    }
+    let drive_choice = lines <= 4 && t.contains("1 DRIVE") && t.contains("2 DRIVE");
+    if drive_choice {
+        return true;
+    }
+    let legal_warning =
+        bg >= 0.70 && colours <= 4 && t.contains("COPYRIGHT WARNING") && (t.contains("COPYING") || t.contains("PROHIBITED"));
+    if legal_warning {
         return true;
     }
     let object_page = bg >= 0.85
@@ -377,12 +429,34 @@ mod tests {
         assert!(!is_utility_screen("PLEASE WAIT", 0.50, 8, 10, 100, 10, 1));
         assert!(!is_utility_screen("PRESS FIRE TO START", 0.90, 2, 20, 20, 16, 1));
         assert!(!is_utility_screen("   ", 0.99, 2, 0, 0, 0, 0));
+        // Spanish cassette and flip-tape prompts.
+        assert!(is_utility_screen("PARA EL CASETTE", 0.92, 2, 15, 15, 13, 1));
+        assert!(is_utility_screen("PARA EL CASSETTE", 0.92, 2, 16, 16, 14, 1));
+        assert!(is_utility_screen("TURN TAPE TO SIDE B", 0.92, 2, 19, 19, 16, 1));
+        assert!(is_utility_screen("FLIP THE TAPE", 0.92, 2, 13, 13, 11, 1));
+        // Adventure parser responses mentioning TRY AGAIN are spared.
+        assert!(!is_utility_screen("I DON'T UNDERSTAND THAT COMMAND\nTRY AGAIN", 0.90, 2, 40, 40, 34, 2));
+        assert!(!is_utility_screen("TRY AGAIN\nLINE 2\nLINE 3\nLINE 4\nLINE 5", 0.90, 2, 40, 40, 30, 5));
+        // Walk-typed garbage echoed into BASIC INPUT or name fields.
+        assert!(is_utility_screen("10nya2", 0.90, 2, 6, 6, 3, 1));
+        assert!(is_utility_screen("10nL", 0.90, 2, 4, 4, 2, 1));
+        assert!(is_utility_screen("ENTER NAME: PPQQPPPAAOOOPPQQ", 0.90, 2, 28, 28, 25, 1));
+        assert!(!is_utility_screen("ENTER NAME: AAQQOOBB", 0.90, 2, 20, 20, 18, 1));
     }
 
     #[test]
     fn title_prompt_catches_boilerplate_and_spares_rich_titles() {
         assert!(is_title_prompt("Instructionen (j/n)", 0.91, 0.01, 3, 19, 19, 18, 1));
         assert!(is_title_prompt("Instructions (Y/N)?", 0.90, 0.01, 2, 18, 18, 15, 1));
+        assert!(is_title_prompt("DO YOU WANT INSTRUCTIONS", 0.90, 0.02, 2, 24, 24, 21, 1));
+        assert!(is_title_prompt("DO YOU REQUIRE INSTRUCTIONS", 0.90, 0.02, 2, 27, 27, 24, 1));
+        assert!(is_title_prompt("WOULD YOU LIKE INSTRUCTIONS", 0.90, 0.02, 2, 27, 27, 24, 1));
+        assert!(is_title_prompt("NEED INSTRUCTIONS", 0.90, 0.02, 2, 17, 17, 16, 1));
+        assert!(is_title_prompt("1. JOYSTICK\n2. KEYBOARD\nSELECT OPTION", 0.90, 0.02, 3, 30, 40, 25, 3));
+        assert!(!is_title_prompt("BIG GAME\nJOYSTICK OR KEYBOARD\nSELECT", 0.60, 0.12, 12, 30, 120, 25, 3));
+        assert!(is_title_prompt("SELECT:\n1 DRIVE\n2 DRIVE", 0.90, 0.02, 2, 20, 20, 16, 3));
+        assert!(is_title_prompt("COPYRIGHT WARNING\nUNAUTHORISED COPYING PROHIBITED", 0.85, 0.04, 2, 40, 40, 35, 2));
+        assert!(!is_title_prompt("BIG GAME\nCOPYRIGHT 1986", 0.85, 0.04, 2, 20, 20, 16, 2));
         assert!(is_title_prompt("The object of the game\nis to win", 0.92, 0.02, 2, 67, 67, 58, 4));
         assert!(is_title_prompt("Press C to continue", 0.92, 0.02, 2, 19, 19, 16, 1));
         assert!(!is_title_prompt("Press C to continue", 0.92, 0.02, 3, 19, 19, 16, 1));

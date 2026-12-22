@@ -47,7 +47,7 @@ const LET_GO: u64 = 6;
 const DEAD_GAP: u64 = 2;
 
 /// Strings that mark a non-gameplay end screen, score table, or prompt.
-const END_MARKERS: [&str; 18] = [
+const END_MARKERS: [&str; 23] = [
     "GAME OVER",
     "HIGH SCORE",
     "HI SCORE",
@@ -63,6 +63,11 @@ const END_MARKERS: [&str; 18] = [
     "NOCH EINMAL",
     "PLEASE WAIT",
     "PARA LA CINTA",
+    "PARA EL CASETTE",
+    "PARA EL CASSETTE",
+    "TURN TAPE TO SIDE",
+    "TURN THE TAPE",
+    "TURN CASSETTE",
     "STOP YOUR CASSETTE",
     "STOP THE TAPE",
     "STOP TAPE",

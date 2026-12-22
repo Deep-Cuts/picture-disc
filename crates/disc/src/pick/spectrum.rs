@@ -179,7 +179,10 @@ pub(super) fn plain(
     let step = samples.len().saturating_sub(start) / (PLAIN + 1);
     for k in 1..=PLAIN {
         let index = start + k * step;
-        let Some(s) = samples.get(index).filter(|s| step > 0 && s.colours > 1) else { continue };
+        let Some(s) = samples.get(index).filter(|s| step > 0 && s.colours > 1 && !(s.bg >= 0.98 && s.colours <= 2 && s.detail < 0.01))
+        else {
+            continue;
+        };
         let Some(moved) = oracle.answer(line, s.frame)? else { return Ok(()) };
         if moved["slow"] != true {
             return Ok(());
@@ -190,7 +193,11 @@ pub(super) fn plain(
         let n = walk.snaps.len();
         walk.page_at(oracle, line, samples, index)?;
         if walk.snaps.len() > n {
-            if !super::search::wordy(&walk.snaps[n].facts) {
+            let f = &walk.snaps[n].facts;
+            let barely_drawn = takes::num(f, "bg").unwrap_or(0.0) >= 0.95
+                && takes::num(f, "colours").unwrap_or(9.0) <= 2.0
+                && takes::num(f, "filled").unwrap_or(99.0) < 12.0;
+            if !super::search::wordy(f) && !barely_drawn {
                 return Ok(());
             }
             walk.snaps.truncate(n);

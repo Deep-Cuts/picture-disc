@@ -1332,6 +1332,7 @@ fn titles(
         plays(t)
             || animated(t)
             || fallback::demote_sparse_had(t, &kept)
+            || (moves(t) && kept.iter().any(|k| k.frame < t.frame && !animated(k)))
             || (t.how.as_deref() == Some("screen that stayed")
                 && kept.iter().any(|k| {
                     k.frame < t.frame

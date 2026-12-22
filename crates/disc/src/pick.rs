@@ -1168,7 +1168,7 @@ impl<M: Machine> Session<M> {
             "rom" => {
                 let text = zx::text(&full, nw, nh, zx::Font::rom());
                 let read = zx::read(&full, nw, nh);
-                machine = zx::basic_screen(&full, text.rom, text.filled) && zx::basic_says(&read);
+                machine = zx::is_machine(&full, &read, text.rom, text.filled);
                 if txt.is_empty() {
                     txt = read;
                 }

@@ -22,6 +22,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+use fancy_regex::Regex;
 use retro::Frame;
 use sha2::{Digest, Sha256};
 
@@ -528,6 +529,37 @@ pub fn basic_says(text: &str) -> bool {
     text.chars().filter(|c| !c.is_whitespace()).count() < 6 || crate::walk::machine_text(text, BASIC_SAID)
 }
 
+static BASIC_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^\s{0,4}\d{1,4}[ >]\s?(?:REM|LET|PRINT|GO ?TO|GO ?SUB|IF|FOR|INPUT|POKE|BORDER|DATA|DIM|CLEAR|LOAD|RANDOMIZE|NEXT|PAPER|INK|CLS|PAUSE|READ|DEF FN|STOP|RETURN|PLOT|DRAW|BEEP|SAVE|RUN|OVER|BRIGHT|FLASH|RESTORE)\b",
+    )
+    .expect("basic program regex")
+});
+
+static BASIC_TYPED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^\d* ?(?:NEW|SAVE|DIM|FOR|GO TO|GO SUB|INPUT|LOAD|LIST|LET|NEXT|PRINT|POKE|PLOT|RUN|RETURN|RANDOMIZE|IF|CLS|DRAW|CLEAR|COPY|CONTINUE|BORDER|BEEP|REM|PAUSE|STOP)\b .*[KLCGE?]$",
+    )
+    .expect("basic typed regex")
+});
+
+/// Whether ROM-font text shows a BASIC program listing (3 or more numbered statements).
+pub fn basic_listing(text: &str) -> bool {
+    text.lines().filter(|l| BASIC_PROGRAM.is_match(l).unwrap_or(false)).count() >= 3
+}
+
+/// Whether the bottom BASIC edit rows (21+) show a BASIC command being typed with a cursor.
+pub fn basic_typing(text: &str) -> bool {
+    text.lines().skip(21).any(|l| BASIC_TYPED.is_match(l.trim()).unwrap_or(false))
+}
+
+/// Whether a Spectrum frame is the machine's own BASIC screen, listing, or command prompt.
+pub fn is_machine(pixels: &[u32], text: &str, rom: usize, filled: usize) -> bool {
+    (basic_screen(pixels, rom, filled) && basic_says(text))
+        || (rom > 0 && rom * 10 >= filled * 9 && basic_listing(text))
+        || (rom > 0 && basic_typing(text))
+}
+
 /// Whether a colour is one of BASIC's own: black, or the white (not bright) of its paper
 /// and border, a light grey in every palette (Fuse Standard's 0xC6C6C6, 0xC6C3C6 as the
 /// core's 16-bit pixels give it).
@@ -747,4 +779,30 @@ pub fn cursor(a: &[u32], b: &[u32], width: usize, height: usize) -> Option<(char
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_listing_and_typing_detect_non_default_paper_and_prompt() {
+        let listing = "1 REM >TEST<\n10 BORDER 1\n20 PAPER 1: INK 7\n30 PRINT \"HI\"";
+        assert!(basic_listing(listing));
+        let blue_paper = vec![0x0000C6u32; 64];
+        assert!(!basic_screen(&blue_paper, 40, 40));
+        assert!(is_machine(&blue_paper, listing, 40, 40));
+        assert!(!is_machine(&blue_paper, listing, 20, 40));
+
+        let mut rows = vec![""; 22];
+        rows.push("DIM deeddL");
+        let typed = rows.join("\n");
+        assert!(basic_typing(&typed));
+        assert!(is_machine(&blue_paper, &typed, 10, 40));
+
+        let scores = "1 PLAYER A 1000\n2 PLAYER B 900\n3 PLAYER C 800\n4 PLAYER D 700";
+        assert!(!basic_listing(scores));
+        assert!(!basic_typing(scores));
+        assert!(!is_machine(&blue_paper, scores, 40, 40));
+    }
 }

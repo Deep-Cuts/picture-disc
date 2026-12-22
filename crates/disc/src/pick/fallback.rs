@@ -93,6 +93,9 @@ fn clean_snap_reject(t: &Take, lines: &Lines, allow_duplicate: bool) -> bool {
     if t.facts.get("partial").and_then(Value::as_bool) == Some(true)
         || takes::truthy(t.facts.get("noise"))
         || takes::truthy(t.facts.get("utility"))
+        || takes::truthy(t.facts.get("title_prompt"))
+        || takes::truthy(t.facts.get("machine"))
+        || t.facts.get("moved").is_some_and(|m| m["front"] == true || m["asks"] == true)
     {
         return false;
     }
@@ -692,5 +695,23 @@ mod tests {
         assert_eq!(snaps, ["play_t2", "s1", "rej_play"]);
         assert!(res.rejects.iter().any(|r| r.id() == "rej_dead"));
         assert!(!res.rejects.iter().any(|r| r.id() == "rej_play"));
+    }
+
+    #[test]
+    fn clean_snap_reject_blocks_prompt_machine_and_front_screens() {
+        let lines = Lines::new();
+        let base = mk_take("snap", "base", 100, 0, 0.5, 6, 0.2, &["title"]);
+        assert!(clean_snap_reject(&base, &lines, false));
+
+        for flag in ["title_prompt", "machine"] {
+            let mut t = base.clone();
+            t.facts.insert(flag.into(), true.into());
+            assert!(!clean_snap_reject(&t, &lines, false), "{flag}");
+        }
+        for key in ["front", "asks"] {
+            let mut t = base.clone();
+            t.facts.insert("moved".into(), json!({ key: true }));
+            assert!(!clean_snap_reject(&t, &lines, false), "moved.{key}");
+        }
     }
 }
