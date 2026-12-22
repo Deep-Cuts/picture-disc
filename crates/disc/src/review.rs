@@ -15,25 +15,26 @@
 //! even in a browser here: a request must name this server as its host, and a post must carry a header
 //! that a browser won't send to another site unasked.
 
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
-use crate::{adult, board, games, pixels, publish, rotate, sheet, systems, verdicts};
+use crate::{board, cache, pixels, publish, sheet, systems, verdicts};
 
 /// The header a post must carry.
 const ASKED: &str = "x-picture-disc";
 const HEAD: u64 = 32 << 10; // bytes in a request's headers
 const MOST: usize = 8 << 20; // bytes in a post
 const IDLE: Duration = Duration::from_secs(60);
-const CONNECTIONS: usize = 64; // a browser opens six
+const CONNECTIONS: usize = 128; // a browser opens six
 
 pub struct Site {
     work: PathBuf,
@@ -41,8 +42,8 @@ pub struct Site {
     hosts: Vec<String>, // the names this page answers to
     by_game: bool,
     board: Option<PathBuf>,
-    counts: board::Counts, // the front page's, from earlier loads
-    marks: Mutex<()>,      // held while verdicts.tsv is read and written back
+    counts: board::Counts,          // the front page's, from earlier loads
+    cache: Arc<cache::ReviewCache>, // shared reports, verdicts, suggestions, and gzip page cache
 }
 
 /// What was asked, apart from the connection it came on.
@@ -169,6 +170,128 @@ fn parse_query(query: &str) -> HashMap<&str, &str> {
     query.split('&').filter(|p| !p.is_empty()).filter_map(|p| p.split_once('=')).collect()
 }
 
+enum ReplyBody {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl ReplyBody {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            ReplyBody::Owned(v) => v.as_slice(),
+            ReplyBody::Shared(v) => v.as_slice(),
+        }
+    }
+
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            ReplyBody::Owned(v) => v,
+            ReplyBody::Shared(v) => (*v).clone(),
+        }
+    }
+}
+
+struct HttpReply {
+    status: u16,
+    what: String,
+    body: ReplyBody,
+    gzipped: bool,
+}
+
+impl From<Reply> for HttpReply {
+    fn from(r: Reply) -> Self {
+        HttpReply { status: r.status, what: r.what, body: ReplyBody::Owned(r.body), gzipped: false }
+    }
+}
+
+#[derive(Serialize)]
+struct MarkOut<'a> {
+    verdict: &'a str,
+    reason: &'a str,
+    #[serde(rename = "ref")]
+    r#ref: &'a str,
+    day: &'a str,
+}
+
+fn parse_only(csv: &str) -> Vec<String> {
+    let mut want = Vec::new();
+    let mut seen = HashSet::new();
+    for item in csv.split(',') {
+        let s = item.trim();
+        if is_sha1(s) {
+            let lower = s.to_ascii_lowercase();
+            if seen.insert(lower.clone()) {
+                want.push(lower);
+            }
+        }
+    }
+    want
+}
+
+enum SysFilter {
+    All,
+    Set(String, Vec<String>),
+    Only(String, Vec<String>),
+}
+
+enum AllFilter {
+    All,
+    Set(Vec<(String, String)>),
+}
+
+fn sys_filter(work: &Path, system: &str, query: &str) -> Result<SysFilter, Reply> {
+    let params = parse_query(query);
+    if let Some(&name) = params.get("set") {
+        let want = read_set(work, system, name).map_err(|e| plain(500, &e))?;
+        let Some(want) = want else { return Err(plain(404, "No such review set.")) };
+        Ok(SysFilter::Set(name.to_string(), want))
+    } else if let Some(&csv) = params.get("only") {
+        let want = parse_only(csv);
+        if want.is_empty() {
+            return Err(plain(400, "No valid sha1s in only."));
+        }
+        let short = pixels::hex(&Sha256::digest(want.join(",").as_bytes()))[..12].to_string();
+        Ok(SysFilter::Only(short, want))
+    } else {
+        Ok(SysFilter::All)
+    }
+}
+
+fn all_filter(work: &Path, query: &str) -> Result<AllFilter, Reply> {
+    let params = parse_query(query);
+    if let Some(&name) = params.get("set") {
+        let want = read_set_all(work, name).map_err(|e| plain(500, &e))?;
+        let Some(want) = want else { return Err(plain(404, "No such review set.")) };
+        Ok(AllFilter::Set(want))
+    } else {
+        Ok(AllFilter::All)
+    }
+}
+
+fn filter_slim<'a>(
+    picked: Vec<(&'a sheet::SlimReport, Option<&'a str>)>,
+    want: &[String],
+) -> Vec<(&'a sheet::SlimReport, Option<&'a str>)> {
+    let mut by_sha: HashMap<&str, (&sheet::SlimReport, Option<&str>)> =
+        picked.into_iter().map(|entry| (entry.0.sha1.as_str(), entry)).collect();
+    want.iter().filter_map(|s| by_sha.remove(s.as_str())).collect()
+}
+
+fn filter_slim_all<'a>(
+    picked: Vec<(&'a sheet::SlimReport, Option<&'a str>)>,
+    want: &[(String, String)],
+) -> Vec<(&'a sheet::SlimReport, Option<&'a str>)> {
+    let mut by_key: HashMap<(&str, &str), (&sheet::SlimReport, Option<&str>)> =
+        picked.into_iter().map(|entry| ((entry.0.system.as_str(), entry.0.sha1.as_str()), entry)).collect();
+    want.iter().filter_map(|(s, h)| by_key.remove(&(s.as_str(), h.as_str()))).collect()
+}
+
+fn gzip_bytes(raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(raw)?;
+    z.finish()
+}
+
 impl Site {
     pub fn new(work: &Path, first: &str, hosts: &[String], by_game: bool) -> Site {
         Site {
@@ -178,7 +301,7 @@ impl Site {
             by_game,
             board: None,
             counts: board::Counts::default(),
-            marks: Mutex::new(()),
+            cache: Arc::new(cache::ReviewCache::default()),
         }
     }
 
@@ -188,34 +311,43 @@ impl Site {
     }
 
     pub fn answer(&self, ask: &Ask) -> Reply {
+        let r = self.answer_http(ask, false);
+        Reply { status: r.status, what: r.what, body: r.body.into_vec() }
+    }
+
+    fn answer_http(&self, ask: &Ask, accept_gzip: bool) -> HttpReply {
         if !self.hosts.iter().any(|h| h == ask.host) {
-            return plain(403, "This page is served under another address.");
+            return plain(403, "This page is served under another address.").into();
         }
         let (path, query) = ask.url.split_once('?').unwrap_or((ask.url, ""));
         let parts: Vec<&str> = path.split('/').skip(1).collect();
-        let done = match (ask.method, parts.as_slice()) {
-            ("GET", [""]) if self.board.is_some() => self.front(),
-            ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "")),
-            ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name)),
-            ("GET", ["all"]) => self.page_all(query),
-            ("GET", ["all", "marks"]) => self.so_far_all(),
-            ("GET", ["all", "adult"]) => self.adult_so_far_all(),
-            ("GET", ["all", "rotate"]) => self.rotate_so_far_all(),
-            ("GET", [system]) if known(system) => self.page(system, query),
-            ("GET", [system, "marks"]) if known(system) => self.so_far(system),
-            ("GET", [system, "adult"]) if known(system) => self.adult_so_far(system),
-            ("GET", [system, "rotate"]) if known(system) => self.rotate_so_far(system),
-            ("POST", ["marks"]) if ask.asked => return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
-            ("POST", ["marks"]) => Ok(plain(403, "Not from this page.")),
-            ("POST", ["adult"]) if ask.asked => return self.set_adult(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")),
-            ("POST", ["adult"]) => Ok(plain(403, "Not from this page.")),
-            ("POST", ["rotate"]) if ask.asked => {
-                return self.set_rotate(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved"))
+        let done: Result<HttpReply, String> = match (ask.method, parts.as_slice()) {
+            ("GET", [""]) if self.board.is_some() => self.front().map(HttpReply::from),
+            ("GET", [""]) => Ok(reply(302, &format!("/{}", self.first), "").into()),
+            ("GET", ["frames", system, sha1, name]) => Ok(self.frame(system, sha1, name).into()),
+            ("GET", ["all"]) => self.page_all(query, accept_gzip),
+            ("GET", ["all", "marks"]) => self.so_far_all(query).map(HttpReply::from),
+            ("GET", ["all", "adult"]) => self.adult_so_far_all(query).map(HttpReply::from),
+            ("GET", ["all", "rotate"]) => self.rotate_so_far_all(query).map(HttpReply::from),
+            ("GET", [system]) if known(system) => self.page(system, query, accept_gzip),
+            ("GET", [system, "marks"]) if known(system) => self.so_far(system, query).map(HttpReply::from),
+            ("GET", [system, "adult"]) if known(system) => self.adult_so_far(system, query).map(HttpReply::from),
+            ("GET", [system, "rotate"]) if known(system) => self.rotate_so_far(system, query).map(HttpReply::from),
+            ("POST", ["marks"]) if ask.asked => {
+                return self.mark(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")).into()
             }
-            ("POST", ["rotate"]) => Ok(plain(403, "Not from this page.")),
-            _ => Ok(plain(404, "Nothing here.")),
+            ("POST", ["marks"]) => Ok(plain(403, "Not from this page.").into()),
+            ("POST", ["adult"]) if ask.asked => {
+                return self.set_adult(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")).into()
+            }
+            ("POST", ["adult"]) => Ok(plain(403, "Not from this page.").into()),
+            ("POST", ["rotate"]) if ask.asked => {
+                return self.set_rotate(ask.body).map_or_else(|e| plain(400, &e), |()| plain(200, "saved")).into()
+            }
+            ("POST", ["rotate"]) => Ok(plain(403, "Not from this page.").into()),
+            _ => Ok(plain(404, "Nothing here.").into()),
         };
-        done.unwrap_or_else(|e| plain(500, &e))
+        done.unwrap_or_else(|e| plain(500, &e).into())
     }
 
     fn frame(&self, system: &str, sha1: &str, name: &str) -> Reply {
@@ -229,128 +361,300 @@ impl Site {
         }
     }
 
-    fn page(&self, system: &str, query: &str) -> Result<Reply, String> {
-        let mut picked = sheet::reports(&self.work, Some(system));
-        if self.by_game {
-            picked = games::one_a_game(picked, &self.work)?;
-        }
-        let params = parse_query(query);
-        let (sample, id_suffix) = if let Some(&name) = params.get("set") {
-            let Some(want) = read_set(&self.work, system, name)? else {
-                return Ok(plain(404, "No such review set."));
-            };
-            picked = filter_reports(picked, &want);
-            (true, Some(format!("set-{name}")))
-        } else if let Some(&csv) = params.get("only") {
-            let mut want = Vec::new();
-            let mut seen = std::collections::HashSet::new();
-            for item in csv.split(',') {
-                let s = item.trim();
-                if is_sha1(s) {
-                    let lower = s.to_ascii_lowercase();
-                    if seen.insert(lower.clone()) {
-                        want.push(lower);
-                    }
-                }
-            }
-            if want.is_empty() {
-                return Ok(plain(400, "No valid sha1s in only."));
-            }
-            picked = filter_reports(picked, &want);
-            let short = pixels::hex(&Sha256::digest(want.join(",").as_bytes()))[..12].to_string();
-            (true, Some(format!("only-{short}")))
-        } else {
-            (false, None)
+    fn page(&self, system: &str, query: &str, accept_gzip: bool) -> Result<HttpReply, String> {
+        let filter = match sys_filter(&self.work, system, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r.into()),
         };
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let (sample, id_suffix, url_key, set_stamp) = match &filter {
+            SysFilter::Set(name, _) => (
+                true,
+                Some(format!("set-{name}")),
+                format!("/{system}?set={name}"),
+                cache::FileStamp::of(&self.work.join("review").join(format!("{name}.txt"))),
+            ),
+            SysFilter::Only(short, _) => {
+                (true, Some(format!("only-{short}")), format!("/{system}?only={short}"), cache::FileStamp::default())
+            }
+            SysFilter::All => (false, None, format!("/{system}"), cache::FileStamp::default()),
+        };
+
+        let (reps, gen) = self.cache.reports(&self.work, system);
+        let (gstamp, plays) = if self.by_game { self.cache.games(&self.work, system)? } else { (cache::FileStamp::default(), None) };
+        let v = self.cache.verdicts(&self.work)?;
+        let s = self.cache.suggestions(&self.work)?;
+        let (astamp, adult_entries) = self.cache.adult(&self.work)?;
+        let (rstamp, rotate_entries) = self.cache.rotate(&self.work)?;
+        let vhash = v.sys_hash.get(system).copied().unwrap_or([0u8; 32]);
+
+        let sig: [u8; 32] = {
+            let mut h = Sha256::new();
+            h.update(url_key.as_bytes());
+            h.update([u8::from(self.by_game), u8::from(sample)]);
+            h.update(gen.to_le_bytes());
+            gstamp.update_hash(&mut h);
+            set_stamp.update_hash(&mut h);
+            h.update(vhash);
+            s.stamp.update_hash(&mut h);
+            astamp.update_hash(&mut h);
+            rstamp.update_hash(&mut h);
+            h.finalize().into()
+        };
+        if accept_gzip {
+            if let Some(gz) = self.cache.get_page(&url_key, sig) {
+                return Ok(HttpReply { status: 200, what: "text/html; charset=utf-8".into(), body: ReplyBody::Shared(gz), gzipped: true });
+            }
+        }
+
+        let idx_opt = if self.by_game {
+            let marks = v.by_sys.get(system).map(Arc::as_ref);
+            Some(self.cache.by_game_indices(system, &reps, gen, gstamp, plays.as_deref().map(Vec::as_slice), vhash, marks))
+        } else {
+            None
+        };
+        let mut picked: Vec<(&sheet::SlimReport, Option<&str>)> = match &idx_opt {
+            Some(idx) => idx.iter().map(|(i, name)| (&reps[*i], name.as_deref())).collect(),
+            None => reps.iter().map(|r| (r, None)).collect(),
+        };
+        match &filter {
+            SysFilter::Set(_, want) | SysFilter::Only(_, want) => {
+                picked = filter_slim(picked, want);
+            }
+            SysFilter::All => {}
+        }
+
         let out = sheet::resolve(&self.work).join(system);
-        Ok(reply(
-            200,
-            "text/html; charset=utf-8",
-            sheet::html(&self.work, &out, Some(system), &picked, sample, true, id_suffix.as_deref())?,
-        ))
+        let html = sheet::html_slim(
+            &self.work,
+            &out,
+            Some(system),
+            &picked,
+            &v.by_sys,
+            &s.by_sys,
+            &adult_entries,
+            &rotate_entries,
+            sample,
+            true,
+            id_suffix.as_deref(),
+        )?;
+        if accept_gzip && html.len() > 1000 {
+            let gz = Arc::new(gzip_bytes(html.as_bytes()).map_err(|e| e.to_string())?);
+            self.cache.put_page(url_key, sig, Arc::clone(&gz));
+            return Ok(HttpReply { status: 200, what: "text/html; charset=utf-8".into(), body: ReplyBody::Shared(gz), gzipped: true });
+        }
+        Ok(reply(200, "text/html; charset=utf-8", html).into())
     }
 
     fn front(&self) -> Result<Reply, String> {
-        let marks = {
-            let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-            board::marks(&self.work)?
-        };
         let file = self.board.as_deref().unwrap_or(Path::new(""));
-        Ok(reply(200, "text/html; charset=utf-8", board::page(file, &self.work, self.by_game, &marks, &self.counts)?))
+        Ok(reply(200, "text/html; charset=utf-8", board::page_cached(file, &self.work, self.by_game, &self.cache, &self.counts)?))
     }
 
-    fn page_all(&self, query: &str) -> Result<Reply, String> {
+    fn page_all(&self, query: &str, accept_gzip: bool) -> Result<HttpReply, String> {
         let params = parse_query(query);
         let Some(&name) = params.get("set") else {
-            return Ok(plain(400, "Missing set parameter."));
+            return Ok(plain(400, "Missing set parameter.").into());
         };
         let Some(want) = read_set_all(&self.work, name)? else {
-            return Ok(plain(404, "No such review set."));
+            return Ok(plain(404, "No such review set.").into());
         };
-        let mut systems: Vec<String> = Vec::new();
+        let set_stamp = cache::FileStamp::of(&self.work.join("review").join(format!("{name}.txt")));
+        let url_key = format!("/all?set={name}");
+        let mut sys_set: BTreeSet<String> = BTreeSet::new();
         for (sys, _) in &want {
-            if !systems.contains(sys) {
-                systems.push(sys.clone());
+            sys_set.insert(sys.clone());
+        }
+        let sys_list: Vec<String> = sys_set.into_iter().collect();
+
+        let v = self.cache.verdicts(&self.work)?;
+        let s = self.cache.suggestions(&self.work)?;
+        let (astamp, adult_entries) = self.cache.adult(&self.work)?;
+        let (rstamp, rotate_entries) = self.cache.rotate(&self.work)?;
+
+        type LoadedSys = (String, Arc<Vec<sheet::SlimReport>>, u64, cache::FileStamp, Option<cache::Plays>);
+        let mut loaded: Vec<LoadedSys> = Vec::with_capacity(sys_list.len());
+        let mut h = Sha256::new();
+        h.update(url_key.as_bytes());
+        h.update([u8::from(self.by_game)]);
+        set_stamp.update_hash(&mut h);
+        for sys in &sys_list {
+            let (reps, gen) = self.cache.reports(&self.work, sys);
+            let (gstamp, plays) = if self.by_game { self.cache.games(&self.work, sys)? } else { (cache::FileStamp::default(), None) };
+            h.update(sys.as_bytes());
+            h.update([0]);
+            h.update(gen.to_le_bytes());
+            gstamp.update_hash(&mut h);
+            h.update(v.sys_hash.get(sys).copied().unwrap_or([0u8; 32]));
+            loaded.push((sys.clone(), reps, gen, gstamp, plays));
+        }
+        s.stamp.update_hash(&mut h);
+        astamp.update_hash(&mut h);
+        rstamp.update_hash(&mut h);
+        let sig: [u8; 32] = h.finalize().into();
+
+        if accept_gzip {
+            if let Some(gz) = self.cache.get_page(&url_key, sig) {
+                return Ok(HttpReply { status: 200, what: "text/html; charset=utf-8".into(), body: ReplyBody::Shared(gz), gzipped: true });
             }
         }
-        let mut pool = Vec::new();
-        for sys in &systems {
-            let mut reps = sheet::reports(&self.work, Some(sys));
+
+        let mut indices: Vec<Option<cache::GameIndices>> = Vec::with_capacity(loaded.len());
+        for (sys, reps, gen, gstamp, plays) in &loaded {
             if self.by_game {
-                reps = games::one_a_game(reps, &self.work)?;
+                let vhash = v.sys_hash.get(sys).copied().unwrap_or([0u8; 32]);
+                let marks = v.by_sys.get(sys).map(Arc::as_ref);
+                indices.push(Some(self.cache.by_game_indices(sys, reps, *gen, *gstamp, plays.as_deref().map(Vec::as_slice), vhash, marks)));
+            } else {
+                indices.push(None);
             }
-            pool.extend(reps);
         }
-        let picked = filter_reports_all(pool, &want);
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pool: Vec<(&sheet::SlimReport, Option<&str>)> = Vec::new();
+        for ((_, reps, _, _, _), idx_opt) in loaded.iter().zip(&indices) {
+            match idx_opt {
+                Some(idx) => pool.extend(idx.iter().map(|(i, name)| (&reps[*i], name.as_deref()))),
+                None => pool.extend(reps.iter().map(|r| (r, None))),
+            }
+        }
+        let picked = filter_slim_all(pool, &want);
         let out = sheet::resolve(&self.work).join("all");
         let id_suffix = format!("set-{name}");
-        Ok(reply(200, "text/html; charset=utf-8", sheet::html(&self.work, &out, None, &picked, true, true, Some(&id_suffix))?))
-    }
-
-    fn so_far_all(&self) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let lines = board::marks(&self.work)?;
-        let of = lines.iter().map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
-        Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
-    }
-
-    fn adult_so_far_all(&self) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let mut list: Vec<String> =
-            adult::read(&self.work.join("adult.tsv"))?.into_iter().map(|a| format!("{}:{}", a.system, a.sha1)).collect();
-        list.sort();
-        list.dedup();
-        Ok(reply(200, "application/json", Value::from(list).to_string()))
-    }
-
-    fn rotate_so_far_all(&self) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = serde_json::Map::new();
-        for r in rotate::read(&self.work.join("rotate.tsv"))? {
-            map.insert(format!("{}:{}", r.system, r.sha1), Value::from(r.degrees));
+        let html = sheet::html_slim(
+            &self.work,
+            &out,
+            None,
+            &picked,
+            &v.by_sys,
+            &s.by_sys,
+            &adult_entries,
+            &rotate_entries,
+            true,
+            true,
+            Some(&id_suffix),
+        )?;
+        if accept_gzip && html.len() > 1000 {
+            let gz = Arc::new(gzip_bytes(html.as_bytes()).map_err(|e| e.to_string())?);
+            self.cache.put_page(url_key, sig, Arc::clone(&gz));
+            return Ok(HttpReply { status: 200, what: "text/html; charset=utf-8".into(), body: ReplyBody::Shared(gz), gzipped: true });
         }
-        Ok(reply(200, "application/json", Value::Object(map).to_string()))
+        Ok(reply(200, "text/html; charset=utf-8", html).into())
     }
 
-    fn so_far(&self, system: &str) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let lines = board::marks(&self.work)?;
-        let of = lines.iter().filter(|v| v.system == system).map(|v| (v.system.as_str(), v.sha1.as_str())).collect();
-        Ok(reply(200, "application/json", Value::from(sheet::keyed(&lines, &of)).to_string()))
+    fn so_far_all(&self, query: &str) -> Result<Reply, String> {
+        let filter = match all_filter(&self.work, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let v = self.cache.verdicts(&self.work)?;
+        let mut out: BTreeMap<String, MarkOut<'_>> = BTreeMap::new();
+        match &filter {
+            AllFilter::All => {
+                for line in v.lines.iter() {
+                    let key = format!("{}:{}:{}:{}", line.system, line.sha1, line.kind, line.take);
+                    out.insert(key, MarkOut { verdict: &line.verdict, reason: &line.reason, r#ref: &line.r#ref, day: &line.day });
+                }
+            }
+            AllFilter::Set(want) => {
+                for (sys, sha) in want {
+                    let Some(mine) = v.by_sys.get(sys).and_then(|m| m.get(sha)) else { continue };
+                    for line in mine {
+                        let key = format!("{}:{}:{}:{}", line.system, line.sha1, line.kind, line.take);
+                        out.insert(key, MarkOut { verdict: &line.verdict, reason: &line.reason, r#ref: &line.r#ref, day: &line.day });
+                    }
+                }
+            }
+        }
+        let body = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+        Ok(reply(200, "application/json", body))
     }
 
-    fn adult_so_far(&self, system: &str) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let mut list: Vec<String> = adult::read(&self.work.join("adult.tsv"))?
-            .into_iter()
-            .filter(|a| a.system == system)
+    fn adult_so_far_all(&self, query: &str) -> Result<Reply, String> {
+        let filter = match all_filter(&self.work, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let (_, entries) = self.cache.adult(&self.work)?;
+        let want_set: Option<HashSet<(&str, &str)>> = match &filter {
+            AllFilter::All => None,
+            AllFilter::Set(want) => Some(want.iter().map(|(s, h)| (s.as_str(), h.as_str())).collect()),
+        };
+        let mut list: Vec<String> = entries
+            .iter()
+            .filter(|a| want_set.as_ref().is_none_or(|ws| ws.contains(&(a.system.as_str(), a.sha1.as_str()))))
             .map(|a| format!("{}:{}", a.system, a.sha1))
             .collect();
         list.sort();
         list.dedup();
-        Ok(reply(200, "application/json", Value::from(list).to_string()))
+        Ok(reply(200, "application/json", serde_json::to_string(&list).map_err(|e| e.to_string())?))
+    }
+
+    fn rotate_so_far_all(&self, query: &str) -> Result<Reply, String> {
+        let filter = match all_filter(&self.work, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let (_, entries) = self.cache.rotate(&self.work)?;
+        let want_set: Option<HashSet<(&str, &str)>> = match &filter {
+            AllFilter::All => None,
+            AllFilter::Set(want) => Some(want.iter().map(|(s, h)| (s.as_str(), h.as_str())).collect()),
+        };
+        let map: BTreeMap<String, u16> = entries
+            .iter()
+            .filter(|r| want_set.as_ref().is_none_or(|ws| ws.contains(&(r.system.as_str(), r.sha1.as_str()))))
+            .map(|r| (format!("{}:{}", r.system, r.sha1), r.degrees))
+            .collect();
+        Ok(reply(200, "application/json", serde_json::to_string(&map).map_err(|e| e.to_string())?))
+    }
+
+    fn so_far(&self, system: &str, query: &str) -> Result<Reply, String> {
+        let filter = match sys_filter(&self.work, system, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let v = self.cache.verdicts(&self.work)?;
+        let mut out: BTreeMap<String, MarkOut<'_>> = BTreeMap::new();
+        if let Some(sys_map) = v.by_sys.get(system) {
+            match &filter {
+                SysFilter::All => {
+                    for mine in sys_map.values() {
+                        for line in mine {
+                            let key = format!("{}:{}:{}:{}", line.system, line.sha1, line.kind, line.take);
+                            out.insert(key, MarkOut { verdict: &line.verdict, reason: &line.reason, r#ref: &line.r#ref, day: &line.day });
+                        }
+                    }
+                }
+                SysFilter::Set(_, want) | SysFilter::Only(_, want) => {
+                    for sha in want {
+                        let Some(mine) = sys_map.get(sha) else { continue };
+                        for line in mine {
+                            let key = format!("{}:{}:{}:{}", line.system, line.sha1, line.kind, line.take);
+                            out.insert(key, MarkOut { verdict: &line.verdict, reason: &line.reason, r#ref: &line.r#ref, day: &line.day });
+                        }
+                    }
+                }
+            }
+        }
+        let body = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+        Ok(reply(200, "application/json", body))
+    }
+
+    fn adult_so_far(&self, system: &str, query: &str) -> Result<Reply, String> {
+        let filter = match sys_filter(&self.work, system, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let (_, entries) = self.cache.adult(&self.work)?;
+        let want_set: Option<HashSet<&str>> = match &filter {
+            SysFilter::All => None,
+            SysFilter::Set(_, want) | SysFilter::Only(_, want) => Some(want.iter().map(String::as_str).collect()),
+        };
+        let mut list: Vec<String> = entries
+            .iter()
+            .filter(|a| a.system == system && want_set.as_ref().is_none_or(|ws| ws.contains(a.sha1.as_str())))
+            .map(|a| format!("{}:{}", a.system, a.sha1))
+            .collect();
+        list.sort();
+        list.dedup();
+        Ok(reply(200, "application/json", serde_json::to_string(&list).map_err(|e| e.to_string())?))
     }
 
     fn set_adult(&self, body: &str) -> Result<(), String> {
@@ -365,17 +669,25 @@ impl Site {
         if !self.work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json")).is_file() {
             return Err(format!("no captures of {system} {sha1} here"));
         }
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        adult::toggle(&self.work, system, &sha1, is_adult, &publish::today())
+        self.cache.toggle_adult(&self.work, system, &sha1, is_adult, &publish::today())
     }
 
-    fn rotate_so_far(&self, system: &str) -> Result<Reply, String> {
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = serde_json::Map::new();
-        for r in rotate::read(&self.work.join("rotate.tsv"))?.into_iter().filter(|r| r.system == system) {
-            map.insert(format!("{}:{}", r.system, r.sha1), Value::from(r.degrees));
-        }
-        Ok(reply(200, "application/json", Value::Object(map).to_string()))
+    fn rotate_so_far(&self, system: &str, query: &str) -> Result<Reply, String> {
+        let filter = match sys_filter(&self.work, system, query) {
+            Ok(f) => f,
+            Err(r) => return Ok(r),
+        };
+        let (_, entries) = self.cache.rotate(&self.work)?;
+        let want_set: Option<HashSet<&str>> = match &filter {
+            SysFilter::All => None,
+            SysFilter::Set(_, want) | SysFilter::Only(_, want) => Some(want.iter().map(String::as_str).collect()),
+        };
+        let map: BTreeMap<String, u16> = entries
+            .iter()
+            .filter(|r| r.system == system && want_set.as_ref().is_none_or(|ws| ws.contains(r.sha1.as_str())))
+            .map(|r| (format!("{}:{}", r.system, r.sha1), r.degrees))
+            .collect();
+        Ok(reply(200, "application/json", serde_json::to_string(&map).map_err(|e| e.to_string())?))
     }
 
     fn set_rotate(&self, body: &str) -> Result<(), String> {
@@ -394,8 +706,7 @@ impl Site {
         if !self.work.join("takes").join(system).join(&sha1[..2]).join(format!("{sha1}.json")).is_file() {
             return Err(format!("no captures of {system} {sha1} here"));
         }
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        rotate::set(&self.work, system, &sha1, degrees, &publish::today())
+        self.cache.set_rotate(&self.work, system, &sha1, degrees, &publish::today())
     }
 
     /// Join what the page sent to verdicts.tsv: the file Save writes, naming only the games it is about.
@@ -416,9 +727,7 @@ impl Site {
         if !problems.is_empty() {
             return Err(problems.join("\n"));
         }
-        let _held = self.marks.lock().unwrap_or_else(|e| e.into_inner());
-        verdicts::write(&self.work.join("verdicts.tsv"), &verdicts::merge(&board::marks(&self.work)?, &new, &shown))
-            .map_err(|e| e.to_string())
+        self.cache.update_verdicts(&self.work, &new, &shown)
     }
 }
 
@@ -465,23 +774,31 @@ fn request(from: &mut impl BufRead) -> Option<Request> {
     Some(Request { method, url, heads, body: String::from_utf8(body).ok()?, last })
 }
 
-fn respond(to: &mut impl Write, mut r: Reply, gzip: bool, last: bool) -> std::io::Result<()> {
+fn respond(to: &mut impl Write, r: HttpReply, gzip: bool, last: bool) -> std::io::Result<()> {
     let mut heads = format!("HTTP/1.1 {}\r\nX-Content-Type-Options: nosniff\r\n", r.status);
     heads += &format!("{}: {}\r\n", if r.status == 302 { "Location" } else { "Content-Type" }, r.what);
     // A take's id is its picture's own, so a frame never changes.
     let png = r.what == "image/png";
     heads += if png { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: no-store\r\n" };
-    if gzip && !png && r.body.len() > 1000 {
-        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-        z.write_all(&r.body)?;
-        r.body = z.finish()?;
+    let owned_gz: Option<Vec<u8>>;
+    let out_body: &[u8] = if r.gzipped {
         heads += "Content-Encoding: gzip\r\n";
-    }
+        r.body.as_slice()
+    } else if gzip && !png && r.body.as_slice().len() > 1000 {
+        let gz = gzip_bytes(r.body.as_slice())?;
+        heads += "Content-Encoding: gzip\r\n";
+        owned_gz = Some(gz);
+        owned_gz.as_deref().expect("just set")
+    } else {
+        r.body.as_slice()
+    };
     if last {
         heads += "Connection: close\r\n";
     }
-    heads += &format!("Content-Length: {}\r\n\r\n", r.body.len());
-    to.write_all(&[heads.as_bytes(), &r.body].concat())
+    heads += &format!("Content-Length: {}\r\n\r\n", out_body.len());
+    to.write_all(heads.as_bytes())?;
+    to.write_all(out_body)?;
+    to.flush()
 }
 
 /// Answer what comes on one connection until it closes or is quiet for IDLE.
@@ -489,12 +806,13 @@ fn talk(site: &Site, stream: TcpStream) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_write_timeout(Some(IDLE))?;
     stream.set_nodelay(true)?;
-    let mut to = stream.try_clone()?;
+    let mut to = BufWriter::with_capacity(64 * 1024, stream.try_clone()?);
     let mut from = BufReader::new(stream);
     while let Some(r) = request(&mut from) {
         let head = |name: &str| r.heads.get(name).map_or("", String::as_str);
         let ask = Ask { method: &r.method, url: &r.url, host: head("host"), asked: r.heads.contains_key(ASKED), body: &r.body };
-        respond(&mut to, site.answer(&ask), head("accept-encoding").contains("gzip"), r.last)?;
+        let accept_gzip = head("accept-encoding").contains("gzip");
+        respond(&mut to, site.answer_http(&ask, accept_gzip), accept_gzip, r.last)?;
         if r.last {
             break;
         }
@@ -507,7 +825,10 @@ pub fn serve(site: Site, listener: &TcpListener) {
     let site = Arc::new(site);
     if site.board.is_some() {
         let site = site.clone();
-        std::thread::spawn(move || site.front()); // counted now, so the first visit doesn't wait
+        std::thread::spawn(move || {
+            let _ = site.front(); // counted now, so the first visit doesn't wait
+            let _ = site.cache.suggestions(&site.work);
+        });
     }
     let open = Arc::new(());
     for stream in listener.incoming().flatten() {

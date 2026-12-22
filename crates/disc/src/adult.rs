@@ -84,7 +84,7 @@ pub fn write(path: &Path, lines: &[Adult]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let mut sorted: Vec<&Adult> = lines.iter().collect();
-    sorted.sort_by_key(|a| a.key());
+    sorted.sort_by(|a, b| (&a.system, &a.sha1).cmp(&(&b.system, &b.sha1)));
     let text: Vec<String> = std::iter::once(HEADER.to_string()).chain(sorted.iter().map(|a| a.line())).collect();
     let tmp = path.with_file_name(format!("{}.tmp", path.file_name().unwrap_or_default().to_string_lossy()));
     std::fs::write(&tmp, text.join("\n") + "\n")?;

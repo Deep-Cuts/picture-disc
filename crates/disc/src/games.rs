@@ -120,6 +120,91 @@ fn both(report: &Value, marks: &Marks) -> bool {
     !more && kept(report, "title", marks) && kept(report, "snap", marks)
 }
 
+/// Read a system's games list from `<work>/games/<system>.tsv`, if present.
+pub fn read_file(work: &Path, system: &str) -> Result<Option<Vec<Play>>, String> {
+    let list = list_path(work, system);
+    if !list.is_file() {
+        return Ok(None);
+    }
+    let said = |e: String| format!("{}: {e}", list.display());
+    Ok(Some(read(&std::fs::read_to_string(&list).map_err(|e| said(e.to_string()))?).map_err(said)?))
+}
+
+/// Whether a slim report has at least one take of `kind` after applying `mine` (exact equivalent
+/// of `verdicts::ranked(report, mine).iter().any(|t| t["kind"] == kind)`).
+pub fn has_ranked_slim(report: &crate::sheet::SlimReport, kind: &str, mine: &[Verdict]) -> bool {
+    if !report.ok {
+        return false;
+    }
+    let said = |take: &str| mine.iter().rev().find(|v| v.kind == kind && v.take == take).map(|v| v.verdict.as_str());
+    if said("*") == Some("none") {
+        return false;
+    }
+    if report.takes.iter().any(|t| t.kind.as_deref() == Some(kind) && said(t.take.as_deref().unwrap_or("")) != Some("bad")) {
+        return true;
+    }
+    if report
+        .rejects
+        .iter()
+        .chain(&report.contributed)
+        .any(|t| t.kind.as_deref() == Some(kind) && matches!(said(t.take.as_deref().unwrap_or("")), Some("ok" | "best")))
+    {
+        return true;
+    }
+    report
+        .takes
+        .iter()
+        .chain(&report.rejects)
+        .chain(&report.contributed)
+        .any(|t| t.kind.as_deref() != Some(kind) && matches!(said(t.take.as_deref().unwrap_or("")), Some("ok" | "best")))
+}
+
+fn both_slim(report: &crate::sheet::SlimReport, mine: &[Verdict]) -> bool {
+    let more = mine.iter().any(Verdict::more);
+    !more && has_ranked_slim(report, "title", mine) && has_ranked_slim(report, "snap", mine)
+}
+
+/// Zero-clone equivalent of `one_a_game` for one system's sorted `SlimReport` slice.
+/// Returns `(index_into_reports, optional_name_override)` pairs in display order.
+pub fn one_a_game_indices(
+    reports: &[crate::sheet::SlimReport],
+    plays: Option<&[Play]>,
+    marks: Option<&HashMap<String, Vec<Verdict>>>,
+) -> Vec<(usize, Option<String>)> {
+    let Some(plays) = plays else {
+        return (0..reports.len()).map(|i| (i, None)).collect();
+    };
+    let by: HashMap<&str, usize> = reports.iter().enumerate().map(|(i, r)| (r.sha1.as_str(), i)).collect();
+    let mut games: Vec<(&Play, Vec<usize>)> = Vec::new();
+    let mut place: HashMap<&str, usize> = HashMap::new();
+    for p in plays {
+        let Some(&idx) = by.get(p.sha1s[0].as_str()) else { continue };
+        match place.get(p.game.as_str()).filter(|_| p.known) {
+            Some(&g) => games[g].1.push(idx),
+            None => {
+                if p.known {
+                    place.insert(&p.game, games.len());
+                }
+                games.push((p, vec![idx]));
+            }
+        }
+    }
+    let mine_of = |idx: usize| marks.and_then(|m| m.get(&reports[idx].sha1)).map_or(&[][..], Vec::as_slice);
+    let mut out = Vec::with_capacity(games.len());
+    for (p, copies) in games {
+        let first = |kind: &str| copies.iter().position(|&idx| has_ranked_slim(&reports[idx], kind, mine_of(idx)));
+        let show: BTreeSet<usize> = match copies.iter().position(|&idx| both_slim(&reports[idx], mine_of(idx))) {
+            Some(i) => [i].into(),
+            None => first("title").into_iter().chain(first("snap")).collect(),
+        };
+        let show = if show.is_empty() { [0].into() } else { show };
+        for i in show {
+            out.push((copies[i], Some(p.name.clone())));
+        }
+    }
+    out
+}
+
 /// The reports to look at for each game, in its list's order and by its name there: the copy that
 /// gave a title and gameplay both; else the first with a title and the first with gameplay; else
 /// the first that was captured. A report of a system with no list is kept as it is, and one its
@@ -317,4 +402,85 @@ fn listed(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn has_ranked_slim_and_one_a_game_indices_match_value_path() {
+        let sha = |c: char| c.to_string().repeat(40);
+        let mk_report = |s: &str, kept: &[(&str, &str)], rejects: &[(&str, &str)], contrib: &[(&str, &str)]| {
+            let takes: Vec<Value> = kept.iter().enumerate().map(|(i, (k, t))| json!({"kind": k, "take": t, "rank": i + 1})).collect();
+            let rejects: Vec<Value> = rejects.iter().map(|(k, t)| json!({"kind": k, "take": t, "reason": "fade"})).collect();
+            let contrib: Vec<Value> = contrib.iter().map(|(k, t)| json!({"kind": k, "take": t, "by": "dev"})).collect();
+            json!({"ok": true, "system": "c64", "sha1": s, "name": "raw", "takes": takes, "rejects": rejects, "contributed": contrib})
+        };
+        let mk_v = |s: &str, kind: &str, take: &str, verdict: &str, r: &str| Verdict {
+            system: "c64".into(),
+            sha1: s.into(),
+            kind: kind.into(),
+            take: take.into(),
+            verdict: verdict.into(),
+            reason: String::new(),
+            r#ref: r.into(),
+            day: "2026-12-22".into(),
+        };
+
+        let r_a = mk_report(&sha('a'), &[("title", "t1")], &[("snap", "r1")], &[]); // snap resurrected
+        let r_b = mk_report(&sha('b'), &[("title", "t2"), ("snap", "s2")], &[], &[]); // snap marked bad -> title only
+        let r_c = mk_report(&sha('c'), &[("title", "t3"), ("snap", "s3")], &[], &[]); // title none, snap moved to title -> both
+        let r_d = mk_report(&sha('d'), &[("title", "t4"), ("snap", "s4")], &[], &[]); // more on snap -> not both
+        let r_e = mk_report(&sha('e'), &[("title", "t5"), ("snap", "s5")], &[], &[]); // clean both
+        let r_f = mk_report(&sha('f'), &[], &[], &[("snap", "c1")]); // contributed snap brought back
+
+        let values = vec![r_a, r_b, r_c, r_d, r_e, r_f];
+        let slim: Vec<crate::sheet::SlimReport> = values.iter().map(|r| serde_json::from_value(r.clone()).unwrap()).collect();
+        let all_marks = vec![
+            mk_v(&sha('a'), "snap", "r1", "ok", ""),
+            mk_v(&sha('b'), "snap", "s2", "bad", ""),
+            mk_v(&sha('c'), "title", "*", "none", ""),
+            mk_v(&sha('c'), "title", "s3", "best", ""),
+            mk_v(&sha('d'), "snap", "s4", "best", "more"),
+            mk_v(&sha('f'), "snap", "c1", "ok", ""),
+        ];
+        let mut by_sha: HashMap<String, Vec<Verdict>> = HashMap::new();
+        for m in &all_marks {
+            by_sha.entry(m.sha1.clone()).or_default().push(m.clone());
+        }
+
+        for (rv, rs) in values.iter().zip(&slim) {
+            let s = rs.sha1.as_str();
+            let mine = by_sha.get(s).map_or(&[][..], Vec::as_slice);
+            for kind in ["title", "snap"] {
+                let want = verdicts::ranked(rv, mine).iter().any(|t| t["kind"] == kind);
+                assert_eq!(has_ranked_slim(rs, kind, mine), want, "sha={s} kind={kind}");
+            }
+        }
+
+        let plays = vec![
+            Play { known: true, game: "g1".into(), sha1s: vec![sha('b')], name: "Game 1".into() },
+            Play { known: true, game: "g1".into(), sha1s: vec![sha('d')], name: "Game 1".into() },
+            Play { known: true, game: "g1".into(), sha1s: vec![sha('a')], name: "Game 1".into() },
+            Play { known: true, game: "g2".into(), sha1s: vec![sha('c')], name: "Game 2".into() },
+            Play { known: true, game: "g2".into(), sha1s: vec![sha('e')], name: "Game 2".into() },
+            Play { known: false, game: "other".into(), sha1s: vec![sha('f')], name: "Other".into() },
+        ];
+        let work = std::env::temp_dir().join(format!("pd-games-slim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("games")).unwrap();
+        let tsv: String =
+            plays.iter().map(|p| format!("{}\t{}\t{}\t{}\n", if p.known { "game" } else { "other" }, p.game, p.sha1s[0], p.name)).collect();
+        std::fs::write(list_path(&work, "c64"), tsv).unwrap();
+        verdicts::write(&work.join("verdicts.tsv"), &all_marks).unwrap();
+
+        let want = one_a_game(values, &work).unwrap();
+        let got_idx = one_a_game_indices(&slim, Some(&plays), Some(&by_sha));
+        let got: Vec<(&str, &str)> = got_idx.iter().map(|(i, n)| (slim[*i].sha1.as_str(), n.as_deref().unwrap())).collect();
+        let want_pairs: Vec<(&str, &str)> = want.iter().map(|r| (r["sha1"].as_str().unwrap(), r["name"].as_str().unwrap())).collect();
+        assert_eq!(got, want_pairs);
+        let _ = std::fs::remove_dir_all(&work);
+    }
 }

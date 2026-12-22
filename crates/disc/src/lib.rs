@@ -3,6 +3,7 @@
 pub mod adult;
 pub mod batch;
 pub mod board;
+pub mod cache;
 pub mod cli;
 pub mod cores;
 pub mod crack;

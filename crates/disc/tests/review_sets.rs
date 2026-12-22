@@ -111,6 +111,25 @@ fn test_multi_system_review_set_and_board() {
     assert_eq!(site.answer(&ask("/all/adult")).status, 200);
     assert_eq!(site.answer(&ask("/all/rotate")).status, 200);
 
+    verdicts::write(
+        &work.join("verdicts.tsv"),
+        &[v("gb", &gb_sha, "title", &rep("8", 16), "best", "", ""), v("nes", &nes_b, "title", &rep("7", 16), "ok", "", "")],
+    )
+    .unwrap();
+    disc::adult::toggle(&work, "gb", &gb_sha, true, DAY).unwrap();
+    disc::adult::toggle(&work, "nes", &nes_b, true, DAY).unwrap();
+    disc::rotate::set(&work, "gb", &gb_sha, 180, DAY).unwrap();
+    disc::rotate::set(&work, "nes", &nes_b, 90, DAY).unwrap();
+
+    let marks_set: Value = serde_json::from_slice(&site.answer(&ask("/all/marks?set=redo")).body).unwrap();
+    assert_eq!(marks_set.as_object().unwrap().len(), 1);
+    assert!(marks_set.get(format!("gb:{gb_sha}:title:{}", rep("8", 16))).is_some());
+    let adult_set: Value = serde_json::from_slice(&site.answer(&ask("/all/adult?set=redo")).body).unwrap();
+    assert_eq!(adult_set, json!([format!("gb:{gb_sha}")]));
+    let rotate_set: Value = serde_json::from_slice(&site.answer(&ask("/all/rotate?set=redo")).body).unwrap();
+    assert_eq!(rotate_set, json!({format!("gb:{gb_sha}"): 180}));
+    assert_eq!(site.answer(&ask("/all/marks?set=missing")).status, 404);
+
     let board_file = work.join("board.toml");
     std::fs::write(&board_file, "[[system]]\nname = \"Redo\"\nid = \"all\"\nset = \"redo\"\nstage = \"ready\"\n").unwrap();
     let marks = disc::board::marks(&work).unwrap();
@@ -120,5 +139,106 @@ fn test_multi_system_review_set_and_board() {
     assert!(page.contains(r#""reviewed":1"#), "expected 1 reviewed in board page: {page}");
     assert!(page.contains(r#""left":1"#), "expected 1 left in board page: {page}");
 
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn cache_invalidates_on_report_and_external_tsv_changes() {
+    let work = tmp("cache-inv");
+    let nes_a = rep("ab", 20);
+    let nes_b = rep("cd", 20);
+    write_report(&work, "nes", &nes_a, "zeta.nes", vec![kept("title", 1, 1)]);
+    write_report(&work, "nes", &nes_b, "alpha.nes", vec![kept("title", 7, 1)]);
+
+    let file = work.join("board.toml");
+    std::fs::write(&file, "[[system]]\nname = \"NES\"\nid = \"nes\"\nstage = \"ready\"\n").unwrap();
+    let site = Site::new(&work, "nes", &["audit.test".into()], false).with_board(Some(file));
+    let ask = |url: &str| site.answer(&Ask { method: "GET", url, host: "audit.test", asked: false, body: "" });
+
+    let front_games = || {
+        let r = ask("/");
+        assert_eq!(r.status, 200);
+        let systems = disc::sheet::page_data(&String::from_utf8(r.body).unwrap()).unwrap()["systems"].clone();
+        (systems[0]["count"]["games"].as_u64().unwrap(), systems[0]["count"]["reviewed"].as_u64().unwrap())
+    };
+    let page_data_nes = || {
+        let r = ask("/nes");
+        assert_eq!(r.status, 200);
+        disc::sheet::page_data(&String::from_utf8(r.body).unwrap()).unwrap()
+    };
+
+    assert_eq!(front_games(), (2, 0));
+    assert_eq!(page_data_nes()["dumps"].as_array().unwrap().len(), 2);
+
+    // Add a new report.
+    let sha_c = rep("12", 20);
+    write_report(&work, "nes", &sha_c, "gamma.nes", vec![kept("title", 9, 1)]);
+    assert_eq!(front_games(), (3, 0));
+    assert_eq!(page_data_nes()["dumps"].as_array().unwrap().len(), 3);
+
+    // Modify existing report (add a second take).
+    write_report(&work, "nes", &sha_c, "gamma.nes", vec![kept("title", 9, 1), kept("snap", 8, 1)]);
+    let d = page_data_nes();
+    let gamma = d["dumps"].as_array().unwrap().iter().find(|x| x["sha1"] == sha_c).unwrap();
+    assert_eq!(gamma["takes"].as_array().unwrap().len(), 2);
+
+    // Delete report.
+    std::fs::remove_file(work.join("takes/nes").join(&sha_c[..2]).join(format!("{sha_c}.json"))).unwrap();
+    assert_eq!(front_games(), (2, 0));
+    assert_eq!(page_data_nes()["dumps"].as_array().unwrap().len(), 2);
+
+    // External verdicts.tsv and suggestions.tsv updates are observed immediately.
+    verdicts::write(&work.join("verdicts.tsv"), &[v("nes", &nes_b, "title", "*", "none", "", "")]).unwrap();
+    verdicts::write(&work.join("suggestions.tsv"), &[v("nes", &nes_a, "title", &rep("1", 16), "best", "", "")]).unwrap();
+    assert_eq!(front_games(), (2, 1));
+    let marks: Value = serde_json::from_slice(&ask("/nes/marks").body).unwrap();
+    assert!(marks.get(format!("nes:{nes_b}:title:*")).is_some());
+    let nes = page_data_nes();
+    assert!(nes["suggest"].get(format!("nes:{nes_a}:title:{}", rep("1", 16))).is_some());
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+fn query_filtered_marks_adult_and_rotate() {
+    let work = tmp("filtered-api");
+    let nes_a = rep("ab", 20);
+    let nes_b = rep("cd", 20);
+    write_report(&work, "nes", &nes_a, "zeta.nes", vec![kept("title", 1, 1)]);
+    write_report(&work, "nes", &nes_b, "alpha.nes", vec![kept("title", 7, 1)]);
+    let review_dir = work.join("review");
+    std::fs::create_dir_all(&review_dir).unwrap();
+    std::fs::write(review_dir.join("sample1.txt"), format!("{nes_a}\n")).unwrap();
+    verdicts::write(
+        &work.join("verdicts.tsv"),
+        &[v("nes", &nes_a, "title", "*", "none", "", ""), v("nes", &nes_b, "title", "*", "none", "", "")],
+    )
+    .unwrap();
+    disc::adult::toggle(&work, "nes", &nes_a, true, DAY).unwrap();
+    disc::adult::toggle(&work, "nes", &nes_b, true, DAY).unwrap();
+    disc::rotate::set(&work, "nes", &nes_a, 90, DAY).unwrap();
+    disc::rotate::set(&work, "nes", &nes_b, 270, DAY).unwrap();
+
+    let site = Site::new(&work, "nes", &["audit.test".into()], false);
+    let ask = |url: &str| site.answer(&Ask { method: "GET", url, host: "audit.test", asked: false, body: "" });
+    let get_json = |url: &str| -> Value {
+        let r = ask(url);
+        assert_eq!(r.status, 200, "{url}");
+        serde_json::from_slice(&r.body).unwrap()
+    };
+
+    assert_eq!(get_json("/nes/marks").as_object().unwrap().len(), 2);
+    let m_set = get_json("/nes/marks?set=sample1");
+    assert_eq!(m_set.as_object().unwrap().len(), 1);
+    assert!(m_set.get(format!("nes:{nes_a}:title:*")).is_some());
+    let m_only = get_json(&format!("/nes/marks?only={nes_b}"));
+    assert_eq!(m_only.as_object().unwrap().len(), 1);
+    assert!(m_only.get(format!("nes:{nes_b}:title:*")).is_some());
+    assert_eq!(ask("/nes/marks?set=missing").status, 404);
+    assert_eq!(ask("/nes/marks?only=nope").status, 400);
+
+    assert_eq!(get_json("/nes/adult?set=sample1"), json!([format!("nes:{nes_a}")]));
+    assert_eq!(get_json("/nes/rotate?set=sample1"), json!({format!("nes:{nes_a}"): 90}));
+    assert_eq!(get_json(&format!("/nes/adult?only={nes_b}")), json!([format!("nes:{nes_b}")]));
+    assert_eq!(get_json(&format!("/nes/rotate?only={nes_b}")), json!({format!("nes:{nes_b}"): 270}));
     let _ = std::fs::remove_dir_all(&work);
 }

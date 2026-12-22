@@ -80,49 +80,79 @@ impl Verdict {
 
 /// The verdict lines of a text, `path` naming it in an error. Err names the first bad line.
 pub fn parse(text: &str, path: &str) -> Result<Vec<Verdict>, String> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(text.len() / 80);
     for (n, line) in py_lines(text).into_iter().enumerate() {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut cells: Vec<&str> = line.split('\t').collect();
-        let wide = cells.len() > 8;
-        cells.resize(cells.len().max(8), "");
-        let c = |i: usize| cells[i].to_string();
-        let v = Verdict { system: c(0), sha1: c(1), kind: c(2), take: c(3), verdict: c(4), reason: c(5), r#ref: c(6), day: c(7) };
+        let mut it = line.split('\t');
+        let c0 = it.next().unwrap_or("");
+        let c1 = it.next().unwrap_or("");
+        let c2 = it.next().unwrap_or("");
+        let c3 = it.next().unwrap_or("");
+        let c4 = it.next().unwrap_or("");
+        let c5 = it.next().unwrap_or("");
+        let c6 = it.next().unwrap_or("");
+        let c7 = it.next().unwrap_or("");
+        let wide = it.next().is_some();
+        let sha_ok = (c1.is_ascii() && c1.len() == 40) || c1.chars().count() == 40;
         if wide
-            || v.sha1.chars().count() != 40
-            || !KINDS.contains(&v.kind.as_str())
-            || !VERDICTS.contains(&v.verdict.as_str())
-            || (!v.reason.is_empty() && !takes::REASONS.contains(&v.reason.as_str()))
-            || v.take.is_empty()
-            || (v.take == "*") != (v.verdict == "none")
+            || !sha_ok
+            || !KINDS.contains(&c2)
+            || !VERDICTS.contains(&c4)
+            || (!c5.is_empty() && !takes::REASONS.contains(&c5))
+            || c3.is_empty()
+            || (c3 == "*") != (c4 == "none")
         {
             return Err(format!("{path}:{}: not a verdict line: {}", n + 1, py_repr(line)));
         }
-        out.push(v);
+        out.push(Verdict {
+            system: c0.to_string(),
+            sha1: c1.to_string(),
+            kind: c2.to_string(),
+            take: c3.to_string(),
+            verdict: c4.to_string(),
+            reason: c5.to_string(),
+            r#ref: c6.to_string(),
+            day: c7.to_string(),
+        });
     }
     Ok(out)
 }
 
 /// str.splitlines(): lines split at \n, \r\n, \r and the other breaks Python counts.
 pub fn py_lines(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(text.len() / 64 + 1);
+    let bytes = text.as_bytes();
+    let len = bytes.len();
     let mut start = 0;
-    let mut chars = text.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        let brk = matches!(c, '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}');
-        if brk {
-            out.push(&text[start..i]);
-            let mut end = i + c.len_utf8();
-            if c == '\r' && chars.peek().is_some_and(|(_, n)| *n == '\n') {
-                chars.next();
-                end += 1;
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b < 0x80 {
+            if matches!(b, b'\n' | b'\r' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e) {
+                out.push(&text[start..i]);
+                i += 1;
+                if b == b'\r' && i < len && bytes[i] == b'\n' {
+                    i += 1;
+                }
+                start = i;
+            } else {
+                i += 1;
             }
-            start = end;
+        } else {
+            let c = text[i..].chars().next().expect("valid utf-8 boundary");
+            let w = c.len_utf8();
+            if matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}') {
+                out.push(&text[start..i]);
+                i += w;
+                start = i;
+            } else {
+                i += w;
+            }
         }
     }
-    if start < text.len() {
+    if start < len {
         out.push(&text[start..]);
     }
     out
@@ -175,24 +205,50 @@ pub fn write(path: &Path, lines: &[Verdict]) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let mut sorted: Vec<&Verdict> = lines.iter().collect();
-    sorted.sort_by_key(|v| v.key()); // stable, as Python's sort
-    let text: Vec<String> = std::iter::once(HEADER.to_string()).chain(sorted.iter().map(|v| v.line())).collect();
+    sorted.sort_by(|a, b| (&a.system, &a.sha1, &a.kind, &a.take).cmp(&(&b.system, &b.sha1, &b.kind, &b.take))); // stable, zero-alloc
+    let mut buf = String::with_capacity(HEADER.len() + 1 + sorted.len() * 96);
+    buf.push_str(HEADER);
+    buf.push('\n');
+    for v in sorted {
+        buf.push_str(&v.system);
+        buf.push('\t');
+        buf.push_str(&v.sha1);
+        buf.push('\t');
+        buf.push_str(&v.kind);
+        buf.push('\t');
+        buf.push_str(&v.take);
+        buf.push('\t');
+        buf.push_str(&v.verdict);
+        buf.push('\t');
+        buf.push_str(&v.reason);
+        buf.push('\t');
+        buf.push_str(&v.r#ref);
+        buf.push('\t');
+        buf.push_str(&v.day);
+        buf.push('\n');
+    }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text.join("\n") + "\n")?;
+    std::fs::write(&tmp, buf)?;
     std::fs::rename(&tmp, path)
 }
 
 /// The work folder's list after importing `new`: the old lines on `dumps` (the dumps a
 /// contact sheet showed) go, and a new line replaces an old one on the same take.
 pub fn merge(old: &[Verdict], new: &[Verdict], dumps: &BTreeSet<(String, String)>) -> Vec<Verdict> {
-    let mut order: Vec<(String, String, String, String)> = Vec::new();
-    let mut keep: HashMap<(String, String, String, String), Verdict> = HashMap::new();
-    for v in old.iter().filter(|v| !dumps.contains(&(v.system.clone(), v.sha1.clone()))).chain(new) {
-        if keep.insert(v.key(), v.clone()).is_none() {
-            order.push(v.key());
+    use std::collections::HashSet;
+    let dropped: HashSet<(&str, &str)> = dumps.iter().map(|(s, h)| (s.as_str(), h.as_str())).collect();
+    let mut out: Vec<Verdict> = Vec::with_capacity(old.len() + new.len());
+    let mut at: HashMap<(&str, &str, &str, &str), usize> = HashMap::with_capacity(old.len() + new.len());
+    for v in old.iter().filter(|v| !dropped.contains(&(v.system.as_str(), v.sha1.as_str()))).chain(new) {
+        let key = (v.system.as_str(), v.sha1.as_str(), v.kind.as_str(), v.take.as_str());
+        if let Some(&idx) = at.get(&key) {
+            out[idx] = v.clone();
+        } else {
+            at.insert(key, out.len());
+            out.push(v.clone());
         }
     }
-    order.into_iter().map(|k| keep.remove(&k).expect("kept")).collect()
+    out
 }
 
 /// The dumps the marks say still need a take of this kind: none of theirs fits, or the ones kept

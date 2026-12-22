@@ -133,8 +133,8 @@ function change(d, edits) {
   delete drafts[dumpKey(d)];
   if (undos.length > 2000) undos.shift();
   unsaved += n;
-  send(d);
-  persist();
+  if (LIVE) send(d);
+  else persist();
   paint(d);
   return n;
 }
@@ -290,10 +290,11 @@ async function refresh() {
   let now, nowAdult, nowRotate;
   try {
     const base = DATA.systems.length > 1 ? "all" : DATA.systems[0];
+    const q = location.search || "";
     const [mr, ar, rr] = await Promise.all([
-      fetch(`${base}/marks`, {signal: AbortSignal.timeout(10000)}),
-      fetch(`${base}/adult`, {signal: AbortSignal.timeout(10000)}),
-      fetch(`${base}/rotate`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/marks${q}`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/adult${q}`, {signal: AbortSignal.timeout(10000)}),
+      fetch(`${base}/rotate${q}`, {signal: AbortSignal.timeout(10000)}),
     ]);
     const shown = new Set(DATA.dumps.map(dumpKey));
     if (mr.ok) {
