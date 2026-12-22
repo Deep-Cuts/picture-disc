@@ -411,6 +411,31 @@ enum Dev {
         #[arg(long)]
         reviewed: bool,
     },
+    /// generate deterministic suggestions.tsv from capture reports, substituting title/story screens when short of gameplay (suggest.rs)
+    Suggest {
+        /// dumps to include (all reports for --system by default)
+        #[arg(value_name = "SHA1")]
+        sha1s: Vec<String>,
+        #[arg(long)]
+        system: String,
+        /// file of dump sha1s, one per line
+        #[arg(long, value_name = "FILE")]
+        list: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        work: Option<PathBuf>,
+        /// where to write suggestions.tsv (default: <work>/suggestions.tsv)
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// merge into an existing --out file, replacing only processed dumps
+        #[arg(long)]
+        merge: bool,
+        /// gameplay picks wanted per dump
+        #[arg(long, default_value_t = crate::suggest::DEFAULT_WANT)]
+        want: usize,
+        /// keep only kept takes without title/story substitution (useful before dev more)
+        #[arg(long)]
+        raw: bool,
+    },
     /// check that every state a core saves repeats the run it was saved in (repeats.rs)
     Repeats {
         #[arg(required = true, value_name = "FILE")]
@@ -1422,6 +1447,20 @@ fn cmd_dev(d: Dev) -> i32 {
                 reviewed,
             };
             crate::more::more(&opts, &mut std::io::stdout())
+        }
+        Dev::Suggest { sha1s, system, list, work, out, merge, want, raw } => {
+            let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
+            match list.as_deref().map(std::fs::read_to_string).transpose() {
+                Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
+                Err(e) => {
+                    eprintln!("dev suggest: {e}");
+                    return 2;
+                }
+            }
+            let work = work_folder(work.as_deref());
+            let out = out.map(|p| expand(&p)).unwrap_or_else(|| work.join("suggestions.tsv"));
+            let opts = crate::suggest::Options { work, system, only, out, merge, want, raw, day: crate::publish::today() };
+            crate::suggest::suggest(&opts, &mut std::io::stdout())
         }
         Dev::Repeats { files, cores, system, core, frames, every, after, fire, scripts, jobs } => {
             let core = match alternate(core.as_deref(), Some(&system)) {

@@ -28,6 +28,7 @@ pub mod review;
 pub mod rotate;
 pub mod run;
 pub mod sheet;
+pub mod suggest;
 pub mod systems;
 pub mod takedowns;
 pub mod takes;
