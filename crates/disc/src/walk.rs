@@ -286,6 +286,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:y", 6),
                 ("2:b", 25),
                 ("k:ctrl", 6),
+                ("k:f5", 6),
+                ("k:f3", 6),
             ])
         }),
         // The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held

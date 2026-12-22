@@ -51,8 +51,12 @@ pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize
     want.filter(|&w| w != inserted)
 }
 
-static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)"));
-static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| re(r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED"));
+static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)|(?<![A-Z])[SJO]/N(?![A-Z])|\([SJO],N\)"));
+static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED|\bNEW GAME\b|\bSTART (?:A )?GAME\b|\bPLAY AGAIN\b|\bPLAY A NEW GAME\b",
+    )
+});
 static PRESS_KEY: LazyLock<Regex> = LazyLock::new(|| {
     re(r#"\b(?:PRESS|HIT|TYPE|PUSH) +(?:THE +)?(?:KEY +)?(["'<(\[]?)(F[1-8]|[A-Z0-9])["'>)\]]?(?=[ .,!:;)\-]|\n?\z)( *\w*)"#)
 });
@@ -71,7 +75,7 @@ static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS|NOMBRE)\
 static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT|TECLEE|ESCRIBA|INTRODUCE|DIME"));
 static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b|\bCUANT[OA]S\b"));
 static TRAINER_Q: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b(?:UNLIMITED|INFINITE|ENDLESS|INVINCIBLE|IMMORTAL|TRAINER|LEVEL ?SKIP|CHEAT)\b[^\n]*\?"));
+    LazyLock::new(|| re(r"\b(?:UNLIMITED|INFINITE|ENDLESS|INVINCIB\w*|IMMORTAL|TRAINER|LEVEL ?SKIP|CHEAT|SEE THE END)\b[^\n]*\?"));
 static CASH_BET: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:STARTING CASH|CASH|BET|STAKE|WAGER)\b[^\n]*[?:]"));
 static CHOICE_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:UNO O DOS|JUGADORES|YOUR CHOICE|WHICH LEVEL|NIVEL)\b[^\n]*[?:]"));
 static ZX_INPUT_CURSOR: LazyLock<Regex> = LazyLock::new(|| re(r#"(?:^|\s|")[LC]"?\z"#));
@@ -134,7 +138,13 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
         // The question's line and the two above it; "" when the rfinds overshoot, as Python's
         // slice gives (a question on the first line: rfind's end of -1 reads to the last char).
         let line = t.get(start..m.end()).unwrap_or("");
-        let (no, yes) = (("k:n,k:return", 6), ("k:y,k:return", 6));
+        let yes_key = match m.as_str().bytes().find(|c| matches!(c, b'S' | b'J' | b'O' | b'Y')) {
+            Some(b'S') => "k:s,k:return",
+            Some(b'J') => "k:j,k:return",
+            Some(b'O') => "k:o,k:return",
+            _ => "k:y,k:return",
+        };
+        let (no, yes) = (("k:n,k:return", 6), (yes_key, 6));
         if found(&ABOUT_DRIVE, line) {
             add(&mut out, &[yes, no]);
         } else {
@@ -307,6 +317,16 @@ pub fn prompt_changed(before: &str, after: &str, before_asked: &[Move], after_as
     if after_asked != before_asked {
         return true;
     }
+    let a_lines: Vec<&str> = py_splitlines(before).into_iter().map(py_strip).filter(|l| !l.is_empty()).collect();
+    let b_lines: Vec<&str> = py_splitlines(after).into_iter().map(py_strip).filter(|l| !l.is_empty()).collect();
+    if b_lines.len() > a_lines.len()
+        && b_lines[a_lines.len()..].iter().any(|l| {
+            let n = l.chars().filter(|c| !py_space(*c)).count();
+            n >= 8 || l.contains('?') || found(&YN, &upper(l))
+        })
+    {
+        return true;
+    }
     py_splitlines(before).into_iter().zip(py_splitlines(after)).any(|(a, b)| {
         let (a, b) = (py_strip(a), py_strip(b));
         if a == b || a.is_empty() || b.is_empty() || b.starts_with(a) || a.starts_with(b) || b.ends_with(a) || a.ends_with(b) {
@@ -406,5 +426,26 @@ mod tests {
         assert!(!loading_wait("LOADING PLEASE WAIT\nPRESS SPACE"));
         assert!(!loading_wait("LOADING?"));
         assert!(!loading_wait("LINE1\nLINE2\nLINE3\nLINE4\nLOADING"));
+    }
+
+    #[test]
+    fn round7_yn_languages_new_game_trainer_and_appended_prompts() {
+        let sn = prompts("DESEA INTRODUCCION ? (S/N)", &KEYED, false, false, &[], 1);
+        assert_eq!(sn, vec![("k:n,k:return".into(), 6), ("k:s,k:return".into(), 6)]);
+
+        let new_game = prompts("DO YOU WISH TO PLAY A NEW GAME? Y/N", &KEYED, false, false, &[], 1);
+        assert_eq!(new_game, vec![("k:y,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
+
+        let trainer_play = prompts("PLAY WITHOUT ENEMY-COLLISION [Y/N]", &KEYED, false, false, &[], 1);
+        assert_eq!(trainer_play, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+
+        let invinc = prompts("INVINCIBILITY FOR PLAYER 1 ?", &KEYED, false, false, &[], 1);
+        assert_eq!(invinc, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+
+        let end_now = prompts("WANNA SEE THE END NOW [Y/N]", &KEYED, false, false, &[], 1);
+        assert_eq!(end_now, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+
+        assert!(prompt_changed("LINE1 [Y/N]", "LINE1 [Y/N]\nLINE2 [Y/N]", &trainer_play, &trainer_play));
+        assert!(!prompt_changed("ENTER NAME:", "ENTER NAME:\nAAA", &[], &[]));
     }
 }

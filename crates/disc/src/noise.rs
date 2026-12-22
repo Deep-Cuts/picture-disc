@@ -279,10 +279,13 @@ pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, fil
         "STOP TAPE",
         "STOP CASSETTE",
         "PARA LA CINTA",
+        "PARE LA CINTA",
         "PARAR LA CINTA",
         "DETENGA LA CINTA",
         "PARA EL CASETTE",
+        "PARE EL CASETTE",
         "PARA EL CASSETTE",
+        "PARE EL CASSETTE",
         "TURN TAPE TO SIDE",
         "TURN THE TAPE",
         "TURN CASSETTE",
@@ -380,6 +383,10 @@ pub fn is_title_prompt(
     let freezer =
         bg >= 0.80 && colours <= 4 && lines <= 4 && (t.contains("ISEPIC") || t.contains("ACTION REPLAY") || t.contains("FINAL CARTRIDGE"));
     if freezer {
+        return true;
+    }
+    let copy_chain = colours <= 6 && lines <= 10 && (t.contains("COPY CHAIN") || t.contains("COPYCHAIN"));
+    if copy_chain {
         return true;
     }
     bg >= 0.95
@@ -540,5 +547,7 @@ mod tests {
         assert!(is_utility_screen("SOME CRUNCHER WAS HERE TO CRUNCH THIS!\nPLEASE WAIT", 0.80, 5, 45, 45, 36, 2));
         assert!(is_utility_screen("DECRUNCHING...", 0.90, 2, 14, 14, 11, 1));
         assert!(is_utility_screen("CRUNCHED BY TEAM\nWAIT", 0.85, 6, 20, 20, 17, 2));
+        assert!(is_utility_screen("PARE LA CINTA", 0.90, 2, 13, 13, 11, 1));
+        assert!(is_title_prompt("COPY CHAIN BY CREW", 0.80, 0.04, 4, 18, 20, 15, 2));
     }
 }
