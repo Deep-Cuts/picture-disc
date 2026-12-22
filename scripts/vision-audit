@@ -218,7 +218,7 @@ def cmd_sheets(args):
         chunk = sheets[pos : pos + size]
         batches[f"b{i + 1}"] = {
             "sheets": list(range(pos + 1, pos + size + 1)),
-            "games": [chunk[0][0], chunk[-1][0]],
+            "games": [chunk[0][0][0], chunk[-1][-1][0]],
         }
         pos += size
 
