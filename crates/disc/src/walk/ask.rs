@@ -146,9 +146,15 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     }
     // (J)OYSTICK, or as DOS games often wrote it, K)EYBOARD
     let mut keyed: HashMap<String, String> = HashMap::new();
+    let mut bracket_choices: Vec<(String, String)> = Vec::new();
     for c in BRACKETED.captures_iter(&t).filter_map(Result::ok) {
         let k = c.get(1).or_else(|| c.get(2)).map_or("", |g| g.as_str()).to_string();
-        keyed.insert(format!("{k}{}", c.get(3).map_or("", |g| g.as_str())), k);
+        let rest = c.get(3).map_or("", |g| g.as_str());
+        let word = format!("{k}{rest}");
+        keyed.insert(word.clone(), k.clone());
+        if rest.len() >= 2 && rest.bytes().all(|b| b.is_ascii_uppercase()) {
+            bracket_choices.push((word, k));
+        }
     }
     // or as a line of its own, the key set apart before the word (ZZT's "P  Play")
     for c in KEY_LINE.captures_iter(&upper(text)).filter_map(Result::ok) {
@@ -200,13 +206,36 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     if let Some(go) = rows.iter().position(|r| found(&GO, r)) {
         // the menu's lines are the ones right above it, up to a gap or a rule
         let mut above = 0;
-        while go > above && found(&ALNUM, rows[go - above - 1]) {
-            above += 1;
+        if go > 0 && found(&ALNUM, rows[go - 1]) {
+            while go > above && found(&ALNUM, rows[go - above - 1]) {
+                above += 1;
+            }
+        } else {
+            // Double-spaced menu (at least 2 items separated by single blank rows).
+            let (mut items, mut r) = (0usize, go);
+            while r >= 2 && rows[r - 1].is_empty() && found(&ALNUM, rows[r - 2]) {
+                items += 1;
+                r -= 2;
+            }
+            if items >= 2 {
+                above = items;
+            }
         }
         let keys = keyboard || found(&CURSOR, &t);
         add(&mut out, &[if keys { ("k:return", 6) } else { ("b", 25) }]); // the cursor may be on it already
         let next: Move = if keys { ("k:down,k:return".into(), 6) } else { ("down,b".into(), 6) };
         out.extend(std::iter::repeat_n(next, above.min(8)));
+    }
+    if out.is_empty() {
+        const SKIP: [&str; 9] = ["QUIT", "EXIT", "END", "NO", "HELP", "INSTRUCTIONS", "INFO", "CREDITS", "COPYRIGHT"];
+        for (word, k) in bracket_choices {
+            if out.len() >= 3 {
+                break;
+            }
+            if !SKIP.contains(&word.as_str()) {
+                add(&mut out, &[(&format!("k:{}", k.to_lowercase()), 6)]);
+            }
+        }
     }
     out
 }
@@ -245,6 +274,26 @@ pub fn spectrum(text: &str, asked: Vec<Move>) -> Vec<Move> {
     out
 }
 
+/// Whether a prompt press moved a multi-field setup screen to a new prompt or banner line,
+/// ignoring appended typed text and 1-character toggles.
+pub fn prompt_changed(before: &str, after: &str, before_asked: &[Move], after_asked: &[Move]) -> bool {
+    if before == after {
+        return false;
+    }
+    if after_asked != before_asked {
+        return true;
+    }
+    py_splitlines(before).into_iter().zip(py_splitlines(after)).any(|(a, b)| {
+        let (a, b) = (py_strip(a), py_strip(b));
+        if a == b || a.is_empty() || b.is_empty() || b.starts_with(a) || a.starts_with(b) || b.ends_with(a) || a.ends_with(b) {
+            return false;
+        }
+        let ca: Vec<char> = a.chars().filter(|c| !py_space(*c)).collect();
+        let cb: Vec<char> = b.chars().filter(|c| !py_space(*c)).collect();
+        ca.iter().zip(&cb).filter(|(x, y)| x != y).count() + ca.len().abs_diff(cb.len()) >= 6
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +306,20 @@ mod tests {
         assert_eq!(trainer[0].0, "k:n,k:return");
         let zx = spectrum("E Edit\nF Finish", prompts("E Edit\nF Finish", &KEYED, false, false, &[], 1));
         assert_eq!(zx[0].0, "k:f");
+    }
+
+    #[test]
+    fn double_spaced_go_menu_and_bracket_fallback() {
+        let menu = "TRAINER\n\n\nOPT A N\n\nOPT B N\n\nOPT C N\n\nOPT D N\n\nSTART GAME\nUSE CURSOR";
+        let got = prompts(menu, &KEYED, false, false, &[], 1);
+        assert_eq!(got.len(), 5);
+        assert_eq!(got[0].0, "k:return");
+        assert!(got[1..].iter().all(|m| m.0 == "k:down,k:return"));
+
+        let single_gap = prompts("TITLE\n\nSTART GAME\nSELECT JOYSTICK", &KEYED, false, false, &[], 1);
+        assert_eq!(single_gap, vec![("b".into(), 25)]);
+
+        let adv = prompts("BY AUTHOR (C) 1988\nYOU MAY:\n(C)ONTINUE ONWARDS\n(Q)UIT", &KEYED, false, false, &[], 1);
+        assert_eq!(adv, vec![("k:c".into(), 6)]);
     }
 }

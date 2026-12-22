@@ -1035,3 +1035,103 @@ fn test_the_machines_own_screen_is_its_words_in_its_colours() {
     assert!(!walk.machine_screen("", 384, &screen(light, blue, light, 90)));
     assert!(!walk.machine_screen("", 384, &screen(light, blue, 0xFFFFFF, 6)));
 }
+
+#[test]
+fn test_pulsing_dark_prompt_does_not_pin_space_forever() {
+    let mut w = walker();
+    let mut at = |f: u64, _ps: &[Press]| {
+        let mut cells = vec![0u32; 16 * 12];
+        // Tiny pulsing text band on a 99% dark screen: shown_apart is 1.0 every cycle!
+        cells[0] = if (f / 6).is_multiple_of(2) { 1 } else { 2 };
+        Grid { width: 16, height: 12, cells }
+    };
+    drive(&mut w, secs(30.0), &mut at, None);
+    let bs = buttons(&w);
+    assert!(bs.len() >= 3, "{bs:?}");
+    assert_eq!(bs[0], "k:space");
+    assert_ne!(bs[1], "k:space", "pulsing dark prompt must not pin k:space: {bs:?}");
+}
+
+#[test]
+fn test_cycle_guard_skips_move_that_reverts_to_visited_screen() {
+    let mut w = walker();
+    let s1 = shown(1);
+    let s2 = shown(2);
+    let s3 = shown(3);
+    let mut state = 0u8;
+    let mut at = |_f: u64, ps: &[Press]| {
+        // First time on s1: k:space -> s2. On s2: k:space -> s1 (reverts!). On s2 second time: b -> s3!
+        let last = ps.last().map(|p| (ps.len(), p.buttons.as_str()));
+        thread_local! {
+            static SEEN_LEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        if let Some((n, b)) = last {
+            if n != SEEN_LEN.get() {
+                SEEN_LEN.set(n);
+                state = match (state, b) {
+                    (0, "k:space") => 1,
+                    (1, "k:space") => 0,
+                    (1, "b") => 2,
+                    _ => state,
+                };
+            }
+        }
+        match state {
+            0 => s1.clone(),
+            1 => s2.clone(),
+            _ => s3.clone(),
+        }
+    };
+    drive(&mut w, secs(40.0), &mut at, None);
+    let bs = buttons(&w);
+    // s1 ->(k:space)-> s2 ->(k:space)-> s1 (reverted!) ->(k:space)-> s2 ->(b)-> s3
+    assert!(bs.iter().any(|b| b == "b"), "expected cycle guard to skip k:space on s2 and press b: {bs:?}");
+}
+
+#[test]
+fn test_multi_field_prompt_banner_change_counts_as_took() {
+    let mut w = reading(&[]);
+    let at = |_f: u64, _ps: &[Press]| shown(TITLE);
+    let step = std::cell::Cell::new(0usize);
+    let said = || match step.get() {
+        0 => "ENTER YOUR NAME :\n** ENTER NAME **".to_string(),
+        1 => "ENTER YOUR NAME :AAA\n** ENTER NAME **".to_string(),
+        _ => "ENTER YOUR NAME :AAA\n** SELECT SHIRT **".to_string(),
+    };
+    let mut driven = |f: u64, ps: &[Press]| {
+        if ps.len() >= 4 {
+            step.set(2);
+        }
+        at(f, ps)
+    };
+    drive(&mut w, secs(12.0), &mut driven, Some(&said));
+    assert_eq!(log(&w, 0, "why"), "prompt");
+    assert_eq!(log(&w, 0, "took"), true);
+    assert_eq!(log(&w, 0, "reworded"), true);
+
+    // Typing characters alone ("ENTER YOUR NAME :" -> "... :AAA") does NOT count as prompt_changed.
+    let mut w2 = reading(&[]);
+    let typed = std::cell::Cell::new(false);
+    let said2 = || if typed.get() { "ENTER YOUR NAME :AAA".to_string() } else { "ENTER YOUR NAME :".to_string() };
+    let mut driven2 = |f: u64, ps: &[Press]| {
+        if !ps.is_empty() {
+            typed.set(true);
+        }
+        at(f, ps)
+    };
+    drive(&mut w2, secs(12.0), &mut driven2, Some(&said2));
+    assert_eq!(log(&w2, 0, "took"), false);
+}
+
+#[test]
+fn test_walk_again_prefers_report_with_snaps_over_higher_took() {
+    let work = scratch("snaps-win");
+    let calls = Calls::default();
+    let mut first = report(true, 1);
+    first["takes"] = json!([{"kind": "snap", "take": "s1"}]);
+    let second = report(false, 6);
+    let kept = again(&work, first, "game.d64", second, &calls);
+    assert_eq!(kept["takes"][0]["take"], "s1");
+    assert_eq!(names(&work.join("frames")), ["first.png"]);
+    let _ = std::fs::remove_dir_all(&work);
+}

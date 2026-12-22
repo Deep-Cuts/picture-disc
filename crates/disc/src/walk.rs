@@ -68,7 +68,7 @@ use crate::pixels::{Grid, Tally};
 
 mod ask;
 mod boot;
-pub use ask::{disk_asked, prompts, side_number, spectrum};
+pub use ask::{disk_asked, prompt_changed, prompts, side_number, spectrum};
 pub use boot::{c64_boot, t64_boot, zx_boot};
 
 /// Seconds of the machine's own reset, its screen blank.
@@ -981,6 +981,9 @@ pub struct Walker {
     until: i64,
     change: f64,
     idle: f64,
+    idle_shown: f64,
+    visited: Vec<(Rc<Grid>, String)>,
+    cycled: Vec<(Rc<Grid>, String)>,
 }
 
 impl Walker {
@@ -1032,7 +1035,26 @@ impl Walker {
             until: 0,
             change: 0.0,
             idle: 0.0,
+            idle_shown: 0.0,
+            visited: Vec::new(),
+            cycled: Vec::new(),
         }
+    }
+
+    fn ask_for(&self, text: &str) -> Vec<Move> {
+        if machine_text(text, self.said) {
+            return Vec::new();
+        }
+        let asked = prompts(text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted);
+        if self.shown {
+            spectrum(text, asked)
+        } else {
+            asked
+        }
+    }
+
+    fn same_screen(&self, a: &Grid, at: &str, b: &Grid, bt: &str) -> bool {
+        differ(a, b) <= SETTLED && (!self.read || at.is_empty() || bt.is_empty() || !reworded(at, bt))
     }
 
     fn own(&self, grid: &Grid) -> bool {
@@ -1182,15 +1204,21 @@ impl Walker {
                 let mut tally = Tally::default();
                 tally.add_all(&before.cells);
                 let dark = tally.most_common().is_some_and(|(_, n)| n as f64 >= 0.85 * before.cells.len().max(1) as f64);
-                if dark && shown_apart(&before, grid) >= 0.50 {
+                if dark && self.idle_shown < 0.35 && shown_apart(&before, grid) >= (0.50 + self.idle_shown).min(0.99) {
                     took = true;
                 }
             }
+            let last_why = self.log.last().and_then(|l| l["why"].as_str()).unwrap_or("").to_string();
+            let now_text = if self.read && (!took || last_why != "prompt") { Some(text()) } else { None };
             let mut reworded_ = false;
-            if !took && self.read && !self.text.is_empty() {
-                let now = text();
-                took = reworded(&self.text, &now);
-                reworded_ = took;
+            if !took && !self.text.is_empty() {
+                if let Some(now) = now_text.as_deref() {
+                    took = reworded(&self.text, now);
+                    if !took && !self.shown && last_why == "prompt" {
+                        took = prompt_changed(&self.text, now, &self.asked, &self.ask_for(now));
+                    }
+                    reworded_ = took;
+                }
             }
             let last = self.log.last_mut().expect("a press made");
             if reworded_ {
@@ -1206,7 +1234,21 @@ impl Walker {
                 last["buttons"].as_str().unwrap_or("").to_string(),
                 last["hold"].as_u64().unwrap_or(0),
             );
-            if took {
+            let now_s = now_text.as_deref().unwrap_or("");
+            let check_revert = !self.shown || buttons == "k:n";
+            let reverted = check_revert
+                && took
+                && why != "prompt"
+                && self
+                    .visited
+                    .iter()
+                    .any(|(vg, vt)| !self.same_screen(&before, &self.text, vg, vt) && self.same_screen(grid, now_s, vg, vt));
+            if reverted {
+                if self.cycled.len() < 32 && !self.cycled.iter().any(|(cg, cb)| cb == &buttons && differ(&before, cg) <= SETTLED) {
+                    self.cycled.push((before.clone(), buttons.clone()));
+                }
+                self.next = (self.next + 1) % self.moves.len();
+            } else if took {
                 // An answer that took is tried first again: a trainer asks its questions one
                 // after another. Anything else starts the list over.
                 let answer = why != "prompt" && ANSWERS.contains(&buttons.as_str());
@@ -1235,19 +1277,20 @@ impl Walker {
             return Vec::new(); // let a screen emerging from a flat load show before pressing
         }
         let mut why = if settled { "still" } else { "patience" };
+        for _ in 0..self.moves.len() {
+            let cand = &self.moves[self.next].0;
+            if !self.cycled.iter().any(|(cg, cb)| cb == cand && differ(grid, cg) <= SETTLED) {
+                break;
+            }
+            self.next = (self.next + 1) % self.moves.len();
+        }
         let (mut buttons, mut hold) = self.moves[self.next].clone();
         self.text = if self.read { text() } else { String::new() };
+        if self.visited.len() < 16 && !self.visited.iter().any(|(vg, vt)| self.same_screen(grid, &self.text, vg, vt)) {
+            self.visited.push((grid.clone(), self.text.clone()));
+        }
         self.machine_said = machine_text(&self.text, self.said);
-        self.asked = if self.machine_said {
-            Vec::new()
-        } else {
-            let asked = prompts(&self.text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted);
-            if self.shown {
-                spectrum(&self.text, asked)
-            } else {
-                asked
-            }
-        };
+        self.asked = self.ask_for(&self.text);
         let mut tries: HashMap<&Move, usize> = HashMap::new();
         for m in &self.asked {
             let n = tries.entry(m).or_insert(0);
@@ -1288,7 +1331,9 @@ impl Walker {
         self.change = 0.0;
         // On a system judged by what shows, what the screen did by itself in the seconds
         // before the press doesn't count for it (One-Way's menu cycling its title's colours).
-        self.idle = if self.shown { self.seen.iter().map(|(_, g)| shown_apart(grid, g)).fold(0.0, f64::max) } else { 0.0 };
+        let idle_shown = self.seen.iter().map(|(_, g)| shown_apart(grid, g)).fold(0.0, f64::max);
+        self.idle_shown = idle_shown;
+        self.idle = if self.shown { idle_shown } else { 0.0 };
         self.from = end;
         self.until = end + self.frames(JUDGE);
         made
@@ -1368,7 +1413,9 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let _ = std::fs::remove_dir_all(&side);
     let again = capture(&side, seconds + RETRY_SECONDS, &pin);
     let again_walked = again.get("walk").is_some_and(|w| w.as_object().is_some_and(|o| !o.is_empty()));
-    let (mut keep, other) = if again["ok"] == true && again_walked && further(&again) > further(&first) {
+    let has_snaps = |r: &Value| r["takes"].as_array().is_some_and(|a| a.iter().any(|t| t["kind"] == "snap"));
+    let rank = |r: &Value| (has_snaps(r), further(r));
+    let (mut keep, other) = if again["ok"] == true && again_walked && rank(&again) > rank(&first) {
         let _ = std::fs::remove_dir_all(out);
         if side.is_dir() {
             let _ = std::fs::rename(&side, out);

@@ -105,7 +105,7 @@ pub(crate) fn fire_of(system: &crate::systems::System, hand: usize) -> &'static 
 }
 
 /// What is pressed on a C64's screen after what its words ask for, in turn.
-const MOVES: [(&str, u64); 28] = [
+const MOVES: [(&str, u64); 30] = [
     ("b", 20),
     ("k:space", 6),
     ("k:return", 6),
@@ -133,6 +133,8 @@ const MOVES: [(&str, u64); 28] = [
     ("2:down,2:b", 10),
     ("k:0", 6),
     ("k:b,k:c,k:d,k:e,k:l,k:m,k:t,k:x", 6),
+    ("up+left", 20),
+    ("2:up", 15),
     ("", 1500),
 ];
 
@@ -1126,7 +1128,7 @@ pub(super) fn explored(
         walk.asks = if typed || reach { Asks::Nothing } else { Asks::Play };
         walk.most_snaps = found.len() + if typed { 1 } else { takes::PER_SOURCE };
         walk.pokes = POKES;
-        walk.sparse = !typed && !reach;
+        walk.sparse = !typed;
         walk.snaps = found;
         if typed {
             walk.page(oracle, &line, &samples)?;
