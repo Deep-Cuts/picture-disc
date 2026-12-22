@@ -38,6 +38,10 @@ fn is_clean_facts(facts: &Value) -> bool {
     !["utility", "title_prompt", "noise", "machine", "partial"].iter().any(|k| takes::truthy(facts.get(*k)))
 }
 
+fn is_by_hand(item: &Value) -> bool {
+    item["how"].as_str() == Some("by hand") || item["source"].as_str() == Some("by hand")
+}
+
 fn metric(facts: &Value, key: &str, default: f64) -> f64 {
     facts.get(key).and_then(Value::as_f64).unwrap_or(default)
 }
@@ -68,7 +72,7 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
 
     let mut title_items: Vec<(u64, &Value)> = takes_arr
         .iter()
-        .filter(|t| t["kind"].as_str() == Some("title") && is_clean_facts(&t["facts"]))
+        .filter(|t| t["kind"].as_str() == Some("title") && (is_by_hand(t) || is_clean_facts(&t["facts"])))
         .map(|t| (t["rank"].as_u64().unwrap_or(u64::MAX), t))
         .collect();
     title_items.sort_by_key(|(rank, _)| *rank);
@@ -77,7 +81,7 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
 
     let mut snap_items: Vec<(u64, &Value)> = takes_arr
         .iter()
-        .filter(|t| t["kind"].as_str() == Some("snap") && is_clean_facts(&t["facts"]))
+        .filter(|t| t["kind"].as_str() == Some("snap") && (is_by_hand(t) || is_clean_facts(&t["facts"])))
         .map(|t| (t["rank"].as_u64().unwrap_or(u64::MAX), t))
         .collect();
     snap_items.sort_by_key(|(rank, _)| *rank);
@@ -622,5 +626,31 @@ mod tests {
             lines_raw.iter().filter(|v| v.kind == "title").map(|v| (v.take.as_str(), v.verdict.as_str())).collect();
         assert_eq!(t_raw, [("*", "none")]);
         assert_eq!(snap_picks(&lines_raw), [("s1", "best", ""), ("s2", "ok", "@2"), ("s3", "ok", "@3"), ("s4", "ok", "@4")]);
+    }
+
+    #[test]
+    fn keeps_by_hand_takes_despite_noise_flag() {
+        let mut hand_title = item("title", "ht", 1, 100, &[], 0.5, 0.28, 12);
+        hand_title["how"] = json!("by hand");
+        hand_title["facts"]["noise"] = json!(true);
+        let mut hand_snap = item("snap", "hs4", 4, 400, &[], 0.5, 0.2, 10);
+        hand_snap["source"] = json!("by hand");
+        hand_snap["facts"]["noise"] = json!(true);
+        let rep = json!({
+            "ok": true,
+            "takes": [
+                hand_title,
+                item("snap", "s1", 1, 200, &[], 0.5, 0.2, 8),
+                item("snap", "s2", 2, 250, &[], 0.5, 0.2, 8),
+                item("snap", "s3", 3, 300, &[], 0.5, 0.2, 8),
+                hand_snap,
+            ],
+            "rejects": []
+        });
+        let lines = suggest_report(&rep, "c64", SHA1, 4, true, DAY);
+        let titles: Vec<&str> = lines.iter().filter(|v| v.kind == "title").map(|v| v.take.as_str()).collect();
+        assert_eq!(titles, ["ht"]);
+        assert_eq!(snap_picks(&lines), [("s1", "best", ""), ("s2", "ok", "@2"), ("s3", "ok", "@3"), ("hs4", "ok", "@4")]);
+        assert!(verdicts::check(&lines, Some("c64")).is_empty());
     }
 }
