@@ -194,6 +194,7 @@ struct Held {
     state: Saved,
     screen: usize,
     before: Saved,
+    colours: usize,
 }
 
 /// Looks at every frame for one of the tape's loading screens and keeps the first frame
@@ -202,8 +203,9 @@ struct Held {
 /// from it. A screen that shows for one frame only is kept too, with the state from the
 /// frame before it (666's loader). So the state is saved on every frame watched. Whole:
 /// MATCH of the points agree with the screen under one colour for each of its colour
-/// numbers (FLASH cells left out). It looks only up to `until`, and compares a frame only
-/// when it changed.
+/// numbers (FLASH cells left out), or its 8x8 bitmap cell partitions match
+/// (`matches_bitmap`) when a loader adds a small overlay or cycles attributes. It looks
+/// only up to `until`, and compares a frame only when it changed.
 ///
 /// Each frame goes `look` (the frame as the core handed it over), then `keep` (the core's
 /// state after it): in two steps, since a core can't be saved while its frame is
@@ -215,8 +217,10 @@ pub struct Watch {
     pub screen: Option<usize>,
     state: Saved,
     points: Vec<Vec<Point>>,
+    cells: Vec<Vec<(usize, usize, u8)>>,
     last: Option<Vec<u8>>,
     shown: Option<usize>,
+    shown_colours: usize,
     held: Option<Held>,
     /// The last frame watched, and the state after it.
     before: Option<(u64, Saved)>,
@@ -238,7 +242,42 @@ impl Watch {
                 pts
             })
             .collect();
-        Watch { until, found: None, screen: None, state: None, points, last: None, shown: None, held: None, before: None }
+        let cells = screens
+            .iter()
+            .map(|screen| {
+                let mut out = Vec::with_capacity(24 * 32);
+                for cy in 0..24 {
+                    for cx in 0..32 {
+                        if screen[BITMAP + cy * 32 + cx] & 0x80 != 0 {
+                            continue;
+                        }
+                        let (x, y) = (cx * 8, cy * 8);
+                        let c = [
+                            colour(screen, x + 2, y + 2, false),
+                            colour(screen, x + 6, y + 2, false),
+                            colour(screen, x + 2, y + 6, false),
+                            colour(screen, x + 6, y + 6, false),
+                        ];
+                        let m = ((c[1] != c[0]) as u8) | (((c[2] != c[0]) as u8) << 1) | (((c[3] != c[0]) as u8) << 2);
+                        out.push((x, y, m));
+                    }
+                }
+                out
+            })
+            .collect();
+        Watch {
+            until,
+            found: None,
+            screen: None,
+            state: None,
+            points,
+            cells,
+            last: None,
+            shown: None,
+            shown_colours: 0,
+            held: None,
+            before: None,
+        }
     }
 
     /// How many screens the tape carries.
@@ -269,13 +308,38 @@ impl Watch {
                 u16::from_le_bytes([frame.data[at], frame.data[at + 1]]).into()
             }
         };
-        self.points.iter().position(|pts| matches(pts, value))
+        self.points.iter().position(|pts| matches(pts, value)).or_else(|| self.cells.iter().position(|c| matches_bitmap(c, value)))
+    }
+
+    fn count_colours(&self, frame: &Frame) -> usize {
+        let Some((ox, oy)) = paper(frame.width as usize, frame.height as usize) else { return 0 };
+        let value = |x: usize, y: usize| -> u32 {
+            let row = (oy + y) * frame.pitch;
+            if frame.format == 1 {
+                let at = row + (ox + x) * 4;
+                u32::from_le_bytes([frame.data[at], frame.data[at + 1], frame.data[at + 2], frame.data[at + 3]])
+            } else {
+                let at = row + (ox + x) * 2;
+                u16::from_le_bytes([frame.data[at], frame.data[at + 1]]).into()
+            }
+        };
+        let mut seen: Vec<u32> = Vec::new();
+        for y in (STEP / 2..PAPER_H).step_by(STEP) {
+            for x in (STEP / 2..PAPER_W).step_by(STEP) {
+                let v = value(x, y);
+                if !seen.contains(&v) {
+                    seen.push(v);
+                }
+            }
+        }
+        seen.len()
     }
 
     /// Look at a frame as the core handed it over (when not `done`).
     pub fn look(&mut self, frame: &Frame) {
         if self.last.as_deref() != Some(frame.data) {
             self.shown = self.shows(frame);
+            self.shown_colours = if self.shown.is_some() { self.count_colours(frame) } else { 0 };
             let last = self.last.get_or_insert_default();
             last.clear();
             last.extend_from_slice(frame.data);
@@ -294,15 +358,43 @@ impl Watch {
                 (self.found, self.screen, self.state) = (Some(h.frame), Some(h.screen), h.before);
             }
             (None, _) => {}
-            (Some(k), Some(h)) if h.screen == k && h.state.is_some() => {
-                (self.found, self.screen, self.state) = (Some(f), Some(k), h.state);
+            (Some(k), Some(h)) if h.screen == k => {
+                if h.colours > self.shown_colours && h.before.is_some() {
+                    (self.found, self.screen, self.state) = (Some(h.frame), Some(h.screen), h.before);
+                } else if h.state.is_some() {
+                    (self.found, self.screen, self.state) = (Some(f), Some(k), h.state);
+                }
             }
             (Some(k), _) => {
                 let before = before.filter(|(b, _)| b + 1 == f).and_then(|(_, s)| s);
-                self.held = Some(Held { frame: f, state: now, screen: k, before });
+                self.held = Some(Held { frame: f, state: now, screen: k, before, colours: self.shown_colours });
             }
         }
     }
+}
+
+/// Whether a frame matches a screen's 8x8 bitmap cell partitions (ink vs paper inside each
+/// non-FLASH cell), tolerating small loader overlays and attribute cycling/fades.
+pub fn matches_bitmap(cells: &[(usize, usize, u8)], value: impl Fn(usize, usize) -> u32) -> bool {
+    let (mut solid_total, mut solid_same, mut non_solid_total, mut non_solid_same) = (0usize, 0usize, 0usize, 0usize);
+    for &(x, y, m) in cells {
+        let v = [value(x + 2, y + 2), value(x + 6, y + 2), value(x + 2, y + 6), value(x + 6, y + 6)];
+        if m == 0 {
+            solid_total += 1;
+            if v[0] == v[1] && v[1] == v[2] && v[2] == v[3] {
+                solid_same += 1;
+            }
+        } else {
+            non_solid_total += 1;
+            let v0 = v[0];
+            let k = (1..4).find(|&i| (m >> (i - 1)) & 1 != 0).expect("non-zero mask");
+            let v1 = v[k];
+            if v1 != v0 && (1..4).all(|j| v[j] == if (m >> (j - 1)) & 1 != 0 { v1 } else { v0 }) {
+                non_solid_same += 1;
+            }
+        }
+    }
+    non_solid_total >= 64 && non_solid_same * 100 >= 92 * non_solid_total && (solid_total == 0 || solid_same * 100 >= 90 * solid_total)
 }
 
 /// Whether a frame shows a screen at `points` [(x, y, colour number)]: `value(x, y)` the frame's

@@ -249,6 +249,41 @@ fn test_colours_must_map_one_to_one() {
     assert!(!zx::matches(&pts[..1], |_, _| 10)); // one colour proves nothing
 }
 
+#[test]
+fn test_bitmap_fallback_catches_overlay_and_prefers_richer_frame() {
+    let mut scr = screen_bytes(6, 1, 0x3C, 40..150);
+    // Give the upper half distinct ink/paper colours so a fade reduces unique colours.
+    scr[6144 + 6 * 32..6144 + 8 * 32].fill(7 | 2 << 3);
+    scr[6144 + 8 * 32..6144 + 10 * 32].fill(5);
+
+    // A 1-row colour highlight bar over the screen alters ~2% of pixels but stays caught.
+    let mut bar = scr.clone();
+    bar[6144 + 10 * 32..6144 + 11 * 32].fill(0x40 | 6);
+    bar[6144 + 11 * 32..6144 + 12 * 32].fill(0x40 | 5);
+    let mut w = Watch::new(std::slice::from_ref(&scr), 20);
+    see(&mut w, 1, &frame(None, false, BORDER), b"s1");
+    see(&mut w, 2, &frame(Some(&bar), false, BORDER), b"s2");
+    see(&mut w, 3, &frame(Some(&bar), false, BORDER), b"s3");
+    assert_eq!((w.found, w.screen, w.state()), (Some(3), Some(0), Some(&b"s2"[..])));
+
+    // A frame that loses colours while fading out selects the richer earlier frame.
+    let mut faded = scr.clone();
+    faded[6144 + 6 * 32..6144 + 10 * 32].fill(6 | 1 << 3);
+    let mut w = Watch::new(std::slice::from_ref(&scr), 20);
+    see(&mut w, 7, &frame(None, false, BORDER), b"s7");
+    see(&mut w, 8, &frame(Some(&scr), false, BORDER), b"s8");
+    see(&mut w, 9, &frame(Some(&faded), false, BORDER), b"s9");
+    assert_eq!((w.found, w.screen, w.state()), (Some(8), Some(0), Some(&b"s7"[..])));
+
+    // Blank and unrelated screens remain rejected.
+    let mut w = Watch::new(std::slice::from_ref(&scr), 20);
+    see(&mut w, 1, &frame(None, false, BORDER), b"s1");
+    see(&mut w, 2, &frame(None, false, BORDER), b"s2");
+    see(&mut w, 3, &frame(Some(&screen_bytes(2, 0, 0x0F, 0..192)), false, BORDER), b"s3");
+    see(&mut w, 4, &frame(Some(&screen_bytes(2, 0, 0x0F, 0..192)), false, BORDER), b"s4");
+    assert_eq!(w.found, None);
+}
+
 // -- the ROM font -----------------------------------------------------------------------------
 
 /// The ROM font itself isn't here, so a made-up character stands in for it.
