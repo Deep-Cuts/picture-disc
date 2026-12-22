@@ -792,7 +792,7 @@ pub fn decide_line(
         // A picture many dumps open on, on the list of known bad screens.
         let known = !screens.is_empty() && takes::known_screen(&oracle.look(name, t.frame)?, screens).is_some();
         let noise = match oracle.look(name, t.frame) {
-            Ok(f) => takes::truthy(f.get("noise")),
+            Ok(f) => takes::truthy(f.get("noise")) || takes::truthy(f.get("utility")) || takes::truthy(f.get("title_prompt")),
             Err(Error::Missing(_)) => false,
             Err(e) => return Err(e),
         };

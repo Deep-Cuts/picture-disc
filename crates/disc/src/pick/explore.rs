@@ -1189,7 +1189,7 @@ pub(super) fn explored(
     }
     if !sure {
         let moves = |t: &Take| t.facts.get("moved").is_some_and(at_play);
-        fallback::rescue_snaps(result, &lines, &moves);
+        fallback::rescue_snaps(result, &lines, oracle, &moves)?;
         fallback::title_fallback(result, &lines, oracle, screens)?;
         let promoted: BTreeSet<String> = result.takes.iter().map(|t| t.id().to_string()).collect();
         result.rejects.retain(|t| !promoted.contains(t.id()));

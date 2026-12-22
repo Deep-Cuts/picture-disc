@@ -319,6 +319,8 @@ pub struct Render {
     /// The machine's own screen (the C64's READY, a load's lines), all of it in its colours.
     pub machine: bool,
     pub noise: bool,
+    pub utility: bool,
+    pub title_prompt: bool,
     pub intro: Option<crate::crack::Intro>,
 }
 
@@ -1115,6 +1117,12 @@ impl<M: Machine> Session<M> {
         if r.noise {
             facts.insert("noise".into(), true.into());
         }
+        if r.utility {
+            facts.insert("utility".into(), true.into());
+        }
+        if r.title_prompt {
+            facts.insert("title_prompt".into(), true.into());
+        }
         if !r.words.is_empty() {
             facts.insert("words".into(), r.words.iter().map(|w| Value::from(w.as_str())).collect());
         }
@@ -1133,6 +1141,7 @@ impl<M: Machine> Session<M> {
     pub fn render(&mut self, line: &Line, frame: u64) -> Result<Render, Error> {
         self.goto(line, frame)?;
         let s = self.screen(true)?;
+        let (s_w, s_h, aspect) = (s.width, s.height, s.aspect);
         let sig = self.sig_of(&s.px);
         let k = *line.index.get(&frame).ok_or_else(|| missing(frame))?;
         let repeats = sig == line.samples[k].sig || (self.system.font == "rom" && differ(&sig, &line.samples[k].sig) <= 0.04);
@@ -1147,18 +1156,22 @@ impl<M: Machine> Session<M> {
         // screens were their titles once every render repeated: the cursor's blink, out of step
         // in a second run, had turned them down as unstable (2026-12-17).
         let (nw, nh) = (s.width as usize, s.height as usize);
-        let (mut words, mut machine) = (Vec::new(), false);
+        let (mut words, mut machine, mut txt) = (Vec::new(), false, String::new());
         if let Some((walk, reader)) = crate::walk::walk_of(self.system.id).and_then(|w| w.text.map(|r| (w, r))) {
-            let text = crate::walk::read_text(reader, self.core.ram(), nw, nh, &full);
-            words = takes::intro_words(&text);
-            machine = walk.machine_screen(&text, nw, &full);
+            txt = crate::walk::read_text(reader, self.core.ram(), nw, nh, &full);
+            words = takes::intro_words(&txt);
+            machine = walk.machine_screen(&txt, nw, &full);
         }
         let ram = if self.listens() { self.core.ram().map(<[u8]>::to_vec) } else { None };
         let intro = ram.and_then(|ram| self.intro(line, k, &ram, &full, nw, nh));
         let (glyphs, filled, text_words) = match self.system.font {
             "rom" => {
                 let text = zx::text(&full, nw, nh, zx::Font::rom());
-                machine = zx::basic_screen(&full, text.rom, text.filled) && zx::basic_says(&zx::read(&full, nw, nh));
+                let read = zx::read(&full, nw, nh);
+                machine = zx::basic_screen(&full, text.rom, text.filled) && zx::basic_says(&read);
+                if txt.is_empty() {
+                    txt = read;
+                }
                 (text.any, text.filled, Some((text.letters, text.lines)))
             }
             "dos" => {
@@ -1173,10 +1186,30 @@ impl<M: Machine> Session<M> {
         let screen = pixels::screen(&full, nw, nh);
         let bars = pixels::bars(&full, nw, nh, self.system.border as usize);
         let colours = self.sampler.colours(&full);
-        let noise = crate::noise::is_noise(self.system.id, &full, nw, nh, glyphs, text_words.map_or(0, |t| t.0), colours);
-        let (width, height, pixels) =
-            if self.system.aspect { pixels::scale_aspect(s.width, s.height, full, s.aspect) } else { (s.width, s.height, full) };
-        Ok(Render { width, height, pixels, repeats, glyphs, filled, text_words, screen, bars, words, machine, noise, intro })
+        let (letters, lines_n) = text_words.unwrap_or((0, 0));
+        let s = &line.samples[k];
+        let noise = crate::noise::is_noise(self.system.id, &full, nw, nh, glyphs, letters, colours);
+        let utility = line.name != "loading" && crate::noise::is_utility_screen(&txt, s.bg, colours, glyphs, filled, letters, lines_n);
+        let title_prompt =
+            line.name != "loading" && crate::noise::is_title_prompt(&txt, s.bg, s.detail, colours, glyphs, filled, letters, lines_n);
+        let (width, height, pixels) = if self.system.aspect { pixels::scale_aspect(s_w, s_h, full, aspect) } else { (s_w, s_h, full) };
+        Ok(Render {
+            width,
+            height,
+            pixels,
+            repeats,
+            glyphs,
+            filled,
+            text_words,
+            screen,
+            bars,
+            words,
+            machine,
+            noise,
+            utility,
+            title_prompt,
+            intro,
+        })
     }
 }
 

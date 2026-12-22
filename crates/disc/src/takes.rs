@@ -496,7 +496,11 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
     if kind == "snap" && facts.field("answers") == Some(&Value::Bool(false)) {
         out.push("story");
     }
-    if truthy(facts.field("noise")) || kind == "title" && crack_intro(facts) || kind == "snap" && crate::crack::intro(facts) {
+    if truthy(facts.field("noise"))
+        || truthy(facts.field("utility"))
+        || kind == "title" && (crack_intro(facts) || truthy(facts.field("title_prompt")))
+        || kind == "snap" && crate::crack::intro(facts)
+    {
         out.push("wrong");
     }
     out
@@ -1150,7 +1154,11 @@ mod tests {
         assert!(judge(&title, "title", &[]).is_empty());
         assert!(judge(&with(title.clone(), json!({"colours": 4})), "title", &[]).is_empty());
         assert_eq!(judge(&with(title.clone(), json!({"colours": 3})), "title", &[]), ["blank"]);
-        assert_eq!(judge(&with(title, json!({"bg": 0.992})), "title", &[]), ["blank"]);
+        assert_eq!(judge(&with(title.clone(), json!({"bg": 0.992})), "title", &[]), ["blank"]);
         assert_eq!(judge(&with(snap_value(), json!({"noise": true})), "snap", &[]), ["wrong"]);
+        assert_eq!(judge(&with(title.clone(), json!({"utility": true})), "title", &[]), ["wrong"]);
+        assert_eq!(judge(&with(snap_value(), json!({"utility": true})), "snap", &[]), ["wrong"]);
+        assert_eq!(judge(&with(title, json!({"title_prompt": true})), "title", &[]), ["wrong"]);
+        assert!(judge(&with(snap_value(), json!({"title_prompt": true})), "snap", &[]).is_empty());
     }
 }

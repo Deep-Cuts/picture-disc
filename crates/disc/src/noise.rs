@@ -158,6 +158,141 @@ pub fn is_noise(system: &str, pixels: &[u32], width: usize, height: usize, glyph
     system == "c64" && (decrunch_snow(pixels, width, height) || c64_petscii_garbage(pixels, width, height, glyphs, letters, colours))
 }
 
+/// Uppercase text and collapse runs of 3+ space-separated single ASCII alphanumeric chars per segment.
+pub fn normalize_text(text: &str) -> String {
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let upper = line.to_uppercase();
+        let mut seg_out: Vec<String> = Vec::new();
+        let mut seg = upper.as_str();
+        while !seg.is_empty() {
+            let trimmed = seg.trim_start_matches(' ');
+            if trimmed.is_empty() {
+                break;
+            }
+            let (part, rest) = match trimmed.find("  ") {
+                Some(idx) => (&trimmed[..idx], &trimmed[idx..]),
+                None => (trimmed, ""),
+            };
+            seg = rest;
+            let tokens: Vec<&str> = part.split_whitespace().collect();
+            let mut merged: Vec<String> = Vec::with_capacity(tokens.len());
+            let mut i = 0;
+            while i < tokens.len() {
+                let is_single = |tok: &str| tok.len() == 1 && tok.as_bytes()[0].is_ascii_alphanumeric();
+                if is_single(tokens[i]) {
+                    let mut j = i + 1;
+                    while j < tokens.len() && is_single(tokens[j]) {
+                        j += 1;
+                    }
+                    if j - i >= 3 {
+                        merged.push(tokens[i..j].concat());
+                    } else {
+                        for tok in &tokens[i..j] {
+                            merged.push((*tok).to_string());
+                        }
+                    }
+                    i = j;
+                } else {
+                    merged.push(tokens[i].to_string());
+                    i += 1;
+                }
+            }
+            if !merged.is_empty() {
+                seg_out.push(merged.join(" "));
+            }
+        }
+        if !seg_out.is_empty() {
+            out_lines.push(seg_out.join(" "));
+        }
+    }
+    out_lines.join(" ")
+}
+
+/// Whether a frame is a sparse wait/stop-tape or play-again utility prompt screen.
+pub fn is_utility_screen(text: &str, bg: f64, colours: usize, glyphs: usize, filled: usize, letters: usize, lines: usize) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    let t = normalize_text(text);
+    let wait_msg = [
+        "PLEASE WAIT",
+        "STOP YOUR CASSETTE",
+        "STOP THE TAPE",
+        "STOP TAPE",
+        "STOP CASSETTE",
+        "PARA LA CINTA",
+        "PARAR LA CINTA",
+        "DETENGA LA CINTA",
+        "ARRETEZ LA CASSETTE",
+        "FERMA IL NASTRO",
+    ];
+    if colours <= 4 && letters <= 160 && wait_msg.iter().any(|m| t.contains(m)) {
+        return true;
+    }
+    let again_msg = ["OTRA PARTIDA", "ALTRA PARTITA", "PLAY AGAIN", "ANOTHER GAME", "TRY AGAIN", "NOCH EINMAL", "UNE AUTRE PARTIE"];
+    let text_dominated =
+        (colours <= 4 && bg >= 0.85 && filled > 0 && glyphs * 2 >= filled) || (colours <= 3 && lines <= 7 && letters <= 140);
+    text_dominated && again_msg.iter().any(|m| t.contains(m))
+}
+
+/// Whether a frame is a boilerplate prompt/splash that should not be picked as a title.
+#[allow(clippy::too_many_arguments)]
+pub fn is_title_prompt(
+    text: &str,
+    bg: f64,
+    detail: f64,
+    colours: usize,
+    glyphs: usize,
+    filled: usize,
+    letters: usize,
+    lines: usize,
+) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    let t = normalize_text(text);
+    let instr_yn = bg >= 0.85
+        && colours <= 4
+        && lines <= 4
+        && filled > 0
+        && glyphs * 10 >= filled * 7
+        && t.contains("INSTRUCT")
+        && (t.contains("Y/N") || t.contains("J/N") || t.contains("S/N") || t.contains("YES OR NO"));
+    if instr_yn {
+        return true;
+    }
+    let object_page = bg >= 0.85
+        && colours <= 3
+        && filled > 0
+        && filled <= 120
+        && glyphs * 10 >= filled * 8
+        && (t.contains("OBJECT OF THE GAME") || (colours <= 2 && t.contains("PRESS ") && t.contains("TO CONTINUE")));
+    if object_page {
+        return true;
+    }
+    let controls_menu = filled > 0
+        && filled <= 120
+        && lines <= 8
+        && glyphs * 20 >= filled * 17
+        && (t.contains("CONTROLS") || t.contains("CONTROL ?"))
+        && (t.contains("KEMPSTON") || t.contains("SINCLAIR") || t.contains("CURSOR") || t.contains("INTERFACE"))
+        && (t.contains("CHOICE") || t.contains("SELECT") || t.contains("ENTER"));
+    if controls_menu {
+        return true;
+    }
+    let bare_presents = bg >= 0.97 && detail < 0.02 && lines <= 3 && filled <= 80 && (t.contains("PRESENTS") || t.contains("PRESENT"));
+    if bare_presents {
+        return true;
+    }
+    bg >= 0.95
+        && detail < 0.025
+        && lines <= 3
+        && letters <= 40
+        && (t.contains("PLAYER 1") || t.contains("PLAYER ONE"))
+        && (t.contains("ROUND") || t.contains("STAGE") || t.contains("LEVEL") || t.contains("WAVE") || t.contains("READY"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +356,41 @@ mod tests {
         assert!(c64_petscii_garbage(&px, C64_WIDTH, C64_HEIGHT, 350, 90, 3));
         assert!(!c64_petscii_garbage(&px, C64_WIDTH, C64_HEIGHT, 300, 220, 2));
         assert!(!c64_petscii_garbage(&px, C64_WIDTH, C64_HEIGHT, 150, 40, 5));
+    }
+
+    #[test]
+    fn normalize_text_collapses_spaced_single_chars_per_segment() {
+        assert_eq!(normalize_text("  p r e s e n t s  "), "PRESENTS");
+        assert_eq!(normalize_text("P L A Y E R   1\nR O U N D   0 1"), "PLAYER 1 ROUND 0 1");
+        assert_eq!(normalize_text("A B  C D E"), "A B CDE");
+        assert_eq!(normalize_text("PRESS  S  TO START"), "PRESS S TO START");
+    }
+
+    #[test]
+    fn utility_screen_catches_wait_tape_and_play_again_and_spares_games() {
+        assert!(is_utility_screen("PLEASE WAIT...", 0.90, 2, 12, 12, 10, 1));
+        assert!(is_utility_screen("Stop Your Cassette\nThen ENTER", 0.92, 2, 65, 65, 57, 4));
+        assert!(is_utility_screen("PARA LA CINTA\nPULSA UNA TECLA", 0.90, 3, 20, 35, 32, 2));
+        assert!(is_utility_screen("QUIERES OTRA PARTIDA S/N", 0.92, 2, 24, 24, 20, 1));
+        assert!(is_utility_screen("UN'ALTRA PARTITA? (s/n)", 0.75, 3, 71, 71, 66, 7));
+        assert!(is_utility_screen("TRY AGAIN?", 0.90, 4, 10, 10, 8, 1));
+        assert!(!is_utility_screen("PLEASE WAIT", 0.50, 8, 10, 100, 10, 1));
+        assert!(!is_utility_screen("PRESS FIRE TO START", 0.90, 2, 20, 20, 16, 1));
+        assert!(!is_utility_screen("   ", 0.99, 2, 0, 0, 0, 0));
+    }
+
+    #[test]
+    fn title_prompt_catches_boilerplate_and_spares_rich_titles() {
+        assert!(is_title_prompt("Instructionen (j/n)", 0.91, 0.01, 3, 19, 19, 18, 1));
+        assert!(is_title_prompt("Instructions (Y/N)?", 0.90, 0.01, 2, 18, 18, 15, 1));
+        assert!(is_title_prompt("The object of the game\nis to win", 0.92, 0.02, 2, 67, 67, 58, 4));
+        assert!(is_title_prompt("Press C to continue", 0.92, 0.02, 2, 19, 19, 16, 1));
+        assert!(!is_title_prompt("Press C to continue", 0.92, 0.02, 3, 19, 19, 16, 1));
+        assert!(is_title_prompt("Controls ?\n1 Cursor\n2 Sinclair\n3 Kempston\nEnter choice", 0.88, 0.04, 4, 87, 87, 80, 5));
+        assert!(is_title_prompt("STUDIO\nP R E S E N T S", 0.98, 0.01, 4, 20, 30, 14, 2));
+        assert!(is_title_prompt("P L A Y E R   1\nR O U N D   0 1", 0.98, 0.01, 8, 55, 71, 21, 2));
+        // Rich colourful title art that mentions PRESENTS is spared.
+        assert!(!is_title_prompt("SYSTEMS PRESENTS...\nBIG GAME\nBY AUTHOR\nCOPYRIGHT 1991", 0.95, 0.038, 16, 94, 192, 55, 4));
+        assert!(!is_title_prompt("HERO\nP R E S E N T S", 0.85, 0.08, 12, 30, 200, 12, 2));
     }
 }

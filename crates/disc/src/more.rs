@@ -47,8 +47,26 @@ const LET_GO: u64 = 6;
 const DEAD_GAP: u64 = 2;
 
 /// Strings that mark a non-gameplay end screen, score table, or prompt.
-const END_MARKERS: [&str; 9] =
-    ["GAME OVER", "HIGH SCORE", "HI SCORE", "HISCORE", "ENTER YOUR NAME", "PRESS FIRE", "PRESS ANY KEY", "TRY AGAIN", "PLAY AGAIN"];
+const END_MARKERS: [&str; 18] = [
+    "GAME OVER",
+    "HIGH SCORE",
+    "HI SCORE",
+    "HISCORE",
+    "ENTER YOUR NAME",
+    "PRESS FIRE",
+    "PRESS ANY KEY",
+    "TRY AGAIN",
+    "PLAY AGAIN",
+    "OTRA PARTIDA",
+    "ALTRA PARTITA",
+    "ANOTHER GAME",
+    "NOCH EINMAL",
+    "PLEASE WAIT",
+    "PARA LA CINTA",
+    "STOP YOUR CASSETTE",
+    "STOP THE TAPE",
+    "STOP TAPE",
+];
 
 /// What the parent asks the child to do.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -325,8 +343,13 @@ fn verify_candidate<M: Machine>(
     if looked.get("repeats") == Some(&Value::Bool(false))
         || takes::known_screen(&looked, screens).is_some()
         || takes::truthy(looked.get("machine"))
+        || takes::truthy(looked.get("noise"))
+        || takes::truthy(looked.get("utility"))
         || crate::crack::intro(&looked)
     {
+        return Ok((None, false));
+    }
+    if sample.colours <= 2 && sample.bg >= 0.90 && sample.detail < 0.01 && takes::num(&looked, "filled").unwrap_or(0.0) == 0.0 {
         return Ok((None, false));
     }
     if !seed_wordy {
@@ -426,7 +449,10 @@ pub fn child(
             existing_sigs.push(base.samples[i].sig.clone());
         }
     }
-    let title_sample = ask.title_frame.and_then(|tf| base.index.get(&tf).map(|&i| base.samples[i].clone()));
+    let title_sample = ask
+        .title_frame
+        .and_then(|tf| base.index.get(&tf).map(|&i| base.samples[i].clone()))
+        .filter(|ts| seed_sig.is_empty() || apart(&seed_sig, &ts.sig) >= takes::APART);
     let seed_wordy = if seed_idx.is_some() {
         let seed_facts = session.look(&base, from)?;
         pick::wordy(&seed_facts)
@@ -1320,6 +1346,15 @@ mod tests {
         assert!(is_end_screen_text("Top High Scores"));
         assert!(is_end_screen_text("Please enter your name:"));
         assert!(is_end_screen_text("Press fire to begin"));
+        assert!(is_end_screen_text("Quieres otra partida S/N"));
+        assert!(is_end_screen_text("Un'altra partita? (s/n)"));
+        assert!(is_end_screen_text("Another game?"));
+        assert!(is_end_screen_text("Noch einmal?"));
+        assert!(is_end_screen_text("Please wait..."));
+        assert!(is_end_screen_text("Para la cinta"));
+        assert!(is_end_screen_text("Stop your cassette"));
+        assert!(is_end_screen_text("Stop the tape"));
+        assert!(is_end_screen_text("Stop tape"));
         assert!(!is_end_screen_text("SCORE 00450  LIVES 3  STAGE 1"));
     }
 }
