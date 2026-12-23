@@ -128,8 +128,18 @@ pub fn c64_boot(name: &str, data: &[u8], again: bool) -> Option<Booted> {
     }
     let programs = d64_programs(data);
     let first = programs.first()?;
+    let is_iffl = lower.contains("iffl") || programs.iter().any(|(n, _, _)| upper(n).contains("IFFL"));
     if first.1 < 0x0400 || first.1 + first.2 <= 0x10000 {
-        return runs(data, again);
+        return match runs(data, again) {
+            Some((mut pins, inputs)) => {
+                if is_iffl && !pins.iter().any(|(k, _)| k == "vice_drive_true_emulation") {
+                    pins.push(("vice_drive_true_emulation".into(), "enabled".into()));
+                }
+                Some((pins, inputs))
+            }
+            None if is_iffl => Some((vec![("vice_drive_true_emulation".into(), "enabled".into())], Vec::new())),
+            None => None,
+        };
     }
     let loads = programs[1..].iter().find(|(_, at, size)| at + size <= 0x10000).map(|p| p.0.clone())?;
     if !typeable(&loads) {
@@ -145,11 +155,11 @@ fn basic(at: u32, head: &[u8]) -> bool {
 
 /// Names of programs on a game's disk that aren't the game.
 static BESIDE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b| P\.(?:/|\z)"));
+    LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b| P\.(?:/|\z)| %(?:\s|\z)"));
 /// Names of a first program that is documentation rather than the game itself.
 static DOC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:INFO|DOCS?|DOX|NOTES?|READ(?:ME)?|INSTR\w*|MANUAL)\b"));
-/// Names of a first BASIC-runnable program that is a standalone picture viewer before the game.
-static PIC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PICS?|PICTURE)\b| P\.(?:/|\z)"));
+/// Names of a first BASIC-runnable program that is a standalone picture viewer or intro before the game.
+static PIC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PICS?|PICTURE|INTRO)\b| P\.(?:/|\z)| %(?:\s|\z)"));
 
 /// Whether a 1541 `?`-wildcard pattern of the same length matches `candidate`.
 fn matches_1541(pattern: &str, candidate: &str) -> bool {
@@ -388,5 +398,25 @@ mod tests {
 
         let non_basic_pic = make_d64(&[("PIC", 0x6000, 10000), ("GAME", 0x0801, 30000)]);
         assert!(c64_boot("game.d64", &non_basic_pic, false).is_none());
+
+        let intro_disk = make_d64(&[("GAME INTRO /CTX", 0x0801, 8000), ("GAME ++ /CONTEX", 0x0801, 32000)]);
+        let (pins, inputs) = c64_boot("game.d64", &intro_disk, false).expect("skip intro first");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"game ?? ?contex\",8,1\nrun\n");
+
+        let pct_disk = make_d64(&[("HERO.2 % [GRP]", 0x0801, 6000), ("HERO.2+M [GRP]", 0x0801, 36000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &pct_disk, false).expect("skip percent intro");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"hero?2?m ?grp?\",8,1\nrun\n");
+
+        let iffl_disk = make_d64(&[("HERO+4FX /GRP", 0x0801, 19500), ("---HERO IFFL---", 0x601F, 60000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &iffl_disk, false).expect("iffl enables tde");
+        assert_eq!(pins, vec![("vice_drive_true_emulation".to_string(), "enabled".to_string())]);
+        assert!(inputs.is_empty());
+
+        let iffl_name = make_d64(&[("GAME", 0x0801, 20000)]);
+        let (pins, inputs) = c64_boot("game_iffl.d64", &iffl_name, false).expect("iffl filename enables tde");
+        assert_eq!(pins, vec![("vice_drive_true_emulation".to_string(), "enabled".to_string())]);
+        assert!(inputs.is_empty());
     }
 }

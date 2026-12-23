@@ -292,6 +292,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:0", 6),
                 ("k:3", 6),
                 ("k:down", 6),
+                ("k:shift+k:f7", 6),
             ])
         }),
         // The 2026-12-11 run's keys, one at a time: Space (a title's "press space"), fire held
@@ -305,6 +306,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
             shown: true,
             text: Some(Reader::Zx),
             said: crate::zx::BASIC_SAID,
+            retry: vec![("fuse_machine".into(), "Spectrum 128K".into())],
+            retry_for: vec![".tap", ".tzx"],
             boot: Some(zx_boot),
             ..Walk::new(&[
                 ("k:space", 6),
@@ -319,6 +322,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
                 ("k:7", 6),
                 ("k:s", 6),
                 ("k:3", 6),
+                ("k:ctrl", 6),
             ])
         }),
         // DOS (docs/dos.md): Space and Enter (a title's "press any key", a menu's start), 1 (a
@@ -1355,7 +1359,9 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let walked = w.as_object().is_some_and(|o| !o.is_empty());
     let has_snaps = |r: &Value| r["takes"].as_array().is_some_and(|a| a.iter().any(|t| t["kind"] == "snap"));
     let ext = suffix_lower(path);
-    if !(first["ok"] == true && walked && !rules.retry.is_empty() && rules.retry_for.contains(&ext.as_str()))
+    let already_pinned = rules.retry.iter().all(|(k, v)| first["recipe"]["options"][k].as_str() == Some(v.as_str()));
+    if already_pinned
+        || !(first["ok"] == true && walked && !rules.retry.is_empty() && rules.retry_for.contains(&ext.as_str()))
         || !(!crate::takes::truthy(w.get("ran")) || crate::takes::truthy(w.get("stuck")) || (ext == ".m3u" && !has_snaps(&first)))
     {
         return first;

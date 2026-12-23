@@ -9,7 +9,7 @@ use super::*;
 /// A screen asking for another disk or side: INSERT SIDE 2, PLEASE INSERT DISK B, USE SIDE ONE;
 /// and one asking for the other side of the one in: TURN THE DISK OVER, FLIP DISK, CHANGE DISK
 /// SIDE (Street Rod).
-const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|(?:TURN|FLIP)(?:\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE))?\s+TO|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
+const DISK_ASKED: &str = r"\b(?:INSERT|PUT IN|PLACE|USE|(?:TURN|FLIP)(?:\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE))?\s+(?:TO|ON)|GIRA|NEEDS?)\b.{0,40}?\b(?:SIDE|DISK|DISC|LATO)\s*(?:NO\.?|NUMBER|#)?\s*([1-9]|[A-D]|ONE|TWO|THREE|FOUR|III|II|IV|I)(?![A-Z0-9])";
 const DISK_TURNED: &str = r"\b(?:TURN|FLIP|REVERSE)\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b.{0,12}?\bOVER\b|\b(?:TURN|FLIP)\s+OVER\b.{0,16}?\b(?:DISK|DISC|DISKETTE)\b|\bFLIP\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE|SIDES?)\b|\bOTHER\s+SIDE\b|\bCHANGE\s+(?:THE\s+)?(?:DISK|DISC|DISKETTE)\s+SIDE\b|\bCHANGE\s+SIDES?\b";
 static DISK_ASKED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_ASKED}")));
 static DISK_TURNED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?s){DISK_TURNED}")));
@@ -51,10 +51,10 @@ pub fn disk_asked(text: &str, disks: &[String], inserted: usize) -> Option<usize
     want.filter(|&w| w != inserted)
 }
 
-static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)|(?<![A-Z])[SJO]/N(?![A-Z])|\([SJO],N\)"));
+static YN: LazyLock<Regex> = LazyLock::new(|| re(r"Y/N|\bY OR N\b|\(Y\)|\bYES OR NO\b|\(Y,N\)|(?<![A-Z])[ASJO]/N(?![A-Z])|\([ASJO],N\)"));
 static ABOUT_DRIVE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED|\bNEW GAME\b|\bSTART (?:A )?GAME\b|\bPLAY AGAIN\b|\bPLAY A NEW GAME\b|\bNOCHMAL\b",
+        r"DISK|DRIVE|1541|SOUND|MUSIC|OK\s*\?|CORRECT|CONFIRM|READY|PROCEED|\bNEW GAME\b|\bNEW ADVENTURE\b|\bSTART (?:A )?GAME\b|\bPLAY AGAIN\b|\bPLAY A NEW GAME\b|\bNOCHMAL\b",
     )
 });
 static RUN_STOP: LazyLock<Regex> = LazyLock::new(|| re(r"\[?RUN/STOP\]?\s*(?:TO\s+(?:START|PLAY|BEGIN|CONTINUE|EXIT|SKIP|LEAVE)|KEY)"));
@@ -67,7 +67,7 @@ static PAREN_START: LazyLock<Regex> = LazyLock::new(|| {
 });
 static LETTER_MENU_A: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*A\)\s+\S"));
 static LETTER_MENU_B: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*B\)\s+\S"));
-static BRACKETED: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\(([A-Z0-9])\)|\b([A-Z0-9])\))([A-Z]*)"));
+static BRACKETED: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\(([A-Z0-9])\)|\[([A-Z0-9])\]|\b([A-Z0-9])\))([A-Z]*)"));
 static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^[ \t]*([A-Z0-9])[ \t]{2,}([A-Z]+)\b"));
 static CARDS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ["VGA", "SOUND ?BLASTER", "AD ?LIB"].iter().map(|card| re(&format!(r"(?m)^\s*\(?([1-9A-Z])\s*[).:=-]+\s*.*\b{card}\b"))).collect()
@@ -81,10 +81,14 @@ static CLICK: LazyLock<Regex> = LazyLock::new(|| re(r"\bCLICK"));
 static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:NAME|INITIALS|NOMBRE)\b"));
 static ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"ENTER|TYPE|YOUR|INPUT|TECLEE|ESCRIBA|INTRODUCE|DIME"));
 static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| re(r"\bHOW (?:MANY|MUCH)\b|\bCUANT[OA]S\b"));
-static TRAINER_Q: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b(?:UNLIMITED|INFINITE|ENDLESS|INVINCIB\w*|IMMORTAL|TRAINER|LEVEL ?SKIP|CHEAT|SEE THE END)\b[^\n]*\?"));
+static TRAINER_Q: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(?:UNLIMITED|INFINITE|ENDLESS|INVINCIB\w*|IMMORTAL|TRAINER|LEVEL ?SKIP|CHEAT|SEE THE END)\b[^\n]*\?|\bRESTORE\b[^\n]*\bSAVED\b[^\n]*\?|\bINSTRUCTIONS\s*\?",
+    )
+});
 static CASH_BET: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:STARTING CASH|CASH|BET|STAKE|WAGER)\b[^\n]*[?:]"));
-static CHOICE_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:UNO O DOS|JUGADORES|YOUR CHOICE|WHICH LEVEL|NIVEL)\b[^\n]*[?:]"));
+static CHOICE_ONE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(?:UNO O DOS|JUGADORES|YOUR CHOICE|WHICH LEVEL|NIVEL|NUMBER OF PLAYERS)\b[^\n]*[?:]"));
 static ZX_INPUT_CURSOR: LazyLock<Regex> = LazyLock::new(|| re(r#"(?:^|\s|")[LC]"?\z"#));
 static LOAD_ERR: LazyLock<Regex> = LazyLock::new(|| re(r"\?LOAD +ERROR|FILE NOT FOUND"));
 static ONE_PAREN: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\s*\(?1\)"));
@@ -145,7 +149,8 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
         // The question's line and the two above it; "" when the rfinds overshoot, as Python's
         // slice gives (a question on the first line: rfind's end of -1 reads to the last char).
         let line = t.get(start..m.end()).unwrap_or("");
-        let yes_key = match m.as_str().bytes().find(|c| matches!(c, b'S' | b'J' | b'O' | b'Y')) {
+        let yes_key = match m.as_str().bytes().find(|c| matches!(c, b'A' | b'S' | b'J' | b'O' | b'Y')) {
+            Some(b'A') => "k:a,k:return",
             Some(b'S') => "k:s,k:return",
             Some(b'J') => "k:j,k:return",
             Some(b'O') => "k:o,k:return",
@@ -180,8 +185,8 @@ pub fn prompts(text: &str, keyed_words: &[&str], keyboard: bool, mouse: bool, di
     let mut keyed: HashMap<String, String> = HashMap::new();
     let mut bracket_choices: Vec<(String, String)> = Vec::new();
     for c in BRACKETED.captures_iter(&t).filter_map(Result::ok) {
-        let k = c.get(1).or_else(|| c.get(2)).map_or("", |g| g.as_str()).to_string();
-        let rest = c.get(3).map_or("", |g| g.as_str());
+        let k = c.get(1).or_else(|| c.get(2)).or_else(|| c.get(3)).map_or("", |g| g.as_str()).to_string();
+        let rest = c.get(4).map_or("", |g| g.as_str());
         let word = format!("{k}{rest}");
         keyed.insert(word.clone(), k.clone());
         if (rest.len() >= 2 || word == "GO") && rest.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -512,5 +517,29 @@ mod tests {
         assert!(loading_wait("SORTING DATA - PLEASE WAIT 1-250"));
         assert!(loading_wait("VERSION 1.1\nLOADING ."));
         assert!(!loading_wait("LINE1\nLINE2\nLINE3\nLINE4\nLOADING"));
+    }
+
+    #[test]
+    fn round9_prompts() {
+        let two = vec![String::new(), String::new()];
+        assert_eq!(disk_asked("TURN THE DISK ON SIDE 2", &two, 1), Some(2));
+        assert_eq!(disk_asked("GIRA IL DISCO SUL LATO 2", &two, 1), Some(2));
+
+        let na = prompts("NEW ADVENTURE ? Y OR N", &KEYED, false, false, &[], 1);
+        assert_eq!(na, vec![("k:y,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
+
+        let rs = prompts("WANT TO RESTORE PREVIOUSLY SAVED GAME?", &KEYED, false, false, &[], 1);
+        assert_eq!(rs, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+
+        let inst = prompts("INSTRUCTIONS ?", &KEYED, false, false, &[], 1);
+        assert_eq!(inst, vec![("k:n,k:return".into(), 6), ("k:y,k:return".into(), 6)]);
+
+        assert_eq!(prompts("NUMBER OF PLAYERS (MAX 4)?", &KEYED, false, false, &[], 1), vec![("k:1,k:return".into(), 6)]);
+
+        let br = prompts("[H]IGHSCORESAVER OR [U]NLIMITED HEALTH", &KEYED, false, false, &[], 1);
+        assert_eq!(br, vec![("k:h".into(), 6), ("k:u".into(), 6)]);
+
+        let an = prompts("JOYSTICK? (A/N)", &KEYED, false, false, &[], 1);
+        assert_eq!(an, vec![("k:n,k:return".into(), 6), ("k:a,k:return".into(), 6)]);
     }
 }

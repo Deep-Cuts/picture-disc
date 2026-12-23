@@ -1157,3 +1157,26 @@ fn test_walk_again_retries_m3u_without_snaps_even_when_not_stuck() {
     assert_eq!(calls2.borrow().len(), 0);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn test_walk_again_retries_stuck_zx_tape_in_128k_unless_pinned() {
+    let work = scratch("zx-128k");
+    let calls = Calls::default();
+    let mut first = report(true, 1);
+    first["system"] = json!("zx");
+    let mut second = report(false, 3);
+    second["system"] = json!("zx");
+    second["recipe"]["options"] = json!({"fuse_machine": "Spectrum 128K"});
+    let kept = again(&work, first, "game.tap", second, &calls);
+    assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(calls.borrow()[0].2, json!({"fuse_machine": "Spectrum 128K"}));
+    assert_eq!(kept["walk"]["stuck"], false);
+
+    let calls2 = Calls::default();
+    let mut pinned = report(true, 1);
+    pinned["system"] = json!("zx");
+    pinned["recipe"]["options"] = json!({"fuse_machine": "Spectrum 128K"});
+    again(&work, pinned, "game.tzx", report(false, 3), &calls2);
+    assert_eq!(calls2.borrow().len(), 0);
+    let _ = std::fs::remove_dir_all(&work);
+}
