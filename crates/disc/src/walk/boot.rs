@@ -154,12 +154,16 @@ fn basic(at: u32, head: &[u8]) -> bool {
 }
 
 /// Names of programs on a game's disk that aren't the game.
-static BESIDE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|HI|SCORES?)\b| P\.(?:/|\z)| %(?:\s|\z)"));
+static BESIDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(?:DOCS?|DOX|NOTES?|INFO|READ|PICS?|PICTURE|INSTR\w*|INTRO|TITLE|HI|SCORES?|COPY|COPIER|ANLEITUNG)\b|(?: |\.)P\.(?:/|\z)| [%\x23](?:\s|/|\z)",
+    )
+});
 /// Names of a first program that is documentation rather than the game itself.
-static DOC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:INFO|DOCS?|DOX|NOTES?|READ(?:ME)?|INSTR\w*|MANUAL)\b"));
-/// Names of a first BASIC-runnable program that is a standalone picture viewer or intro before the game.
-static PIC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PICS?|PICTURE|INTRO)\b| P\.(?:/|\z)| %(?:\s|\z)"));
+static DOC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:INFO|DOCS?|DOX|NOTES?|READ(?:ME)?|INSTR\w*|MANUAL|ANLEITUNG)\b"));
+/// Names of a first BASIC-runnable program that is a standalone picture viewer, intro, or title before the game.
+static PIC_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PICS?|PICTURE|INTRO|TITLE)\b|(?: |\.)P\.(?:/|\z)| [%\x23](?:\s|/|\z)"));
+static INTRO_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\bINTRO\b"));
 
 /// Whether a 1541 `?`-wildcard pattern of the same length matches `candidate`.
 fn matches_1541(pattern: &str, candidate: &str) -> bool {
@@ -177,13 +181,28 @@ fn runs(data: &[u8], again: bool) -> Option<Booted> {
     if *at < 0x0400 && *size > 0 || over {
         return None;
     }
-    if !skip_first && (!again || basic(*at, head) && *size > 254) {
+    let basic_loader = basic(*at, head) && (*size > 254 || head.iter().any(|&b| matches!(b, 0x93 | 0x97 | 0x9E)));
+    if !skip_first && (!again || basic_loader) {
         return None;
     }
     let games: Vec<usize> = (1..files.len()).filter(|&i| basic(files[i].0 .1, &files[i].1)).collect();
     let beside = |i: &&usize| !found(&BESIDE, &upper(&files[**i].0 .0));
+    let first_up = upper(first_name);
+    let doc_or_intro = found(&DOC_FIRST, &first_up) || found(&INTRO_WORD, &first_up);
     let game = if skip_first {
-        *games.iter().filter(beside).filter(|&&i| files[i].0 .2 > *size).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i)))?
+        *games.iter().filter(beside).filter(|&&i| files[i].0 .2 > *size).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or_else(
+            || {
+                doc_or_intro
+                    .then(|| {
+                        games
+                            .iter()
+                            .filter(beside)
+                            .filter(|&&i| files[i].0 .2 >= 4096)
+                            .max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i)))
+                    })
+                    .flatten()
+            },
+        )?
     } else {
         *games.iter().filter(beside).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or(games.first())?
     };
@@ -231,7 +250,10 @@ pub fn t64_boot(data: &[u8]) -> Option<Vec<Press>> {
         return None;
     }
     let biggest = starts.iter().map(|s| s.1).max()?;
-    let game = starts.iter().find(|s| 2 * s.1 >= biggest)?.0;
+    let game = starts
+        .iter()
+        .find(|s| 2 * s.1 >= biggest && !found(&DOC_FIRST, &upper(&programs[s.0].0)) && !found(&PIC_FIRST, &upper(&programs[s.0].0)))?
+        .0;
     if game == 0 {
         return None;
     }
@@ -418,5 +440,55 @@ mod tests {
         let (pins, inputs) = c64_boot("game_iffl.d64", &iffl_name, false).expect("iffl filename enables tde");
         assert_eq!(pins, vec![("vice_drive_true_emulation".to_string(), "enabled".to_string())]);
         assert!(inputs.is_empty());
+
+        let dot_p_mid = make_d64(&[("HERO D.P.", 0x0801, 14000), ("HERO D.", 0x0801, 40000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &dot_p_mid, false).expect("skip .P.");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"hero d?\",8,1\nrun\n");
+
+        let title_disk = make_d64(&[("HERO TITLE[GRP]", 0x0801, 26000), ("HERO GAME [GRP]", 0x0801, 33000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &title_disk, false).expect("skip TITLE first");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"hero game *\",8,1\nrun\n");
+
+        let hash_iffl = make_d64(&[("HERO #/GRP", 0x0801, 7000), ("HERO+2FIX /GRP", 0x0801, 24000), ("--HERO IFFL--", 0x4327, 22000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &hash_iffl, false).expect("skip hash intro + iffl tde");
+        assert_eq!(
+            pins,
+            vec![("vice_autostart".to_string(), "disabled".to_string()), ("vice_drive_true_emulation".to_string(), "enabled".to_string())]
+        );
+        assert_eq!(render(&inputs), "load\"hero?2fix ?grp\",8,1\nrun\n");
+
+        let big_intro = make_d64(&[("(INTRO)HERO", 0x0801, 20000), ("HERO+TR", 0x0801, 8000)]);
+        let (pins, inputs) = c64_boot("hero.d64", &big_intro, false).expect("skip big intro to smaller loader");
+        assert_eq!(pins, vec![("vice_autostart".to_string(), "disabled".to_string())]);
+        assert_eq!(render(&inputs), "load\"hero*\",8,1\nrun\n");
+
+        let copy_only = make_d64(&[("HERO P.", 0x0801, 1000), ("TITLE", 0x0801, 4000), ("FAST COPY", 0x0801, 8000)]);
+        assert!(c64_boot("hero.d64", &copy_only, false).is_none());
+
+        let mut tiny_loader = make_d64(&[("GAME LOADER", 0x0801, 203), ("G2", 0x0801, 19000)]);
+        let first_sec = 256; // track 1 sector 0
+        tiny_loader[first_sec + 4 + 4] = 0x97; // POKE token
+        assert!(c64_boot("game.d64", &tiny_loader, true).is_none());
+
+        let mut t64 = b"C64S tape image file".to_vec();
+        t64.resize(32, 0);
+        t64.extend([0, 1, 2, 0, 2, 0, 0, 0]);
+        t64.resize(64, 0);
+        let mut off = 64 + 64;
+        for (nm, sz) in [("HERO PIC. /GRP", 8000u16), ("HERO /GRP", 15000u16)] {
+            t64.extend([1, 0x82]);
+            t64.extend(0x0801u16.to_le_bytes());
+            t64.extend((0x0801u16 + sz).to_le_bytes());
+            t64.extend([0, 0]);
+            t64.extend((off as u32).to_le_bytes());
+            t64.extend([0; 4]);
+            let mut nb = nm.as_bytes().to_vec();
+            nb.resize(16, b' ');
+            t64.extend(nb);
+            off += sz as usize;
+        }
+        assert!(t64_boot(&t64).is_some());
     }
 }

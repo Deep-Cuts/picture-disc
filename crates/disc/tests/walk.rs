@@ -1180,3 +1180,25 @@ fn test_walk_again_retries_stuck_zx_tape_in_128k_unless_pinned() {
     assert_eq!(calls2.borrow().len(), 0);
     let _ = std::fs::remove_dir_all(&work);
 }
+
+#[test]
+fn test_walk_again_retries_when_last_press_ended_at_boot_with_no_snaps() {
+    let work = scratch("boot-drop");
+    let calls = Calls::default();
+    let mut first = report(false, 2);
+    first["takes"] = json!([{"kind": "title", "take": "t1"}]);
+    first["rejects"] = json!([{"kind": "title", "how": "last press", "reason": "boot"}]);
+    let mut second = report(false, 3);
+    second["takes"] = json!([{"kind": "snap", "take": "s1"}]);
+    let kept = again(&work, first, "game.d64", second, &calls);
+    assert_eq!(calls.borrow().len(), 1);
+    assert_eq!(kept["takes"][0]["take"], "s1");
+
+    let calls2 = Calls::default();
+    let mut with_snap = report(false, 2);
+    with_snap["takes"] = json!([{"kind": "snap", "take": "s1"}]);
+    with_snap["rejects"] = json!([{"kind": "title", "how": "last press", "reason": "boot"}]);
+    again(&work, with_snap, "game.d64", report(false, 4), &calls2);
+    assert_eq!(calls2.borrow().len(), 0);
+    let _ = std::fs::remove_dir_all(&work);
+}

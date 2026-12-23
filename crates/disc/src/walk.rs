@@ -1358,11 +1358,16 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let w = &first["walk"];
     let walked = w.as_object().is_some_and(|o| !o.is_empty());
     let has_snaps = |r: &Value| r["takes"].as_array().is_some_and(|a| a.iter().any(|t| t["kind"] == "snap"));
+    let ended_boot =
+        |r: &Value| r["rejects"].as_array().is_some_and(|a| a.iter().any(|t| t["how"] == "last press" && t["reason"] == "boot"));
     let ext = suffix_lower(path);
     let already_pinned = rules.retry.iter().all(|(k, v)| first["recipe"]["options"][k].as_str() == Some(v.as_str()));
     if already_pinned
         || !(first["ok"] == true && walked && !rules.retry.is_empty() && rules.retry_for.contains(&ext.as_str()))
-        || !(!crate::takes::truthy(w.get("ran")) || crate::takes::truthy(w.get("stuck")) || (ext == ".m3u" && !has_snaps(&first)))
+        || !(!crate::takes::truthy(w.get("ran"))
+            || crate::takes::truthy(w.get("stuck"))
+            || (ext == ".m3u" && !has_snaps(&first))
+            || (!has_snaps(&first) && ended_boot(&first)))
     {
         return first;
     }
