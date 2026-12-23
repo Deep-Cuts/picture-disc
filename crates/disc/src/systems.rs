@@ -668,6 +668,7 @@ const ALL: [System; 22] = [
         confirm_button: "b",
         alt_buttons: &["a", "y"],
         no_select: true,
+        search_seconds: 420.0,
         ..BASE
     },
     System {
@@ -684,7 +685,7 @@ const ALL: [System; 22] = [
         start_button: "start",
         confirm_button: "b",
         alt_buttons: &["a"],
-        search_seconds: 300.0,
+        search_seconds: 420.0,
         ..BASE
     },
     System {
@@ -701,6 +702,7 @@ const ALL: [System; 22] = [
         start_button: "start",
         confirm_button: "a",
         alt_buttons: &["b"],
+        search_seconds: 360.0,
         ..BASE
     },
 ];
