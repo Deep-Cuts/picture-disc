@@ -598,6 +598,7 @@ const ALL: [System; 22] = [
         // pcsx_rearmed maps RetroPad B to Cross (confirm) and A to Circle.
         confirm_button: "b",
         alt_buttons: &["a"],
+        aspect: true,
         search_seconds: 600.0,
         memory_mb: 2048,
         bios: &[("scph1001.bin", &["scph1001.bin", "SCPH1001.BIN", "scph5501.bin", "SCPH5501.BIN"])],
@@ -617,7 +618,7 @@ const ALL: [System; 22] = [
         // A to Red/Right Fire, and Start/Select to Keypad */#.
         start_button: "y",
         confirm_button: "b",
-        alt_buttons: &["a", "x"],
+        alt_buttons: &["a", "x", "start"],
         no_select: true,
         bios: &[("colecovision.rom", &["colecovision.rom", "coleco.rom"])],
         ..BASE
@@ -674,7 +675,8 @@ const ALL: [System; 22] = [
         name: "Super Nintendo",
         core: "mednafen_supafaust",
         extensions: &[".sfc", ".smc"],
-        options: &[],
+        // Disable CPU affinity pinning so parallel batch workers do not contend on cores 0 and 1.
+        options: &[("supafaust_thread_affinity_emu", "0x0"), ("supafaust_thread_affinity_ppu", "0x0")],
         lists: &["Nintendo - Super Nintendo Entertainment System"],
         menus: true,
         title_first: true,
@@ -682,6 +684,7 @@ const ALL: [System; 22] = [
         start_button: "start",
         confirm_button: "b",
         alt_buttons: &["a"],
+        search_seconds: 300.0,
         ..BASE
     },
     System {
