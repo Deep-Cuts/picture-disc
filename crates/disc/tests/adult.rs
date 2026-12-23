@@ -92,7 +92,7 @@ fn the_served_page_toggles_adult_flags() {
     for bad in [
         "not json".to_string(),
         json!({"system": "nes", "sha1": A}).to_string(),
-        json!({"system": "snes", "sha1": A, "adult": true}).to_string(),
+        json!({"system": "nope", "sha1": A, "adult": true}).to_string(),
         json!({"system": "nes", "sha1": "short", "adult": true}).to_string(),
         json!({"system": "nes", "sha1": "e".repeat(40), "adult": true}).to_string(),
     ] {

@@ -1068,7 +1068,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             seconds: 1.0,
                             at: Vec::new(),
                             script: Some(script),
-                            memory_mb: run::MEMORY_MB,
+                            memory_mb: crate::systems::get(&opts.system).map_or(run::MEMORY_MB, |s| s.memory_mb),
                             cpu_seconds,
                             programs: None,
                             parent: Some(retro::sys::pid()),

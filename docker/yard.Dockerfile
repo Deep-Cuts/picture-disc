@@ -32,6 +32,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 # GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cmake \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms

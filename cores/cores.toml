@@ -212,7 +212,7 @@ make = ["make"]
 output = "virtualjaguar_libretro.so"
 
 [gearsystem]
-systems = ["gg"]
+systems = ["gg", "sms"]
 repo = "https://github.com/drhelius/Gearsystem"
 commit = "68274737200a1a1af361c74a433731edc3bd6dad"
 committed = "2026-12-20"
@@ -220,3 +220,66 @@ licence = "GPL-3.0-only"
 licence_file = "LICENSE"
 make = ["make", "-C", "platforms/libretro"]
 output = "platforms/libretro/gearsystem_libretro.so"
+
+[pcsx_rearmed]
+systems = ["psx"]
+repo = "https://github.com/libretro/pcsx_rearmed"
+commit = "e18c57469424764a191275868fa292da5899cb42"
+committed = "2026-12-14"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make", "-f", "Makefile.libretro", "DYNAREC=0", "USE_ASYNC_CDROM=0", "USE_ASYNC_GPU=0", "USE_ASYNC_SPU=0", "NDRC_THREAD=0", "HAVE_PHYSICAL_CDROM=0"]
+output = "pcsx_rearmed_libretro.so"
+note = "Interpreter CPU and synchronous CD-ROM/GPU/SPU for deterministic headless capture. Requires scph1001.bin (or scph5501.bin) via PICTURE_DISC_BIOS."
+
+[gearcoleco]
+systems = ["coleco"]
+repo = "https://github.com/drhelius/Gearcoleco"
+commit = "06fd4bebcbe9e4c8d30a812a990476d5151cf1ab"
+committed = "2026-12-21"
+licence = "GPL-3.0-only"
+licence_file = "LICENSE"
+make = ["make", "-C", "platforms/libretro"]
+output = "platforms/libretro/gearcoleco_libretro.so"
+note = "Requires colecovision.rom (or coleco.rom) via PICTURE_DISC_BIOS."
+
+[stella2014]
+systems = ["a2600"]
+repo = "https://github.com/libretro/stella2014-libretro"
+commit = "7d1361e407e63f29e52892655069e5fb4096e691"
+committed = "2026-09-04"
+licence = "GPL-2.0-or-later"
+licence_file = "stella/license.txt"
+make = ["make"]
+output = "stella2014_libretro.so"
+
+[blastem]
+systems = ["md"]
+repo = "https://github.com/libretro/blastem"
+commit = "b910633a2564a167939891c1c66b8b8de0c6f22f"
+committed = "2026-12-10"
+licence = "GPL-3.0-only"
+licence_file = "COPYING"
+make = ["make", "-f", "Makefile.libretro"]
+output = "blastem_libretro.so"
+
+[mednafen_supafaust]
+systems = ["snes"]
+repo = "https://github.com/libretro/supafaust"
+commit = "642d1d1b6684aa7e306a02a89885f3f5456a5157"
+committed = "2026-08-23"
+licence = "GPL-2.0-only"
+licence_file = "COPYING"
+make = ["make"]
+output = "mednafen_supafaust_libretro.so"
+
+[mgba]
+systems = ["gba"]
+repo = "https://github.com/libretro/mgba"
+commit = "0756cfb071bf1031b60777cfa02efa360a015c32"
+committed = "2026-12-08"
+licence = "MPL-2.0"
+licence_file = "LICENSE"
+configure = ["cmake", "-B", "build", "-DBUILD_LIBRETRO=ON", "-DBUILD_QT=OFF", "-DBUILD_SDL=OFF", "-DBUILD_CLI=OFF", "-DBUILD_TEST=OFF", "-DBUILD_SUITE=OFF", "-DBUILD_EXAMPLE=OFF", "-DSKIP_LIBRARY=ON"]
+make = ["cmake", "--build", "build"]
+output = "build/mgba_libretro.so"

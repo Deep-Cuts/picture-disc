@@ -48,7 +48,7 @@ LOWPRIO_HERE=1 $lowprio ./picture-disc lists update || exit 1   # names each dum
 
 for sys in "$@"; do
   # The library names some systems' folders its own way.
-  case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; a7800) folder=atari7800 ;; ws) folder=wonderswan ;; wsc) folder=wonderswancolor ;; lynx) folder=atarilynx ;; a5200) folder=atari5200 ;; jaguar) folder=atarijaguar ;; gg) folder=gamegear ;; *) folder=$sys ;; esac
+  case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; a7800) folder=atari7800 ;; ws) folder=wonderswan ;; wsc) folder=wonderswancolor ;; lynx) folder=atarilynx ;; a5200) folder=atari5200 ;; jaguar) folder=atarijaguar ;; gg) folder=gamegear ;; sms) folder=mastersystem ;; a2600) folder=atari2600 ;; md) folder=megadrive ;; *) folder=$sys ;; esac
   fails=0
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log

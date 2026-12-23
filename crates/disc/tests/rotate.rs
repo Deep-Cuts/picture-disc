@@ -94,7 +94,7 @@ fn the_served_page_sets_and_clears_rotate_flags() {
         json!({"system": "ws", "sha1": A}).to_string(),
         json!({"system": "ws", "sha1": A, "degrees": 45}).to_string(),
         json!({"system": "ws", "sha1": A, "degrees": -90}).to_string(),
-        json!({"system": "snes", "sha1": A, "degrees": 270}).to_string(),
+        json!({"system": "nope", "sha1": A, "degrees": 270}).to_string(),
         json!({"system": "ws", "sha1": "short", "degrees": 270}).to_string(),
         json!({"system": "ws", "sha1": "e".repeat(40), "degrees": 270}).to_string(),
     ] {

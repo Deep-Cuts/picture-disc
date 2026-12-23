@@ -403,6 +403,77 @@ fn read_keys(path: &Path) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+/// Search directories for BIOS files: `extra`, `PICTURE_DISC_BIOS` (colon-separated), and
+/// standard Switchyard ROM-volume BIOS folders when present.
+pub fn bios_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = extra.to_vec();
+    if let Ok(env) = std::env::var("PICTURE_DISC_BIOS") {
+        dirs.extend(env.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    }
+    if let Ok(roms) = std::env::var("YARD_VOLUME_ROMS") {
+        let r = PathBuf::from(roms);
+        dirs.push(r.join("library/BIOS"));
+        dirs.push(r.join("bios"));
+        dirs.push(r.join("bios/Machines"));
+    }
+    if let Ok(work) = std::env::var("PICTURE_DISC_WORK") {
+        dirs.push(PathBuf::from(work).join("bios"));
+    }
+    dirs
+}
+
+fn find_bios_file(dir: &Path, candidates: &[&str], depth: u8) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    let mut found: Vec<(usize, PathBuf)> = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_file() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if let Some(pos) = candidates.iter().position(|c| c.to_lowercase() == name) {
+                found.push((pos, p));
+            }
+        } else if depth > 0 && p.is_dir() && !p.is_symlink() {
+            subdirs.push(p);
+        }
+    }
+    if let Some((_, p)) = found.into_iter().min_by_key(|(pos, _)| *pos) {
+        return Some(p);
+    }
+    subdirs.sort();
+    for sub in subdirs {
+        if let Some(p) = find_bios_file(&sub, candidates, depth - 1) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Copy any BIOS files required by `system` into `here` (the core's system dir), returning
+/// destination filename -> sha256. Returns empty map when `system.bios` is empty.
+pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BTreeMap<String, String>, Failure> {
+    let mut hashes = BTreeMap::new();
+    for (dest, candidates) in system.bios {
+        let found = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3));
+        let Some(src) = found else {
+            return Err(Failure::Core(CoreError(format!("missing BIOS {dest}; set PICTURE_DISC_BIOS"))));
+        };
+        let target = here.join(dest);
+        std::fs::copy(&src, &target).map_err(Failure::io)?;
+        let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
+        hashes.insert((*dest).to_string(), digest);
+    }
+    Ok(hashes)
+}
+
+fn bios_value(hashes: &BTreeMap<String, String>) -> Value {
+    if hashes.is_empty() {
+        Value::Null
+    } else {
+        object(hashes.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))))
+    }
+}
+
 /// Run a job with frames named: run to each and write it as it is.
 pub fn boot(job: &Job) -> Result<Value, Failure> {
     let cpu0 = retro::sys::process_cpu();
@@ -492,6 +563,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     for (name, text) in system.files {
         std::fs::write(here.join(name), text).map_err(Failure::io)?;
     }
+    let bios_hashes = resolve_bios(system, &here, &bios_dirs(&[]))?;
     let setup = Setup {
         directory: here.clone(),
         options: options.iter().cloned().collect(),
@@ -507,10 +579,13 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     // TEMP for a file of its own there, in either case, so Temple.d64 beside it crashed.
     let there = here.join("content");
     let as_file = core.need_fullpath || system.fullpath;
-    if as_file {
+    if as_file && !system.disc {
         std::fs::create_dir_all(&there).map_err(Failure::io)?;
     }
-    if let Some(disks) = &dump.disks {
+    if system.disc {
+        name = job.rom.to_string_lossy().into_owned();
+        fullpath = Some(job.rom.clone());
+    } else if let Some(disks) = &dump.disks {
         let m3u = playlist(&there, system, disks, as_file)?;
         name = m3u.to_string_lossy().into_owned();
         fullpath = Some(m3u);
@@ -558,7 +633,19 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let named = script.as_ref().and_then(Script::last).unwrap_or(0);
     let total = (((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64).max(named);
     if job.at.is_empty() {
-        let ran = Ran { system, sha1: &dump.sha1, name: &dump.name, disks: dump.disks.as_deref(), start, why, size, av, options, cpu0 };
+        let ran = Ran {
+            system,
+            sha1: &dump.sha1,
+            name: &dump.name,
+            disks: dump.disks.as_deref(),
+            start,
+            why,
+            size,
+            av,
+            options,
+            cpu0,
+            bios: &bios_hashes,
+        };
         let watch = (!tape.is_empty()).then(|| zx::Watch::new(&tape, total));
         return picked(job, core, script.as_ref(), ran, total, walker, watch);
     }
@@ -680,7 +767,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         ),
         ("policy_version".into(), 1.into()),
         ("frames".into(), total.into()),
-        ("bios".into(), Value::Null),
+        ("bios".into(), bios_value(&bios_hashes)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
     recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.plugged(1), dump.disks.as_deref()));
@@ -741,6 +828,7 @@ pub struct Ran<'a> {
     pub av: retro::AvInfo,
     pub options: Vec<(String, String)>,
     pub cpu0: f64,
+    pub bios: &'a BTreeMap<String, String>,
 }
 
 /// The CPU spent in the core: `inside`, this thread's inside its calls, and all of every
@@ -816,7 +904,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("policy".into(), policy.into()),
         ("policy_version".into(), 1.into()),
         ("frames".into(), frames.into()),
-        ("bios".into(), Value::Null),
+        ("bios".into(), bios_value(ran.bios)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
     recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks));
@@ -1175,5 +1263,27 @@ mod tests {
         assert_eq!(w["pads"], json!([1]));
         assert_eq!(w["wiring"]["down"], json!(["k:a", "k:s"]));
         assert_eq!(w["content_name"], json!("game.tap"));
+    }
+
+    #[test]
+    fn bios_resolution_and_recipe() {
+        let dir = temp_dir("pd-bios-test-").unwrap();
+        let search = dir.join("search/sub");
+        let here = dir.join("here");
+        std::fs::create_dir_all(&search).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        std::fs::write(search.join("SCPH1001.BIN"), b"psx-bios-bytes").unwrap();
+        let psx = systems::get("psx").unwrap();
+        let hashes = resolve_bios(psx, &here, &[dir.join("search")]).unwrap();
+        assert!(here.join("scph1001.bin").is_file());
+        assert_eq!(hashes.len(), 1);
+        assert_eq!(hashes["scph1001.bin"].len(), 64);
+        assert!(bios_value(&hashes).is_object());
+        assert_eq!(bios_value(&BTreeMap::new()), Value::Null);
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(resolve_bios(psx, &here, &[empty]).is_err());
+        assert!(resolve_bios(systems::get("nes").unwrap(), &here, &[]).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

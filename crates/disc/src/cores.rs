@@ -58,9 +58,22 @@ pub fn commit(so: &Path, digest: &str) -> Option<String> {
 
 /// cores/cores.toml, as this binary was built with it.
 pub const PINS: &str = include_str!("../../../cores/cores.toml");
-const FIELDS: [&str; 12] =
-    ["systems", "repo", "commit", "committed", "licence", "licence_file", "make", "output", "note", "patches", "flags", "train"];
-const OPTIONAL: [&str; 4] = ["note", "patches", "flags", "train"];
+const FIELDS: [&str; 13] = [
+    "systems",
+    "repo",
+    "commit",
+    "committed",
+    "licence",
+    "licence_file",
+    "configure",
+    "make",
+    "output",
+    "note",
+    "patches",
+    "flags",
+    "train",
+];
+const OPTIONAL: [&str; 5] = ["configure", "note", "patches", "flags", "train"];
 
 /// What GCC is given to count what runs, and to build by the counts (docs/core-flags.md).
 /// Code the training never reached keeps the optimisation it would have had, not size's.
@@ -247,6 +260,12 @@ pub fn pins_from(text: &str) -> Result<std::collections::BTreeMap<String, Pin>, 
         });
         if !output_ok {
             return Err(format!("{name}: output is {want}"));
+        }
+        if let Some(cfg) = pin.get("configure") {
+            let cfg_ok = cfg.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(toml::Value::is_str));
+            if !cfg_ok {
+                return Err(format!("{name}: configure is a list of strings"));
+            }
         }
         let make_ok = pin["make"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(toml::Value::is_str));
         if !make_ok {
@@ -457,6 +476,24 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
     git(&["add", "-A"], &src)?;
     // The commit's own time stands in for "now" wherever a build stamps one.
     let epoch = git(&["log", "-1", "--format=%ct"], &src)?;
+    if let Some(cfg) = t.get("configure").and_then(toml::Value::as_array) {
+        let args: Vec<String> = cfg.iter().filter_map(|a| a.as_str().map(String::from)).collect();
+        println!("{name}: {}", args.join(" "));
+        let out = std::process::Command::new(&args[0])
+            .args(&args[1..])
+            .current_dir(&src)
+            .env("SOURCE_DATE_EPOCH", &epoch)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+            .map_err(|e| format!("error: {name}: configure failed ({e})"))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let tail: String = err.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+            eprint!("{tail}");
+            return Err(format!("error: {name}: configure failed (exit {})", out.status.code().unwrap_or(-1)));
+        }
+    }
     println!("{name}: {} -j{jobs}", make.join(" "));
     tuned_make(name, pin, &make, &src, paths, &epoch)?;
     let output = text("output");
@@ -563,7 +600,9 @@ pub fn check(out: &Path) -> i32 {
     let needed = used();
     let mut bad = 0;
     for (name, pin) in pin_order() {
-        let so = out.join(pin.table["output"].as_str().unwrap_or(""));
+        let output = pin.table["output"].as_str().unwrap_or("");
+        let out_name = Path::new(output).file_name().unwrap_or_default();
+        let so = out.join(out_name);
         let mut good = false;
         let state = if !so.is_file() {
             "missing".to_string()

@@ -118,6 +118,10 @@ pub struct System {
     pub memory_mb: u64,
     /// Skip select rounds during search (for cores where Select is a non-state hotkey).
     pub no_select: bool,
+    /// Required BIOS files: (destination filename in system dir, case-insensitive candidates).
+    pub bios: &'static [(&'static str, &'static [&'static str])],
+    /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
+    pub disc: bool,
 }
 
 const BASE: System = System {
@@ -172,6 +176,8 @@ const BASE: System = System {
     search_seconds: crate::run::SEARCH_SECONDS,
     memory_mb: crate::run::MEMORY_MB,
     no_select: false,
+    bios: &[],
+    disc: false,
 };
 
 const GAMBATTE: &[(&str, &str)] =
@@ -185,7 +191,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 15] = [
+const ALL: [System; 22] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -575,6 +581,125 @@ const ALL: [System; 15] = [
         no_select: true,
         ..BASE
     },
+    System {
+        id: "psx",
+        name: "PlayStation",
+        core: "pcsx_rearmed",
+        extensions: &[".cue", ".chd"],
+        options: &[],
+        lists: &["Sony - PlayStation"],
+        seconds: 75.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        disc: true,
+        fullpath: true,
+        // pcsx_rearmed maps RetroPad B to Cross (confirm) and A to Circle.
+        confirm_button: "b",
+        alt_buttons: &["a"],
+        search_seconds: 600.0,
+        memory_mb: 2048,
+        bios: &[("scph1001.bin", &["scph1001.bin", "SCPH1001.BIN", "scph5501.bin", "SCPH5501.BIN"])],
+        ..BASE
+    },
+    System {
+        id: "coleco",
+        name: "ColecoVision",
+        core: "gearcoleco",
+        extensions: &[".col"],
+        options: &[],
+        lists: &["Coleco - ColecoVision"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // gearcoleco maps Y to Keypad 1 (most games start on Keypad 1), B to Yellow/Left Fire,
+        // A to Red/Right Fire, and Start/Select to Keypad */#.
+        start_button: "y",
+        confirm_button: "b",
+        alt_buttons: &["a", "x"],
+        no_select: true,
+        bios: &[("colecovision.rom", &["colecovision.rom", "coleco.rom"])],
+        ..BASE
+    },
+    System {
+        id: "sms",
+        name: "Master System",
+        core: "gearsystem",
+        extensions: &[".sms"],
+        options: &[],
+        lists: &["Sega - Master System - Mark III"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // Master System has no Start button on the controller; Button 1 (RetroPad B) starts play.
+        start_button: "b",
+        confirm_button: "b",
+        no_select: true,
+        ..BASE
+    },
+    System {
+        id: "a2600",
+        name: "Atari 2600",
+        core: "stella2014",
+        extensions: &[".a26", ".bin"],
+        options: &[],
+        lists: &["Atari - 2600"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["select"],
+        ..BASE
+    },
+    System {
+        id: "md",
+        name: "Mega Drive",
+        core: "blastem",
+        extensions: &[".md", ".gen", ".smd"],
+        options: &[],
+        lists: &["Sega - Mega Drive - Genesis"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["a", "y"],
+        no_select: true,
+        ..BASE
+    },
+    System {
+        id: "snes",
+        name: "Super Nintendo",
+        core: "mednafen_supafaust",
+        extensions: &[".sfc", ".smc"],
+        options: &[],
+        lists: &["Nintendo - Super Nintendo Entertainment System"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["a"],
+        ..BASE
+    },
+    System {
+        id: "gba",
+        name: "Game Boy Advance",
+        core: "mgba",
+        extensions: &[".gba"],
+        options: &[],
+        lists: &["Nintendo - Game Boy Advance"],
+        seconds: 60.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["b"],
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -608,13 +733,17 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 6] = [
+pub const LINER_NOTES: [(&str, &str); 10] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
     ("gg", "gamegear"),
     ("ws", "wonderswan"),
     ("wsc", "wonderswancolor"),
+    ("coleco", "colecovision"),
+    ("sms", "mastersystem"),
+    ("a2600", "atari2600"),
+    ("md", "megadrive"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
@@ -704,7 +833,10 @@ mod tests {
         assert_eq!(core_for(get("nes").unwrap(), Some("vice_x64")), "fceumm");
         assert_eq!(
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
-            ["gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg"]
+            [
+                "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg", "psx",
+                "coleco", "sms", "a2600", "md", "snes", "gba"
+            ]
         );
     }
 }

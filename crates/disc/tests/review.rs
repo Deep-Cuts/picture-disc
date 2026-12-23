@@ -1406,5 +1406,5 @@ fn test_liner_notes_ids() {
     assert_eq!(systems::from_liner_notes("zxspectrum"), Some("zx"));
     assert_eq!(systems::from_liner_notes("nes"), Some("nes"));
     assert_eq!(systems::from_liner_notes("zx"), None); // not an id Liner Notes knows
-    assert_eq!(systems::from_liner_notes("snes"), None); // not one Picture Disc captures
+    assert_eq!(systems::from_liner_notes("wiiu"), None); // not one Picture Disc captures
 }

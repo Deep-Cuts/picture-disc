@@ -174,7 +174,7 @@ mod tests {
     fn check_validates_fields_and_duplicates() {
         let a = "a".repeat(40);
         let bad = [
-            row("snes", "a", "2026-12-20"),
+            row("nope", "a", "2026-12-20"),
             row("nes", "b", "2026-12-20"),
             Adult { system: "gb".into(), sha1: a.to_uppercase(), day: "2026-99-01".into() },
             row("nes", "b", "2026-12-21"),
@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(
             problems,
             vec![
-                format!("unknown system: snes {a}"),
+                format!("unknown system: nope {a}"),
                 format!("a nes line in the gb list: {}", "b".repeat(40)),
                 format!("not a lowercase sha1: gb {}", a.to_uppercase()),
                 format!("not a YYYY-MM-DD day: gb {} 2026-99-01", a.to_uppercase()),
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(read(&work.join("adult.tsv")).unwrap().len(), 2);
         toggle(&work, "nes", &sha_c, false, "2026-12-21").unwrap();
         assert_eq!(read(&work.join("adult.tsv")).unwrap(), vec![row("gb", "d", "2026-12-21")]);
-        assert!(toggle(&work, "snes", &sha_c, true, "2026-12-21").is_err());
+        assert!(toggle(&work, "nope", &sha_c, true, "2026-12-21").is_err());
         assert!(toggle(&work, "nes", "short", true, "2026-12-21").is_err());
         assert!(toggle(&work, "nes", &sha_c, true, "nope").is_err());
 

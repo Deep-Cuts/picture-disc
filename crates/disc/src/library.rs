@@ -30,6 +30,8 @@ use crate::zip::Zip;
 
 /// A file over this is not read.
 pub const READ_LIMIT: u64 = 96 * 1024 * 1024;
+/// A disc image (.cue tracks or .chd) over this is not hashed.
+pub const DISC_READ_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 /// Nor a zip member over this.
 pub const ZIP_MEMBER_LIMIT: u64 = 64 * 1024 * 1024;
 /// Images an .m3u may list.
@@ -75,6 +77,21 @@ fn sha1(data: &[u8]) -> String {
     hex(&Sha1::digest(data))
 }
 
+fn sha1_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = Sha1::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex(&h.finalize()))
+}
+
 fn suffix(name: &str) -> String {
     let base = Path::new(name).file_name().map_or(String::new(), |b| b.to_string_lossy().into_owned());
     match base.rfind('.') {
@@ -109,6 +126,15 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     }
     if lower == ".cue" {
         return read_disc(path, want);
+    }
+    if lower == ".chd" && want.is_some_and(|w| w.disc) {
+        if size > DISC_READ_LIMIT {
+            return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));
+        }
+        let cant = |e: std::io::Error| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false };
+        let sha1 = sha1_file(path).map_err(cant)?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        return Ok(Dump { name, data: Vec::new(), sha1, system: want, files: None, disks: None });
     }
     let (name, data) = if lower == ".zip" {
         let zip_err =
@@ -178,11 +204,11 @@ pub fn read_disc(path: &Path, want: Option<&'static System>) -> Result<Dump, Dum
             total += std::fs::metadata(p).map_err(cant)?.len();
         }
     }
-    if total > READ_LIMIT {
-        return dump_error(format!("over {} MB", READ_LIMIT >> 20));
+    if total > DISC_READ_LIMIT {
+        return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));
     }
     let track = &tracks.iter().find(|(n, _)| *n == first).expect("the first data track is one the cue names").1;
-    let sha1 = sha1(&std::fs::read(track).map_err(cant)?);
+    let sha1 = sha1_file(track).map_err(cant)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Ok(Dump { name, data: cue, sha1, system: want, files: None, disks: None })
 }
