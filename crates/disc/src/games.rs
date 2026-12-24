@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::batch::{self, Dump};
+use crate::complete;
 use crate::library::{self, File, DISKS_MOST};
 use crate::systems;
 use crate::verdicts::{self, Verdict};
@@ -270,6 +271,8 @@ pub struct Games {
     /// Dumps that gave a title and gameplay both.
     both: HashSet<usize>,
     marks: Marks,
+    /// The dumps marked complete (complete.rs).
+    complete: BTreeSet<(String, String)>,
     /// Dumps this batch has played: none is played twice, whatever became of it.
     played: HashSet<usize>,
 }
@@ -307,7 +310,8 @@ impl Games {
                 }
             }
         }
-        let mut out = Games { games, at, both: HashSet::new(), marks: marks(work)?, played: HashSet::new() };
+        let complete = complete::set(work);
+        let mut out = Games { games, at, both: HashSet::new(), marks: marks(work)?, complete, played: HashSet::new() };
         for (i, d) in dumps.iter().enumerate() {
             out.look(i, d, work);
         }
@@ -315,7 +319,10 @@ impl Games {
     }
 
     fn look(&mut self, i: usize, d: &Dump, work: &Path) {
-        if d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r, &self.marks)) {
+        // A dump marked complete has all there is, whatever is left to mark or capture of it.
+        if self.complete.contains(&(d.system.clone(), d.sha1.clone()))
+            || (d.state == "captured" && batch::read_report(work, &d.system, &d.sha1).is_some_and(|r| both(&r, &self.marks)))
+        {
             self.both.insert(i);
         }
     }

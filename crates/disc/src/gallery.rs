@@ -10,11 +10,12 @@
 //! so the next batch tries it again), or **unchecked** (pictures nobody has marked yet). Adult-tagged
 //! games (adult.tsv) are also a list of their own.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde::Serialize;
 
 use crate::adult::Adult;
+use crate::exclude;
 use crate::rotate::Rotate;
 use crate::sheet::{MarksBySys, SlimReport, SlimTake};
 use crate::verdicts::Verdict;
@@ -92,26 +93,35 @@ pub fn picks(r: &SlimReport, marks: &[Verdict]) -> Picks {
 }
 
 /// Whether every take the game keeps has a mark (board.rs counts a game reviewed by this). None fit
-/// doesn't cover a picture found by hand afterwards.
+/// doesn't cover a picture found afterwards, by hand or by a search.
 pub fn all_marked(r: &SlimReport, marks: &[Verdict]) -> bool {
     let marked = |kind: &str, take: &str, hand: bool| marks.iter().any(|v| v.kind == kind && (v.take == take || (v.take == "*" && !hand)));
     r.takes.iter().chain(&r.contributed).all(|t| {
         let (Some(kind), Some(take)) = (t.kind.as_deref(), t.take.as_deref()) else { return true };
-        marked(kind, take, t.how.as_deref() == Some("by hand"))
+        marked(kind, take, matches!(t.how.as_deref(), Some("by hand" | "search")))
     })
 }
 
-/// Which list a game is in, by its own marks.
-pub fn status(r: &SlimReport, marks: &[Verdict]) -> Status {
+/// Which list a game is in, by its own marks. A game marked complete (complete.rs: every screen it
+/// has is captured) needs no more than the pictures it has, a title and gameplay at least.
+pub fn status(r: &SlimReport, marks: &[Verdict], complete: bool) -> Status {
     if marks.is_empty() || !all_marked(r, marks) {
         return Status::Unchecked;
     }
     let p = picks(r, marks);
+    if done(&p, complete) {
+        return Status::Finished;
+    }
     if p.need_title || p.need_play {
         Status::Pending
     } else {
         Status::Finished
     }
+}
+
+/// Whether a complete game has what there is of it.
+fn done(p: &Picks, complete: bool) -> bool {
+    complete && !p.title.is_empty() && !p.play.is_empty()
 }
 
 #[derive(Serialize)]
@@ -127,6 +137,8 @@ struct GameOut<'a> {
     /// needs a title, needs gameplay
     nt: bool,
     ng: bool,
+    /// complete: every screen it has is captured
+    c: bool,
     /// adult-tagged, display rotation
     a: bool,
     r: u16,
@@ -148,6 +160,8 @@ pub struct Shown<'a> {
     pub suggestions: &'a MarksBySys,
     pub adult: &'a [Adult],
     pub rotate: &'a [Rotate],
+    /// the dumps marked complete (complete::set)
+    pub complete: &'a BTreeSet<(String, String)>,
     /// the list it opens on: finished, pending, unchecked, adult or all
     pub list: &'a str,
 }
@@ -160,17 +174,21 @@ pub fn html(s: &Shown) -> String {
     let games = s
         .games
         .iter()
+        .filter(|(r, _)| !exclude::built_in(&r.sha1))
         .map(|&(r, name)| {
             let mine = of(s.marks, r);
             let shown = if mine.is_empty() { of(s.suggestions, r) } else { mine.clone() };
             let p = picks(r, &shown);
+            let complete = s.complete.contains(&(r.system.clone(), r.sha1.clone()));
+            let done = done(&p, complete);
             GameOut {
                 s: &r.system,
                 h: &r.sha1,
                 n: name.filter(|n| !n.is_empty()).unwrap_or(&r.name),
-                st: status(r, &mine),
-                nt: p.need_title,
-                ng: p.need_play,
+                st: status(r, &mine, complete),
+                nt: p.need_title && !done,
+                ng: p.need_play && !done,
+                c: done,
                 t: p.title,
                 p: p.play,
                 a: adult.contains(&(r.system.as_str(), r.sha1.as_str())),
@@ -220,7 +238,7 @@ mod tests {
             (p.title.clone(), p.play.clone(), p.need_title, p.need_play),
             (vec!["t1".into()], vec!["s1".into(), "s2".into()], false, false)
         );
-        assert_eq!(status(&r, &[]), Status::Unchecked);
+        assert_eq!(status(&r, &[], false), Status::Unchecked);
 
         let marks = [
             v("title", "t1", "best", ""),
@@ -231,15 +249,17 @@ mod tests {
         ];
         let p = picks(&r, &marks);
         assert_eq!(p.play, ["r1", "s2", "r2"]);
-        assert_eq!(status(&r, &marks), Status::Finished);
+        assert_eq!(status(&r, &marks, false), Status::Finished);
 
         let more = [v("title", "t1", "best", ""), v("snap", "s1", "best", "more"), v("snap", "s2", "bad", "")];
-        assert_eq!(status(&r, &more), Status::Pending);
+        assert_eq!(status(&r, &more, false), Status::Pending);
+        assert_eq!(status(&r, &more, true), Status::Finished);
+        assert_eq!(status(&r, &[], true), Status::Unchecked);
         let none = [v("title", "*", "none", ""), v("snap", "s1", "best", ""), v("snap", "s2", "ok", "@2")];
         let p = picks(&r, &none);
         assert!(p.title.is_empty() && p.need_title && !p.need_play);
-        assert_eq!(status(&r, &none), Status::Pending);
+        assert_eq!(status(&r, &none, false), Status::Pending);
         // A kept take left without a mark leaves the game unchecked.
-        assert_eq!(status(&r, &[v("title", "t1", "best", "")]), Status::Unchecked);
+        assert_eq!(status(&r, &[v("title", "t1", "best", "")], false), Status::Unchecked);
     }
 }

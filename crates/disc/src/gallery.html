@@ -205,6 +205,7 @@ function pictures(g) {
 function tags(g) {
   return [
     g.st === "finished" && h("span", {class: "tag finished"}, "Finished"),
+    g.c && h("span", {class: "tag finished", title: "Every screen it has is captured"}, "Complete"),
     g.st === "unchecked" && h("span", {class: "tag unchecked"}, "Not marked yet"),
     g.nt && h("span", {class: "tag pending"}, g.t.length ? "Title: wants a better one" : "Needs a title"),
     g.ng && h("span", {class: "tag pending"}, g.p.length ? "Gameplay: wants better" : "Needs gameplay"),

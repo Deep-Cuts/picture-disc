@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
-use crate::{board, cache, gallery, pixels, sheet, systems};
+use crate::{board, cache, complete, gallery, pixels, sheet, systems};
 
 const HEAD: u64 = 32 << 10; // bytes in a request's headers
 const MOST: usize = 8 << 20; // bytes in a request's body, read and dropped
@@ -396,6 +396,7 @@ impl Site {
         self.cache.suggestions(&self.work)?.stamp.update_hash(h);
         self.cache.adult(&self.work)?.0.update_hash(h);
         self.cache.rotate(&self.work)?.0.update_hash(h);
+        cache::FileStamp::of(&self.work.join("complete.tsv")).update_hash(h);
         Ok(())
     }
 
@@ -409,7 +410,9 @@ impl Site {
         let s = self.cache.suggestions(&self.work)?;
         let (_, adult) = self.cache.adult(&self.work)?;
         let (_, rotate) = self.cache.rotate(&self.work)?;
-        Ok(gallery::html(&gallery::Shown { title, games, marks: &v.by_sys, suggestions: &s.by_sys, adult: &adult, rotate: &rotate, list }))
+        let complete = &complete::set(&self.work);
+        let (marks, suggestions) = (&v.by_sys, &s.by_sys);
+        Ok(gallery::html(&gallery::Shown { title, games, marks, suggestions, adult: &adult, rotate: &rotate, complete, list }))
     }
 
     fn page(&self, system: &str, query: &str, accept_gzip: bool) -> Result<HttpReply, String> {

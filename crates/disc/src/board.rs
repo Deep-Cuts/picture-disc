@@ -82,25 +82,31 @@ pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
     }
     let by_sys: sheet::MarksBySys = by_sys.into_iter().map(|(k, m)| (k, Arc::new(m))).collect();
     let refs: Vec<(&sheet::SlimReport, Option<&str>)> = slim.iter().map(|r| (r, None)).collect();
-    count_slim(&refs, &by_sys)
+    count_slim(&refs, &by_sys, &BTreeSet::new())
 }
 
 /// The counts over cached `SlimReport`s and indexed marks, a game in the gallery's lists (gallery.rs).
-pub fn count_slim(reports: &[(&sheet::SlimReport, Option<&str>)], marks_by_sys: &sheet::MarksBySys) -> Count {
+pub fn count_slim(
+    reports: &[(&sheet::SlimReport, Option<&str>)],
+    marks_by_sys: &sheet::MarksBySys,
+    complete: &BTreeSet<(String, String)>,
+) -> Count {
     let mut c = Count { games: reports.len() as u64, ..Count::default() };
     for &(r, _) in reports {
         let marks = marks_by_sys.get(&r.system).and_then(|m| m.get(&r.sha1)).map_or(&[][..], Vec::as_slice);
+        let done = complete.contains(&(r.system.clone(), r.sha1.clone()));
         if !gallery::all_marked(r, marks) {
             c.left += 1;
             c.again += u64::from(!marks.is_empty());
         } else if !marks.is_empty() {
             c.reviewed += 1;
             let [title, gameplay] = KINDS.map(|k| marks.iter().any(|v| v.kind == k && (v.verdict == "none" || v.more())));
+            let (title, gameplay) = (title && !done, gameplay && !done);
             c.title += u64::from(title);
             c.gameplay += u64::from(gameplay);
             c.unfinished += u64::from(title || gameplay);
         }
-        match gallery::status(r, marks) {
+        match gallery::status(r, marks, done) {
             gallery::Status::Finished => c.finished += 1,
             gallery::Status::Pending => c.pending += 1,
             gallery::Status::Unchecked => c.unchecked += 1,
@@ -123,9 +129,11 @@ type Row = (String, Option<String>);
 
 type LoadedSystem = (Arc<Vec<sheet::SlimReport>>, u64, cache::FileStamp, Option<Arc<Vec<games::Play>>>);
 
-fn row_fingerprint(set_stamp: cache::FileStamp, systems: &[(&str, &LoadedSystem)], sys_hash: &HashMap<String, [u8; 32]>) -> [u8; 32] {
+fn row_fingerprint(stamps: [cache::FileStamp; 2], systems: &[(&str, &LoadedSystem)], sys_hash: &HashMap<String, [u8; 32]>) -> [u8; 32] {
     let mut h = Sha256::new();
-    set_stamp.update_hash(&mut h);
+    for stamp in stamps {
+        stamp.update_hash(&mut h);
+    }
     for &(sys, (_, gen, games_stamp, _)) in systems {
         h.update(sys.as_bytes());
         h.update([0]);
@@ -144,6 +152,8 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
     let board: Board = toml::from_str(&std::fs::read_to_string(file).map_err(|e| said(&e))?).map_err(|e| said(&e))?;
     let changed = file.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
     let v = cache.verdicts(work)?;
+    let complete_stamp = cache::FileStamp::of(&work.join("complete.tsv"));
+    let complete = crate::complete::set(work);
 
     // Read set files once and collect the unique systems referenced across all board rows.
     let mut all_sets: HashMap<String, (cache::FileStamp, Vec<(String, String)>)> = HashMap::new();
@@ -217,7 +227,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                     }
                     let sys_refs: Vec<(&str, &LoadedSystem)> =
                         sys_in_set.into_iter().filter_map(|sys| Some((sys, loaded.get(sys)?))).collect();
-                    let print = row_fingerprint(*set_stamp, &sys_refs, &v.sys_hash);
+                    let print = row_fingerprint([*set_stamp, complete_stamp], &sys_refs, &v.sys_hash);
                     let key = ("all".to_string(), Some(set_name.to_string()));
                     let kept = counts
                         .rows
@@ -248,7 +258,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                             }
                             let filtered: Vec<(&sheet::SlimReport, Option<&str>)> =
                                 want.iter().filter_map(|(s, h)| pool.remove(&(s.as_str(), h.as_str())).map(|r| (r, None))).collect();
-                            let c = count_slim(&filtered, &v.by_sys);
+                            let c = count_slim(&filtered, &v.by_sys, &complete);
                             counts.rows.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
                             c
                         }
@@ -260,7 +270,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
             let data = &loaded[id];
             let set_stamp =
                 e.set.as_deref().map(|s| cache::FileStamp::of(&work.join("review").join(format!("{s}.txt")))).unwrap_or_default();
-            let print = row_fingerprint(set_stamp, &[(id, data)], &v.sys_hash);
+            let print = row_fingerprint([set_stamp, complete_stamp], &[(id, data)], &v.sys_hash);
             let key = (id.to_string(), e.set.clone());
             let kept = counts.rows.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(p, _)| *p == print).map(|(_, c)| c.clone());
             let c = match kept {
@@ -292,7 +302,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                     } else {
                         base_list.into_iter().map(|r| (r, None)).collect()
                     };
-                    let c = count_slim(&filtered, &v.by_sys);
+                    let c = count_slim(&filtered, &v.by_sys, &complete);
                     counts.rows.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
                     c
                 }
@@ -389,6 +399,6 @@ mod tests {
         }
         let mut by_sys: sheet::MarksBySys = HashMap::new();
         by_sys.insert("gb".into(), Arc::new(inner));
-        assert_eq!(count_slim(&slim_refs, &by_sys), want);
+        assert_eq!(count_slim(&slim_refs, &by_sys, &BTreeSet::new()), want);
     }
 }

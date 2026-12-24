@@ -5,6 +5,7 @@ pub mod batch;
 pub mod board;
 pub mod cache;
 pub mod cli;
+pub mod complete;
 pub mod cores;
 pub mod crack;
 pub mod dat;
