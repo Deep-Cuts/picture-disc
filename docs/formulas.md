@@ -64,6 +64,10 @@ picture-disc formulas replay --work W --system zx --out /tmp/replay --cores C \
 `--also` reads other work folders first: a take merged into the live report from a hand script or a
 retitle round carries its own recipe there (`take["recipe"]`), and older merges didn't.
 
+A sample replayed on 2026-12-24 gave 213 of 214 C64 takes and 296 of 314 ZX ones. Every ZX miss
+was from a `.sna` or `.z80` snapshot, where the same screen came out with small moving details
+elsewhere (a star field's twinkle), so it has another take id.
+
 `batch` reads a dump's formula when there is one: it makes the formula's takes instead of walking,
 and takes the dump again when the formula is newer than its report. `dev more` starts from the
 formula's run for its seed take.
@@ -85,7 +89,10 @@ fills the game's four:
   (TR-DOS disks), loading at tape speed, the other tape sides.
 
 Each is a walk from power-on judged by the usual rules (rendering, text, crack intro, live input),
-and only pictures at least `takes::VARIETY` from every picture the game has count. They are staged
+and only pictures at least `takes::VARIETY` from every picture the game has count. On the C64 the
+screen inside the border is what is compared, a few rows up and down and in either picture's shades,
+since a C64C and an NTSC machine draw the same screen in other colours (and the walk knows their
+BASIC screens as the machine's own). They are staged
 with their recipes; `--apply` adds them to the reports, unmarked, keeping each earlier report under
 `STAGE/before`, and writes the dump's formula. A search that stops is run again and skips what
 `STAGE/search-<system>.tsv` has. Picking from what it found is then the agents' job (or a person's),

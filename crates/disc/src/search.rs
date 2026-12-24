@@ -7,7 +7,7 @@
 //! `apply` adds the staged takes to the work folder's reports, unmarked, for someone to pick
 //! from, and writes each dump's formula (formula.rs).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use crate::pixels::Palette;
+use crate::pixels::{self, Palette};
 use crate::sheet::SlimReport;
 use crate::systems::{self, System};
 use crate::verdicts::Verdict;
@@ -187,20 +187,68 @@ fn has(report: Option<&Value>, marks: &[Verdict]) -> gallery::Picks {
     }
 }
 
+/// The C64's screen inside its border, which a PAL and an NTSC machine both show.
+const C64_SCREEN: (usize, usize) = (320, 200);
+/// Rows it is tried up and down by: their frames don't centre it alike.
+const SHIFTS: std::ops::RangeInclusive<isize> = -3..=3;
+
+/// A picture as the search compares it: its signature, and for a C64 its screen's, also a few
+/// rows up and down. The first is the unshifted one.
+struct Look(Vec<Vec<u32>>);
+
+fn look(path: &Path, system: &System, palette: &mut Palette) -> Option<Look> {
+    if system.id != "c64" {
+        return more::png_signature(path, system, palette).map(|s| Look(vec![s]));
+    }
+    let (w, h, px) = crate::dev::read_png(&std::fs::read(path).ok()?).ok()?;
+    let (cw, ch) = (C64_SCREEN.0.min(w), C64_SCREEN.1.min(h));
+    let mid = ((h - ch) / 2) as isize;
+    let shifts = std::iter::once(0).chain(SHIFTS.filter(|&d| d != 0));
+    let sig = |dy: isize| {
+        let y0 = (mid + dy).clamp(0, (h - ch) as isize) as usize;
+        let sub: Vec<u32> = (y0..y0 + ch).flat_map(|y| px[y * w + (w - cw) / 2..][..cw].iter().copied()).collect();
+        pixels::signature(&sub, cw, ch, palette, pixels::SIG)
+    };
+    Some(Look(shifts.map(sig).collect()))
+}
+
+/// `new` in the colours of `old`: each of its colours becomes the one it most often lies on, each
+/// of those taken once. A C64C or an NTSC machine draws the same screen in other shades.
+fn recoloured(new: &[u32], old: &[u32]) -> Vec<u32> {
+    let mut pairs: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for (&n, &o) in new.iter().zip(old) {
+        *pairs.entry((n, o)).or_default() += 1;
+    }
+    let mut pairs: Vec<((u32, u32), usize)> = pairs.into_iter().collect();
+    pairs.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let (mut to, mut taken) = (HashMap::new(), BTreeSet::new());
+    for ((n, o), _) in pairs {
+        if !to.contains_key(&n) && taken.insert(o) {
+            to.insert(n, o);
+        }
+    }
+    new.iter().map(|n| to.get(n).copied().unwrap_or(u32::MAX - n)).collect()
+}
+
 /// The signatures of the pictures in a folder.
-fn pictures(folder: &Path, system: &System, palette: &mut Palette) -> Vec<Vec<u32>> {
+fn pictures(folder: &Path, system: &System, palette: &mut Palette) -> Vec<Look> {
     std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|f| f.path().extension().is_some_and(|e| e == "png"))
-        .filter_map(|f| more::png_signature(&f.path(), system, palette))
+        .filter_map(|f| look(&f.path(), system, palette))
         .collect()
 }
 
-/// Whether a picture is as far from each of `refs` as two picks must be.
-fn new_to(sig: &[u32], refs: &[Vec<u32>]) -> bool {
-    refs.iter().all(|r| takes::apart(sig, r) >= takes::VARIETY)
+/// Whether a picture is as far from each of `refs` as two picks must be, and on a C64 not only
+/// for its colours or where its border starts.
+fn new_to(new: &Look, refs: &[Look], recolour: bool) -> bool {
+    refs.iter().filter_map(|r| r.0.first()).all(|old| {
+        new.0.iter().all(|sig| {
+            takes::apart(sig, old) >= takes::VARIETY && (!recolour || takes::apart(&recoloured(sig, old), old) >= takes::VARIETY)
+        })
+    })
 }
 
 /// Add takes and their frame rows to a report, each ranked after those of its kind. Takes it
@@ -340,7 +388,7 @@ impl Search<'_> {
         out: &Path,
         stage: &Path,
         have: &gallery::Picks,
-        refs: &mut Vec<Vec<u32>>,
+        refs: &mut Vec<Look>,
         palette: &mut Palette,
         found: &mut Found,
     ) -> Result<(), String> {
@@ -351,8 +399,8 @@ impl Search<'_> {
                 continue;
             }
             let png = format!("{take}.png");
-            let Some(sig) = more::png_signature(&out.join(&png), self.system, palette) else { continue };
-            if !new_to(&sig, refs) {
+            let Some(sig) = look(&out.join(&png), self.system, palette) else { continue };
+            if !new_to(&sig, refs, self.system.id == "c64") {
                 continue;
             }
             let Some(recipe) = run::take_recipe(got, t) else { continue };
@@ -547,6 +595,15 @@ mod tests {
             }
         }
         assert!(variants("gb").is_empty());
+    }
+
+    #[test]
+    fn the_same_screen_in_other_shades_is_not_new() {
+        let old = vec![0, 0, 0, 0, 1, 1, 2, 2];
+        let shades = vec![5, 5, 5, 5, 6, 6, 7, 7];
+        let other = vec![5, 6, 7, 5, 5, 7, 5, 6];
+        assert!(!new_to(&Look(vec![shades]), &[Look(vec![old.clone()])], true));
+        assert!(new_to(&Look(vec![other]), &[Look(vec![old])], true));
     }
 
     #[test]
