@@ -733,6 +733,9 @@ const ALL: [System; 26] = [
         aspect: true,
         // Only the CPU limit: a game takes about 620 s on the desktop, 2 to 3 times that on a place.
         search_seconds: 1800.0,
+        // retro_serialize refuses while the core is still initializing, before its first frame:
+        // samples before the first state can't be made again (Banjo-Kazooie, 2026-12-23).
+        boot_state: false,
         // A state is 16.8 MB (the 8 MB of RDRAM and more), one a second of each line: 4 GB ran
         // out in a long search.
         memory_mb: 8192,
