@@ -38,8 +38,14 @@ shows on the next load.
 | `/adult` | every adult-tagged game in `adult.tsv`, every system's, by name |
 | `/frames/<system>/<sha1>/<take>.png` | a frame; nothing else in the work folder is served |
 
-Add `&list=finished`, `pending`, `unchecked`, `adult` or `all` to open a
-gallery on that list.
+Add `&list=finished`, `pending`, `blocked`, `unchecked`, `adult` or `all` to
+open a gallery on that list.
+
+A game with no more to give has its reason in `<work>/reasons.tsv` (`system,
+sha1, code, why, day`; the codes are in `reasons.rs`: `licence`, `broken`,
+`missing-media`, `protection`, `no-gameplay`, `core`, `controls`,
+`unreached`). A pending game with a line is listed **With a reason** instead,
+with the reason shown beside its name. A finished game's line says nothing.
 
 ### The front page
 
@@ -98,8 +104,8 @@ One game at a time, its pictures as they will go out: the title, then up to
 four gameplay pictures best first, laid out as large as the window allows.
 Pixel art is scaled by whole device pixels when that loses little, so it stays
 sharp. A game rotated in `rotate.tsv` shows turned. Tags by the name say what
-is pending (needs a title, needs gameplay, wants a better one), whether it is
-adult-tagged, and whether it is marked yet.
+is pending (needs a title, needs gameplay, wants a better one) or why it has no
+more to give, whether it is adult-tagged, and whether it is marked yet.
 
 | Key or gesture | Does |
 |---|---|

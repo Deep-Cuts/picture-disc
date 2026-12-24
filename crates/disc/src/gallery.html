@@ -44,7 +44,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .head { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; flex: none; margin-bottom: 8px; }
 .head h2 { margin: 0; font: 600 18px var(--serif); overflow-wrap: anywhere; }
 .tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
-.tag.finished { color: var(--good); } .tag.pending { color: var(--warn); } .tag.unchecked { color: var(--faint); } .tag.adult { color: var(--adult); }
+.tag.finished { color: var(--good); } .tag.pending { color: var(--warn); } .tag.blocked { color: var(--dim); } .tag.unchecked { color: var(--faint); } .tag.adult { color: var(--adult); }
+.why { color: var(--dim); font-size: 13px; }
 .sys { color: var(--faint); font-size: 12px; font-family: ui-monospace, monospace; }
 .pics { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: var(--gap); }
 .cell { position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #000; border-radius: 4px; cursor: zoom-in; }
@@ -139,6 +140,7 @@ const store = {
 const LISTS = [
   ["finished", "Finished", (g) => g.st === "finished"],
   ["pending", "Pending", (g) => g.st === "pending"],
+  ["blocked", "With a reason", (g) => g.st === "blocked"],
   ["unchecked", "Unchecked", (g) => g.st === "unchecked"],
   ["adult", "Adult", (g) => g.a],
   ["all", "All", () => true],
@@ -207,8 +209,9 @@ function tags(g) {
     g.st === "finished" && h("span", {class: "tag finished"}, "Finished"),
     g.c && h("span", {class: "tag finished", title: "Every screen it has is captured"}, "Complete"),
     g.st === "unchecked" && h("span", {class: "tag unchecked"}, "Not marked yet"),
-    g.nt && h("span", {class: "tag pending"}, g.t.length ? "Title: wants a better one" : "Needs a title"),
-    g.ng && h("span", {class: "tag pending"}, g.p.length ? "Gameplay: wants better" : "Needs gameplay"),
+    g.w && h("span", {class: "tag blocked", title: g.w[1]}, g.w[0]),
+    g.nt && !g.w && h("span", {class: "tag pending"}, g.t.length ? "Title: wants a better one" : "Needs a title"),
+    g.ng && !g.w && h("span", {class: "tag pending"}, g.p.length ? "Gameplay: wants better" : "Needs gameplay"),
     g.a && h("span", {class: "tag adult"}, "Adult"),
   ];
 }
@@ -294,7 +297,8 @@ function render() {
   // A missing title or gameplay is said in the tags, and the pictures it has take its room.
   if (!pics.length) add(h("div", {class: "cell missing"}, "No pictures yet"), null);
   gameEl.replaceChildren(
-    h("div", {class: "head"}, h("h2", {}, g.n), ...tags(g), h("span", {class: "sys"}, `${g.s} · ${g.h.slice(0, 12)}`)),
+    h("div", {class: "head"}, h("h2", {}, g.n), ...tags(g), g.w && h("span", {class: "why"}, g.w[1]),
+      h("span", {class: "sys"}, `${g.s} · ${g.h.slice(0, 12)}`)),
     box);
   drawn = {cells, g, box};
   layout();

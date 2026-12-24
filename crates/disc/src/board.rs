@@ -5,13 +5,14 @@
 //! are finished, pending or not marked yet comes from the work folder each time the page loads, by
 //! the gallery's own rules (gallery.rs), and each count links to that list in the gallery.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::reasons::Reason;
 use crate::verdicts::{self, Verdict};
 use crate::{cache, gallery, games, sheet};
 
@@ -70,6 +71,7 @@ pub struct Count {
     /// The gallery's lists: marked with a title and gameplay, marked but short of one, not marked.
     pub finished: u64,
     pub pending: u64,
+    pub blocked: u64,
     pub unchecked: u64,
 }
 
@@ -82,7 +84,7 @@ pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
     }
     let by_sys: sheet::MarksBySys = by_sys.into_iter().map(|(k, m)| (k, Arc::new(m))).collect();
     let refs: Vec<(&sheet::SlimReport, Option<&str>)> = slim.iter().map(|r| (r, None)).collect();
-    count_slim(&refs, &by_sys, &BTreeSet::new())
+    count_slim(&refs, &by_sys, &BTreeSet::new(), &BTreeMap::new())
 }
 
 /// The counts over cached `SlimReport`s and indexed marks, a game in the gallery's lists (gallery.rs).
@@ -90,6 +92,7 @@ pub fn count_slim(
     reports: &[(&sheet::SlimReport, Option<&str>)],
     marks_by_sys: &sheet::MarksBySys,
     complete: &BTreeSet<(String, String)>,
+    reasons: &BTreeMap<(String, String), Reason>,
 ) -> Count {
     let mut c = Count { games: reports.len() as u64, ..Count::default() };
     for &(r, _) in reports {
@@ -106,9 +109,11 @@ pub fn count_slim(
             c.gameplay += u64::from(gameplay);
             c.unfinished += u64::from(title || gameplay);
         }
-        match gallery::status(r, marks, done) {
+        let explained = reasons.contains_key(&(r.system.clone(), r.sha1.clone()));
+        match gallery::status(r, marks, done, explained) {
             gallery::Status::Finished => c.finished += 1,
             gallery::Status::Pending => c.pending += 1,
+            gallery::Status::Blocked => c.blocked += 1,
             gallery::Status::Unchecked => c.unchecked += 1,
         }
     }
@@ -129,7 +134,7 @@ type Row = (String, Option<String>);
 
 type LoadedSystem = (Arc<Vec<sheet::SlimReport>>, u64, cache::FileStamp, Option<Arc<Vec<games::Play>>>);
 
-fn row_fingerprint(stamps: [cache::FileStamp; 2], systems: &[(&str, &LoadedSystem)], sys_hash: &HashMap<String, [u8; 32]>) -> [u8; 32] {
+fn row_fingerprint(stamps: [cache::FileStamp; 3], systems: &[(&str, &LoadedSystem)], sys_hash: &HashMap<String, [u8; 32]>) -> [u8; 32] {
     let mut h = Sha256::new();
     for stamp in stamps {
         stamp.update_hash(&mut h);
@@ -154,6 +159,8 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
     let v = cache.verdicts(work)?;
     let complete_stamp = cache::FileStamp::of(&work.join("complete.tsv"));
     let complete = crate::complete::set(work);
+    let reasons_stamp = cache::FileStamp::of(&work.join("reasons.tsv"));
+    let reasons = crate::reasons::by_game(work);
 
     // Read set files once and collect the unique systems referenced across all board rows.
     let mut all_sets: HashMap<String, (cache::FileStamp, Vec<(String, String)>)> = HashMap::new();
@@ -227,7 +234,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                     }
                     let sys_refs: Vec<(&str, &LoadedSystem)> =
                         sys_in_set.into_iter().filter_map(|sys| Some((sys, loaded.get(sys)?))).collect();
-                    let print = row_fingerprint([*set_stamp, complete_stamp], &sys_refs, &v.sys_hash);
+                    let print = row_fingerprint([*set_stamp, complete_stamp, reasons_stamp], &sys_refs, &v.sys_hash);
                     let key = ("all".to_string(), Some(set_name.to_string()));
                     let kept = counts
                         .rows
@@ -258,7 +265,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                             }
                             let filtered: Vec<(&sheet::SlimReport, Option<&str>)> =
                                 want.iter().filter_map(|(s, h)| pool.remove(&(s.as_str(), h.as_str())).map(|r| (r, None))).collect();
-                            let c = count_slim(&filtered, &v.by_sys, &complete);
+                            let c = count_slim(&filtered, &v.by_sys, &complete, &reasons);
                             counts.rows.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
                             c
                         }
@@ -270,7 +277,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
             let data = &loaded[id];
             let set_stamp =
                 e.set.as_deref().map(|s| cache::FileStamp::of(&work.join("review").join(format!("{s}.txt")))).unwrap_or_default();
-            let print = row_fingerprint([set_stamp, complete_stamp], &[(id, data)], &v.sys_hash);
+            let print = row_fingerprint([set_stamp, complete_stamp, reasons_stamp], &[(id, data)], &v.sys_hash);
             let key = (id.to_string(), e.set.clone());
             let kept = counts.rows.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|(p, _)| *p == print).map(|(_, c)| c.clone());
             let c = match kept {
@@ -302,7 +309,7 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
                     } else {
                         base_list.into_iter().map(|r| (r, None)).collect()
                     };
-                    let c = count_slim(&filtered, &v.by_sys, &complete);
+                    let c = count_slim(&filtered, &v.by_sys, &complete, &reasons);
                     counts.rows.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (print, c.clone()));
                     c
                 }
@@ -387,8 +394,19 @@ mod tests {
             mark("again", "snap", "old", "best", ""),
         ];
         // "bare" has nothing to mark and no marks: neither left nor reviewed, but unchecked.
-        let want =
-            Count { games: 8, reviewed: 4, left: 3, again: 2, title: 2, gameplay: 1, unfinished: 3, finished: 1, pending: 3, unchecked: 4 };
+        let want = Count {
+            games: 8,
+            reviewed: 4,
+            left: 3,
+            again: 2,
+            title: 2,
+            gameplay: 1,
+            unfinished: 3,
+            finished: 1,
+            pending: 3,
+            blocked: 0,
+            unchecked: 4,
+        };
         assert_eq!(count(&reports, &marks), want);
 
         let slim: Vec<sheet::SlimReport> = reports.iter().map(|r| serde_json::from_value(r.clone()).expect("slim report")).collect();
@@ -399,6 +417,6 @@ mod tests {
         }
         let mut by_sys: sheet::MarksBySys = HashMap::new();
         by_sys.insert("gb".into(), Arc::new(inner));
-        assert_eq!(count_slim(&slim_refs, &by_sys, &BTreeSet::new()), want);
+        assert_eq!(count_slim(&slim_refs, &by_sys, &BTreeSet::new(), &BTreeMap::new()), want);
     }
 }

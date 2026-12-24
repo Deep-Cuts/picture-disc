@@ -7,15 +7,17 @@
 //!
 //! Each game is in one list: **finished** (marked, with a title and gameplay, and neither kind
 //! waiting for more), **pending** (marked, but a kind is empty, `none` or still needs a better one,
-//! so the next batch tries it again), or **unchecked** (pictures nobody has marked yet). Adult-tagged
-//! games (adult.tsv) are also a list of their own.
+//! so the next batch tries it again), **blocked** (pending, or with nothing to mark, but with a
+//! written reason it has no more to give: reasons.rs) or **unchecked** (pictures nobody has marked
+//! yet). Adult-tagged games (adult.tsv) are also a list of their own.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::Serialize;
 
 use crate::adult::Adult;
 use crate::exclude;
+use crate::reasons::Reason;
 use crate::rotate::Rotate;
 use crate::sheet::{MarksBySys, SlimReport, SlimTake};
 use crate::verdicts::Verdict;
@@ -31,6 +33,7 @@ const PLACES: usize = 4;
 pub enum Status {
     Finished,
     Pending,
+    Blocked,
     Unchecked,
 }
 
@@ -104,7 +107,17 @@ pub fn all_marked(r: &SlimReport, marks: &[Verdict]) -> bool {
 
 /// Which list a game is in, by its own marks. A game marked complete (complete.rs: every screen it
 /// has is captured) needs no more than the pictures it has, a title and gameplay at least.
-pub fn status(r: &SlimReport, marks: &[Verdict], complete: bool) -> Status {
+pub fn status(r: &SlimReport, marks: &[Verdict], complete: bool, explained: bool) -> Status {
+    match marked_status(r, marks, complete) {
+        Status::Pending if explained => Status::Blocked,
+        // A dump that gave no picture at all has nothing to mark: its reason is all there is.
+        Status::Unchecked if explained && r.takes.is_empty() && r.contributed.is_empty() => Status::Blocked,
+        s => s,
+    }
+}
+
+/// The list its marks alone put a game in.
+fn marked_status(r: &SlimReport, marks: &[Verdict], complete: bool) -> Status {
     if marks.is_empty() || !all_marked(r, marks) {
         return Status::Unchecked;
     }
@@ -142,6 +155,9 @@ struct GameOut<'a> {
     /// adult-tagged, display rotation
     a: bool,
     r: u16,
+    /// why a blocked game has no more to give: its code's name, then the game's own words
+    #[serde(skip_serializing_if = "Option::is_none")]
+    w: Option<(&'a str, &'a str)>,
 }
 
 #[derive(Serialize)]
@@ -162,7 +178,9 @@ pub struct Shown<'a> {
     pub rotate: &'a [Rotate],
     /// the dumps marked complete (complete::set)
     pub complete: &'a BTreeSet<(String, String)>,
-    /// the list it opens on: finished, pending, unchecked, adult or all
+    /// why games have no more to give (reasons::by_game)
+    pub reasons: &'a BTreeMap<(String, String), Reason>,
+    /// the list it opens on: finished, pending, blocked, unchecked, adult or all
     pub list: &'a str,
 }
 
@@ -181,11 +199,14 @@ pub fn html(s: &Shown) -> String {
             let p = picks(r, &shown);
             let complete = s.complete.contains(&(r.system.clone(), r.sha1.clone()));
             let done = done(&p, complete);
+            let reason = s.reasons.get(&(r.system.clone(), r.sha1.clone()));
+            let st = status(r, &mine, complete, reason.is_some());
             GameOut {
                 s: &r.system,
                 h: &r.sha1,
                 n: name.filter(|n| !n.is_empty()).unwrap_or(&r.name),
-                st: status(r, &mine, complete),
+                st,
+                w: reason.filter(|_| st == Status::Blocked).map(|x| (x.label(), x.why.as_str())),
                 nt: p.need_title && !done,
                 ng: p.need_play && !done,
                 c: done,
@@ -238,7 +259,7 @@ mod tests {
             (p.title.clone(), p.play.clone(), p.need_title, p.need_play),
             (vec!["t1".into()], vec!["s1".into(), "s2".into()], false, false)
         );
-        assert_eq!(status(&r, &[], false), Status::Unchecked);
+        assert_eq!(status(&r, &[], false, false), Status::Unchecked);
 
         let marks = [
             v("title", "t1", "best", ""),
@@ -249,17 +270,19 @@ mod tests {
         ];
         let p = picks(&r, &marks);
         assert_eq!(p.play, ["r1", "s2", "r2"]);
-        assert_eq!(status(&r, &marks, false), Status::Finished);
+        assert_eq!(status(&r, &marks, false, false), Status::Finished);
 
         let more = [v("title", "t1", "best", ""), v("snap", "s1", "best", "more"), v("snap", "s2", "bad", "")];
-        assert_eq!(status(&r, &more, false), Status::Pending);
-        assert_eq!(status(&r, &more, true), Status::Finished);
-        assert_eq!(status(&r, &[], true), Status::Unchecked);
+        assert_eq!(status(&r, &more, false, false), Status::Pending);
+        assert_eq!(status(&r, &more, true, false), Status::Finished);
+        assert_eq!(status(&r, &more, false, true), Status::Blocked);
+        assert_eq!(status(&r, &marks, false, true), Status::Finished);
+        assert_eq!(status(&r, &[], true, false), Status::Unchecked);
         let none = [v("title", "*", "none", ""), v("snap", "s1", "best", ""), v("snap", "s2", "ok", "@2")];
         let p = picks(&r, &none);
         assert!(p.title.is_empty() && p.need_title && !p.need_play);
-        assert_eq!(status(&r, &none, false), Status::Pending);
+        assert_eq!(status(&r, &none, false, false), Status::Pending);
         // A kept take left without a mark leaves the game unchecked.
-        assert_eq!(status(&r, &[v("title", "t1", "best", "")], false), Status::Unchecked);
+        assert_eq!(status(&r, &[v("title", "t1", "best", "")], false, false), Status::Unchecked);
     }
 }

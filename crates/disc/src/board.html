@@ -90,6 +90,7 @@ function links(s) {
   return h("div", {class: "links"},
     h("a", {class: "pill good", href: href(s, "finished")}, "Finished ", h("b", {}, n(c.finished))),
     h("a", {class: "pill warn", href: href(s, "pending")}, "Pending ", h("b", {}, n(c.pending))),
+    c.blocked ? h("a", {class: "pill", href: href(s, "blocked")}, "With a reason ", h("b", {}, n(c.blocked))) : null,
     c.unchecked ? h("a", {class: "pill", href: href(s, "unchecked")}, "Not marked ", h("b", {}, n(c.unchecked))) : null,
     h("a", {class: "pill", href: href(s, "all")}, "All ", h("b", {}, n(c.games))));
 }
