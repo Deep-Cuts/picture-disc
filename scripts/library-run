@@ -50,9 +50,10 @@ for sys in "$@"; do
   # The library names some systems' folders its own way.
   case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; a7800) folder=atari7800 ;; ws) folder=wonderswan ;; wsc) folder=wonderswancolor ;; lynx) folder=atarilynx ;; a5200) folder=atari5200 ;; jaguar) folder=atarijaguar ;; gg) folder=gamegear ;; sms) folder=mastersystem ;; a2600) folder=atari2600 ;; md) folder=megadrive ;; *) folder=$sys ;; esac
   dir="\$YARD_VOLUME_ROMS/library/$folder" convert=
-  # Geolith reads .neo, not the library's MAME sets: lithogen makes them first, in the
-  # place's own scratch (docs/neogeo.md). Each chunk makes them again; it takes seconds.
-  if [ "$sys" = neogeo ]; then dir=/tmp/neo convert="lithogen -o /tmp/neo \"\$YARD_VOLUME_ROMS/library/neogeo\" 2>&1 | grep -v ' -> '; "; fi
+  # Geolith reads .neo, not the library's MAME sets: lithogen makes them first, in a
+  # folder of the place's own checkout (docs/neogeo.md; yard refuses paths outside it).
+  # Each chunk makes them again; it takes seconds.
+  if [ "$sys" = neogeo ]; then dir=neo convert="mkdir -p neo && lithogen -o neo \"\$YARD_VOLUME_ROMS/library/neogeo\" 2>&1 | grep -v ' -> '; "; fi
   fails=0
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log

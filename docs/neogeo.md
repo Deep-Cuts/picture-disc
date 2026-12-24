@@ -14,7 +14,7 @@ showed.
   a set: it finds the set by its zip's name, takes each ROM by name or CRC32,
   and undoes the encryption MAME's Neo Geo cart devices undo at load. On a
   place, `scripts/library-run neogeo` runs it over rime's `neogeo` folder into
-  the place's own `/tmp/neo` before each chunk, then batches that folder. The
+  a `neo/` folder of the place's checkout before each chunk (ignored by git), then batches that folder. The
   `.neo` files are never kept: lithogen makes the same bytes from the same set,
   so each dump's sha1 is the same every time. `neogeo.zip` is the BIOS, which
   lithogen passes over.
