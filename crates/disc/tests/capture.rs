@@ -252,7 +252,7 @@ fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
         ("snake/snake-1.01.tzx", (252, "1e09e34fcb3d8612"), (2874, "3beca70e070c03a3")),
         ("snakez80/snake-1.01.z80", (546, "1e09e34fcb3d8612"), (654, "5bb8537e8c625a24")),
         ("oneway/Wow.tap", (546, "178c49c9727b8a61"), (1656, "d8f20f35c1228ba8")),
-        ("666/sixsixsixsix.tap", (5, "40673260a28dd8c8"), (3648, "b699581544dd3db7")),
+        ("666/sixsixsixsix.tap", (5, "40673260a28dd8c8"), (2556, "aba684114bf9ef5f")),
     ];
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
     let script = tests.join("scripts/zx/b2adff6f744df9d472f3c5903628ebe4d9c5133f.json");
@@ -262,7 +262,20 @@ fn pinned_fuse_walks_and_scripts_the_spectrum_games() {
         assert_eq!(r["ok"], true, "{rom}: {r}");
         let name = rom.split('/').next().unwrap();
         let fixture: Value = serde_json::from_slice(&std::fs::read(tests.join(format!("fixtures/{name}.json"))).unwrap()).unwrap();
-        assert_eq!(Value::from(takes_of(&r)), fixture["takes"]["takes"], "{name}: the takes the fixture was recorded with");
+        // 666's fixture holds a walk from before the search looked further into it, and one recorded
+        // today is over the size the no-games rule allows (tests/repo.rs): its takes are here.
+        let takes = if name == "666" {
+            serde_json::json!([
+                ["title", 1, "loading", 5, "40673260a28dd8c8"],
+                ["snap", 1, "searched1", 2556, "aba684114bf9ef5f"],
+                ["snap", 2, "searched2", 3288, "b4a764b6c627eea4"],
+                ["snap", 3, "searched3", 4716, "3fbb5951579ea9ac"],
+                ["snap", 4, "searched4", 5958, "d80bab64b3508cda"],
+            ])
+        } else {
+            fixture["takes"]["takes"].clone()
+        };
+        assert_eq!(Value::from(takes_of(&r)), takes, "{name}: the takes");
         assert_eq!(first(&r, "title"), Some((title.0, title.1.to_string())), "{name}");
         assert_eq!(first(&r, "snap"), Some((snap.0, snap.1.to_string())), "{name}");
         assert_eq!(r["state"]["repeats"], true, "{name}: rendered again, the same frame");
