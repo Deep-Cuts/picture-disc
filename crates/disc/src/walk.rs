@@ -68,8 +68,10 @@ use crate::pixels::{Grid, Tally};
 
 mod ask;
 mod boot;
+mod pal;
 pub use ask::{disk_asked, is_load_error, loading_wait, prompt_changed, prompts, side_number, spectrum};
 pub use boot::{c64_boot, d64_id, d64_name, d64_programs, t64_boot, t64_programs, zx_boot, D64_SIZES};
+use pal::pal_shaped;
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -250,9 +252,7 @@ const SPARE: usize = 40;
 /// How many of the C64's characters have something drawn in them, leaving out the outermost, which
 /// a narrowed border covers. None for a frame that isn't VICE's.
 fn c64_cells(width: usize, rgb: &[u32]) -> Option<usize> {
-    if width != 384 || rgb.len() != 384 * 272 {
-        return None;
-    }
+    let rgb = &pal_shaped(width, rgb)?[..];
     let (top, left) = (TOPS[0], 32);
     let back = background(rgb, width, top, left, 320);
     let drawn = |r: usize, c: usize| {
@@ -271,7 +271,8 @@ pub fn walk_of(system: &str) -> Option<Walk> {
         // tap. N comes before Y: a trainer asks "unlimited lives (Y/N)?". The second joystick
         // (2:b, the C64's port 1) comes last: port 1 shares the keyboard's lines.
         "c64" => Some(Walk {
-            machine: vec![0x4436A9, 0x8274E8], // VICE's blue screen in its light blue border
+            // VICE's blue screen in its light blue border: a PAL C64's, an NTSC one's, a C64C's.
+            machine: vec![0x4436A9, 0x8274E8, 0x23346F, 0x6272AD, 0x3D2FA2, 0x7567DA],
             text: Some(Reader::C64),
             // A load that never ran or fell back to READY is walked again on a true 1541:
             // slower (a disk load takes a minute or more), but some fast loaders need it.
@@ -469,13 +470,14 @@ const TOPS: [usize; 8] = [35, 36, 34, 37, 38, 39, 32, 33];
 /// The screen can sit in any 1 KB of memory, and the VIC registers that
 /// say which aren't in RAM, so every place is tried: the one shown is the one where each
 /// space is a plain 8x8 cell of the picture and each other character isn't, in SHOWN of
-/// the cells. Rows end in newlines. Empty when no place matches, or the frame isn't the
-/// C64's 384 by 272.
+/// the cells. Rows end in newlines. Empty when no place matches, or the frame isn't a
+/// PAL or NTSC C64's.
 pub fn c64_text(ram: Option<&[u8]>, width: usize, height: usize, rgb: &[u32]) -> String {
     let Some(ram) = ram else { return String::new() };
-    if width != 384 || height != 272 || rgb.len() != width * height {
+    let Some(rgb) = pal_shaped(width, rgb).filter(|_| rgb.len() == width * height) else {
         return String::new();
-    }
+    };
+    let rgb = &rgb[..];
     for top in TOPS {
         if let Some(t) = text_at(ram, width, rgb, top, 32) {
             return t;
@@ -991,8 +993,11 @@ impl Walker {
 
     fn own(&self, grid: &Grid) -> bool {
         let cells = (grid.width * grid.height) as f64;
-        let counts: Vec<usize> = self.machine.iter().map(|c| grid.cells.iter().filter(|&&v| v == *c).count()).collect();
-        counts.iter().sum::<usize>() as f64 >= MACHINE * cells && counts.iter().copied().min().unwrap_or(0) as f64 >= EACH * cells
+        let mut counts: Vec<usize> = self.machine.iter().map(|c| grid.cells.iter().filter(|&&v| v == *c).count()).collect();
+        // A screen has two of them (its own and its border's), whichever machine's they are.
+        counts.sort_unstable_by(|a, b| b.cmp(a));
+        let second = counts.get(1).or(counts.first()).copied().unwrap_or(0);
+        counts.iter().sum::<usize>() as f64 >= MACHINE * cells && second as f64 >= EACH * cells
     }
 
     fn striped(&self, grid: &Grid) -> bool {
