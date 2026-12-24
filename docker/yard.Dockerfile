@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake xxd nasm autoconf automake libtool \
+ && apt-get install -y --no-install-recommends cmake xxd nasm mesa-common-dev autoconf automake libtool \
  && rm -rf /var/lib/apt/lists/*
 # lithogen (BSD-3-Clause) turns a MAME Neo Geo set into the .neo Geolith reads
 # (docs/neogeo.md). Pinned like a core; built static, so the binary needs no library of
