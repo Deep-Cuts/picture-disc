@@ -319,7 +319,7 @@ fn asks(text: &str) -> Vec<Move> {
             }
         }
     }
-    let keys = walk::spectrum(text, read).into_iter().chain(explore::menu(text)).chain(explore::choices(text));
+    let keys = walk::spectrum(text, read, None).into_iter().chain(explore::menu(text)).chain(explore::choices(text));
     let keys: Vec<Move> = keys.collect();
     // A menu's line is chosen by its key, and taken by 0 or ENTER as often as at once.
     let taken = explore::menu(text).into_iter().flat_map(|(b, h)| [(format!("{b},k:0"), h), (format!("{b},k:return"), h)]);

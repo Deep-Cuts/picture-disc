@@ -40,7 +40,8 @@ pub const KINDS: [&str; 2] = ["title", "snap"];
 pub const MOST_TAKES: usize = 12;
 /// What a recipe says about how the game ran beyond its options and presses; the run here
 /// must say the same.
-pub const RAN: [&str; 10] = ["runner", "core", "core_commit", "content_name", "pads", "wiring", "clock", "disks", "joystick", "plug"];
+pub const RAN: [&str; 11] =
+    ["runner", "core", "core_commit", "content_name", "pads", "wiring", "clock", "disks", "joystick", "plug", "controls"];
 
 /// `n` lower-case hex digits.
 pub fn is_hex(s: &str, n: usize) -> bool {
@@ -310,6 +311,9 @@ pub fn script(recipe: &Value) -> Result<Value, String> {
     }
     if let Some(plug) = recipe.get("plug") {
         out["plug"] = plug.clone();
+    }
+    if let Some(controls) = recipe.get("controls") {
+        out["controls"] = controls.clone();
     }
     Ok(out)
 }

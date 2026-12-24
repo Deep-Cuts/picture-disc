@@ -10,6 +10,7 @@ pub mod crack;
 pub mod dat;
 pub mod dev;
 pub mod dos;
+pub mod exclude;
 pub mod gallery;
 pub mod games;
 pub mod images;

@@ -297,9 +297,9 @@ fn the_clock() {
     // The core's own clock (the CMOS) is pinned to the same day.
     let s = systems::get("dos").unwrap();
     assert_eq!(s.clock, "1990-01-01");
-    let wired = run::wiring(s, "x", None, true, None, None);
+    let wired = run::wiring(s, "x", None, true, None, None, None);
     assert_eq!(Value::from_iter(wired.clone()), json!({"clock": "1990-01-01", "content_name": "game.dosz"}));
-    assert!(!Value::from_iter(run::wiring(s, "x", None, false, None, None)).as_object().unwrap().contains_key("clock"));
+    assert!(!Value::from_iter(run::wiring(s, "x", None, false, None, None, None)).as_object().unwrap().contains_key("clock"));
 }
 
 // -- disk images -----------------------------------------------------------------------------

@@ -127,6 +127,52 @@ pub struct System {
     pub disc: bool,
 }
 
+/// A named way of playing a game, which a formula or a search variant picks in place of the
+/// system's own: the core options it pins, the keys it holds with the pad's buttons, and which
+/// line of a menu that asks for a control method the walk takes (walk::spectrum).
+pub struct Controls {
+    pub system: &'static str,
+    pub name: &'static str,
+    pub options: &'static [(&'static str, &'static str)],
+    /// Replaces System.wiring when not empty.
+    pub wiring: &'static [(&'static str, &'static [&'static str])],
+    pub menu: Option<&'static str>,
+}
+
+/// Every control scheme a script may name (`"controls": "cursor"`); the system's own is named by
+/// none. The C64's second joystick port is the core's own RetroPad port option, so the walk's
+/// fire and directions reach port 1 first. The Spectrum's other joysticks are the number keys
+/// held with the pad's directions, and 0 or 5 with its fire.
+pub const CONTROLS: &[Controls] = &[
+    Controls { system: "c64", name: "joystick1", options: &[("vice_joyport", "1")], wiring: &[], menu: None },
+    Controls {
+        system: "zx",
+        name: "cursor",
+        options: &[],
+        wiring: &[("right", &["k:8"]), ("left", &["k:5"]), ("up", &["k:7"]), ("down", &["k:6"]), ("a", &["k:0"])],
+        menu: Some("cursor"),
+    },
+    Controls {
+        system: "zx",
+        name: "sinclair1",
+        options: &[],
+        wiring: &[("right", &["k:7"]), ("left", &["k:6"]), ("up", &["k:9"]), ("down", &["k:8"]), ("a", &["k:0"])],
+        menu: Some("sinclair"),
+    },
+    Controls {
+        system: "zx",
+        name: "keys",
+        options: &[],
+        wiring: &[("right", &["k:p"]), ("left", &["k:o"]), ("up", &["k:q"]), ("down", &["k:a"]), ("a", &["k:space", "k:m"])],
+        menu: Some("keys"),
+    },
+];
+
+/// The control scheme a system has by this name.
+pub fn controls(system: &str, name: &str) -> Option<&'static Controls> {
+    CONTROLS.iter().find(|c| c.system == system && c.name == name)
+}
+
 const BASE: System = System {
     id: "",
     name: "",

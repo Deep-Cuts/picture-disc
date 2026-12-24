@@ -321,10 +321,10 @@ fn test_one_disk_is_never_swapped() {
 #[test]
 fn test_a_spectrum_menu_is_read() {
     let menu = "1. KEYBOARD\n2. KEMPSTON JOYSTICK\n3. SINCLAIR\n0. START GAME";
-    let keys: Vec<String> = walk::spectrum(menu, Vec::new()).into_iter().map(|(k, _)| k).collect();
+    let keys: Vec<String> = walk::spectrum(menu, Vec::new(), None).into_iter().map(|(k, _)| k).collect();
     assert_eq!(keys, ["k:0", "k:2", "k:1"]);
-    assert_eq!(walk::spectrum("PRESS ENTER", Vec::new()), [mv("k:return", 6)]);
-    assert!(walk::spectrum("SCORE 100 LIVES 3", Vec::new()).is_empty());
+    assert_eq!(walk::spectrum("PRESS ENTER", Vec::new(), None), [mv("k:return", 6)]);
+    assert!(walk::spectrum("SCORE 100 LIVES 3", Vec::new(), None).is_empty());
 }
 
 fn prompts(text: &str) -> Vec<(String, u64)> {

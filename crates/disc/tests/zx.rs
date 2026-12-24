@@ -606,8 +606,8 @@ fn test_a_script_may_press_keys() {
 
 #[test]
 fn test_the_recipe_says_how_the_pad_was_wired() {
-    assert!(run::wiring(systems::get("nes").unwrap(), "x.nes", None, false, None, None).is_empty());
-    let w = disc::json::object(run::wiring(spectrum(), "Snake (128K).TZX", None, false, None, None));
+    assert!(run::wiring(systems::get("nes").unwrap(), "x.nes", None, false, None, None, None).is_empty());
+    let w = disc::json::object(run::wiring(spectrum(), "Snake (128K).TZX", None, false, None, None, None));
     assert_eq!(w["pads"], serde_json::json!([1]));
     assert_eq!(w["wiring"]["right"], serde_json::json!(["k:p", "k:d"]));
     assert_eq!(w["content_name"], "game.tzx");

@@ -341,14 +341,25 @@ static ZX_START: LazyLock<Regex> = LazyLock::new(|| {
 static ZX_STICK: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?KEMPSTON\b"));
 static ZX_KEYS: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?(?:KEYBOARD|TECLADO|KEYS)\b"));
+static ZX_SINCLAIR: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?(?:SINCLAIR|INTERFACE\s*(?:2|II|TWO))\b"));
+static ZX_CURSOR: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?m)(?:^|\s)\W?([A-Z0-9])\W?(?:\s*[-=.:)>]+\s*|\s+)(?:FOR\s+)?(?:CURSOR|PROTEK|AGF)\b"));
 static ZX_ENTER: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:PRESS|HIT|PULSA|PULSE|PREMI|THEN)\b.{0,12}\bENTER\b"));
 
 /// What a Spectrum screen asks for: the key of its START line, then its Kempston's (the pad is
 /// one) or its keyboard's, then what `prompts` read, fire being the pad's A here, and ENTER.
-pub fn spectrum(text: &str, asked: Vec<Move>) -> Vec<Move> {
+pub fn spectrum(text: &str, asked: Vec<Move>, prefer: Option<&str>) -> Vec<Move> {
     let t = spaced(&upper(text));
     let mut out: Vec<Move> = Vec::new();
-    for r in [&ZX_START, &ZX_STICK, &ZX_KEYS] {
+    // A control scheme asked for goes before START, and the others' lines are left alone.
+    let lines: Vec<&LazyLock<Regex>> = match prefer {
+        Some("cursor") => vec![&ZX_CURSOR, &ZX_START],
+        Some("sinclair") => vec![&ZX_SINCLAIR, &ZX_START],
+        Some("keys") => vec![&ZX_KEYS, &ZX_START],
+        _ => vec![&ZX_START, &ZX_STICK, &ZX_KEYS],
+    };
+    for r in lines {
         for c in r.captures_iter(&t).filter_map(Result::ok).take(1) {
             out.push((format!("k:{}", c[1].to_lowercase()), 6));
         }
@@ -451,7 +462,7 @@ mod tests {
         assert_eq!(yn[0].0, "k:y,k:return");
         let trainer = prompts("Unlimited lives (Y/N)?", &KEYED, false, false, &[], 1);
         assert_eq!(trainer[0].0, "k:n,k:return");
-        let zx = spectrum("E Edit\nF Finish", prompts("E Edit\nF Finish", &KEYED, false, false, &[], 1));
+        let zx = spectrum("E Edit\nF Finish", prompts("E Edit\nF Finish", &KEYED, false, false, &[], 1), None);
         assert_eq!(zx[0].0, "k:f");
     }
 
@@ -489,9 +500,9 @@ mod tests {
             vec![("k:1,k:0,k:0,k:return".into(), 6), ("k:1,k:0,k:return".into(), 6)]
         );
 
-        let zx_in = spectrum("LEVEL?\nL", prompts("LEVEL?\nL", &KEYED, false, false, &[], 1));
+        let zx_in = spectrum("LEVEL?\nL", prompts("LEVEL?\nL", &KEYED, false, false, &[], 1), None);
         assert_eq!(zx_in, vec![("k:1,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
-        let zx_quote = spectrum("GUESS:\n\"C\"", prompts("GUESS:\n\"C\"", &KEYED, false, false, &[], 1));
+        let zx_quote = spectrum("GUESS:\n\"C\"", prompts("GUESS:\n\"C\"", &KEYED, false, false, &[], 1), None);
         assert_eq!(zx_quote, vec![("k:1,k:return".into(), 6), ("k:n,k:return".into(), 6)]);
 
         assert!(is_load_error("?LOAD  ERROR IN 0\nREADY."));

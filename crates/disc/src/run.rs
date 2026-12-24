@@ -36,7 +36,7 @@ use crate::json::{canonical, dumps, float, object, round};
 use crate::library::{self, Dump};
 use crate::pick;
 use crate::pixels::{self, hex};
-use crate::systems::System;
+use crate::systems::{self, System};
 use crate::takes;
 use crate::walk;
 use crate::zx;
@@ -110,6 +110,11 @@ pub fn held_value(inputs: &Value) -> BTreeMap<u64, BTreeSet<String>> {
 /// presses (`lines` in the report). None when its line's presses aren't known: a report from
 /// before `lines` was kept, for a take on the line Start led to.
 pub fn take_recipe(report: &Value, take: &Value) -> Option<Value> {
+    // A take made by another run than the report's (a formula, a search, a hand script merged in)
+    // carries the recipe of that run itself.
+    if let Some(own) = take.get("recipe").filter(|r| r.as_object().is_some_and(|o| !o.is_empty())) {
+        return Some(own.clone());
+    }
     let recipe = report.get("recipe").filter(|r| r.as_object().is_some_and(|o| !o.is_empty())).cloned().unwrap_or(json!({}));
     let empty = json!([]);
     let main = recipe.get("inputs").filter(|i| !i.is_null() && *i != &json!([])).unwrap_or(&empty).clone();
@@ -161,6 +166,7 @@ pub fn wiring(
     clock: bool,
     plugged: Option<u32>,
     disks: Option<&[Dump]>,
+    controls: Option<&str>,
 ) -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = Vec::new();
     if let Some(d) = disks.filter(|d| !d.is_empty()) {
@@ -181,8 +187,13 @@ pub fn wiring(
     if system.pads != [0] {
         out.push(("pads".into(), system.pads.iter().map(|&p| Value::from(p)).collect()));
     }
-    if !system.wiring.is_empty() {
-        let mut w: Vec<_> = system.wiring.to_vec();
+    let scheme = controls.and_then(|c| systems::controls(system.id, c));
+    if let Some(s) = scheme {
+        out.push(("controls".into(), s.name.into()));
+    }
+    let held_keys = scheme.map(|s| s.wiring).filter(|w| !w.is_empty()).unwrap_or(system.wiring);
+    if !held_keys.is_empty() {
+        let mut w: Vec<_> = held_keys.to_vec();
         w.sort();
         out.push(("wiring".into(), object(w.into_iter().map(|(b, keys)| (b, keys.iter().map(|&k| Value::from(k)).collect())))));
     }
@@ -492,7 +503,26 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let cpu0 = retro::sys::process_cpu();
     let mut dump = library::read(&job.rom, job.system.as_deref()).map_err(|e| Failure::Unreadable(e.detail))?;
     let Some(system) = dump.system else { return Err(Failure::Unreadable("no system for this file; name one".into())) };
+    let mut hashes = std::iter::once(&dump.sha1).chain(dump.disks.iter().flatten().map(|d| &d.sha1));
+    if hashes.any(|h| crate::exclude::built_in(h)) {
+        return Err(Failure::Other("excluded: this dump is on Picture Disc's excluded list".into()));
+    }
+    // Tapes have no drive to swap them in: they're played one after another, as one.
+    let joined = match &dump.disks {
+        Some(d) if system.tapes => Some(library::joined_tape(d).map_err(Failure::Unreadable)?),
+        _ => None,
+    };
+    if let Some(data) = joined {
+        dump.data = data;
+    }
     let script = job.script.clone();
+    let scheme = match script.as_ref().and_then(|s| s.controls.as_deref()) {
+        None => None,
+        Some(name) => match systems::controls(system.id, name) {
+            Some(s) => Some(s),
+            None => return Err(Failure::Other(format!("ValueError: no {name} controls on {}", system.name))),
+        },
+    };
     let mut pressed = held(script.as_ref().map_or(&[][..], |s| &s.inputs));
     let mut launched = BTreeMap::new();
     let mut start: Option<Value> = None;
@@ -532,6 +562,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         }
         pressed = held(&started.iter().map(|p| (p.frame, p.buttons.clone(), p.hold)).collect::<Vec<_>>());
         rules = Some(r);
+        if let (Some(s), Some(rules)) = (scheme, rules.as_mut()) {
+            rules.prefer = s.menu;
+        }
     }
     // The pins in the order Python's dicts give them: the system's, the walk's, the
     // start's, the walk's boot's, the script's.
@@ -545,6 +578,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     for (k, v) in &launched {
         pin(k, v);
+    }
+    for (k, v) in scheme.iter().flat_map(|s| s.options.iter()) {
+        pin(&k.to_string(), &v.to_string());
     }
     for (k, v) in &boot_pins {
         pin(k, v);
@@ -581,7 +617,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         directory: here.clone(),
         options: options.iter().cloned().collect(),
         pads: system.pads.to_vec(),
-        wiring: system.wiring_map(),
+        wiring: match scheme.filter(|s| !s.wiring.is_empty()) {
+            Some(s) => s.wiring.iter().map(|(b, keys)| (b.to_string(), keys.iter().map(|k| k.to_string()).collect())).collect(),
+            None => system.wiring_map(),
+        },
         clock: moment,
         devices,
     };
@@ -598,7 +637,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     if system.disc {
         name = job.rom.to_string_lossy().into_owned();
         fullpath = Some(job.rom.clone());
-    } else if let Some(disks) = &dump.disks {
+    } else if let Some(disks) = dump.disks.as_ref().filter(|_| !system.tapes) {
         let m3u = playlist(&there, system, disks, as_file)?;
         name = m3u.to_string_lossy().into_owned();
         fullpath = Some(m3u);
@@ -635,7 +674,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     let mut walker = rules.map(|r| {
         let r = if joystick { r.plugged() } else { r };
-        let sides = dump.disks.as_deref().map_or(Vec::new(), walk::disk_sides);
+        let sides = dump.disks.as_deref().filter(|_| !system.tapes).map_or(Vec::new(), walk::disk_sides);
         let mut w = walk::Walker::new(&r, av.fps, true, &started, &sides);
         w.slow = !r.retry.is_empty() && r.retry.iter().all(|(k, v)| options.iter().any(|(o, x)| o == k && x == v));
         w
@@ -658,6 +697,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             options,
             cpu0,
             bios: &bios_hashes,
+            controls: scheme.map(|s| s.name),
         };
         let watch = (!tape.is_empty()).then(|| zx::Watch::new(&tape, total));
         return picked(job, core, script.as_ref(), ran, total, walker, watch);
@@ -783,7 +823,15 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         ("bios".into(), bios_value(&bios_hashes)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(system, &dump.name, start.as_ref(), core.clock().is_some(), core.plugged(1), dump.disks.as_deref()));
+    recipe.extend(wiring(
+        system,
+        &dump.name,
+        start.as_ref(),
+        core.clock().is_some(),
+        core.plugged(1),
+        dump.disks.as_deref(),
+        scheme.map(|s| s.name),
+    ));
     if let Some(w) = &walker {
         recipe.push(("inputs".into(), inputs_value(&w.inputs)));
     } else if let Some(s) = &script {
@@ -842,6 +890,8 @@ pub struct Ran<'a> {
     pub options: Vec<(String, String)>,
     pub cpu0: f64,
     pub bios: &'a BTreeMap<String, String>,
+    /// The named control scheme it was played with (systems::CONTROLS).
+    pub controls: Option<&'static str>,
 }
 
 /// The CPU spent in the core: `inside`, this thread's inside its calls, and all of every
@@ -920,7 +970,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("bios".into(), bios_value(ran.bios)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks));
+    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks, ran.controls));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));
     }
@@ -1272,7 +1322,7 @@ mod tests {
         assert_eq!(content_name(zx, "Snake (128K).TZX"), "game.tzx");
         assert_eq!(content_name(systems::get("dos").unwrap(), "x.zip"), "game.dosz");
         assert_eq!(content_name(systems::get("nes").unwrap(), "x.nes"), "x.nes");
-        let w = object(wiring(zx, "a.tap", None, false, None, None));
+        let w = object(wiring(zx, "a.tap", None, false, None, None, None));
         assert_eq!(w["pads"], json!([1]));
         assert_eq!(w["wiring"]["down"], json!(["k:a", "k:s"]));
         assert_eq!(w["content_name"], json!("game.tap"));

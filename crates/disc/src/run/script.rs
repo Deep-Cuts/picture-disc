@@ -47,6 +47,9 @@ pub struct Script {
     /// running the script alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beside: bool,
+    /// A named control scheme in place of the system's own (systems::CONTROLS).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<String>,
 }
 
 fn py_str(v: &Value) -> String {
@@ -58,9 +61,10 @@ fn py_str(v: &Value) -> String {
     }
 }
 
-const KEYS: [&str; 12] = ["options", "inputs", "note", "start", "joystick", "plug", "first", "cd", "seconds", "title", "snaps", "beside"];
+const KEYS: [&str; 13] =
+    ["options", "inputs", "note", "start", "joystick", "plug", "first", "cd", "seconds", "title", "snaps", "beside", "controls"];
 const ONLY: &str =
-    "a script has only options, inputs, a start, a joystick, a plug and a note, and first, cd, seconds, title, snaps and beside";
+    "a script has only options, inputs, a start, a joystick, a plug and a note, and first, cd, seconds, title, snaps, beside and controls";
 
 /// A script file: {"options": {key: value}, "inputs": [[frame, "a+b", hold], ...]}, and for a
 /// DOS game "start", the program to start ("GAMES\KILO\KILO.BAT", any arguments after it, or
@@ -98,6 +102,11 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
         None => None,
         Some(Value::String(p)) if !p.is_empty() => Some(p.clone()),
         Some(_) => return Err("a script's plug names what is in port 1".into()),
+    };
+    let controls = match m.get("controls") {
+        None => None,
+        Some(Value::String(c)) if crate::systems::CONTROLS.iter().any(|k| k.name == c) => Some(c.clone()),
+        Some(v) => return Err(format!("a script's controls name a control scheme: {v}")),
     };
     let beside = takes::truthy(m.get("beside"));
     if beside && !m.contains_key("title") && !m.contains_key("snaps") {
@@ -168,6 +177,7 @@ pub fn read_script(data: &Value) -> Result<Script, String> {
         title: frames(m.get("title"), "title")?,
         snaps: frames(m.get("snaps"), "snaps")?,
         beside,
+        controls,
     })
 }
 
@@ -241,6 +251,9 @@ impl Script {
         }
         if self.beside {
             v["beside"] = true.into();
+        }
+        if let Some(c) = &self.controls {
+            v["controls"] = c.clone().into();
         }
         v
     }

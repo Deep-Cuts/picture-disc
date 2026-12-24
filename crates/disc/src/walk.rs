@@ -185,6 +185,9 @@ pub struct Walk {
     pub mouse: bool,
     /// The walk may end before its length once nothing later could add a take (Walker.over).
     pub ends: bool,
+    /// The control menu's line to take before any other, "cursor", "sinclair" or "keys"
+    /// (systems::CONTROLS; spectrum).
+    pub prefer: Option<&'static str>,
     /// How to start a dump the core's own autostart would start wrong: given its name and bytes,
     /// the core options to pin and the inputs that start it, or None to leave it be.
     pub boot: Option<Boot>,
@@ -214,6 +217,7 @@ impl Walk {
             joystick: Vec::new(),
             mouse: false,
             ends: false,
+            prefer: None,
             boot: None,
         }
     }
@@ -871,6 +875,7 @@ pub struct Walker {
     asked: Vec<Move>,
     machine: Vec<u32>,
     said: &'static str,
+    prefer: Option<&'static str>,
     keyed: Vec<&'static str>,
     keyboard: bool,
     mouse: bool,
@@ -938,6 +943,7 @@ impl Walker {
             machine,
             said: walk.said,
             keyed: walk.keyed.clone(),
+            prefer: walk.prefer,
             keyboard: walk.keyboard,
             mouse: walk.mouse,
             paper: walk.paper,
@@ -973,7 +979,7 @@ impl Walker {
         }
         let asked = prompts(text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted);
         if self.shown {
-            spectrum(text, asked)
+            spectrum(text, asked, self.prefer)
         } else {
             asked
         }

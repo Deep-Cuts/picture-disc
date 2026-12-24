@@ -243,6 +243,23 @@ pub fn read_disks(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> 
     Ok(Dump { name: f.name.clone(), data: f.data.clone(), sha1: f.sha1.clone(), system: f.system, files: None, disks: Some(disks) })
 }
 
+/// A game on several tapes, as one: each later tape after the first, a TZX without its header
+/// (the deck plays it on as one longer tape, which no core takes as a list).
+pub fn joined_tape(disks: &[Dump]) -> Result<Vec<u8>, String> {
+    const TZX: &[u8] = b"ZXTape!\x1a";
+    const HEADER: usize = 10;
+    let tzx = |d: &Dump| d.data.starts_with(TZX) && d.data.len() >= HEADER;
+    let Some(first) = disks.first() else { return Err("no tapes".into()) };
+    if disks.iter().any(|d| tzx(d) != tzx(first)) {
+        return Err("its tapes are TAP and TZX both, which don't join".into());
+    }
+    let mut out = first.data.clone();
+    for d in &disks[1..] {
+        out.extend_from_slice(if tzx(d) { &d.data[HEADER..] } else { &d.data });
+    }
+    Ok(out)
+}
+
 fn dos_error(e: dos::Error) -> DumpError {
     match e {
         dos::Error::Io(e) => DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false },
