@@ -539,12 +539,32 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
 
 /// CWSDPMI, the DPMI host DJGPP games need (dos::CWSDPMI): release 7's zip, its hashes.
 pub const CWSDPMI_URL: &str = "https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip";
+/// Where else the same zip is served; delorie.com's DNS was gone for hours on 2026-12-24 and failed
+/// every place's image build. The pinned hash is what makes a mirror safe.
+pub const CWSDPMI_MIRRORS: [&str; 2] = [
+    "https://ftp.fu-berlin.de/pc/languages/djgpp/current/v2misc/csdpmi7b.zip",
+    "https://www.mirrorservice.org/sites/ftp.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip",
+];
 pub const CWSDPMI_ZIP_SHA256: &str = "deacda0488e1cdd7c4a9f32fab45662b34c0ed6b2d7d4d13bc07041b62004a8c";
 pub const CWSDPMI_EXE: &str = "bin/CWSDPMI.EXE";
 pub const CWSDPMI_DOC: &str = "bin/cwsdpmi.doc";
 pub const CWSDPMI_SOURCE: &str = "https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7s.zip";
 /// Not a core: the name that fetches CWSDPMI alone.
 pub const CWSDPMI: &str = "cwsdpmi";
+
+/// The pinned zip, from the first place that serves it.
+fn fetch_pinned() -> Result<Vec<u8>, Failed> {
+    let mut failed = Vec::new();
+    for url in std::iter::once(CWSDPMI_URL).chain(CWSDPMI_MIRRORS) {
+        println!("cwsdpmi: fetching {url}");
+        match crate::lists::fetch(url) {
+            Ok(data) if hex(&Sha256::digest(&data)) == CWSDPMI_ZIP_SHA256 => return Ok(data),
+            Ok(_) => failed.push(format!("{url} isn't the pinned zip (sha256 differs)")),
+            Err(e) => failed.push(format!("{url}: {e}")),
+        }
+    }
+    Err(format!("error: cwsdpmi: {}", failed.join("; ")))
+}
 
 /// CWSDPMI.EXE and its terms into the cores folder, from the pinned zip.
 pub fn fetch_cwsdpmi(out: &Path) -> Result<(), Failed> {
@@ -553,11 +573,7 @@ pub fn fetch_cwsdpmi(out: &Path) -> Result<(), Failed> {
         println!("cwsdpmi: {} already there", out.join(DPMI_NAME).display());
         return Ok(());
     }
-    println!("cwsdpmi: fetching {CWSDPMI_URL}");
-    let data = crate::lists::fetch(CWSDPMI_URL).map_err(|e| format!("error: cwsdpmi: {e}"))?;
-    if hex(&Sha256::digest(&data)) != CWSDPMI_ZIP_SHA256 {
-        return Err(format!("error: cwsdpmi: {CWSDPMI_URL} isn't the pinned zip (sha256 differs)"));
-    }
+    let data = fetch_pinned()?;
     let io = |e: std::io::Error| format!("error: cwsdpmi: {e}");
     std::fs::create_dir_all(out).map_err(io)?;
     let zip_path = out.join("csdpmi7b.zip.part");

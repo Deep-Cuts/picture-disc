@@ -88,7 +88,8 @@ reads. Name cores to build only those, or the ones no system runs yet
 them.
 
 With `dosbox_pure` it also fetches CWSDPMI release 7, the DPMI host DJGPP
-games load, from DJGPP's own site (`csdpmi7b.zip`), checks it against the
+games load, from DJGPP's own site (`csdpmi7b.zip`) or, when that is down, a
+mirror of it, checks it against the
 hashes pinned in `crates/disc/src/cores.rs`, and leaves
 `CWSDPMI.EXE` and its terms, `CWSDPMI.DOC`, in the cores folder. The runner
 adds it to a DJGPP game that came without it ([dos.md](dos.md)). Its source
