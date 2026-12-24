@@ -2,9 +2,118 @@
 
 The rules pick takes and turn bad ones down, but no rule catches every crack
 intro or wrong screen, so every take is looked at before it goes out
-([design.md](design.md) section 8). You review on a contact sheet: a page
-you open in a browser straight from the work folder, or on a phone from the
-address `picture-disc review` serves.
+([design.md](design.md) section 8). Agents make those calls now: they write
+`verdicts.tsv`, `adult.tsv` and `rotate.tsv` in the work folder. The owner
+looks them over on the review page that `picture-disc review` serves, which
+only shows: nothing on it marks, tags or rotates.
+
+A contact sheet written to a file (below, from "Write a sheet") still marks
+and saves, for marking by hand without the server.
+
+## The review page
+
+```
+./picture-disc review --system gb --by-game --listen 192.168.1.2:8450 --board board.toml
+```
+
+This serves the page on your own network until you stop it (Ctrl+C). Give it
+this machine's address on that network; without `--listen` only this machine
+can open it. Behind a proxy that gives it a name, add `--host` with that name,
+or the page refuses to open by it. On the home network it runs as the systemd
+user unit `picture-disc-review.service` at `audit.frosty.house`.
+
+It is view only. Every request but a GET is refused (405), and it serves no
+endpoint that writes, so nothing reached through it changes `verdicts.tsv`,
+`adult.tsv` or `rotate.tsv`. There is no login: anyone on your network can
+look. Each page is made fresh from the work folder, so a mark an agent writes
+shows on the next load.
+
+| Address | What it shows |
+|---|---|
+| `/` | the front page, from `--board` (without one, the system named by `--system`) |
+| `/<system>` | a system's games, a game each with `--by-game` |
+| `/<system>?set=<name>` | only the games in `<work>/review/<name>.txt`, in its order |
+| `/<system>?only=<sha1>,...` | only those dumps |
+| `/all?set=<name>` | a set across systems (`<system>\t<sha1>` lines) |
+| `/adult` | every adult-tagged game in `adult.tsv`, every system's, by name |
+| `/frames/<system>/<sha1>/<take>.png` | a frame; nothing else in the work folder is served |
+
+Add `&list=finished`, `pending`, `unchecked`, `adult` or `all` to open a
+gallery on that list.
+
+### The front page
+
+With `--board FILE`, `/` lists each system and review set with how many of its
+games are finished and pending, each count a link into that list. The file is
+TOML, a table a system, in the order they are shown:
+
+```toml
+[[system]]
+name = "Game Boy"
+id = "gb"                # its id here, for the link and the counts
+stage = "working"        # ready, working, next or later
+note = "Better pictures are on the way."
+
+[[system]]
+name = "Curation: adult tags"
+id = "all"               # a set across systems
+set = "curate-adult"     # <work>/review/curate-adult.txt
+stage = "ready"
+
+[[system]]
+name = "Amiga"
+stage = "later"          # listed under Not started
+files = 2600             # about how many the library has
+```
+
+Only the stage and the note are kept by hand. The counts come from the work
+folder each time the page opens. A row's count is kept between loads and
+counted again only when its reports, games list, set file or marks changed
+(their sizes and times say so), since counting reads every report and the ZX
+Spectrum's alone are 600 MB; the server counts once at start, so the first
+visit doesn't wait either. For a system captured in another work folder, give
+`games` and `both` (the games with a title and gameplay) in place of the
+counts. Change the file whenever the work moves on: the page reads it afresh,
+with no restart. A card at the top links to the adult list with its count.
+
+### The lists
+
+Each game is in one list, by its own marks:
+
+- **Finished**: every kept take is marked, and it has a title and gameplay
+  with neither kind marked `none` or still needing more.
+- **Pending**: marked, but the title or gameplay is empty, `none`, or marked
+  still needs (`more`), so the next `batch --by-game` tries it again.
+- **Not marked** (`unchecked`): a kept take has no mark yet, or the game
+  got new pictures since it was marked. It shows the agent's suggestions
+  (`suggestions.tsv`), or the rules' own picks.
+
+**Adult** holds the adult-tagged games of the gallery, and **All** every game.
+Each list keeps its own place: switching lists and back returns to the game
+you were on, and the address (`#<system>:<sha1>`) keeps it across a reload.
+
+### The gallery
+
+One game at a time, its pictures as they will go out: the title, then up to
+four gameplay pictures best first, laid out as large as the window allows.
+Pixel art is scaled by whole device pixels when that loses little, so it stays
+sharp. A game rotated in `rotate.tsv` shows turned. Tags by the name say what
+is pending (needs a title, needs gameplay, wants a better one), whether it is
+adult-tagged, and whether it is marked yet.
+
+| Key or gesture | Does |
+|---|---|
+| Right, Left (or swipe on a phone) | the next game, the one before |
+| Home, End | the first game, the last |
+| Click or tap a picture, F, Enter | that picture full screen |
+| G, the Grid button | every game of the list as cards, title and first gameplay; click one to open it |
+
+Full screen shows one picture as large as the screen allows. Right and Left
+(or a swipe) go through the game's pictures and on into the next game's; Up
+and Down jump a game; Escape, Enter or a tap closes it on the game it reached.
+
+On a phone in portrait the pictures go one under another at the full width of
+the screen, and the page never scrolls sideways.
 
 ## Write a sheet
 
@@ -19,65 +128,8 @@ It prints the sheet's `file://` address. The sheet is
 `sheet-<system>.html` in the work folder (`sheet-all.html` without
 `--system`, `-sample` added for a sample), or `--out FILE`. It names the
 frames by their path from the sheet, so keep it beside the `frames` folder
-or write it with `--out` where you want it.
-
-## On a phone
-
-```
-./picture-disc review --system gb --by-game --listen 192.168.1.2:8450
-```
-
-This serves the page on your own network until you stop it (Ctrl+C). Give it
-this machine's address on that network; without `--listen` only this machine
-can open it. The page at `/` is the system you named, and the others are at
-`/nes`, `/c64` and so on. Behind a proxy that gives it a name, add `--host` with
-that name, or the page refuses to open by it.
-
-### The front page
-
-With `--board FILE`, `/` is a front page instead: what is ready to review, what is
-being worked on and what comes after, so you can see whether there is anything to
-do. The file is TOML, a table a system, in the order they are shown:
-
-```toml
-[[system]]
-name = "Game Boy"
-id = "gb"                # its id here, for the link and the counts
-stage = "working"        # ready, working, next or later
-note = "Better pictures are on the way."
-
-[[system]]
-name = "Amiga"
-stage = "later"          # listed under Not started
-files = 2600             # about how many the library has
-```
-
-Only the stage and the note are kept by hand. How many games are reviewed, left
-or still without a picture is counted from the work folder each time the page
-opens. A system's count is kept between loads and counted again only when its
-reports, games list, set file or marks changed (their sizes and times say so),
-since counting reads every report and the ZX Spectrum's alone are 600 MB; the
-server counts once at start, so the first visit doesn't wait either. A `ready` system shows its Review button while a game is left, and moves
-to Reviewed by itself when none is; a reviewed game that gets new pictures counts
-as left again. For a system captured in another work folder, give `games` and
-`both` (the games with a title and gameplay) in place of the counts. Change the
-file whenever the work moves on: the page reads it afresh, with no restart.
-
-Each Done goes straight into the work folder's `verdicts.tsv`, so there is no
-Save and nothing to import, and you can go on from any device: the page opens
-at the first game left to review. The corner says **Saved**. When the machine
-can't be reached the marks wait in the browser, the corner counts them, and
-they go when it is back.
-
-On a narrow screen everything fits without scrolling. Drag with a finger; the
-turned-down strip scrolls sideways and a picture leaves it when you pull it
-up. Tap a picture to see it large, with buttons that do what a drag does. The
-arrow that turns back is undo.
-
-There is no login: anyone on your network can open the page and mark. Only the
-page and its frames are served, and other web sites can't reach it through your
-browser. Don't import a file saved from a sheet after marking here: an import
-replaces the marks on every game that sheet showed.
+or write it with `--out` where you want it. A written sheet marks in the
+browser and saves a file to import (below); the server never serves it.
 
 ## The quick view
 
