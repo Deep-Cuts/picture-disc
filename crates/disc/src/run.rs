@@ -466,6 +466,16 @@ pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BT
         let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
         hashes.insert((*dest).to_string(), digest);
     }
+    for (dest, candidates) in system.optional_bios {
+        let Some(src) = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3)) else { continue };
+        let target = here.join(dest);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(Failure::io)?;
+        }
+        std::fs::copy(&src, &target).map_err(Failure::io)?;
+        let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
+        hashes.insert((*dest).to_string(), digest);
+    }
     Ok(hashes)
 }
 
@@ -1287,6 +1297,22 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         assert!(resolve_bios(psx, &here, &[empty]).is_err());
         assert!(resolve_bios(systems::get("nes").unwrap(), &here, &[]).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn optional_bios_goes_to_its_folder_or_is_skipped() {
+        let dir = temp_dir("pd-bios-optional-").unwrap();
+        let search = dir.join("search/fuse");
+        let here = dir.join("here");
+        std::fs::create_dir_all(&search).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let zx = systems::get("zx").unwrap();
+        assert!(resolve_bios(zx, &here, &[dir.join("search")]).unwrap().is_empty());
+        std::fs::write(search.join("128p-0.rom"), b"pentagon").unwrap();
+        let hashes = resolve_bios(zx, &here, &[dir.join("search")]).unwrap();
+        assert!(here.join("fuse/128p-0.rom").is_file());
+        assert_eq!(hashes.keys().collect::<Vec<_>>(), ["fuse/128p-0.rom"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

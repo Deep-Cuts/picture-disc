@@ -120,6 +120,9 @@ pub struct System {
     pub no_select: bool,
     /// Required BIOS files: (destination filename in system dir, case-insensitive candidates).
     pub bios: &'static [(&'static str, &'static [&'static str])],
+    /// BIOS files copied when found and skipped when not, for machines a core offers beside
+    /// its own (destination path in the system dir, which may name a folder; candidates).
+    pub optional_bios: &'static [(&'static str, &'static [&'static str])],
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
 }
@@ -177,6 +180,7 @@ const BASE: System = System {
     memory_mb: crate::run::MEMORY_MB,
     no_select: false,
     bios: &[],
+    optional_bios: &[],
     disc: false,
 };
 
@@ -348,6 +352,16 @@ const ALL: [System; 26] = [
             ["k:d", "k:s", "k:x", "k:e"],
             ["k:s", "k:a", "k:z", "k:w"],
             ["k:l", "k:k", "k:d", "k:e"],
+        ],
+        // Fuse carries the Sinclair and Timex ROMs inside the core but not the Pentagon's,
+        // which it reads from fuse/ in the system dir. A Pentagon snapshot without them
+        // draws its loading screen, then ignores keys or resets (about 45 of the library's
+        // gaps, 2026-12-24). Optional: other machines don't need them.
+        optional_bios: &[
+            ("fuse/128p-0.rom", &["128p-0.rom"]),
+            ("fuse/128p-1.rom", &["128p-1.rom"]),
+            ("fuse/trdos.rom", &["trdos.rom"]),
+            ("fuse/gluck.rom", &["gluck.rom"]),
         ],
         ..BASE
     },
