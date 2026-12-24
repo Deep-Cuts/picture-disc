@@ -20,7 +20,11 @@
 //!                                    sorted by sha1, kind (title first), rank and take
 //! verdicts/<system>.tsv              the verdicts, masters' and the work folder's together
 //! adult/<system>.tsv                 adult-flagged dumps from the work folder's adult.tsv
+//! formulas/<system>/<sha1>.json      how each published take was made again (formula.rs)
+//! complete/<system>.tsv              dumps whose every screen is captured (complete.rs)
 //! ```
+//!
+//! Nothing of an excluded dump (exclude.rs) goes in.
 //!
 //! and removes the PNGs of takes that no longer pass. The system ids there are Liner Notes'
 //! (systems::liner_notes_id: `zxspectrum`, not `zx`), as masters' check (Liner Notes' `press
@@ -61,6 +65,9 @@ use sha2::{Digest, Sha256};
 
 use crate::adult::{self, Adult};
 use crate::batch::py_str;
+use crate::complete::{self, Complete};
+use crate::exclude;
+use crate::formula;
 use crate::library::Hashes;
 use crate::lists::Lists;
 use crate::pixels::{self, credit, hex};
@@ -193,6 +200,10 @@ pub struct Published {
     /// Verdict lines written.
     pub verdicts: usize,
     pub read_withdrawn: bool,
+    /// The formula of each dump with a frame published (formula.rs), by its path under the root.
+    pub formulas: BTreeMap<String, Vec<u8>>,
+    /// The complete games (complete.rs), under Liner Notes' system ids.
+    pub complete: Vec<Complete>,
 }
 
 // -- reading the inputs -------------------------------------------------------------------
@@ -378,7 +389,9 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     }
     let root = if own { out.expect("checked").to_path_buf() } else { repo.expect("checked").to_path_buf() };
     let mut pub_ = Published { root, own, ..Published::default() };
-    let lines = verdict_lines(work, repo).map_err(Error::Value)?;
+    let excluded = exclude::set(work);
+    let mut lines = verdict_lines(work, repo).map_err(Error::Value)?;
+    lines.retain(|v| !excluded.contains(&v.sha1));
     let log = takedown_log(repo).map_err(Error::Value)?;
     pub_.read_withdrawn = log.is_some();
     let gone = Gone::new(log.as_deref().unwrap_or(&[]));
@@ -387,7 +400,8 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     let bare = headerless(&hashes);
     let progs = hashes.programs();
     let pins = cores::pins();
-    let adult_lines = adult::read(&work.join("adult.tsv")).map_err(Error::Value)?;
+    let mut adult_lines = adult::read(&work.join("adult.tsv")).map_err(Error::Value)?;
+    adult_lines.retain(|a| !excluded.contains(&a.sha1));
     if let Some(first) = adult::check(&adult_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
     }
@@ -395,6 +409,12 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     if let Some(first) = rotate::check(&rotate_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("rotate.tsv").display())));
     }
+    let complete_lines = complete::read(work).map_err(Error::Value)?;
+    pub_.complete = complete_lines
+        .iter()
+        .filter(|c| (only.is_empty() || only.contains(&c.system)) && !excluded.contains(&c.sha1))
+        .map(|c| Complete { system: systems::liner_notes_id(&c.system).to_string(), ..c.clone() })
+        .collect();
     let rotate_map: HashMap<(String, String), u16> = rotate_lines.iter().map(|r| (r.key(), r.degrees)).collect();
     let mut marks: HashMap<(String, String, String, String), String> = HashMap::new();
     for v in &lines {
@@ -436,6 +456,10 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         let programs = progs.get(&sha1).unwrap_or(&no_progs);
         let bare_sha1 = bare.get(&sha1).map(String::as_str);
         let lst = kept.lookup(&sid, &sha1, bare_sha1, programs);
+        if excluded.contains(&sha1) {
+            refuse(&mut pub_.refused, "*", "*", "excluded");
+            continue;
+        }
         if lst.is_none() && !own {
             refuse(&mut pub_.refused, "*", "*", "unlisted");
             continue;
@@ -461,6 +485,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             }
         }
         let mut ranks: HashMap<String, usize> = HashMap::new();
+        let mut shown: Vec<(String, String)> = Vec::new();
         for t in &ranked {
             let (kind, take) = (s(t, "kind"), s(t, "take"));
             if !own && !good(mark(&sid, &sha1, kind, take)) {
@@ -522,6 +547,13 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             });
             pngs.insert(format!("{lid}/{sha1}/{take}.png"), data);
             pub_.recipes.insert(rid, made);
+            shown.push((kind.to_string(), take.to_string()));
+        }
+        if let Some(sys) = systems::get(&sid).filter(|_| !own && !shown.is_empty()) {
+            if let (Some(f), _) = formula::export(sys, &sha1, std::slice::from_ref(&r), &shown, day) {
+                let value = serde_json::to_value(&f).map_err(|e| Error::Value(e.to_string()))?;
+                pub_.formulas.insert(format!("formulas/{lid}/{sha1}.json"), (crate::json::dumps(&value, Some(1)) + "\n").into_bytes());
+            }
         }
     }
     let kind_order = |k: &str| verdicts::KINDS.iter().position(|x| *x == k).unwrap_or(usize::MAX);
@@ -591,6 +623,8 @@ pub fn write_masters(
 ) -> std::io::Result<()> {
     let root = pub_.root.clone();
     let frames = root.join("frames");
+    let formulas = std::mem::take(&mut pub_.formulas);
+    let complete = std::mem::take(&mut pub_.complete);
     let mut order = only.to_vec();
     order.sort();
     for sid in order {
@@ -666,7 +700,35 @@ pub fn write_masters(
         } else if rotate_path.exists() {
             std::fs::remove_file(&rotate_path)?;
         }
+        let formula_folder = root.join("formulas").join(&lid);
+        let prefix = format!("formulas/{lid}/");
+        for p in walk(&formula_folder) {
+            let name = format!("{prefix}{}", p.file_name().unwrap_or_default().to_string_lossy());
+            if p.is_file() && !formulas.contains_key(&name) && !name.starts_with(&format!("{prefix}.")) {
+                std::fs::remove_file(&p)?;
+            }
+        }
+        for (name, data) in formulas.iter().filter(|(n, _)| n.starts_with(&prefix)) {
+            let p = root.join(name);
+            if std::fs::read(&p).ok().as_deref() != Some(&data[..]) {
+                write_whole(&p, data)?;
+            }
+        }
+        if std::fs::read_dir(&formula_folder).is_ok_and(|mut e| e.next().is_none()) {
+            std::fs::remove_dir(&formula_folder)?;
+        }
+        let mut done: Vec<&Complete> = complete.iter().filter(|c| c.system == lid).collect();
+        done.sort_by(|a, b| a.sha1.cmp(&b.sha1));
+        let done_path = root.join("complete").join(format!("{lid}.tsv"));
+        if !done.is_empty() {
+            let text: Vec<String> = std::iter::once(complete::HEADER.to_string()).chain(done.iter().map(|c| c.line())).collect();
+            write_whole(&done_path, (text.join("\n") + "\n").as_bytes())?;
+        } else if done_path.exists() {
+            std::fs::remove_file(&done_path)?;
+        }
     }
+    pub_.formulas = formulas;
+    pub_.complete = complete;
     Ok(())
 }
 

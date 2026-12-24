@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+
+mod formulas;
 use serde_json::{json, Value};
 
 use crate::{batch, cores, dev, games, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
@@ -34,6 +36,11 @@ enum Cmd {
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
     #[command(subcommand)]
     Verdicts(VerdictsCmd),
+    /// capture formulas: write them from the marks, or make their takes again
+    #[command(subcommand)]
+    Formulas(formulas::FormulasCmd),
+    /// try games short of pictures every way there is (controls, machines, loading)
+    Search(formulas::SearchArgs),
     /// copy the reviewed takes into masters, with the manifest and verdicts
     Publish(PublishArgs),
     /// withdrawn.tsv frame lines for every dump of a game; check a takedown log
@@ -868,7 +875,9 @@ fn cmd_batch(a: BatchArgs) -> i32 {
     println!("capturing {}; {} at a time, pace {}", ahead.join("; "), a.jobs, run::py_g(a.pace));
     let mut total = 0;
     let log = |m: String| println!("{m}");
-    let b = batch::Batch::new(&work, &cores, a.jobs, a.pace, a.seconds, core, &log);
+    let mut b = batch::Batch::new(&work, &cores, a.jobs, a.pace, a.seconds, core, &log);
+    // Where each file is, for a formula's other disks and tape sides.
+    b.files = found.iter().filter_map(|f| Some((f.sha1.clone()?, PathBuf::from(&f.path)))).collect();
     let mut rows = Vec::new();
     while !todo.is_empty() {
         total += todo.len();
@@ -1518,6 +1527,8 @@ pub fn main() -> i32 {
         Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),
         Cmd::Publish(a) => cmd_publish(a),
         Cmd::Takedown(a) => cmd_takedown(a),
+        Cmd::Formulas(c) => formulas::formulas(c),
+        Cmd::Search(a) => formulas::search_cmd(a),
         Cmd::Cores(c) => cmd_cores(c),
         Cmd::Child => run::child_main(),
         Cmd::Dev(d) => cmd_dev(d),

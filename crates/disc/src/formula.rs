@@ -1,0 +1,367 @@
+//! A capture formula: how one dump's pictures are made again from power-on, as plain data.
+//!
+//! `<work>/formulas/<system>/<sha1>.json` (and masters' `formulas/`, written by `publish`)
+//! holds one dump's formula: a list of runs, each a core, the script that drives it (core
+//! options: machine model, drive and tape loading; a control scheme; the presses from power-on)
+//! and the takes it gives, by frame. With the dump, a formula and the public tools, anyone gets
+//! the same frames. `batch` captures a dump by its formula when it has one (docs/formulas.md);
+//! a run with no takes is an instruction to walk the dump that way, which is what a `search`
+//! writes before it knows the frames.
+//!
+//! `formulas export` makes them from a work folder's reports and verdicts, and `formulas replay`
+//! runs them again and compares the take ids, so a formula that stops matching is found.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::batch;
+use crate::json::{canonical, dumps};
+use crate::run::{self, SAMPLE};
+use crate::systems::{self, System};
+use crate::verdicts::{self, Verdict};
+use crate::verify;
+
+pub const FORMAT: u32 = 1;
+/// Core options a formula keeps besides the system's own: the ones a walk's boot, a retry, a
+/// control scheme or a search pins.
+const PINNED: [&str; 8] = [
+    "vice_autostart",
+    "vice_c64_model",
+    "vice_drive_true_emulation",
+    "vice_joyport",
+    "fuse_machine",
+    "fuse_auto_machine",
+    "fuse_fast_load",
+    "fuse_auto_load",
+];
+
+/// A take a run gives: its kind and id, and the frame from power-on it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    pub kind: String,
+    pub take: String,
+    pub frame: u64,
+}
+
+/// One run from power-on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    /// How this run was found: "walk", "script", "boot", "search:<variant>".
+    pub found: String,
+    pub core: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_commit: Option<String>,
+    /// A script (run::read_script) without title and snaps: the options, inputs, controls and
+    /// whatever a DOS game starts.
+    pub script: Value,
+    /// The sha1s of the other disks or tape sides in the drive with the dump, the dump's first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<Pick>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Formula {
+    pub formula: u32,
+    pub system: String,
+    pub sha1: String,
+    pub day: String,
+    pub runs: Vec<Run>,
+}
+
+pub fn path(work: &Path, system: &str, sha1: &str) -> PathBuf {
+    work.join("formulas").join(system).join(format!("{sha1}.json"))
+}
+
+/// A formula file, read and checked: its format, and each run's script.
+pub fn parse(text: &str) -> Result<Formula, String> {
+    let f: Formula = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    if f.formula != FORMAT {
+        return Err(format!("formula format {} (this reads {FORMAT})", f.formula));
+    }
+    if f.runs.is_empty() {
+        return Err("a formula with no runs".into());
+    }
+    for r in &f.runs {
+        run::read_script(&r.script)?;
+    }
+    Ok(f)
+}
+
+pub fn read(path: &Path) -> Result<Formula, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn write(work: &Path, f: &Formula) -> std::io::Result<PathBuf> {
+    let dest = path(work, &f.system, &f.sha1);
+    std::fs::create_dir_all(dest.parent().expect("a folder"))?;
+    let tmp = dest.with_extension("tmp");
+    let value = serde_json::to_value(f).map_err(std::io::Error::other)?;
+    std::fs::write(&tmp, dumps(&value, Some(1)) + "\n")?;
+    std::fs::rename(&tmp, &dest)?;
+    Ok(dest)
+}
+
+/// A recipe's options down to the ones a formula keeps.
+fn pins(system: &System, options: &Map<String, Value>) -> Map<String, Value> {
+    options
+        .iter()
+        .filter(|(k, v)| v.is_string() && (PINNED.contains(&k.as_str()) || system.options.iter().any(|(o, _)| o == k)))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// A recipe as a run's script: what verify makes of it, its options cut to the pins.
+pub fn script_of(system: &System, recipe: &Value) -> Result<Value, String> {
+    let mut script = verify::script(recipe)?;
+    let o = script.as_object_mut().expect("a script is an object");
+    o.remove("note");
+    let kept = o.get("options").and_then(Value::as_object).map(|m| pins(system, m)).unwrap_or_default();
+    o.insert("options".into(), Value::Object(kept));
+    Ok(script)
+}
+
+fn disks_of(recipe: &Value) -> Vec<String> {
+    recipe.get("disks").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect()
+}
+
+/// The take's row anywhere in a report: kept, rejected or contributed.
+fn row_of<'a>(report: &'a Value, take: &str) -> Option<&'a Value> {
+    ["takes", "rejects", "contributed"]
+        .iter()
+        .flat_map(|k| report.get(k).and_then(Value::as_array).into_iter().flatten())
+        .find(|t| t.get("take").and_then(Value::as_str) == Some(take))
+}
+
+/// The dump's picks as they are published: the takes a verdict marks ok or best, ranked.
+pub fn picked(report: &Value, marks: &[Verdict]) -> Vec<(String, String)> {
+    let good: BTreeSet<&str> = marks.iter().filter(|v| matches!(v.verdict.as_str(), "ok" | "best")).map(|v| v.take.as_str()).collect();
+    verdicts::ranked(report, marks)
+        .iter()
+        .filter_map(|t| Some((t.get("kind")?.as_str()?.to_string(), t.get("take")?.as_str()?.to_string())))
+        .filter(|(_, take)| good.contains(take.as_str()))
+        .collect()
+}
+
+/// A formula for these picks (kind, take id). `sources` are the reports that may know how a take
+/// was made, the best first: a take is read from the first that has it with a recipe. Returns
+/// the formula, when any take could be, and how many takes couldn't.
+pub fn export(system: &System, sha1: &str, sources: &[Value], picks: &[(String, String)], day: &str) -> (Option<Formula>, usize) {
+    let mut runs: Vec<(String, Run)> = Vec::new();
+    let mut lost = 0;
+    for (kind, take) in picks {
+        let made = sources.iter().find_map(|r| {
+            let row = row_of(r, take)?;
+            let recipe = run::take_recipe(r, row)?;
+            let frame = row.get("frame").and_then(Value::as_u64)?;
+            let script = script_of(system, &recipe).ok()?;
+            let found = row.get("line").and_then(Value::as_str).and_then(|l| l.strip_prefix("search-"));
+            Some((found.map(|v| format!("search:{v}")), recipe, script, frame))
+        });
+        let Some((found, recipe, script, frame)) = made else {
+            lost += 1;
+            continue;
+        };
+        let word = |k: &str| recipe.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let disks = disks_of(&recipe);
+        let key = canonical(&json!([word("core"), script, disks])).unwrap_or_default();
+        let pick = Pick { kind: kind.clone(), take: take.clone(), frame };
+        match runs.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, r)) => r.takes.push(pick),
+            None => runs.push((
+                key,
+                Run {
+                    found: found.unwrap_or_else(|| word("policy")),
+                    core: word("core"),
+                    core_commit: recipe.get("core_commit").and_then(Value::as_str).map(String::from),
+                    script,
+                    disks,
+                    takes: vec![pick],
+                },
+            )),
+        }
+    }
+    let formula = (!runs.is_empty()).then(|| Formula {
+        formula: FORMAT,
+        system: system.id.into(),
+        sha1: sha1.into(),
+        day: day.into(),
+        runs: runs.into_iter().map(|(_, r)| r).collect(),
+    });
+    (formula, lost)
+}
+
+/// What runs a formula: the cores folder's core and the file for each dump it names.
+pub struct Replay<'a> {
+    pub core: PathBuf,
+    /// The file of a sha1: the dump's own, or another disk or tape side.
+    pub file: &'a dyn Fn(&str) -> Option<PathBuf>,
+    pub screens: Option<PathBuf>,
+    pub started: run::Started<'a>,
+}
+
+/// The dump with its other disks or tape sides: an .m3u in `tmp` when the run has several,
+/// else the dump's own file.
+pub fn rom_for(f: &Formula, run: &Run, file: &dyn Fn(&str) -> Option<PathBuf>, tmp: &Path) -> Result<PathBuf, String> {
+    let first = file(&f.sha1).ok_or_else(|| format!("no file for {}", f.sha1))?;
+    if run.disks.len() < 2 {
+        return Ok(first);
+    }
+    let mut lines = Vec::new();
+    for sha1 in &run.disks {
+        let p = file(sha1).ok_or_else(|| format!("no file for disk {sha1}"))?;
+        lines.push(std::fs::canonicalize(&p).unwrap_or(p).display().to_string());
+    }
+    let m3u = tmp.join(format!("{}.m3u", f.sha1));
+    std::fs::write(&m3u, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    Ok(m3u)
+}
+
+impl Replay<'_> {
+    /// One run of a formula: its takes made at their frames (a run with none is walked), with
+    /// the report of the child that ran it. `out` gets the frames' PNGs.
+    pub fn run(&self, f: &Formula, r: &Run, out: &Path, tmp: &Path) -> Result<Value, String> {
+        let system = systems::get(&f.system).ok_or_else(|| format!("unknown system {}", f.system))?;
+        let script = run::read_script(&r.script)?;
+        let rom = rom_for(f, r, self.file, tmp)?;
+        let walk = r.takes.is_empty() && script.inputs.is_empty() && crate::walk::walk_of(system.id).is_some();
+        let at: Vec<i64> = r.takes.iter().map(|t| t.frame as i64).collect();
+        let last = r.takes.iter().map(|t| t.frame).max().unwrap_or(0);
+        let seconds = script.seconds.unwrap_or(if walk { system.seconds } else { (last + SAMPLE) as f64 / 49.0 + 1.0 });
+        Ok(run::capture(
+            &self.core,
+            &rom,
+            out,
+            Some(system.id),
+            seconds,
+            &at,
+            Some(&script),
+            walk,
+            None,
+            self.screens.as_deref(),
+            self.started,
+        ))
+    }
+
+    /// Every run of a formula made into one dump's report, as `batch` saves it. A take whose id
+    /// differs is left out and named in `drifted`.
+    pub fn capture(&self, f: &Formula, out: &Path, tmp: &Path) -> Value {
+        let mut report: Option<Value> = None;
+        let mut takes = Vec::new();
+        let mut frames = Vec::new();
+        let mut drifted = Vec::new();
+        for r in &f.runs {
+            let got = match self.run(f, r, out, tmp) {
+                Ok(v) => v,
+                Err(e) => return json!({"ok": false, "error": "core", "detail": format!("formula: {e}")}),
+            };
+            if got["ok"] != true {
+                return got;
+            }
+            if r.takes.is_empty() {
+                return got;
+            }
+            let recipe = got["recipe"].clone();
+            let rows = got["frames"].as_array().cloned().unwrap_or_default();
+            for t in &r.takes {
+                let Some(row) = rows.iter().find(|x| x["frame"].as_u64() == Some(t.frame)) else {
+                    drifted.push(t.take.clone());
+                    continue;
+                };
+                if row["take"].as_str() != Some(t.take.as_str()) {
+                    drifted.push(t.take.clone());
+                    continue;
+                }
+                let rank = takes.iter().filter(|x: &&Value| x["kind"] == t.kind.as_str()).count() + 1;
+                takes.push(json!({"kind": t.kind, "frame": t.frame, "line": "formula", "take": t.take, "rank": rank,
+                                  "how": "formula", "recipe": recipe}));
+                let mut row = row.clone();
+                row["kind"] = t.kind.clone().into();
+                row["rank"] = rank.into();
+                frames.push(row);
+            }
+            report.get_or_insert(got);
+        }
+        let Some(mut report) = report else { return json!({"ok": false, "error": "core", "detail": "formula: no runs"}) };
+        report["takes"] = takes.into();
+        report["rejects"] = json!([]);
+        report["frames"] = frames.into();
+        report["lines"] = json!({});
+        if !drifted.is_empty() {
+            report["drifted"] = drifted.into();
+        }
+        report
+    }
+}
+
+/// The system, sha1 and picks of every dump with a mark in the work folder's verdicts.
+pub fn marked(work: &Path, only: Option<&str>) -> Result<BTreeMap<(String, String), Vec<Verdict>>, String> {
+    let mut out: BTreeMap<(String, String), Vec<Verdict>> = BTreeMap::new();
+    let path = work.join("verdicts.tsv");
+    if path.is_file() {
+        for v in verdicts::read(&path)? {
+            if only.is_none_or(|s| s == v.system) {
+                out.entry((v.system.clone(), v.sha1.clone())).or_default().push(v);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The reports that may know a dump's takes: the other work folders first (hand play, a tape
+/// retitle, a search), then the work folder's own.
+pub fn sources(work: &Path, also: &[PathBuf], system: &str, sha1: &str) -> Vec<Value> {
+    also.iter().map(PathBuf::as_path).chain([work]).filter_map(|w| batch::read_report(w, system, sha1)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(recipe: Value) -> Value {
+        json!({"ok": true, "system": "zx", "sha1": "a".repeat(40), "recipe": recipe, "lines": {"walk": [[60, "k:space", 6]]},
+               "takes": [{"kind": "title", "take": "t1", "frame": 60, "line": "walk", "rank": 1},
+                          {"kind": "snap", "take": "s1", "frame": 120, "line": "walk", "rank": 1}],
+               "rejects": [{"kind": "snap", "take": "r1", "frame": 180, "line": "boot"}]})
+    }
+
+    #[test]
+    fn exports_one_run_a_recipe() {
+        let zx = systems::get("zx").unwrap();
+        let recipe = json!({"core": "fuse", "core_commit": "abc", "policy": "walk",
+                            "options": {"fuse_machine": "Spectrum 128K", "fuse_ay_stereo_separation": "none"},
+                            "inputs": [[60, "k:space", 6]]});
+        let picks =
+            [("title".into(), "t1".into()), ("snap".into(), "s1".into()), ("snap".into(), "r1".into()), ("snap".into(), "gone".into())];
+        let (f, lost) = export(zx, &"a".repeat(40), &[report(recipe)], &picks, "2026-12-24");
+        let f = f.unwrap();
+        assert_eq!(lost, 1);
+        // The walk's takes share a run; the boot line's has no presses, so another.
+        assert_eq!(f.runs.len(), 2);
+        assert_eq!(f.runs[0].takes.iter().map(|t| t.take.as_str()).collect::<Vec<_>>(), ["t1", "s1"]);
+        assert_eq!(f.runs[0].script["options"], json!({"fuse_machine": "Spectrum 128K"}));
+        assert_eq!(f.runs[1].script["inputs"], json!([]));
+        let text = serde_json::to_string(&f).unwrap();
+        assert_eq!(parse(&text).unwrap(), f);
+        assert!(parse(&text.replace("\"formula\":1", "\"formula\":2")).is_err());
+    }
+
+    #[test]
+    fn other_sources_come_first() {
+        let zx = systems::get("zx").unwrap();
+        let own = report(json!({"core": "fuse", "policy": "walk", "options": {}, "inputs": []}));
+        let mut hand = own.clone();
+        hand["takes"][1]["recipe"] = json!({"core": "fuse", "policy": "script", "options": {}, "inputs": [[6, "k:1", 6]],
+                                           "controls": "cursor"});
+        let (f, _) = export(zx, &"a".repeat(40), &[hand, own], &[("snap".into(), "s1".into())], "2026-12-24");
+        let run = &f.unwrap().runs[0];
+        assert_eq!(run.found, "script");
+        assert_eq!(run.script["controls"], "cursor");
+        assert_eq!(run.script["inputs"], json!([[6, "k:1", 6]]));
+    }
+}

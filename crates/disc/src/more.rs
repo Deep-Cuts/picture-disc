@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::formula::Formula;
 use crate::json::{float, round};
 use crate::pick::{self, Error, Line, Machine, Observer, Press, Session};
 use crate::pixels::{self, Grid, Palette, View};
@@ -26,6 +27,7 @@ use crate::run::{self, Failure, Job, Ran, Script, SAMPLE};
 use crate::systems::{self, System};
 use crate::takes::{self, apart, Candidate, Facts, Sample};
 use crate::verdicts::{self, Verdict};
+use crate::{complete, exclude, formula};
 
 /// Default active play length for branch 1 (seconds).
 pub const DEFAULT_SECONDS: u64 = 60;
@@ -708,7 +710,29 @@ fn file_of(
     paths.get(sha1).map(|p| PathBuf::from(moved(p))).ok_or_else(|| "its file isn't in hashes.jsonl".into())
 }
 
-fn png_signature(path: &Path, system: &System, palette: &mut Palette) -> Option<Vec<u32>> {
+/// The recipe's disks (the first is the dump itself), as a playlist in `tmp`, when it has several.
+fn disk_list(
+    recipe: &Value,
+    sha1: &str,
+    paths: &BTreeMap<String, String>,
+    under: Option<(&str, &str)>,
+    tmp: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let disks: Vec<&str> = recipe["disks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if disks.len() < 2 {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    for d in disks {
+        let p = file_of(None, d, paths, under, tmp)?;
+        lines.push(std::fs::canonicalize(&p).unwrap_or(p).display().to_string());
+    }
+    let m3u = tmp.join(format!("{sha1}.m3u"));
+    std::fs::write(&m3u, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    Ok(Some(m3u))
+}
+
+pub(crate) fn png_signature(path: &Path, system: &System, palette: &mut Palette) -> Option<Vec<u32>> {
     let data = std::fs::read(path).ok()?;
     let (w, h, px) = crate::dev::read_png(&data).ok()?;
     let view = View::of(w as u32, h as u32, system.halve, system.inner);
@@ -848,8 +872,22 @@ pub fn merge_suggestions(old: &[Verdict], system: &str, sha1: &str, added: &[Str
     merge_suggestions_batch(old, system, &[(sha1.to_string(), added.to_vec())], want, day)
 }
 
-fn find_script(report: &Value, seed_take: &Value) -> Result<Script, String> {
-    let recipe = run::take_recipe(report, seed_take).ok_or("seed take has no reproducible recipe")?;
+/// How a take was made: as the dump's formula says when it names the take, else its report.
+fn made_by(report: &Value, take: &Value, formula: Option<&Formula>) -> Option<Value> {
+    let id = take["take"].as_str()?;
+    match formula.and_then(|f| f.runs.iter().find(|r| r.takes.iter().any(|p| p.take == id))) {
+        Some(run) => {
+            let mut recipe = run.script.clone();
+            if !run.disks.is_empty() {
+                recipe["disks"] = run.disks.clone().into();
+            }
+            Some(recipe)
+        }
+        None => run::take_recipe(report, take),
+    }
+}
+
+fn find_script(recipe: &Value) -> Result<Script, String> {
     let options: Map<String, Value> =
         recipe["options"].as_object().into_iter().flatten().filter(|(_, v)| v.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect();
     let mut raw = json!({"inputs": recipe["inputs"], "options": options});
@@ -858,6 +896,9 @@ fn find_script(report: &Value, seed_take: &Value) -> Result<Script, String> {
     }
     if recipe.get("joystick") == Some(&Value::Bool(true)) {
         raw["joystick"] = true.into();
+    }
+    if let Some(c) = recipe.get("controls") {
+        raw["controls"] = c.clone();
     }
     run::read_script(&raw)
 }
@@ -948,6 +989,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
         return 2;
     };
     let under = opts.under.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
+    let (excluded, complete) = (exclude::set(&opts.work), complete::set(&opts.work));
     let next = AtomicUsize::new(0);
     let day = crate::publish::today();
     let state = Mutex::new((0usize, 0usize, Vec::<(String, Vec<String>)>::new(), Vec::<String>::new()));
@@ -957,6 +999,13 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
             s.spawn(|| {
                 while let Some(path) = reports.get(next.fetch_add(1, Ordering::SeqCst)) {
                     let sha1 = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    if excluded.contains(&sha1) {
+                        continue;
+                    }
+                    if complete.contains(&(opts.system.clone(), sha1.clone())) {
+                        eprintln!("{sha1}: complete, every screen is captured");
+                        continue;
+                    }
                     let is_reviewed = reviewed.contains(&(opts.system.clone(), sha1.clone()));
                     if opts.reviewed {
                         if !is_reviewed {
@@ -1009,8 +1058,9 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             .find(|t| t["take"].as_str() == Some(seed_v.take.as_str()))
                             .ok_or("seed take not in report")?;
                         let from = seed_take["frame"].as_u64().ok_or("seed take has no frame")?;
-                        let seed_recipe = run::take_recipe(&report, seed_take).ok_or("seed take has no recipe")?;
-                        let script = find_script(&report, seed_take)?;
+                        let formula = formula::read(&formula::path(&opts.work, &opts.system, &sha1)).ok();
+                        let seed_recipe = made_by(&report, seed_take, formula.as_ref()).ok_or("seed take has no reproducible recipe")?;
+                        let script = find_script(&seed_recipe)?;
                         let hand = seed_take["facts"]["moved"]["hand"].as_u64().map(|h| h as usize);
                         let mut same_line = Vec::new();
                         let mut other_line_takes = Vec::new();
@@ -1022,7 +1072,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                                 continue;
                             };
                             let f = t["frame"].as_u64().unwrap_or(0);
-                            let same = run::take_recipe(&report, t)
+                            let same = made_by(&report, t, formula.as_ref())
                                 .is_some_and(|r| held_upto(&r["inputs"], f) == held_upto(&seed_recipe["inputs"], f));
                             if same {
                                 same_line.push(f);
@@ -1036,7 +1086,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             .or_else(|| report["takes"].as_array().into_iter().flatten().find(|t| t["kind"] == "title"));
                         let title_frame = title_take.and_then(|tt| {
                             let f = tt["frame"].as_u64()?;
-                            let r = run::take_recipe(&report, tt)?;
+                            let r = made_by(&report, tt, formula.as_ref())?;
                             (held_upto(&r["inputs"], f) == held_upto(&seed_recipe["inputs"], f)).then_some(f)
                         });
                         let mut existing: BTreeSet<String> =
@@ -1044,7 +1094,10 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                         existing
                             .extend(report["frames"].as_array().into_iter().flatten().filter_map(|f| f["take"].as_str().map(String::from)));
                         let prefix = choose_prefix(&report["lines"]);
-                        let rom = file_of(opts.sets.as_deref(), &sha1, &paths, under, &tmp)?;
+                        let rom = match disk_list(&seed_recipe, &sha1, &paths, under, &tmp)? {
+                            Some(list) => list,
+                            None => file_of(opts.sets.as_deref(), &sha1, &paths, under, &tmp)?,
+                        };
                         let child_out = tmp.join(format!("out-{sha1}"));
                         let ask = Ask {
                             from,

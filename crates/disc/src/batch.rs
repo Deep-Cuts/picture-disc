@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 use crate::json::dumps;
 use crate::library::{self, File};
 use crate::lists::{self, Lists};
-use crate::{run, systems, walk};
+use crate::{exclude, formula, run, systems, walk};
 
 const DAY: f64 = 86400.0;
 /// After the first failure, then after each one since.
@@ -185,6 +185,10 @@ pub fn state(work: &Path, system: &str, sha1: &str, now: f64) -> (&'static str, 
     if script.is_file() && mtime(&script).is_some_and(|m| m > at) {
         return ("missing", 0, 0.0);
     }
+    let formula = formula::path(work, system, sha1);
+    if formula.is_file() && mtime(&formula).is_some_and(|m| m > at) {
+        return ("missing", 0, 0.0);
+    }
     if crate::takes::truthy(report.get("ok")) {
         let runner = report.get("recipe").filter(|r| crate::takes::truthy(Some(r))).and_then(|r| r.get("runner")).and_then(Value::as_f64);
         if runner.is_some_and(|r| r < run::RUNNER as f64) {
@@ -241,6 +245,10 @@ pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io:
             tries,
             due,
         });
+    }
+    let excluded = exclude::set(work);
+    for d in out.iter_mut().filter(|d| excluded.contains(&d.sha1)) {
+        d.state = "excluded";
     }
     let paths: Vec<String> = by_path.iter().map(|f| f.path.clone()).collect();
     for disks in library::sets(&paths) {
@@ -514,6 +522,8 @@ pub struct Batch<'a> {
     pub alternate: Option<String>,
     pub log: &'a (dyn Fn(String) + Sync),
     pub capture: Capture<'a>,
+    /// Each dump's own file by sha1, for a formula's other disks or tape sides.
+    pub files: HashMap<String, PathBuf>,
     stop: Mutex<bool>,
     woken: Condvar,
     running: Mutex<HashMap<std::thread::ThreadId, i32>>,
@@ -541,6 +551,7 @@ impl<'a> Batch<'a> {
             alternate,
             log,
             capture: &run::capture,
+            files: HashMap::new(),
             stop: Mutex::new(false),
             woken: Condvar::new(),
             running: Mutex::new(HashMap::new()),
@@ -623,6 +634,24 @@ impl<'a> Batch<'a> {
         }
     }
 
+    /// A dump captured by its formula (formula.rs).
+    fn formula(&self, d: &Dump, path: &Path, out: &Path, started: &(dyn Fn(i32) + Sync), screens: Option<&Path>) -> Value {
+        let f = match formula::read(path) {
+            Ok(f) => f,
+            Err(e) => return json!({"ok": false, "error": "core", "detail": format!("formula: {e}")}),
+        };
+        let file = |sha1: &str| self.files.get(sha1).cloned().or_else(|| (sha1 == d.sha1).then(|| PathBuf::from(&d.path)));
+        let tmp = match run::temp_dir("picture-disc-formula-") {
+            Ok(t) => t,
+            Err(e) => return json!({"ok": false, "error": "core", "detail": format!("no temporary folder: {e}")}),
+        };
+        let replay =
+            formula::Replay { core: self.core(&d.system), file: &file, screens: screens.map(Path::to_path_buf), started: Some(started) };
+        let report = replay.capture(&f, out, &tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        report
+    }
+
     /// Capture one dump. Returns its CPU seconds (wall when unknown), None when stopped.
     pub fn one(&self, d: &Dump) -> Option<f64> {
         let system = systems::get(&d.system).expect("a known system");
@@ -641,55 +670,61 @@ impl<'a> Batch<'a> {
                 .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
                 .and_then(|v| run::read_script(&v))
         });
-        let mut report = match script_read {
-            Some(Err(e)) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
-            pinned => {
-                let pinned = pinned.map(|p| p.expect("read"));
-                let seconds = pinned.as_ref().and_then(|s| s.seconds).unwrap_or(seconds);
-                let core = self.core(&d.system);
-                let path = Path::new(&d.path);
-                let walk = walked(script.as_deref(), &d.system);
-                let mut report = (self.capture)(
-                    &core,
-                    path,
-                    &out,
-                    Some(&d.system),
-                    seconds,
-                    &[],
-                    pinned.as_ref(),
-                    walk,
-                    named.as_deref(),
-                    screens.as_deref(),
-                    Some(&started),
-                );
-                // A walk that never got going is walked again (a true 1541 for the C64), and a
-                // game that asked for a joystick walked again with one.
-                let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {
-                    Ok(p) => (self.capture)(
+        // A formula is the capture: its runs from power-on, and nothing walked beside them.
+        let formula_file = Some(formula::path(&self.work, &d.system, &d.sha1)).filter(|p| p.is_file());
+        let mut report = if let Some(p) = formula_file {
+            self.formula(d, &p, &out, &started, screens.as_deref())
+        } else {
+            match script_read {
+                Some(Err(e)) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
+                pinned => {
+                    let pinned = pinned.map(|p| p.expect("read"));
+                    let seconds = pinned.as_ref().and_then(|s| s.seconds).unwrap_or(seconds);
+                    let core = self.core(&d.system);
+                    let path = Path::new(&d.path);
+                    let walk = walked(script.as_deref(), &d.system);
+                    let mut report = (self.capture)(
                         &core,
                         path,
-                        where_,
+                        &out,
                         Some(&d.system),
-                        longer,
+                        seconds,
                         &[],
-                        Some(&p),
-                        true,
+                        pinned.as_ref(),
+                        walk,
                         named.as_deref(),
                         screens.as_deref(),
                         Some(&started),
-                    ),
-                    Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
-                };
-                if walk && script.is_none() && !self.stopping() {
-                    report = walk::walk_again(&self.work, report, path, &out, seconds, &again);
-                }
-                if walk && script.is_none() && !self.stopping() {
-                    if let Some(o) = report.as_object_mut() {
-                        o.entry("system").or_insert(d.system.clone().into());
+                    );
+                    // A walk that never got going is walked again (a true 1541 for the C64), and a
+                    // game that asked for a joystick walked again with one.
+                    let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {
+                        Ok(p) => (self.capture)(
+                            &core,
+                            path,
+                            where_,
+                            Some(&d.system),
+                            longer,
+                            &[],
+                            Some(&p),
+                            true,
+                            named.as_deref(),
+                            screens.as_deref(),
+                            Some(&started),
+                        ),
+                        Err(e) => json!({"ok": false, "error": "core", "detail": format!("ValueError: {e}")}),
+                    };
+                    if walk && script.is_none() && !self.stopping() {
+                        report = walk::walk_again(&self.work, report, path, &out, seconds, &again);
                     }
-                    report = walk::joystick_again(&self.work, report, &out, seconds, &again);
+                    if walk && script.is_none() && !self.stopping() {
+                        if let Some(o) = report.as_object_mut() {
+                            o.entry("system").or_insert(d.system.clone().into());
+                        }
+                        report = walk::joystick_again(&self.work, report, &out, seconds, &again);
+                    }
+                    report
                 }
-                report
             }
         };
         self.running.lock().expect("the children").remove(&std::thread::current().id());

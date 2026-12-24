@@ -1,0 +1,570 @@
+//! A retry, with no agent, of games short of pictures: the ways of running one that a walk
+//! doesn't try by itself, in a fixed order (controls, then machines, then how it loads), each a
+//! walk from power-on judged by the same rules as any capture, until they have given enough.
+//!
+//! A picture counts when it is as far from every picture the game already has as two picks must
+//! be (takes::VARIETY). It is staged with its own recipe, never written over what is there:
+//! `apply` adds the staged takes to the work folder's reports, unmarked, for someone to pick
+//! from, and writes each dump's formula (formula.rs).
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+
+use crate::pixels::Palette;
+use crate::sheet::SlimReport;
+use crate::systems::{self, System};
+use crate::verdicts::Verdict;
+use crate::{batch, complete, exclude, formula, gallery, games, library, more, run, takes, walk};
+
+/// A walk by a tape that isn't loaded fast takes about this long.
+const SLOW_TAPE: f64 = 420.0;
+/// Gameplay pictures a game is aimed at.
+const WANT: usize = 4;
+/// This many new ones are enough to stop at, whatever it had.
+const PLENTY: usize = 3;
+
+/// One way of running a game that a walk doesn't try.
+#[derive(Debug, PartialEq)]
+pub struct Variant {
+    pub name: &'static str,
+    /// A control scheme (systems::CONTROLS).
+    pub controls: Option<&'static str>,
+    pub options: &'static [(&'static str, &'static str)],
+    /// The file extensions it is for; none for all.
+    pub only: &'static [&'static str],
+    /// Run with the game's other disks or tape sides in.
+    pub sides: bool,
+}
+
+const fn way(name: &'static str) -> Variant {
+    Variant { name, controls: None, options: &[], only: &[], sides: false }
+}
+
+const fn controls(name: &'static str) -> Variant {
+    Variant { controls: Some(name), ..way(name) }
+}
+
+const fn set(name: &'static str, options: &'static [(&'static str, &'static str)]) -> Variant {
+    Variant { options, ..way(name) }
+}
+
+const DISK: &[&str] = &["d64", "g64", "d71", "d81"];
+const TAPE: &[&str] = &["tap", "tzx"];
+
+const C64: &[Variant] = &[
+    controls("joystick1"),
+    set("ntsc", &[("vice_c64_model", "C64 NTSC auto")]),
+    set("c64c", &[("vice_c64_model", "C64C PAL auto")]),
+    Variant { only: DISK, ..set("true-drive", &[("vice_drive_true_emulation", "enabled")]) },
+    Variant { sides: true, ..way("sides") },
+];
+
+const ZX: &[Variant] = &[
+    controls("cursor"),
+    controls("sinclair1"),
+    controls("keys"),
+    set("128k", &[("fuse_machine", "Spectrum 128K"), ("fuse_auto_machine", "disabled")]),
+    Variant { only: TAPE, ..set("plus2a", &[("fuse_machine", "Spectrum +2A"), ("fuse_auto_machine", "disabled")]) },
+    Variant { only: &["dsk"], ..set("plus3", &[("fuse_machine", "Spectrum +3"), ("fuse_auto_machine", "disabled")]) },
+    Variant { only: &["trd", "scl"], ..set("pentagon", &[("fuse_machine", "Pentagon 128K"), ("fuse_auto_machine", "disabled")]) },
+    Variant { only: TAPE, ..set("slow-tape", &[("fuse_fast_load", "disabled")]) },
+    Variant { sides: true, ..way("sides") },
+];
+
+/// The ways tried for a system, in order; none for a system without any.
+pub fn variants(system: &str) -> &'static [Variant] {
+    match system {
+        "c64" => C64,
+        "zx" => ZX,
+        _ => &[],
+    }
+}
+
+pub struct Options {
+    pub work: PathBuf,
+    /// Where the new takes, their frames and formulas are staged.
+    pub out: PathBuf,
+    pub system: String,
+    pub cores: PathBuf,
+    /// Only these dumps; all with a report when empty.
+    pub only: BTreeSet<String>,
+    pub skip: BTreeSet<String>,
+    /// hashes.jsonl files saying where each dump is.
+    pub hashes: Vec<PathBuf>,
+    /// Paths below the first are below the second here.
+    pub under: Option<(String, String)>,
+    pub jobs: usize,
+    pub day: String,
+}
+
+/// What a run did: dumps tried, dumps that gained pictures, new pictures.
+#[derive(Debug, Default, PartialEq)]
+pub struct Summary {
+    pub tried: usize,
+    pub rescued: usize,
+    pub added: usize,
+}
+
+/// The search's list of dumps done, one a line, so a stopped run goes on where it was.
+pub fn list_path(out: &Path, system: &str) -> PathBuf {
+    out.join(format!("search-{system}.tsv"))
+}
+
+const HEADER: &str = "# sha1\tvariants\tnew title\tnew gameplay\ttried\tday";
+
+struct Library {
+    paths: HashMap<String, String>,
+    /// A dump's disks or tape sides in order, itself first, when it has more than one.
+    sides: HashMap<String, Vec<String>>,
+}
+
+/// Where each dump is, by sha1, from hashes.jsonl files; paths below `under`'s first are below
+/// its second here.
+pub fn files(lists: &[PathBuf], under: Option<&(String, String)>) -> Result<HashMap<String, String>, String> {
+    let mut paths = HashMap::new();
+    for list in lists {
+        let text = std::fs::read_to_string(list).map_err(|e| format!("{}: {e}", list.display()))?;
+        for l in text.lines() {
+            let Ok(h) = serde_json::from_str::<Value>(l) else { continue };
+            if let (Some(sha1), Some(path)) = (h["sha1"].as_str(), h["path"].as_str()) {
+                let path = match under {
+                    Some((from, to)) if path.starts_with(from.as_str()) => format!("{to}{}", &path[from.len()..]),
+                    _ => path.to_string(),
+                };
+                paths.entry(sha1.to_string()).or_insert(path);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn library_of(o: &Options) -> Result<Library, String> {
+    let lists = if o.hashes.is_empty() { vec![o.work.join("hashes.jsonl")] } else { o.hashes.clone() };
+    let paths = files(&lists, o.under.as_ref())?;
+    let mut sides = HashMap::new();
+    let at: HashMap<&str, &String> = paths.iter().map(|(s, p)| (p.as_str(), s)).collect();
+    let mut all: Vec<String> = paths.values().cloned().collect();
+    all.sort();
+    for set in library::sets(&all) {
+        let disks: Vec<String> = set.iter().filter_map(|p| at.get(p.to_str()?).map(|s| (*s).clone())).collect();
+        if disks.len() == set.len() && disks.len() > 1 {
+            sides.insert(disks[0].clone(), disks);
+        }
+    }
+    for play in games::read_file(&o.work, &o.system)?.unwrap_or_default() {
+        if play.sha1s.len() > 1 {
+            sides.insert(play.sha1s[0].clone(), play.sha1s);
+        }
+    }
+    Ok(Library { paths, sides })
+}
+
+/// Every dump of a system with a report in the work folder.
+fn captured(work: &Path, system: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for folder in std::fs::read_dir(work.join("takes").join(system)).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            if let Some(sha1) = f.file_name().to_str().and_then(|n| n.strip_suffix(".json")) {
+                out.push(sha1.to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What a game has: its picks, as the gallery shows them.
+fn has(report: Option<&Value>, marks: &[Verdict]) -> gallery::Picks {
+    let slim = report.filter(|r| r["ok"] == true).and_then(|r| serde_json::from_value::<SlimReport>(r.clone()).ok());
+    match slim {
+        Some(r) => gallery::picks(&r, marks),
+        None => gallery::Picks { need_title: true, need_play: true, ..gallery::Picks::default() },
+    }
+}
+
+/// The signatures of the pictures in a folder.
+fn pictures(folder: &Path, system: &System, palette: &mut Palette) -> Vec<Vec<u32>> {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|f| f.path().extension().is_some_and(|e| e == "png"))
+        .filter_map(|f| more::png_signature(&f.path(), system, palette))
+        .collect()
+}
+
+/// Whether a picture is as far from each of `refs` as two picks must be.
+fn new_to(sig: &[u32], refs: &[Vec<u32>]) -> bool {
+    refs.iter().all(|r| takes::apart(sig, r) >= takes::VARIETY)
+}
+
+/// Add takes and their frame rows to a report, each ranked after those of its kind. Takes it
+/// already has are left out; returns how many were added.
+pub fn add(report: &mut Value, new_takes: &[Value], new_frames: &[Value]) -> usize {
+    let mut all = report["takes"].as_array().cloned().unwrap_or_default();
+    let mut frames = report["frames"].as_array().cloned().unwrap_or_default();
+    let mut added = 0;
+    for t in new_takes {
+        if all.iter().any(|x| x["kind"] == t["kind"] && x["take"] == t["take"]) {
+            continue;
+        }
+        let rank = all.iter().filter(|x| x["kind"] == t["kind"]).count() + 1;
+        let mut t = t.clone();
+        t["rank"] = rank.into();
+        if let Some(f) = new_frames.iter().find(|f| f["take"] == t["take"] && !frames.iter().any(|x| x["take"] == f["take"])) {
+            let mut f = f.clone();
+            f["kind"] = t["kind"].clone();
+            f["rank"] = rank.into();
+            frames.push(f);
+        }
+        all.push(t);
+        added += 1;
+    }
+    report["takes"] = all.into();
+    report["frames"] = frames.into();
+    added
+}
+
+struct Found {
+    variants: Vec<&'static str>,
+    tried: Vec<&'static str>,
+    takes: Vec<Value>,
+    frames: Vec<Value>,
+    /// The first walk that gave something, for a dump with no good report of its own.
+    base: Option<Value>,
+}
+
+impl Found {
+    fn count(&self, kind: &str) -> usize {
+        self.takes.iter().filter(|t| t["kind"] == kind).count()
+    }
+
+    fn enough(&self, has: &gallery::Picks) -> bool {
+        let title = !has.need_title || self.count("title") > 0;
+        let new = self.count("snap");
+        title && (new >= PLENTY || (new > 0 && has.play.len() + new >= WANT))
+    }
+}
+
+struct Search<'a> {
+    o: &'a Options,
+    system: &'static System,
+    core: PathBuf,
+    lib: Library,
+    screens: Option<PathBuf>,
+    tmp: PathBuf,
+}
+
+impl Search<'_> {
+    /// Try one dump every way there is until it has enough.
+    fn dump(&self, sha1: &str, live: Option<&Value>, have: &gallery::Picks) -> Result<Found, String> {
+        let path = self.lib.paths.get(sha1).ok_or("no file in hashes.jsonl")?;
+        let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let sides = self.lib.sides.get(sha1);
+        let mut palette = Palette::default();
+        let mut refs = pictures(&self.o.work.join("frames").join(&self.o.system).join(sha1), self.system, &mut palette);
+        let stage = self.o.out.join("frames").join(&self.o.system).join(sha1);
+        let mut found = Found { variants: Vec::new(), tried: Vec::new(), takes: Vec::new(), frames: Vec::new(), base: None };
+        for v in variants(&self.o.system) {
+            if !v.only.is_empty() && !v.only.contains(&ext.as_str()) {
+                continue;
+            }
+            // Its sides are in already when its report's recipe names them.
+            if v.sides && (sides.is_none() || live.is_some_and(|r| r["recipe"]["disks"].is_array())) {
+                continue;
+            }
+            found.tried.push(v.name);
+            let rom = match sides.filter(|_| v.sides) {
+                Some(disks) => self.playlist(sha1, disks)?,
+                None => PathBuf::from(path),
+            };
+            let out = self.tmp.join(format!("{sha1}-{}", v.name));
+            let got = self.walk(v, &rom, &out)?;
+            if got["ok"] == true {
+                self.keep(v, &got, &out, &stage, have, &mut refs, &mut palette, &mut found)?;
+            }
+            let _ = std::fs::remove_dir_all(&out);
+            if found.enough(have) {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    fn walk(&self, v: &Variant, rom: &Path, out: &Path) -> Result<Value, String> {
+        let options: serde_json::Map<String, Value> = v.options.iter().map(|&(k, x)| (k.to_string(), x.into())).collect();
+        let mut script = json!({"options": options});
+        if let Some(c) = v.controls {
+            script["controls"] = c.into();
+        }
+        let script = run::read_script(&script)?;
+        let seconds = if v.name == "slow-tape" { SLOW_TAPE } else { self.system.seconds };
+        Ok(run::capture(
+            &self.core,
+            rom,
+            out,
+            Some(self.system.id),
+            seconds,
+            &[],
+            Some(&script),
+            walk::walk_of(self.system.id).is_some(),
+            None,
+            self.screens.as_deref(),
+            None,
+        ))
+    }
+
+    /// A game's disks or tape sides as a playlist.
+    fn playlist(&self, sha1: &str, disks: &[String]) -> Result<PathBuf, String> {
+        let mut lines = Vec::new();
+        for d in disks {
+            let p = self.lib.paths.get(d).ok_or_else(|| format!("no file for disk {d}"))?;
+            lines.push(std::fs::canonicalize(p).map_or_else(|_| p.clone(), |p| p.display().to_string()));
+        }
+        let list = self.tmp.join(format!("{sha1}.m3u"));
+        std::fs::write(&list, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+        Ok(list)
+    }
+
+    /// The takes of a walk that are new to the game, each with its recipe.
+    #[allow(clippy::too_many_arguments)]
+    fn keep(
+        &self,
+        v: &Variant,
+        got: &Value,
+        out: &Path,
+        stage: &Path,
+        have: &gallery::Picks,
+        refs: &mut Vec<Vec<u32>>,
+        palette: &mut Palette,
+        found: &mut Found,
+    ) -> Result<(), String> {
+        for t in got["takes"].as_array().into_iter().flatten() {
+            let (Some(kind), Some(take)) = (t["kind"].as_str(), t["take"].as_str()) else { continue };
+            // One title is wanted, and only by a game without.
+            if kind == "title" && (!have.need_title || found.count("title") > 0) {
+                continue;
+            }
+            let png = format!("{take}.png");
+            let Some(sig) = more::png_signature(&out.join(&png), self.system, palette) else { continue };
+            if !new_to(&sig, refs) {
+                continue;
+            }
+            let Some(recipe) = run::take_recipe(got, t) else { continue };
+            std::fs::create_dir_all(stage).map_err(|e| e.to_string())?;
+            std::fs::copy(out.join(&png), stage.join(&png)).map_err(|e| e.to_string())?;
+            refs.push(sig);
+            let mut t = t.clone();
+            t["line"] = format!("search-{}", v.name).into();
+            t["how"] = "search".into();
+            t["recipe"] = recipe;
+            found.frames.extend(got["frames"].as_array().into_iter().flatten().find(|f| f["take"] == take).cloned());
+            found.takes.push(t);
+            if !found.variants.contains(&v.name) {
+                found.variants.push(v.name);
+            }
+            found.base.get_or_insert_with(|| got.clone());
+        }
+        Ok(())
+    }
+
+    /// Stage what was found: the report with the new takes, and the dump's formula.
+    fn stage(&self, sha1: &str, live: Option<&Value>, have: &gallery::Picks, found: &Found) -> Result<(), String> {
+        let mut report = match live.filter(|r| r["ok"] == true) {
+            Some(r) => r.clone(),
+            None => {
+                let mut r = found.base.clone().ok_or("nothing found")?;
+                r["takes"] = json!([]);
+                r["rejects"] = json!([]);
+                r["frames"] = json!([]);
+                r
+            }
+        };
+        add(&mut report, &found.takes, &found.frames);
+        let mut picks: Vec<(String, String)> = have.title.iter().map(|t| ("title".into(), t.clone())).collect();
+        picks.extend(have.play.iter().map(|t| ("snap".into(), t.clone())));
+        let word = |t: &Value, k: &str| t[k].as_str().unwrap_or("").to_string();
+        picks.extend(found.takes.iter().map(|t| (word(t, "kind"), word(t, "take"))));
+        let (formula, _) = formula::export(self.system, sha1, std::slice::from_ref(&report), &picks, &self.o.day);
+        if let Some(f) = formula {
+            formula::write(&self.o.out, &f).map_err(|e| e.to_string())?;
+        }
+        batch::save_report(&self.o.out, &report).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// Search for more pictures of a system's games, staging them under `o.out`.
+pub fn run(o: &Options, out: &mut (dyn Write + Send)) -> Result<Summary, String> {
+    let system = systems::get(&o.system).ok_or_else(|| format!("unknown system {}", o.system))?;
+    if variants(&o.system).is_empty() {
+        return Err(format!("no ways to try for {}", o.system));
+    }
+    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
+    if abs(&o.out) == abs(&o.work) {
+        return Err("--out must be a staging folder, not the work folder".into());
+    }
+    let core = o.cores.join(format!("{}_libretro.so", system.core));
+    if !core.is_file() {
+        return Err(format!("missing core {}", core.display()));
+    }
+    let list = list_path(&o.out, &o.system);
+    let done: BTreeSet<String> = std::fs::read_to_string(&list)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split('\t').next().map(String::from))
+        .collect();
+    let excluded = exclude::set(&o.work);
+    let complete = complete::set(&o.work);
+    let marks = formula::marked(&o.work, Some(&o.system))?;
+    let only = if o.only.is_empty() { captured(&o.work, &o.system) } else { o.only.iter().cloned().collect() };
+    let todo: Vec<String> = only
+        .into_iter()
+        .filter(|s| !done.contains(s) && !o.skip.contains(s) && !excluded.contains(s))
+        .filter(|s| !complete.contains(&(o.system.clone(), s.clone())))
+        .collect();
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&list).map_err(|e| e.to_string())?;
+    if done.is_empty() {
+        writeln!(file, "{HEADER}").map_err(|e| e.to_string())?;
+    }
+    let tmp = run::temp_dir("picture-disc-search-").map_err(|e| e.to_string())?;
+    let search = Search {
+        o,
+        system,
+        core: abs(&core),
+        lib: library_of(o)?,
+        screens: Some(o.work.join("screens").join(format!("{}.tsv", o.system))).filter(|p| p.is_file()),
+        tmp: tmp.clone(),
+    };
+    let next = AtomicUsize::new(0);
+    let state = Mutex::new((Summary::default(), file, out));
+    std::thread::scope(|s| {
+        for _ in 0..o.jobs.max(1) {
+            s.spawn(|| {
+                while let Some(sha1) = todo.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let live = batch::read_report(&o.work, &o.system, sha1);
+                    let mine = marks.get(&(o.system.clone(), sha1.clone())).map_or(&[][..], Vec::as_slice);
+                    let have = has(live.as_ref(), mine);
+                    if !have.need_title && !have.need_play && have.play.len() >= WANT {
+                        continue;
+                    }
+                    let result = search.dump(sha1, live.as_ref(), &have).and_then(|found| {
+                        if !found.takes.is_empty() {
+                            search.stage(sha1, live.as_ref(), &have, &found)?;
+                        }
+                        Ok(found)
+                    });
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.0.tried += 1;
+                    let line = match result {
+                        Ok(f) => {
+                            st.0.rescued += usize::from(!f.takes.is_empty());
+                            st.0.added += f.takes.len();
+                            let none = if f.variants.is_empty() { "none".into() } else { f.variants.join(",") };
+                            format!("{sha1}\t{none}\t{}\t{}\t{}\t{}", f.count("title"), f.count("snap"), f.tried.join(","), o.day)
+                        }
+                        Err(e) => format!("{sha1}\terror: {}\t0\t0\t\t{}", e.replace(['\t', '\n'], " "), o.day),
+                    };
+                    let _ = writeln!(st.1, "{line}");
+                    let (tried, rescued) = (st.0.tried, st.0.rescued);
+                    let _ = writeln!(st.2, "{tried}/{}\t{rescued} rescued\t{line}", todo.len());
+                    let _ = st.2.flush();
+                }
+            });
+        }
+    });
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(state.into_inner().unwrap_or_else(|e| e.into_inner()).0)
+}
+
+/// Add a staged search's takes to the work folder: each report's earlier form is kept under the
+/// stage's `before`, the frames are copied, and the formula written before the report, so a batch
+/// reads it as captured. Returns the dumps and takes added.
+pub fn apply(stage: &Path, work: &Path, system: &str) -> Result<(usize, usize), String> {
+    let list = list_path(stage, system);
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+    let excluded = exclude::set(work);
+    let (mut dumps, mut added) = (0, 0);
+    let mut seen = BTreeSet::new();
+    for l in text.lines().filter(|l| !l.starts_with('#')) {
+        let cells: Vec<&str> = l.split('\t').collect();
+        let [sha1, _, title, snaps, ..] = cells[..] else { continue };
+        if (title != "0" || snaps != "0") && !excluded.contains(sha1) {
+            seen.insert(sha1.to_string());
+        }
+    }
+    for sha1 in &seen {
+        let Some(staged) = batch::read_report(stage, system, sha1) else { continue };
+        let new: Vec<Value> = staged["takes"].as_array().into_iter().flatten().filter(|t| t["how"] == "search").cloned().collect();
+        let rows = staged["frames"].as_array().cloned().unwrap_or_default();
+        let live = batch::read_report(work, system, sha1);
+        let before = batch::report_path(&stage.join("before"), system, sha1);
+        if let Some(live) = live.as_ref().filter(|_| !before.is_file()) {
+            batch::save_report(&stage.join("before"), live).map_err(|e| e.to_string())?;
+        }
+        let folder = work.join("frames").join(system).join(sha1);
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        for t in &new {
+            let png = format!("{}.png", t["take"].as_str().unwrap_or(""));
+            std::fs::copy(stage.join("frames").join(system).join(sha1).join(&png), folder.join(&png))
+                .map_err(|e| format!("{sha1} {png}: {e}"))?;
+        }
+        // A dump with no good report of its own takes the staged one whole.
+        let (report, n) = match live.filter(|r| r["ok"] == true) {
+            Some(mut report) => {
+                let n = add(&mut report, &new, &rows);
+                (report, n)
+            }
+            None => (staged, new.len()),
+        };
+        let formula_file = formula::path(stage, system, sha1);
+        if formula_file.is_file() {
+            formula::write(work, &formula::read(&formula_file)?).map_err(|e| e.to_string())?;
+        }
+        batch::save_report(work, &report).map_err(|e| e.to_string())?;
+        dumps += 1;
+        added += n;
+    }
+    Ok((dumps, added))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_way_names_a_scheme_that_is_there() {
+        for system in ["c64", "zx"] {
+            for v in variants(system) {
+                assert!(v.controls.is_none_or(|c| systems::controls(system, c).is_some()), "{system} {}", v.name);
+            }
+        }
+        assert!(variants("gb").is_empty());
+    }
+
+    #[test]
+    fn takes_are_added_after_those_of_their_kind() {
+        let mut report = json!({"takes": [{"kind": "snap", "take": "a", "rank": 1}], "frames": [{"take": "a"}]});
+        let new = [json!({"kind": "snap", "take": "b", "rank": 1}), json!({"kind": "snap", "take": "a"})];
+        assert_eq!(add(&mut report, &new, &[json!({"take": "b", "frame": 9})]), 1);
+        assert_eq!(report["takes"][1]["rank"], 2);
+        assert_eq!(report["frames"][1], json!({"take": "b", "frame": 9, "kind": "snap", "rank": 2}));
+    }
+
+    #[test]
+    fn enough_is_a_title_and_new_gameplay() {
+        let have = gallery::Picks { need_title: true, play: vec!["a".into(), "b".into()], ..gallery::Picks::default() };
+        let mut f = Found { variants: Vec::new(), tried: Vec::new(), takes: Vec::new(), frames: Vec::new(), base: None };
+        f.takes.extend([json!({"kind": "snap"}), json!({"kind": "snap"})]);
+        assert!(!f.enough(&have));
+        f.takes.push(json!({"kind": "title"}));
+        assert!(f.enough(&have));
+    }
+}
