@@ -27,8 +27,8 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-fn ask(site: &Site, method: &str, url: &str, body: &str) -> Reply {
-    site.answer(&Ask { method, url, host: HOST, asked: method == "POST", body })
+fn ask(site: &Site, method: &str, url: &str) -> Reply {
+    site.answer(&Ask { method, url, host: HOST })
 }
 
 fn write_report(work: &std::path::Path, system: &str, sha1: &str, name: &str) {
@@ -73,44 +73,35 @@ fn the_page_embeds_adult_flags_for_shown_dumps() {
 }
 
 #[test]
-fn the_served_page_toggles_adult_flags() {
+fn the_gallery_lists_adult_games_and_takes_no_tags() {
     let work = tmp("served");
     write_report(&work, "nes", A, "alpha.nes");
+    write_report(&work, "nes", B, "beta.nes");
     write_report(&work, "gb", C, "gamma.gb");
     let site = Site::new(&work, "nes", &[HOST.into()], false);
-    let get_adult = |sys: &str| -> Value {
-        let r = ask(&site, "GET", &format!("/{sys}/adult"), "");
-        assert_eq!((r.status, r.what.as_str()), (200, "application/json"));
-        serde_json::from_slice(&r.body).unwrap()
+    let page = |url: &str| {
+        let r = ask(&site, "GET", url);
+        assert_eq!(r.status, 200, "{url}");
+        sheet::page_data(&String::from_utf8(r.body).unwrap()).unwrap()
     };
-    assert_eq!(get_adult("nes"), json!([]));
-    assert_eq!(ask(&site, "GET", "/adult", "").status, 404);
+    assert_eq!(page("/adult")["games"], json!([]));
+    adult::toggle(&work, "nes", B, true, DAY).unwrap();
+    adult::toggle(&work, "gb", C, true, DAY).unwrap();
+    let tagged = page("/adult");
+    let shown: Vec<(&str, &str)> =
+        tagged["games"].as_array().unwrap().iter().map(|g| (g["s"].as_str().unwrap(), g["n"].as_str().unwrap())).collect();
+    assert_eq!(shown, [("nes", "beta.nes"), ("gb", "gamma.gb")]);
+    assert_eq!(tagged["list"], "adult");
+    let flags: Vec<bool> = page("/nes")["games"].as_array().unwrap().iter().map(|g| g["a"].as_bool().unwrap()).collect();
+    assert_eq!(flags, [false, true]);
 
-    let body = json!({"system": "nes", "sha1": A.to_uppercase(), "adult": true}).to_string();
-    assert_eq!(site.answer(&Ask { method: "POST", url: "/adult", host: HOST, asked: false, body: &body }).status, 403);
-    assert_eq!(site.answer(&Ask { method: "POST", url: "/adult", host: "elsewhere.example", asked: true, body: &body }).status, 403);
-    for bad in [
-        "not json".to_string(),
-        json!({"system": "nes", "sha1": A}).to_string(),
-        json!({"system": "nope", "sha1": A, "adult": true}).to_string(),
-        json!({"system": "nes", "sha1": "short", "adult": true}).to_string(),
-        json!({"system": "nes", "sha1": "e".repeat(40), "adult": true}).to_string(),
-    ] {
-        assert_eq!(ask(&site, "POST", "/adult", &bad).status, 400, "{bad}");
+    // Nothing on the page tags or untags: any write is refused, and adult.tsv stays as it was.
+    let before = std::fs::read(work.join("adult.tsv")).unwrap();
+    for url in ["/adult", "/nes/adult", "/marks", "/rotate"] {
+        assert_eq!(ask(&site, "POST", url).status, 405, "{url}");
     }
-    assert!(!work.join("adult.tsv").exists());
-
-    let r = ask(&site, "POST", "/adult", &body);
-    assert_eq!((r.status, String::from_utf8(r.body).unwrap().as_str()), (200, "saved\n"));
-    assert_eq!(get_adult("nes"), json!([format!("nes:{A}")]));
-    assert_eq!(get_adult("gb"), json!([]));
-    let page = sheet::page_data(&String::from_utf8(ask(&site, "GET", "/nes", "").body).unwrap()).unwrap();
-    assert_eq!(page["adult"], json!([format!("nes:{A}")]));
-
-    let off = json!({"system": "nes", "sha1": A, "adult": false}).to_string();
-    assert_eq!(ask(&site, "POST", "/adult", &off).status, 200);
-    assert_eq!(get_adult("nes"), json!([]));
-    assert!(adult::read(&work.join("adult.tsv")).unwrap().is_empty());
+    assert_eq!(ask(&site, "GET", "/nes/adult").status, 404);
+    assert_eq!(std::fs::read(work.join("adult.tsv")).unwrap(), before);
     let _ = std::fs::remove_dir_all(&work);
 }
 

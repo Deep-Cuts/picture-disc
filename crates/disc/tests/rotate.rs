@@ -27,8 +27,8 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-fn ask(site: &Site, method: &str, url: &str, body: &str) -> Reply {
-    site.answer(&Ask { method, url, host: HOST, asked: method == "POST", body })
+fn ask(site: &Site, method: &str, url: &str) -> Reply {
+    site.answer(&Ask { method, url, host: HOST })
 }
 
 fn write_report(work: &std::path::Path, system: &str, sha1: &str, name: &str) {
@@ -73,46 +73,19 @@ fn the_page_embeds_rotate_flags_for_shown_dumps() {
 }
 
 #[test]
-fn the_served_page_sets_and_clears_rotate_flags() {
+fn the_gallery_turns_rotated_games_and_takes_no_rotations() {
     let work = tmp("served");
     write_report(&work, "ws", A, "alpha.ws");
-    write_report(&work, "wsc", C, "gamma.wsc");
+    write_report(&work, "ws", B, "beta.ws");
+    rotate::set(&work, "ws", B, 270, DAY).unwrap();
     let site = Site::new(&work, "ws", &[HOST.into()], false);
-    let get_rotate = |sys: &str| -> Value {
-        let r = ask(&site, "GET", &format!("/{sys}/rotate"), "");
-        assert_eq!((r.status, r.what.as_str()), (200, "application/json"));
-        serde_json::from_slice(&r.body).unwrap()
-    };
-    assert_eq!(get_rotate("ws"), json!({}));
-    assert_eq!(ask(&site, "GET", "/rotate", "").status, 404);
-
-    let body = json!({"system": "ws", "sha1": A.to_uppercase(), "degrees": 270}).to_string();
-    assert_eq!(site.answer(&Ask { method: "POST", url: "/rotate", host: HOST, asked: false, body: &body }).status, 403);
-    assert_eq!(site.answer(&Ask { method: "POST", url: "/rotate", host: "elsewhere.example", asked: true, body: &body }).status, 403);
-    for bad in [
-        "not json".to_string(),
-        json!({"system": "ws", "sha1": A}).to_string(),
-        json!({"system": "ws", "sha1": A, "degrees": 45}).to_string(),
-        json!({"system": "ws", "sha1": A, "degrees": -90}).to_string(),
-        json!({"system": "nope", "sha1": A, "degrees": 270}).to_string(),
-        json!({"system": "ws", "sha1": "short", "degrees": 270}).to_string(),
-        json!({"system": "ws", "sha1": "e".repeat(40), "degrees": 270}).to_string(),
-    ] {
-        assert_eq!(ask(&site, "POST", "/rotate", &bad).status, 400, "{bad}");
-    }
-    assert!(!work.join("rotate.tsv").exists());
-
-    let r = ask(&site, "POST", "/rotate", &body);
-    assert_eq!((r.status, String::from_utf8(r.body).unwrap().as_str()), (200, "saved\n"));
-    assert_eq!(get_rotate("ws"), json!({format!("ws:{A}"): 270}));
-    assert_eq!(get_rotate("wsc"), json!({}));
-    let page = sheet::page_data(&String::from_utf8(ask(&site, "GET", "/ws", "").body).unwrap()).unwrap();
-    assert_eq!(page["rotate"], json!({format!("ws:{A}"): 270}));
-
-    let off = json!({"system": "ws", "sha1": A, "degrees": 0}).to_string();
-    assert_eq!(ask(&site, "POST", "/rotate", &off).status, 200);
-    assert_eq!(get_rotate("ws"), json!({}));
-    assert!(rotate::read(&work.join("rotate.tsv")).unwrap().is_empty());
+    let page = sheet::page_data(&String::from_utf8(ask(&site, "GET", "/ws").body).unwrap()).unwrap();
+    let turns: Vec<u64> = page["games"].as_array().unwrap().iter().map(|g| g["r"].as_u64().unwrap()).collect();
+    assert_eq!(turns, [0, 270]);
+    let before = std::fs::read(work.join("rotate.tsv")).unwrap();
+    assert_eq!(ask(&site, "POST", "/rotate").status, 405);
+    assert_eq!(ask(&site, "GET", "/ws/rotate").status, 404);
+    assert_eq!(std::fs::read(work.join("rotate.tsv")).unwrap(), before);
     let _ = std::fs::remove_dir_all(&work);
 }
 

@@ -29,7 +29,7 @@ enum Cmd {
     Batch(BatchArgs),
     /// write a contact sheet of takes to review (static HTML)
     Sheet(SheetArgs),
-    /// serve the review page, so a phone on your network can open it and its marks save as you go
+    /// serve the view-only review gallery, so a phone on your network can look over the pictures
     Review(ReviewArgs),
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
     #[command(subcommand)]
@@ -997,7 +997,7 @@ fn cmd_review(a: ReviewArgs) -> i32 {
             return 1;
         }
     };
-    println!("review: http://{}/ (marks go to {})", a.listen, work.join("verdicts.tsv").display());
+    println!("review: http://{}/ (view only, from {})", a.listen, work.display());
     let hosts = [&[a.listen.to_string()], a.host.as_slice()].concat();
     crate::review::serve(crate::review::Site::new(&work, &a.system, &hosts, a.by_game).with_board(a.board), &listener);
     1

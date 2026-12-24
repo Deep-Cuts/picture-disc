@@ -8,7 +8,7 @@
 //! Lock discipline: never hold two mutexes at once (other than briefly looking up a per-system
 //! `Arc<Mutex<SystemReportsEntry>>` inside `systems` and dropping `systems` immediately).
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -243,49 +243,6 @@ impl ReviewCache {
         Ok(snap)
     }
 
-    pub fn update_verdicts(&self, work: &Path, new: &[Verdict], shown: &BTreeSet<(String, String)>) -> Result<(), String> {
-        let path = work.join("verdicts.tsv");
-        let mut guard = self.verdicts.lock().unwrap_or_else(|e| e.into_inner());
-        let disk_stamp = FileStamp::of(&path);
-        let prev = match guard.as_ref().filter(|s| s.stamp == disk_stamp) {
-            Some(s) => s.clone(),
-            None => build_verdicts_snapshot(disk_stamp, read_verdicts_file(&path)?),
-        };
-        let merged = verdicts::merge(&prev.lines, new, shown);
-        verdicts::write(&path, &merged).map_err(|e| e.to_string())?;
-        let new_stamp = FileStamp::of(&path);
-
-        let mut affected: BTreeSet<&str> = BTreeSet::new();
-        for (sys, _) in shown {
-            affected.insert(sys.as_str());
-        }
-        for v in new {
-            affected.insert(v.system.as_str());
-        }
-        let mut rebuilt: HashMap<&str, HashMap<String, Vec<Verdict>>> = affected.iter().map(|&sys| (sys, HashMap::new())).collect();
-        for v in &merged {
-            if let Some(map) = rebuilt.get_mut(v.system.as_str()) {
-                map.entry(v.sha1.clone()).or_default().push(v.clone());
-            }
-        }
-        let mut by_sys = (*prev.by_sys).clone();
-        let mut sys_hash = (*prev.sys_hash).clone();
-        for &sys in &affected {
-            let map = rebuilt.remove(sys).unwrap_or_default();
-            if map.is_empty() {
-                by_sys.remove(sys);
-                sys_hash.remove(sys);
-            } else {
-                let hash = hash_system_map(&map);
-                by_sys.insert(sys.to_string(), Arc::new(map));
-                sys_hash.insert(sys.to_string(), hash);
-            }
-        }
-        *guard =
-            Some(VerdictsSnapshot { stamp: new_stamp, lines: Arc::new(merged), by_sys: Arc::new(by_sys), sys_hash: Arc::new(sys_hash) });
-        Ok(())
-    }
-
     pub fn suggestions(&self, work: &Path) -> Result<SuggestionsSnapshot, String> {
         let path = work.join("suggestions.tsv");
         let stamp = FileStamp::of(&path);
@@ -311,16 +268,6 @@ impl ReviewCache {
         Ok((stamp, entries))
     }
 
-    pub fn toggle_adult(&self, work: &Path, system: &str, sha1: &str, is_adult: bool, day: &str) -> Result<(), String> {
-        let path = work.join("adult.tsv");
-        let mut guard = self.adult.lock().unwrap_or_else(|e| e.into_inner());
-        adult::toggle(work, system, sha1, is_adult, day)?;
-        let stamp = FileStamp::of(&path);
-        let entries = Arc::new(adult::read(&path)?);
-        *guard = Some((stamp, entries));
-        Ok(())
-    }
-
     pub fn rotate(&self, work: &Path) -> Result<(FileStamp, Arc<Vec<Rotate>>), String> {
         let path = work.join("rotate.tsv");
         let stamp = FileStamp::of(&path);
@@ -331,16 +278,6 @@ impl ReviewCache {
         let entries = Arc::new(rotate::read(&path)?);
         *guard = Some((stamp, Arc::clone(&entries)));
         Ok((stamp, entries))
-    }
-
-    pub fn set_rotate(&self, work: &Path, system: &str, sha1: &str, degrees: u16, day: &str) -> Result<(), String> {
-        let path = work.join("rotate.tsv");
-        let mut guard = self.rotate.lock().unwrap_or_else(|e| e.into_inner());
-        rotate::set(work, system, sha1, degrees, day)?;
-        let stamp = FileStamp::of(&path);
-        let entries = Arc::new(rotate::read(&path)?);
-        *guard = Some((stamp, entries));
-        Ok(())
     }
 
     pub fn games(&self, work: &Path, system: &str) -> Result<GamesEntry, String> {

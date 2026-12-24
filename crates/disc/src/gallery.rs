@@ -1,0 +1,245 @@
+//! The view-only gallery `picture-disc review` serves (docs/review.md): each game's pictures as they
+//! will go out, large, for the owner to look over what the agents decided. Nothing on it marks.
+//!
+//! A game's pictures are its title and gameplay takes after the marks in verdicts.tsv, ranked as
+//! publishing ranks them (verdicts::ranked): best first, places kept, bad ones out, a `none` empties
+//! its kind. A game nobody marked shows the agent's suggestions, or the rules' own picks.
+//!
+//! Each game is in one list: **finished** (marked, with a title and gameplay, and neither kind
+//! waiting for more), **pending** (marked, but a kind is empty, `none` or still needs a better one,
+//! so the next batch tries it again), or **unchecked** (pictures nobody has marked yet). Adult-tagged
+//! games (adult.tsv) are also a list of their own.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+
+use crate::adult::Adult;
+use crate::rotate::Rotate;
+use crate::sheet::{MarksBySys, SlimReport, SlimTake};
+use crate::verdicts::Verdict;
+
+/// The page, with `__TITLE__` and `__DATA__` to fill.
+pub const TEMPLATE: &str = include_str!("gallery.html");
+const KINDS: [&str; 2] = ["title", "snap"];
+/// Gameplay places a game has (docs/review.md).
+const PLACES: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Finished,
+    Pending,
+    Unchecked,
+}
+
+/// What a game shows: its title takes and gameplay takes, best first, and which kinds still need one.
+#[derive(Debug, Default, PartialEq)]
+pub struct Picks {
+    pub title: Vec<String>,
+    pub play: Vec<String>,
+    pub need_title: bool,
+    pub need_play: bool,
+}
+
+fn good(v: &Verdict) -> bool {
+    matches!(v.verdict.as_str(), "ok" | "best")
+}
+
+/// A game's pictures after `marks` (its own lines), as verdicts::ranked orders them.
+pub fn picks(r: &SlimReport, marks: &[Verdict]) -> Picks {
+    let said = |kind: &str, take: &str| marks.iter().find(|v| v.kind == kind && v.take == take);
+    let id = |t: &SlimTake| t.take.clone();
+    let mut out = Picks::default();
+    for kind in KINDS {
+        let none = said(kind, "*").is_some_and(|v| v.verdict == "none");
+        let more = marks.iter().any(|v| v.kind == kind && v.more());
+        let mut these: Vec<String> = Vec::new();
+        if !none {
+            let mut kept: Vec<&SlimTake> = r.takes.iter().filter(|t| t.kind.as_deref() == Some(kind)).collect();
+            kept.sort_by_key(|t| t.rank.unwrap_or(i64::MAX));
+            let back = r
+                .rejects
+                .iter()
+                .chain(&r.contributed)
+                .filter(|t| t.kind.as_deref() == Some(kind) && t.take.as_deref().and_then(|x| said(kind, x)).is_some_and(good));
+            for t in kept.into_iter().chain(back) {
+                let Some(x) = id(t) else { continue };
+                if said(kind, &x).is_some_and(|v| v.verdict == "bad") || these.contains(&x) {
+                    continue;
+                }
+                these.push(x);
+            }
+            // A take moved here from the other kind.
+            for t in r.takes.iter().chain(&r.rejects).chain(&r.contributed).filter(|t| t.kind.as_deref() != Some(kind)) {
+                let Some(x) = id(t) else { continue };
+                if said(kind, &x).is_some_and(good) && !these.contains(&x) {
+                    these.push(x);
+                }
+            }
+            these.sort_by_key(|x| said(kind, x).and_then(Verdict::place).unwrap_or(usize::MAX));
+        }
+        let need = none || more || these.is_empty();
+        if kind == "title" {
+            these.truncate(1);
+            (out.title, out.need_title) = (these, need);
+        } else {
+            these.truncate(PLACES);
+            (out.play, out.need_play) = (these, need);
+        }
+    }
+    out
+}
+
+/// Whether every take the game keeps has a mark (board.rs counts a game reviewed by this). None fit
+/// doesn't cover a picture found by hand afterwards.
+pub fn all_marked(r: &SlimReport, marks: &[Verdict]) -> bool {
+    let marked = |kind: &str, take: &str, hand: bool| marks.iter().any(|v| v.kind == kind && (v.take == take || (v.take == "*" && !hand)));
+    r.takes.iter().chain(&r.contributed).all(|t| {
+        let (Some(kind), Some(take)) = (t.kind.as_deref(), t.take.as_deref()) else { return true };
+        marked(kind, take, t.how.as_deref() == Some("by hand"))
+    })
+}
+
+/// Which list a game is in, by its own marks.
+pub fn status(r: &SlimReport, marks: &[Verdict]) -> Status {
+    if marks.is_empty() || !all_marked(r, marks) {
+        return Status::Unchecked;
+    }
+    let p = picks(r, marks);
+    if p.need_title || p.need_play {
+        Status::Pending
+    } else {
+        Status::Finished
+    }
+}
+
+#[derive(Serialize)]
+struct GameOut<'a> {
+    /// system, sha1, name
+    s: &'a str,
+    h: &'a str,
+    n: &'a str,
+    /// title and gameplay takes
+    t: Vec<String>,
+    p: Vec<String>,
+    st: Status,
+    /// needs a title, needs gameplay
+    nt: bool,
+    ng: bool,
+    /// adult-tagged, display rotation
+    a: bool,
+    r: u16,
+}
+
+#[derive(Serialize)]
+struct PageOut<'a> {
+    title: &'a str,
+    games: Vec<GameOut<'a>>,
+    /// the list it opens on
+    list: &'a str,
+}
+
+/// What a gallery shows, the games in the order given.
+pub struct Shown<'a> {
+    pub title: &'a str,
+    pub games: &'a [(&'a SlimReport, Option<&'a str>)],
+    pub marks: &'a MarksBySys,
+    pub suggestions: &'a MarksBySys,
+    pub adult: &'a [Adult],
+    pub rotate: &'a [Rotate],
+    /// the list it opens on: finished, pending, unchecked, adult or all
+    pub list: &'a str,
+}
+
+/// The gallery page.
+pub fn html(s: &Shown) -> String {
+    let adult: HashSet<(&str, &str)> = s.adult.iter().map(|a| (a.system.as_str(), a.sha1.as_str())).collect();
+    let of =
+        |by: &MarksBySys, r: &SlimReport| -> Vec<Verdict> { by.get(&r.system).and_then(|m| m.get(&r.sha1)).cloned().unwrap_or_default() };
+    let games = s
+        .games
+        .iter()
+        .map(|&(r, name)| {
+            let mine = of(s.marks, r);
+            let shown = if mine.is_empty() { of(s.suggestions, r) } else { mine.clone() };
+            let p = picks(r, &shown);
+            GameOut {
+                s: &r.system,
+                h: &r.sha1,
+                n: name.filter(|n| !n.is_empty()).unwrap_or(&r.name),
+                st: status(r, &mine),
+                nt: p.need_title,
+                ng: p.need_play,
+                t: p.title,
+                p: p.play,
+                a: adult.contains(&(r.system.as_str(), r.sha1.as_str())),
+                r: s.rotate.iter().find(|x| x.system == r.system && x.sha1 == r.sha1).map_or(0, |x| x.degrees),
+            }
+        })
+        .collect();
+    let page = PageOut { title: s.title, games, list: s.list };
+    let blob = serde_json::to_string(&page).expect("page JSON serializes").replace("</", "<\\/");
+    let title = s.title.replace('&', "&amp;").replace('<', "&lt;");
+    TEMPLATE.replace("__TITLE__", &title).replace("__DATA__", &blob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(kind: &str, take: &str, rank: Option<i64>) -> SlimTake {
+        SlimTake { kind: Some(kind.into()), take: Some(take.into()), rank, ..SlimTake::default() }
+    }
+
+    fn v(kind: &str, take: &str, verdict: &str, r: &str) -> Verdict {
+        Verdict {
+            system: "gb".into(),
+            sha1: "a".into(),
+            kind: kind.into(),
+            take: take.into(),
+            verdict: verdict.into(),
+            reason: String::new(),
+            r#ref: r.into(),
+            day: "2026-12-23".into(),
+        }
+    }
+
+    #[test]
+    fn picks_follow_the_marks_as_publishing_ranks_them() {
+        let r = SlimReport {
+            system: "gb".into(),
+            sha1: "a".into(),
+            takes: vec![t("title", "t1", Some(1)), t("snap", "s1", Some(1)), t("snap", "s2", Some(2))],
+            rejects: vec![t("snap", "r1", None), t("title", "r2", None)],
+            ..SlimReport::default()
+        };
+        // Nobody marked it: the rules' picks, and it is unchecked.
+        let p = picks(&r, &[]);
+        assert_eq!(
+            (p.title.clone(), p.play.clone(), p.need_title, p.need_play),
+            (vec!["t1".into()], vec!["s1".into(), "s2".into()], false, false)
+        );
+        assert_eq!(status(&r, &[]), Status::Unchecked);
+
+        let marks = [
+            v("title", "t1", "best", ""),
+            v("snap", "s1", "bad", ""),
+            v("snap", "s2", "ok", "@2"),
+            v("snap", "r1", "best", ""),
+            v("snap", "r2", "ok", "@3"),
+        ];
+        let p = picks(&r, &marks);
+        assert_eq!(p.play, ["r1", "s2", "r2"]);
+        assert_eq!(status(&r, &marks), Status::Finished);
+
+        let more = [v("title", "t1", "best", ""), v("snap", "s1", "best", "more"), v("snap", "s2", "bad", "")];
+        assert_eq!(status(&r, &more), Status::Pending);
+        let none = [v("title", "*", "none", ""), v("snap", "s1", "best", ""), v("snap", "s2", "ok", "@2")];
+        let p = picks(&r, &none);
+        assert!(p.title.is_empty() && p.need_title && !p.need_play);
+        assert_eq!(status(&r, &none), Status::Pending);
+        // A kept take left without a mark leaves the game unchecked.
+        assert_eq!(status(&r, &[v("title", "t1", "best", "")]), Status::Unchecked);
+    }
+}

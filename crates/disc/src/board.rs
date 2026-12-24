@@ -1,11 +1,11 @@
 //! The front page of `picture-disc review`: which systems are ready to look at, which are being
 //! worked on, and which haven't been started (docs/review.md, "The front page").
 //!
-//! A system's stage and the words beside it come from a file kept by hand, board.toml. How far the
-//! review is comes from the work folder each time the page loads, by the review page's own rule for
-//! a game that is done (sheet.html, `reviewed`), so a game that gets new pictures counts as left again.
+//! A system's stage and the words beside it come from a file kept by hand, board.toml. How many games
+//! are finished, pending or not marked yet comes from the work folder each time the page loads, by
+//! the gallery's own rules (gallery.rs), and each count links to that list in the gallery.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::verdicts::{self, Verdict};
-use crate::{cache, games, sheet};
+use crate::{cache, gallery, games, sheet};
 
 const TEMPLATE: &str = include_str!("board.html");
 const KINDS: [&str; 2] = ["title", "snap"];
@@ -67,28 +67,30 @@ pub struct Count {
     pub title: u64,
     pub gameplay: u64,
     pub unfinished: u64,
+    /// The gallery's lists: marked with a title and gameplay, marked but short of one, not marked.
+    pub finished: u64,
+    pub pending: u64,
+    pub unchecked: u64,
 }
 
 /// Count the games of `reports` (sheet::reports) by the marks on them.
 pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
-    let mut on: BTreeMap<(&str, &str), Vec<&Verdict>> = BTreeMap::new();
+    let slim: Vec<sheet::SlimReport> = reports.iter().filter_map(|r| serde_json::from_value(r.clone()).ok()).collect();
+    let mut by_sys: HashMap<String, HashMap<String, Vec<Verdict>>> = HashMap::new();
     for v in marks {
-        on.entry((&v.system, &v.sha1)).or_default().push(v);
+        by_sys.entry(v.system.clone()).or_default().entry(v.sha1.clone()).or_default().push(v.clone());
     }
+    let by_sys: sheet::MarksBySys = by_sys.into_iter().map(|(k, m)| (k, Arc::new(m))).collect();
+    let refs: Vec<(&sheet::SlimReport, Option<&str>)> = slim.iter().map(|r| (r, None)).collect();
+    count_slim(&refs, &by_sys)
+}
+
+/// The counts over cached `SlimReport`s and indexed marks, a game in the gallery's lists (gallery.rs).
+pub fn count_slim(reports: &[(&sheet::SlimReport, Option<&str>)], marks_by_sys: &sheet::MarksBySys) -> Count {
     let mut c = Count { games: reports.len() as u64, ..Count::default() };
-    for r in reports {
-        let of = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
-        let marks = on.get(&(of("system"), of("sha1"))).map_or(&[][..], Vec::as_slice);
-        let kept: BTreeSet<(&str, &str, bool)> = ["takes", "contributed"]
-            .iter()
-            .filter_map(|k| r.get(*k)?.as_array())
-            .flatten()
-            .filter_map(|t| Some((t.get("kind")?.as_str()?, t.get("take")?.as_str()?, t.get("how").is_some_and(|h| h == "by hand"))))
-            .collect();
-        // None fit doesn't cover a picture found by hand afterwards (sheet.html, `byHand`).
-        let marked =
-            |kind: &str, take: &str, hand: bool| marks.iter().any(|v| v.kind == kind && (v.take == take || (v.take == "*" && !hand)));
-        if !kept.iter().all(|&(kind, take, hand)| marked(kind, take, hand)) {
+    for &(r, _) in reports {
+        let marks = marks_by_sys.get(&r.system).and_then(|m| m.get(&r.sha1)).map_or(&[][..], Vec::as_slice);
+        if !gallery::all_marked(r, marks) {
             c.left += 1;
             c.again += u64::from(!marks.is_empty());
         } else if !marks.is_empty() {
@@ -98,32 +100,10 @@ pub fn count(reports: &[Value], marks: &[Verdict]) -> Count {
             c.gameplay += u64::from(gameplay);
             c.unfinished += u64::from(title || gameplay);
         }
-    }
-    c
-}
-
-/// Zero-allocation equivalent of `count` over cached `SlimReport`s and indexed marks.
-pub fn count_slim(reports: &[(&sheet::SlimReport, Option<&str>)], marks_by_sys: &sheet::MarksBySys) -> Count {
-    let mut c = Count { games: reports.len() as u64, ..Count::default() };
-    for &(r, _) in reports {
-        let marks = marks_by_sys.get(&r.system).and_then(|m| m.get(&r.sha1)).map_or(&[][..], Vec::as_slice);
-        // None fit doesn't cover a picture found by hand afterwards (sheet.html, `byHand`).
-        let marked =
-            |kind: &str, take: &str, hand: bool| marks.iter().any(|v| v.kind == kind && (v.take == take || (v.take == "*" && !hand)));
-        let all_marked = r.takes.iter().chain(&r.contributed).all(|t| {
-            let (Some(kind), Some(take)) = (t.kind.as_deref(), t.take.as_deref()) else { return true };
-            let hand = t.how.as_deref() == Some("by hand");
-            marked(kind, take, hand)
-        });
-        if !all_marked {
-            c.left += 1;
-            c.again += u64::from(!marks.is_empty());
-        } else if !marks.is_empty() {
-            c.reviewed += 1;
-            let [title, gameplay] = KINDS.map(|k| marks.iter().any(|v| v.kind == k && (v.verdict == "none" || v.more())));
-            c.title += u64::from(title);
-            c.gameplay += u64::from(gameplay);
-            c.unfinished += u64::from(title || gameplay);
+        match gallery::status(r, marks) {
+            gallery::Status::Finished => c.finished += 1,
+            gallery::Status::Pending => c.pending += 1,
+            gallery::Status::Unchecked => c.unchecked += 1,
         }
     }
     c
@@ -325,7 +305,8 @@ pub fn page_cached(file: &Path, work: &Path, by_game: bool, cache: &cache::Revie
         val["count"] = serde_json::to_value(c).map_err(|e| e.to_string())?;
         systems.push(val);
     }
-    let data = json!({"systems": systems, "changed": changed.map(|t| t.as_secs())});
+    let (_, adult) = cache.adult(work)?;
+    let data = json!({"systems": systems, "changed": changed.map(|t| t.as_secs()), "adult": adult.len()});
     Ok(TEMPLATE.replace("__DATA__", &data.to_string().replace("</", "<\\/")))
 }
 
@@ -395,7 +376,9 @@ mod tests {
             mark("again", "title", "t", "best", ""),
             mark("again", "snap", "old", "best", ""),
         ];
-        let want = Count { games: 8, reviewed: 4, left: 3, again: 2, title: 2, gameplay: 1, unfinished: 3 };
+        // "bare" has nothing to mark and no marks: neither left nor reviewed, but unchecked.
+        let want =
+            Count { games: 8, reviewed: 4, left: 3, again: 2, title: 2, gameplay: 1, unfinished: 3, finished: 1, pending: 3, unchecked: 4 };
         assert_eq!(count(&reports, &marks), want);
 
         let slim: Vec<sheet::SlimReport> = reports.iter().map(|r| serde_json::from_value(r.clone()).expect("slim report")).collect();
