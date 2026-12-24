@@ -1,0 +1,107 @@
+# Capture formulas
+
+Anyone with the same dumps should be able to make the same pictures. A formula is the data that
+does it: for one dump, the runs from power-on that make each published take, replayed by the public
+cores (`cores/cores.toml`) with nothing else. Every way Picture Disc gets a picture ends up as one,
+whether the walk found it, a player scripted it by hand or a search hit on it.
+
+## The format
+
+`<work>/formulas/<system>/<sha1>.json` (formula.rs), format 1:
+
+```json
+{
+ "formula": 1,
+ "system": "zx",
+ "sha1": "<the dump's sha1>",
+ "day": "2026-12-24",
+ "runs": [
+  {
+   "found": "search:cursor",
+   "core": "fuse",
+   "core_commit": "<the pin>",
+   "script": {"controls": "cursor", "options": {"fuse_machine": "Spectrum 48K"}, "inputs": [[900, "k:8", 6]]},
+   "disks": ["<sha1>", "<sha1>"],
+   "takes": [{"kind": "snap", "take": "0123456789abcdef", "frame": 4210}]
+  }
+ ]
+}
+```
+
+- `script` is a script as `batch` and `capture` read it (run/script.rs) with its options cut to the
+  ones that change what happens: machine model, ROM region, drive settings, tape loading and
+  joystick port. `controls` names a scheme (below). `inputs` are `[frame, buttons, hold]`.
+- `disks` are the dump's other disks or tape sides, the dump first. Disks go in the drive as a
+  playlist; tapes are joined into one (a TZX after its first loses its header).
+- `takes` are the pictures to keep, by frame, and the take id each must come out as. A take whose
+  id differs is left out and named in the report's `drifted`.
+- `found` says how the run was made: `walk`, `script`, `boot` or `search:<variant>`.
+
+A formula holds no images, only sha1s, presses and settings, so it can be published. `publish` puts
+the published takes' formulas in masters' `formulas/<system>/`.
+
+## Control schemes
+
+| System | Name | What it does |
+| --- | --- | --- |
+| c64 | `joystick1` | the pad in joystick port 1 (`vice_joyport`), not the usual port 2 |
+| zx | `cursor` | pad as the cursor keys 5 to 8 and 0; a menu's cursor choice is preferred |
+| zx | `sinclair1` | pad as Sinclair 1 (6 to 0); a menu's Sinclair choice is preferred |
+| zx | `keys` | pad as O, P, Q, A and space or M; a menu's keyboard choice is preferred |
+
+Without a scheme a ZX game gets the Kempston joystick and a C64 game port 2.
+
+## Making and replaying them
+
+```sh
+# from the marks: each ok or best take's recipe, one run per recipe
+picture-disc formulas export --work W --also <other work folders>
+# make them again from power-on and say which came out the same
+picture-disc formulas replay --work W --system zx --out /tmp/replay --cores C \
+  --hashes W/hashes.jsonl --under /volumes/roms/=/mnt/pd-roms/
+```
+
+`--also` reads other work folders first: a take merged into the live report from a hand script or a
+retitle round carries its own recipe there (`take["recipe"]`), and older merges didn't.
+
+`batch` reads a dump's formula when there is one: it makes the formula's takes instead of walking,
+and takes the dump again when the formula is newer than its report. `dev more` starts from the
+formula's run for its seed take.
+
+## The search
+
+Games short of pictures are tried every way a walk doesn't try by itself, with no agent:
+
+```sh
+picture-disc search --work W --system c64 --out STAGE --only sha1s.txt --cores C --hashes ... --jobs 10
+picture-disc search --work W --system c64 --out STAGE --apply
+```
+
+In order, until it has a title (if the game lacks one) and three new gameplay pictures, or one that
+fills the game's four:
+
+- c64: port 1, NTSC, a C64C, a true 1541 (disks), the other disks.
+- zx: cursor, Sinclair 1 and keys controls, a 128K, a +2A (tapes), a +3 (+3 disks), a Pentagon
+  (TR-DOS disks), loading at tape speed, the other tape sides.
+
+Each is a walk from power-on judged by the usual rules (rendering, text, crack intro, live input),
+and only pictures at least `takes::VARIETY` from every picture the game has count. They are staged
+with their recipes; `--apply` adds them to the reports, unmarked, keeping each earlier report under
+`STAGE/before`, and writes the dump's formula. A search that stops is run again and skips what
+`STAGE/search-<system>.tsv` has. Picking from what it found is then the agents' job (or a person's),
+and `formulas export` writes the final formula from the marks.
+
+## Complete games
+
+Some games have less to show than a title and four gameplay pictures: a single screen, one level.
+`<work>/complete.tsv` (`system, sha1, gameplay count, why, day`) says a dump's every distinct screen
+is captured. Batches play no other copy of its game, `dev more` and the search skip it, the gallery
+and board count it finished once marked, and `publish` writes it to masters' `complete/<system>.tsv`
+so a scraper knows fewer than four is all there is.
+
+## Excluded games
+
+Some games are not part of the collection at all (sexual games built around minors or non-consent).
+`crates/disc/src/excluded.tsv`, and `<work>/excluded.tsv` for one folder's own (`system, sha1, day,
+reason`, no images), list them: nothing boots them, no batch, search or formula touches them, and
+`publish` writes nothing of them.

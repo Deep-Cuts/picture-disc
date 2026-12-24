@@ -18,6 +18,7 @@ Deterministic headless libretro frame capture in Rust (GB, GBC, NES, C64, ZX Spe
 - `docs/picking.md`: frame picking rules and rejection reasons.
 - `docs/missing-pictures.md`: known causes of missing titles or gameplay.
 - Per-system notes: `docs/c64.md`, `docs/zx.md`, `docs/dos.md`, `docs/gb.md`, `docs/nes.md`.
+- `docs/formulas.md`: capture formulas, the automatic search, complete and excluded games.
 - `docs/hand.md`: playing games further by hand.
 
 ## Switchyard and `lowprio`

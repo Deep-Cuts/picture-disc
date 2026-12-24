@@ -53,6 +53,9 @@ reporting, teaching), that no rights are claimed, that the pictures are not
 for commercial use and how one is taken down (`publish.framing`). This
 replaced the `CLEARED` switch that held a frames upload back.
 
+Each published take's formula goes into `formulas/<system>/<sha1>.json` and each complete game into
+`complete/<system>.tsv` (docs/formulas.md). Nothing of an excluded game goes in.
+
 ## What goes in
 
 A take goes in only when every rule below lets it. The rest are listed in
