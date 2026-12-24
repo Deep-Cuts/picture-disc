@@ -731,7 +731,8 @@ const ALL: [System; 26] = [
         confirm_button: "b",
         alt_buttons: &["y"],
         aspect: true,
-        search_seconds: 600.0,
+        // Only the CPU limit: a game takes about 620 s on the desktop, 2 to 3 times that on a place.
+        search_seconds: 1800.0,
         // A state is 16.8 MB (the 8 MB of RDRAM and more), one a second of each line: 4 GB ran
         // out in a long search.
         memory_mb: 8192,
@@ -798,7 +799,9 @@ const ALL: [System; 26] = [
         no_select: true,
         aspect: true,
         fullpath: true,
-        search_seconds: 360.0,
+        // Only the CPU limit: the search runs its frames either way. A game takes about 300 s on
+        // the desktop and 2 to 3 times that on a place; 360 killed most of hoarfrost's first 54.
+        search_seconds: 900.0,
         memory_mb: 1536,
         bios: &[
             (

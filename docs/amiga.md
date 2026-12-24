@@ -40,4 +40,6 @@ World. Every one gave a title; two gave gameplay. What stopped the rest:
   `BEAST1-1` and `BEAST1-2`, no mark the sides rule knows).
 
 A dump took a median 296 s of CPU, most of it the search for play that wasn't
-found; the search's budget is 360 s since.
+found. The search runs a fixed number of frames, so `search_seconds` is only
+its CPU limit: 900 s, since a place takes 2 to 3 times the desktop's time
+(360 s killed 44 of hoarfrost's first 54 games).
