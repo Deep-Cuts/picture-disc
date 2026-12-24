@@ -1,0 +1,41 @@
+Seed the VI's gamma dither from what a savestate keeps.
+
+For libretro/parallel-n64 at 76a8ef65f389181a9388b6f92cc4459410a8f50c.
+GPL-2.0-only, as parallel-n64.
+
+Angrylion's VI seeds each line's gamma dither from vi_field_count, a counter of
+the fields it has scanned out that no savestate holds. A restored state went on
+from the count the process had reached, so the same frame came out with a few
+hundred pixels dithered otherwise each time it was run to (1080 Snowboarding,
+290 of 153,600 at frame 900). The seed is the RDP's noise field now, which the
+state keeps (its version 1.8 block), so a restored state's frames are the ones
+it was saved among.
+
+diff --git a/mupen64plus-video-angrylion/n64video/vi.c b/mupen64plus-video-angrylion/n64video/vi.c
+index 03fe391..0e03107 100644
+--- a/mupen64plus-video-angrylion/n64video/vi.c
++++ b/mupen64plus-video-angrylion/n64video/vi.c
+@@ -241,7 +241,10 @@ static void vi_process_full_parallel(uint32_t worker_id)
+         uint32_t curry = y_start + y * y_add;
+         uint32_t nexty = y_start + (y + 1) * y_add;
+         uint32_t prevy = curry >> 10;
+-        uint32_t line_rseed = (vi_field_count * 0x9e3779b9u)
++        /* Picture Disc: seeded by the RDP's noise field, which a savestate
++         * keeps, not by vi_field_count, which it doesn't: a restored state
++         * dithered every line otherwise. */
++        uint32_t line_rseed = (rdp_noise_field * 0x9e3779b9u)
+                             ^ ((uint32_t)y * 0x85ebca6bu) ^ 3u;
+ 
+         cache_marker = cache_next_marker = cache_marker_init;
+@@ -746,7 +749,10 @@ static void vi_process_fast_parallel(uint32_t worker_id)
+     for (y = y_begin; y < y_end; y += y_inc) {
+         int32_t x;
+         int32_t line = y * vi_width_low;
+-        uint32_t line_rseed = (vi_field_count * 0x9e3779b9u)
++        /* Picture Disc: seeded by the RDP's noise field, which a savestate
++         * keeps, not by vi_field_count, which it doesn't: a restored state
++         * dithered every line otherwise. */
++        uint32_t line_rseed = (rdp_noise_field * 0x9e3779b9u)
+                             ^ ((uint32_t)y * 0x85ebca6bu) ^ 3u;
+ 
+         struct rgba* pixel_row = &vi_fast_out[(size_t)y * vi_fast_pitch];

@@ -415,6 +415,9 @@ pub fn bios_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
         dirs.push(r.join("library/BIOS"));
         dirs.push(r.join("bios"));
         dirs.push(r.join("bios/Machines"));
+        // RetroBIOS's tree, by maker and machine: the Amiga's Kickstarts and the Neo Geo's
+        // aes.zip are there and nowhere above.
+        dirs.push(r.join("bios-retrobios"));
     }
     if let Ok(work) = std::env::var("PICTURE_DISC_WORK") {
         dirs.push(PathBuf::from(work).join("bios"));

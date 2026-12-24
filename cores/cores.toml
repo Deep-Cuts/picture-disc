@@ -283,3 +283,52 @@ licence_file = "LICENSE"
 configure = ["cmake", "-B", "build", "-DBUILD_LIBRETRO=ON", "-DBUILD_QT=OFF", "-DBUILD_SDL=OFF", "-DBUILD_CLI=OFF", "-DBUILD_TEST=OFF", "-DBUILD_SUITE=OFF", "-DBUILD_EXAMPLE=OFF", "-DSKIP_LIBRARY=ON"]
 make = ["cmake", "--build", "build"]
 output = "build/mgba_libretro.so"
+
+[parallel_n64]
+systems = ["n64"]
+repo = "https://github.com/libretro/parallel-n64"
+commit = "76a8ef65f389181a9388b6f92cc4459410a8f50c"
+committed = "2026-12-23"
+licence = "GPL-2.0-only"
+licence_file = "mupen64plus-core/LICENSES"
+make = ["make", "HAVE_OPENGL=0", "HAVE_PARALLEL=0", "HAVE_PARALLEL_RSP=0"]
+output = "parallel_n64_libretro.so"
+patches = [
+  { file = "parallel_n64/0001-scan-out-every-frame.patch", sha256 = "e7a565792e4095159f2458a10472d31ca9d58d236b7cc89e4ae608ac320626d3", changes_frames = true },
+  { file = "parallel_n64/0002-vi-dither-from-the-state.patch", sha256 = "7ad0a52c0a7a2eb2b4e3e10808beb409e7c16e405a7b7ed62b5669813352aae9", changes_frames = true },
+]
+note = "Built with no GL or Vulkan: Angrylion, the software RDP, draws every frame. Its dynamic recompiler needs nasm. The n64 system (docs/n64.md)."
+
+[geolith]
+systems = ["neogeo"]
+repo = "https://github.com/libretro/geolith-libretro"
+commit = "b165a0dfbfcb3b048f6da3f61cbeab2cc57f9a43"
+committed = "2026-11-30"
+licence = "BSD-3-Clause"
+licence_file = "LICENSE"
+make = ["make", "-C", "libretro"]
+output = "libretro/geolith_libretro.so"
+note = "Reads TerraOnion's .neo only: lithogen (BSD-3-Clause, pinned in docker/yard.Dockerfile) makes one from a MAME set (docs/neogeo.md). Requires aes.zip, from a recent MAME set, via PICTURE_DISC_BIOS."
+
+[puae]
+systems = ["amiga"]
+repo = "https://github.com/libretro/libretro-uae"
+commit = "cf9ae8b26fdb9a8c81f49cb4cc2345df9e758c53"
+committed = "2026-12-14"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make", "LDFLAGS=-lpthread -lm"]
+output = "puae_libretro.so"
+note = "Its makefile links no libm on Linux (RetroArch carries one); LDFLAGS adds it. Requires the Kickstarts kick34005.A500 (1.3) and kick40068.A1200 (3.1), or their RetroBIOS names, via PICTURE_DISC_BIOS. The amiga system (docs/amiga.md)."
+
+[applewin]
+systems = ["apple2"]
+repo = "https://github.com/audetto/AppleWin"
+commit = "21727fe017b629d21245af9ac150ab233c97b133"
+committed = "2026-12-23"
+licence = "GPL-2.0-or-later"
+licence_file = "LICENSE"
+configure = ["sh", "-c", "git submodule update --init --depth 1 source/frontends/sdl/imgui/imgui && cmake -B build -DBUILD_LIBRETRO=ON -DENABLE_NETWORKING=OFF -DCMAKE_BUILD_TYPE=Release"]
+make = ["cmake", "--build", "build", "--target", "applewin_libretro"]
+output = "build/source/frontends/libretro/applewin_libretro.so"
+note = "Carries the Apple II's own ROMs inside the core, as VICE does the C64's. Its resources take a font from the imgui submodule, so configure fetches that alone; xxd turns them into source. Networking off: no libslirp or libpcap. The apple2 system (docs/apple2.md)."

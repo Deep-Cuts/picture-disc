@@ -33,8 +33,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake \
+ && apt-get install -y --no-install-recommends cmake xxd nasm autoconf automake libtool \
  && rm -rf /var/lib/apt/lists/*
+# lithogen (BSD-3-Clause) turns a MAME Neo Geo set into the .neo Geolith reads
+# (docs/neogeo.md). Pinned like a core; built static, so the binary needs no library of
+# its own. scripts/library-run converts rime's neogeo folder with it before a batch.
+ARG LITHOGEN_COMMIT=ef0f9bd94e31689def44b49e0f8351e0206b622d
+RUN git init -q /lithogen \
+ && git -C /lithogen fetch -q --depth 1 https://github.com/carmiker/lithogen "$LITHOGEN_COMMIT" \
+ && git -C /lithogen checkout -q FETCH_HEAD \
+ && cd /lithogen && autoreconf -fi >/dev/null && ./configure -q --disable-shared --enable-static \
+ && make -s -j"$(nproc)" && cp lithogen /usr/local/bin/lithogen && cd / && rm -rf /lithogen
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
@@ -49,6 +58,7 @@ COPY --from=cores /usr/local/lib64/libstdc++.so.6 /usr/local/lib64/libgcc_s.so.1
 RUN ldconfig
 COPY --from=cores /cores /opt/picture-disc/cores
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
+COPY --from=cores /usr/local/bin/lithogen /usr/local/bin/lithogen
 # The cores, and a work folder relative to the job's directory: run from the
 # repo's root, that is the `work` folder .yard.toml syncs back.
 ENV PICTURE_DISC_CORES=/opt/picture-disc/cores \

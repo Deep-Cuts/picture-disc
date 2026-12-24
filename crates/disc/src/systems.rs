@@ -191,7 +191,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 22] = [
+const ALL: [System; 26] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -705,6 +705,143 @@ const ALL: [System; 22] = [
         search_seconds: 360.0,
         ..BASE
     },
+    System {
+        id: "n64",
+        name: "Nintendo 64",
+        core: "parallel_n64",
+        extensions: &[".z64", ".n64", ".v64"],
+        options: &[
+            // Angrylion, the software RDP: no GL or Vulkan context, the same pixels on every
+            // machine, drawn on the emulator thread (no workers to fall out of step).
+            ("parallel-n64-gfxplugin", "angrylion"),
+            ("parallel-n64-rspplugin", "auto"),
+            ("parallel-n64-angrylion-multithread", "off"),
+            ("parallel-n64-angrylion-overscan", "disabled"),
+            ("parallel-n64-angrylion-vioverlay", "Filtered"),
+            ("parallel-n64-cpucore", "dynamic_recompiler"),
+            ("parallel-n64-pak1", "memory"),
+        ],
+        lists: &["Nintendo - Nintendo 64"],
+        seconds: 60.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        // parallel-n64 maps RetroPad B to the N64's A and Y to its B.
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["y"],
+        aspect: true,
+        search_seconds: 600.0,
+        // A state is 16.8 MB (the 8 MB of RDRAM and more), one a second of each line: 4 GB ran
+        // out in a long search.
+        memory_mb: 8192,
+        ..BASE
+    },
+    System {
+        id: "neogeo",
+        name: "Neo Geo",
+        core: "geolith",
+        // Geolith reads TerraOnion's .neo, which lithogen makes from a MAME set (docs/neogeo.md).
+        extensions: &[".neo"],
+        options: &[("geolith_system_type", "aes"), ("geolith_region", "us"), ("geolith_settingmode", "off"), ("geolith_freeplay", "off")],
+        lists: &[],
+        seconds: 60.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        // Geolith maps RetroPad B to the Neo Geo's A and A to its B.
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["a"],
+        no_select: true,
+        aspect: true,
+        fullpath: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        bios: &[("aes.zip", &["aes.zip"])],
+        ..BASE
+    },
+    System {
+        id: "amiga",
+        name: "Amiga",
+        core: "puae",
+        extensions: &[".adf", ".adz"],
+        options: &[
+            ("puae_model", "auto"),
+            ("puae_video_standard", "PAL auto"),
+            ("puae_floppy_multidrive", "enabled"),
+            ("puae_floppy_sound", "100"),
+            ("puae_statusbar", "bottom_minimal"),
+            ("puae_statusbar_startup", "disabled"),
+            ("puae_statusbar_messages", "disabled"),
+            ("puae_crop", "disabled"),
+            ("puae_vkbd_mode", "disabled"),
+            // The pad's other buttons, for what a game waits on before its joystick: A the
+            // left mouse button (a virus checker's bootblock: "left mouse to boot"), Start
+            // Return, X Space (PUAE's own) and Y F1, many a game's one player start. Select
+            // brings up PUAE's keyboard by default: nothing here.
+            ("puae_mapper_a", "MOUSE_LEFT_BUTTON"),
+            ("puae_mapper_start", "RETROK_RETURN"),
+            ("puae_mapper_x", "RETROK_SPACE"),
+            ("puae_mapper_y", "RETROK_F1"),
+            ("puae_mapper_select", "---"),
+        ],
+        lists: &["Commodore - Amiga"],
+        seconds: 120.0,
+        menus: true,
+        search: true,
+        sides: true,
+        // PUAE's RetroPad B is the joystick's fire button; most games start on fire.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["a", "start", "x", "y"],
+        no_select: true,
+        aspect: true,
+        fullpath: true,
+        search_seconds: 360.0,
+        memory_mb: 1536,
+        bios: &[
+            (
+                "kick34005.A500",
+                &[
+                    "kick34005.A500",
+                    "amiga-os-130.rom",
+                    "Kickstart v1.3 rev 34.5 (1987)(Commodore)(A500-A1000-A2000-CDTV).rom",
+                    "Kickstart-v1.3-rev34.5-1987-Commodore-A500-A1000-A2000-CDTV.rom",
+                ],
+            ),
+            ("kick40068.A1200", &["kick40068.A1200", "amiga-os-310-a1200.rom", "Kickstart v3.1 rev 40.68 (1993)(Commodore)(A1200).rom"]),
+        ],
+        ..BASE
+    },
+    System {
+        id: "apple2",
+        name: "Apple II",
+        core: "applewin",
+        extensions: &[".dsk", ".do", ".po", ".nib", ".woz"],
+        options: &[
+            ("applewin_machine", "Apple //e (enhanced)"),
+            ("applewin_floppy_multidrive", "enabled"),
+            // The keys an Apple II game waits on, on the pad: Return, Space, Y and N.
+            ("applewin_joypad_start", "Enter"),
+            ("applewin_joypad_select", "Space"),
+            ("applewin_joypad_x", "Y"),
+            ("applewin_joypad_y", "N"),
+        ],
+        lists: &["Apple - II"],
+        seconds: 90.0,
+        menus: true,
+        search: true,
+        sides: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["select", "b"],
+        aspect: true,
+        fullpath: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -840,7 +977,7 @@ mod tests {
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
             [
                 "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg", "psx",
-                "coleco", "sms", "a2600", "md", "snes", "gba"
+                "coleco", "sms", "a2600", "md", "snes", "gba", "n64", "neogeo", "amiga", "apple2"
             ]
         );
     }

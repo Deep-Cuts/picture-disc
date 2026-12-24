@@ -1,0 +1,31 @@
+Scan out every frame, read or not.
+
+For libretro/parallel-n64 at 76a8ef65f389181a9388b6f92cc4459410a8f50c.
+GPL-2.0-only, as parallel-n64.
+
+The core asks GET_AUDIO_VIDEO_ENABLE before each frame and skips its VI scan-out
+on one the frontend won't read. Picture Disc runs most frames unread, between the
+samples it reads, so the frames it ran to in one go and the same frames run to
+from a saved state had been scanned out a different number of times. Every frame
+is scanned out now, as a frontend that reads them all sees.
+
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index f7b3012..b2cc38b 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -4653,11 +4653,10 @@ void retro_run (void)
+     * Latch it before stepping the device so the VI scan-out and the
+     * presentation path can both skip the work. */
+    {
+-      int av_enable = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+-      if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_enable))
+-         frame_hidden = (av_enable & RETRO_AV_ENABLE_VIDEO) ? 0 : 1;
+-      else
+-         frame_hidden = 0;
++      /* Picture Disc: every frame is scanned out, read or not. Skipping the VI on
++       * a frame nobody reads changes what the next one shows, so a frame run
++       * to from a state would differ from the same frame run to in one go. */
++      frame_hidden = 0;
+    }
+ 
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)

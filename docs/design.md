@@ -360,6 +360,10 @@ The changes:
 | C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2.0-or-later | `cd72607` | about 6 s CPU a game with a minute of play (2026-12-15) |
 | DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | about 17 s CPU, 8 to 65 s for a 90 s walk (2026-12-15, freeware) |
 | SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
+| Neo Geo | Geolith (sets made `.neo` by lithogen) | BSD-3-Clause | `b165a0d` | 12 to 14 s CPU a game, 74 s when play is searched for (2026-12-23, docs/neogeo.md) |
+| Amiga | PUAE (Kickstart 1.3 and 3.1 supplied) | GPL-2.0-or-later | `cf9ae8b` | about 300 s CPU a game with its search (2026-12-23, docs/amiga.md) |
+| Apple II | AppleWin (carries the Apple II's ROMs) | GPL-2.0-or-later | `21727fe` | about 64 s CPU a game (2026-12-23, docs/apple2.md) |
+| Arcade (MAME 0.78 sets), Sega 32X | MAME 2003, FinalBurn Neo, PicoDrive | non-commercial | never | not measured |
 
 Decided: **Picture Disc publishes no binaries at all.**
 `picture-disc cores build` clones each GPL core at its pinned commit and builds it

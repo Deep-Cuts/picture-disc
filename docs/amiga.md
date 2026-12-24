@@ -1,0 +1,43 @@
+# The Amiga
+
+Added 2026-12-23 with the other systems the review board had listed as not
+started. This note keeps how an Amiga game runs and what the first games
+showed.
+
+## How an Amiga game runs
+
+- **PUAE at its pin** (GPL-2.0-or-later). Its makefile links no libm on
+  Linux, where RetroArch carries one; the pin's `make` adds it.
+- **Kickstart 1.3 and 3.1**, which the core needs and doesn't carry:
+  `kick34005.A500` and `kick40068.A1200`, found under their own names or
+  RetroBIOS's (`bios-retrobios/Commodore/Amiga` on rime, which
+  `run::bios_dirs` searches). The `Kickstart 1.3.rom` in rime's
+  `library/BIOS` is a 512 KB file of another hash and isn't taken.
+- **The machine from the dump** (`puae_model` `auto`): an A500 for a floppy,
+  an A1200 when the path says AGA. The name stays the library's
+  (`plain_name` off), so a folder's "(AGA)" reaches the core.
+- **A game is a folder** of rime's `amiga` library, played by game
+  (`BY_GAME=1`, docs/batches.md): the first disk boots, and a game's other
+  disks are in drives 1 to 3 (`puae_floppy_multidrive`) when their names mark
+  them as its sides.
+- **The pad**: B is the joystick's fire, which starts most games; A is the
+  left mouse button (a virus checker's bootblock waits on "left mouse to
+  boot"); Start is Return, X Space and Y F1. Select would bring up PUAE's
+  keyboard and is never pressed.
+- **4:3** (`aspect`), with PUAE's status bar off.
+
+## The first games (2026-12-23)
+
+Seven games from rime's library on the desktop: Stunt Car Racer, Zeewolf,
+Pinball Dreams, Shadow of the Beast, Speedball 2, Bomb Busters and Another
+World. Every one gave a title; two gave gameplay. What stopped the rest:
+
+- A virus checker's bootblock that waits on the left mouse button (Zeewolf,
+  Shadow of the Beast): A is that button since.
+- A crack intro that runs until a key (Speedball 2), and a protection screen
+  that asks for a code from the manual (Another World).
+- A disk that isn't the first (Shadow of the Beast's folder names its disks
+  `BEAST1-1` and `BEAST1-2`, no mark the sides rule knows).
+
+A dump took a median 296 s of CPU, most of it the search for play that wasn't
+found; the search's budget is 360 s since.

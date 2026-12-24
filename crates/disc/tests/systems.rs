@@ -227,4 +227,25 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::from_liner_notes("atari2600"), Some("a2600"));
     assert_eq!(systems::from_liner_notes("megadrive"), Some("md"));
     assert_eq!(systems::from_liner_notes("sms"), None);
+    assert_eq!(of("game.z64"), Some("n64"));
+    assert_eq!(of("game.n64"), Some("n64"));
+    assert_eq!(of("game.v64"), Some("n64"));
+    assert_eq!(of("game.neo"), Some("neogeo"));
+    assert_eq!(of("game.adf"), Some("amiga"));
+    assert_eq!(of("game.adz"), Some("amiga"));
+    assert_eq!(of("game.dsk"), Some("apple2"));
+    assert_eq!(of("game.do"), Some("apple2"));
+    assert_eq!(of("game.po"), Some("apple2"));
+    assert_eq!(of("game.nib"), Some("apple2"));
+    assert_eq!(of("game.woz"), Some("apple2"));
+    assert!(system("amiga").sides);
+    assert!(system("apple2").sides);
+    assert_eq!(system("amiga").start_button, "b");
+    assert_eq!(system("neogeo").bios[0].0, "aes.zip");
+    assert_eq!(system("amiga").bios.iter().map(|b| b.0).collect::<Vec<_>>(), ["kick34005.A500", "kick40068.A1200"]);
+    assert!(system("apple2").bios.is_empty());
+    for id in ["n64", "neogeo", "amiga", "apple2"] {
+        assert_eq!(systems::liner_notes_id(id), id);
+        assert_eq!(systems::from_liner_notes(id), Some(id));
+    }
 }
