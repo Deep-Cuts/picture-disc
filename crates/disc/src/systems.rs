@@ -799,10 +799,12 @@ const ALL: [System; 26] = [
         no_select: true,
         aspect: true,
         fullpath: true,
-        // Only the CPU limit: the search runs its frames either way. A game takes about 300 s on
-        // the desktop and 2 to 3 times that on a place; 360 killed most of hoarfrost's first 54.
-        search_seconds: 900.0,
-        memory_mb: 1536,
+        // Only the CPU limit: the search runs its frames either way. A game takes 300 to 500 s on
+        // the desktop and 1.6 to 3 times that on a place; 360 killed most of hoarfrost's first 54.
+        search_seconds: 1200.0,
+        // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
+        // after some 900 restores of Accordion (2026-12-23).
+        memory_mb: 3072,
         bios: &[
             (
                 "kick34005.A500",

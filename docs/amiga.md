@@ -41,5 +41,10 @@ World. Every one gave a title; two gave gameplay. What stopped the rest:
 
 A dump took a median 296 s of CPU, most of it the search for play that wasn't
 found. The search runs a fixed number of frames, so `search_seconds` is only
-its CPU limit: 900 s, since a place takes 2 to 3 times the desktop's time
+its CPU limit: 1,200 s, since a place takes 1.6 to 3 times the desktop's time
 (360 s killed 44 of hoarfrost's first 54 games).
+
+A state is about 1.2 MB and the search keeps many, so a long one needs more
+than 1.5 GB: Accordion and 3D World Tennis ran out after some 900 restores
+("core couldn't restore a state": PUAE couldn't allocate the next one) and
+peak at 2.1 and 2.4 GB. The limit is 3 GB.
