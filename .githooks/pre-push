@@ -3,6 +3,9 @@
 # Skips checks on docs-only pushes.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# Git sets GIT_DIR for the hooks of a linked worktree. The tests make repositories of their own,
+# which would then write into this one.
+unset $(git rev-parse --local-env-vars)
 
 zero=0000000000000000000000000000000000000000
 if [[ ! -t 0 ]]; then
