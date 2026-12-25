@@ -182,10 +182,25 @@ pub struct Controls {
 
 /// Every control scheme a script may name (`"controls": "cursor"`); the system's own is named by
 /// none. The C64's second joystick port is the core's own RetroPad port option, so the walk's
-/// fire and directions reach port 1 first. The Spectrum's other joysticks are the number keys
+/// fire and directions reach port 1 first; its `keys` press Z, X, :, / and space instead. The Spectrum's other joysticks are the number keys
 /// held with the pad's directions, and 0 or 5 with its fire.
 pub const CONTROLS: &[Controls] = &[
     Controls { system: "c64", name: "joystick1", options: &[("vice_joyport", "1")], wiring: &[], menu: None },
+    // Games that move on keys, not a joystick: Zalaga and Zalagan steer with Z and X. Up and down
+    // are the keys right of L and of the full stop (: and / on a C64).
+    Controls {
+        system: "c64",
+        name: "keys",
+        options: &[],
+        wiring: &[
+            ("right", &["k:x"]),
+            ("left", &["k:z"]),
+            ("up", &["k:semicolon"]),
+            ("down", &["k:slash"]),
+            ("a", &["k:space", "k:return"]),
+        ],
+        menu: None,
+    },
     Controls {
         system: "zx",
         name: "cursor",

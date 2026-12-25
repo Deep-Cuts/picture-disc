@@ -45,6 +45,7 @@ the published takes' formulas in masters' `formulas/<system>/`.
 | System | Name | What it does |
 | --- | --- | --- |
 | c64 | `joystick1` | the pad in joystick port 1 (`vice_joyport`), not the usual port 2 |
+| c64 | `keys` | the pad's directions as Z, X, : and /, its fire as space and Return, for games that read keys (Zalaga) |
 | zx | `cursor` | pad as the cursor keys 5 to 8 and 0; a menu's cursor choice is preferred |
 | zx | `sinclair1` | pad as Sinclair 1 (6 to 0); a menu's Sinclair choice is preferred |
 | zx | `keys` | pad as O, P, Q, A and space or M; a menu's keyboard choice is preferred |

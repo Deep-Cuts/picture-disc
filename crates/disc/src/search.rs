@@ -59,6 +59,7 @@ const TAPE: &[&str] = &["tap", "tzx"];
 
 const C64: &[Variant] = &[
     controls("joystick1"),
+    controls("keys"),
     set("ntsc", &[("vice_c64_model", "C64 NTSC auto")]),
     set("c64c", &[("vice_c64_model", "C64C PAL auto")]),
     Variant { only: DISK, ..set("true-drive", &[("vice_drive_true_emulation", "enabled")]) },
