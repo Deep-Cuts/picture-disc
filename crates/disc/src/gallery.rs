@@ -11,7 +11,7 @@
 //! written reason it has no more to give: reasons.rs) or **unchecked** (pictures nobody has marked
 //! yet). Adult-tagged games (adult.tsv) are also a list of their own.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 

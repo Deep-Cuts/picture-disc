@@ -745,7 +745,8 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
         ("boot".to_string(), title.as_ref().map_or(boot.last().map_or(0, |s| s.frame), |t| t.frame)),
         ("played".to_string(), branch + PRESS),
     ]);
-    let mut result = gameplay(&lines, fps, title, "boot", &after, oracle, &found, screens, oracle.sig_width(), false)?;
+    let width = oracle.sig_width();
+    let mut result = gameplay(&lines, fps, title, "boot", &after, oracle, &found, screens, width, false)?;
     result.branch = Some(branch);
     if let Some(a) = answers {
         // the screen Start led to answers the pad: play, not a title
