@@ -171,7 +171,16 @@ pub fn recoloured(new: &[u32], old: &[u32]) -> Vec<u32> {
             to.insert(n, o);
         }
     }
-    new.iter().map(|n| to.get(n).copied().unwrap_or(u32::MAX - n)).collect()
+    let mut next = old.iter().copied().max().map_or(0, |m| m.saturating_add(1));
+    new.iter()
+        .map(|&n| {
+            *to.entry(n).or_insert_with(|| {
+                let c = next;
+                next = next.saturating_add(1);
+                c
+            })
+        })
+        .collect()
 }
 
 /// `old` mapped onto `new`'s colours, many-to-one: each colour of `old` becomes the one it most
@@ -1061,6 +1070,16 @@ mod tests {
         assert_eq!(faded(&bright, &flat), None);
         let play = [1, 1, 0, 0, 2, 2, 3, 3];
         assert!(title_apart(&play, &title) >= APART);
+    }
+
+    #[test]
+    fn recoloured_assigns_dense_ids_to_extra_colours() {
+        let old = [0, 0, 1, 1];
+        let new = [2, 3, 4, 5];
+        let mapped = recoloured(&new, &old);
+        assert!(mapped.iter().all(|&c| c <= 4), "{mapped:?}");
+        let d = title_apart(&new, &old);
+        assert!(d.is_finite() && (0.0..=1.0).contains(&d), "{d}");
     }
 
     #[test]
