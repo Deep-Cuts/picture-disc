@@ -647,8 +647,8 @@ pub fn judged(
     judged_with(title, cells, lines, fps, after, None)
 }
 
-/// Like `judged`, also checking `shifted_logo_share` on the untouched `boot` line when `width`
-/// is known, so a title scrolling off screen stays classified as the title.
+/// Like `judged`, also checking `title_apart` (and `shifted_logo_share` when `width` is known)
+/// only on the untouched `boot` line, while lines with input keep exact `apart`.
 pub fn judged_with(
     title: Option<&Sample>,
     cells: &[usize],
@@ -682,7 +682,8 @@ pub fn judged_with(
                 facts.insert("goes_on".into(), float(round(later.iter().filter(|n| moves(n)).count() as f64 / later.len() as f64, 4)));
             }
             if let Some(t) = title {
-                facts.insert("apart".into(), float(title_apart(&s.sig, &t.sig)));
+                let d = if name == "boot" { title_apart(&s.sig, &t.sig) } else { apart(&s.sig, &t.sig) };
+                facts.insert("apart".into(), float(d));
                 let mut logo = logo_share(&s.sig, &t.sig, cells);
                 if name == "boot" {
                     if let Some(w) = width {
@@ -1070,6 +1071,27 @@ mod tests {
         assert_eq!(faded(&bright, &flat), None);
         let play = [1, 1, 0, 0, 2, 2, 3, 3];
         assert!(title_apart(&play, &title) >= APART);
+    }
+
+    #[test]
+    fn title_apart_only_applies_to_boot_lines() {
+        let moving = |sig: Vec<u32>| -> Vec<Sample> { (6..120).step_by(6).map(|f| sample(f, sig.clone(), 0.05)).collect() };
+        // On boot, a colour-cycled or darkened copy of the title is still rejected as "title".
+        let title_boot = sample(6, cells(&[(0, 40), (1, 20), (2, 20), (3, 20)]), 0.0);
+        let cycled = moving(cells(&[(0, 40), (2, 20), (3, 20), (1, 20)]));
+        let darkened = moving(cells(&[(5, 60), (6, 20), (7, 20)]));
+        for samples in [&cycled, &darkened] {
+            let res = judged(Some(&title_boot), &[], &[("boot", samples)], FPS, &BTreeMap::new());
+            let at = res.iter().find(|c| c.frame == 60).expect("a candidate");
+            assert!(at.reasons.contains(&"title"), "{:?}", at.reasons);
+        }
+        // On walk, a border changing colour over a distinct playfield stays apart == 1.0.
+        let title_walk = sample(6, cells(&[(0, 50), (2, 40), (3, 10)]), 0.0);
+        let play_walk = moving(cells(&[(0, 50), (1, 40), (4, 10)]));
+        let res = judged(Some(&title_walk), &[], &[("walk", &play_walk)], FPS, &BTreeMap::new());
+        let at = res.iter().find(|c| c.frame == 60).expect("a candidate");
+        assert_eq!(at.facts["apart"], 1.0);
+        assert!(!at.reasons.contains(&"title"), "{:?}", at.reasons);
     }
 
     #[test]
