@@ -79,6 +79,14 @@ pub fn quote(s: &str) -> String {
 /// A dump two lists name counts as the first's.
 pub const LISTS: [&str; 4] = ["no-intro", "redump", "tosec", "homebrew"];
 pub const HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every dump in libretro-database's metadat/{path}\n";
+/// TOSEC's own DATs, read from a folder of them (tosecdev.org's pack, unzipped): libretro-database
+/// has no TOSEC list for the C64 or the Amiga. Kept as lists/tosec-pack/<name>.tsv and looked up
+/// as `tosec`, beside the libretro copy that `update` keeps and removes.
+pub const PACK: &str = "tosec-pack";
+pub const PACK_HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every dump in TOSEC's own DATs: {path}\n";
+/// The name every TOSEC DAT of a system starts with. "Apple II - " leaves out the IIGS's.
+pub const TOSEC_NAMES: [(&str, &str); 4] =
+    [("c64", "Commodore C64 - "), ("amiga", "Commodore Amiga - "), ("zx", "Sinclair ZX Spectrum - "), ("apple2", "Apple II - ")];
 /// The list of a system that names its programs (System.programs_dat).
 pub const PROGRAMS: &str = "libretro-dos";
 pub const PROGRAM_HEADER: &str = "# Picture Disc dump list, format 1: the crc32:size of every program in libretro-database's dat/{path}\n";
@@ -218,6 +226,54 @@ pub fn programs(work: &Path, name: &str, get: Get, log: &mut dyn FnMut(String)) 
     Ok("fetched")
 }
 
+/// Every .dat file under a folder, by its path, sorted.
+fn dat_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            dat_files(&p, out)?;
+        } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dat")) {
+            out.push(p);
+        }
+    }
+    out.sort();
+    Ok(())
+}
+
+/// Keep the sha1s of TOSEC's own DATs under `dir` for these systems (default every one TOSEC_NAMES
+/// has), one kept list a system under its first list's name. A system none of whose DATs is there
+/// keeps what it had. Returns (system, DATs read, sha1s kept) for each system written.
+pub fn read_pack(work: &Path, dir: &Path, system_ids: &[String]) -> std::io::Result<Vec<(&'static str, usize, usize)>> {
+    let mut files = Vec::new();
+    dat_files(dir, &mut files)?;
+    let mut done = Vec::new();
+    for (id, prefix) in TOSEC_NAMES {
+        if !system_ids.is_empty() && !system_ids.iter().any(|s| s == id) {
+            continue;
+        }
+        let Some(system) = systems::get(id) else { continue };
+        let mine: Vec<&PathBuf> = files.iter().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix))).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let mut keys = BTreeSet::new();
+        let mut names = Vec::new();
+        for p in &mine {
+            let data = std::fs::read(p)?;
+            keys.extend(crate::dat::xml_sha1s(&data));
+            keys.extend(crate::dat::sha1s(&data));
+            names.push(p.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        }
+        let keys: Vec<String> = keys.into_iter().collect();
+        // The DATs' names carry TOSEC's release of each: their hash says when the pack moved.
+        let blob = blob_sha(names.join("\n").as_bytes());
+        let source = format!("{} DATs named \"{}...\"", mine.len(), prefix.trim_end_matches(" - "));
+        write(&kept(work, PACK, system.lists[0]), &source, &blob, &keys, PACK_HEADER)?;
+        done.push((id, mine.len(), keys.len()));
+    }
+    Ok(done)
+}
+
 /// Bring the kept lists of these systems (default all) up to libretro-database's. Returns
 /// {"fetched": [...], "same": [...], "gone": [...]}, paths as <list>/<name>, or
 /// an error when GitHub can't be read; what was kept stays.
@@ -304,10 +360,16 @@ impl Lists {
             if let Some(system) = systems::get(system_id) {
                 let mut wanted: Vec<(&'static str, &str)> =
                     if system.programs_dat.is_empty() { Vec::new() } else { vec![(PROGRAMS, system.programs_dat)] };
-                // later lists first, so the first list's name wins
-                wanted.extend(LISTS.iter().rev().flat_map(|l| system.lists.iter().map(move |n| (*l, *n))));
-                for (list, name) in wanted {
-                    let Ok(text) = std::fs::read_to_string(kept(&self.work, list, name)) else { continue };
+                // later lists first, so the first list's name wins; TOSEC's own pack counts as tosec
+                for l in LISTS.iter().rev() {
+                    if *l == "tosec" {
+                        wanted.extend(system.lists.iter().map(|n| (PACK, *n)));
+                    }
+                    wanted.extend(system.lists.iter().map(|n| (*l, *n)));
+                }
+                for (folder, name) in wanted {
+                    let Ok(text) = std::fs::read_to_string(kept(&self.work, folder, name)) else { continue };
+                    let list = if folder == PACK { "tosec" } else { folder };
                     for line in text.lines() {
                         if !line.is_empty() && !line.starts_with('#') {
                             table.insert(line.to_string(), list);
@@ -363,6 +425,31 @@ mod tests {
         assert_eq!(lists.lookup("nes", &a, Some(&b), &[]), Some("no-intro"));
         assert_eq!(lists.lookup("nes", &c, None, &[]), None);
         assert!(!lists.read("gb"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tosec_pack() {
+        let dir = std::env::temp_dir().join(format!("pd-pack-{}", std::process::id()));
+        let (work, pack) = (dir.join("work"), dir.join("pack/TOSEC"));
+        std::fs::create_dir_all(&pack).unwrap();
+        let rom = |sha: &str| format!("<game name=\"g\">\n\t\t<rom name=\"g.d64\" size=\"1\" crc=\"0\" sha1=\"{sha}\"/>\n\t</game>\n");
+        let (a, b, c) = ("a".repeat(40), "B".repeat(40), "c".repeat(40));
+        std::fs::write(pack.join("Commodore C64 - Games - [D64] (TOSEC-v2025-01-03_CM).dat"), rom(&a) + &rom(&b)).unwrap();
+        std::fs::write(pack.join("Commodore C64 - Demos - [PRG] (TOSEC-v2024-01-01_CM).dat"), rom(&a)).unwrap();
+        std::fs::write(pack.join("Commodore C128 - Games - [D64] (TOSEC-v2025-01-03_CM).dat"), rom(&c)).unwrap();
+        let done = read_pack(&work, &dir.join("pack"), &[]).unwrap();
+        assert_eq!(done, vec![("c64", 2, 2)]);
+        let c64 = systems::get("c64").unwrap();
+        assert_eq!(read_keys(&kept(&work, PACK, c64.lists[0])).unwrap().into_iter().collect::<Vec<_>>(), vec![a.clone(), b.to_lowercase()]);
+        let mut lists = Lists::new(&work);
+        assert_eq!(lists.lookup("c64", &a, None, &[]), Some("tosec"));
+        assert_eq!(lists.lookup("c64", &c, None, &[]), None);
+        // No-Intro still comes first
+        write(&kept(&work, "no-intro", c64.lists[0]), "x", "1", std::slice::from_ref(&a), HEADER).unwrap();
+        assert_eq!(Lists::new(&work).lookup("c64", &a, None, &[]), Some("no-intro"));
+        // a system with no DAT in the pack keeps what it had
+        assert!(read_pack(&work, &dir.join("pack"), &["zx".to_string()]).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -87,6 +87,20 @@ pub fn sha1s(dat: &[u8]) -> Vec<String> {
     sha1_matches(dat).into_iter().map(|s| s.to_lowercase()).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+/// Every rom sha1 a Logiqx XML DAT gives (TOSEC's own, `sha1="..."`), lower case, sorted, once each.
+pub fn xml_sha1s(dat: &[u8]) -> Vec<String> {
+    every(dat, b"sha1=\"", true, |i| {
+        let j = i + 6;
+        let hex = dat.get(j..j + 40)?;
+        (hex.iter().all(u8::is_ascii_hexdigit) && dat.get(j + 40) == Some(&b'"'))
+            .then(|| (j + 41, String::from_utf8_lossy(hex).to_lowercase()))
+    })
+    .into_iter()
+    .collect::<BTreeSet<_>>()
+    .into_iter()
+    .collect()
+}
+
 /// The sha1s of an entry's body, lower case, in order (takedowns::games).
 pub fn sha1s_in_order(body: &[u8]) -> Vec<String> {
     sha1_matches(body).into_iter().map(|s| s.to_lowercase()).collect()

@@ -629,6 +629,7 @@ it is.
 | No-Intro | Cartridges, handhelds, some computers | libretro-database `metadat/no-intro/` | C64 3,512 files (tape, cartridge, disk), Amiga 3,142 |
 | Redump | Discs | `metadat/redump/` | |
 | TOSEC | Computers, older consoles | `metadat/tosec/` | ZX Spectrum 70,447, Apple II 9,227; no C64 file there |
+| TOSEC's own DATs (`tosec-pack`, counted as tosec) | C64, Amiga, ZX Spectrum, Apple II | tosecdev.org's pack, unzipped, read by `lists tosec` | C64 558,666 sha1s in 410 DATs, Amiga 97,768, ZX Spectrum 104,826, Apple II 29,780 (2026-12-24) |
 | MAME | Arcade | MAME's `-listxml`, as Liner Notes reads it | |
 | libretro homebrew | Homebrew | `metadat/homebrew/` | |
 | libretro DOS (`libretro-dos`) | DOS, by a game's main program's CRC32 and size | `dat/DOS.dat` | 21,385 programs (2026-12-16) |
@@ -646,9 +647,39 @@ it is.
   does, and the shared corrections list already works this way.
 - **C64 is the gap that matters most** (12,858 games with no picture on
   rime, snapshot) and its lists are thinnest: No-Intro's 3,512 files, and
-  libretro-database carries no TOSEC C64 list. How many of rime's C64 files
-  are listed is unknown until phase 10 hashes them. If few are, reading
-  TOSEC's own C64 DATs from tosecdev.org is the next step (left open).
+  libretro-database carries no TOSEC C64 list. Hashed in phase 10, none of
+  rime's 13,065 C64 files is in No-Intro's list (it looks like an old scene
+  collection).
+- **Identified, not only listed (owner, 2026-12-17, Waybill 881f9845).** A
+  frame may be published when its dump is identified (we know which game it
+  is) and the owner has reviewed it. The owner's review of every frame keeps
+  out hacks, bad copies and crack intros, so a list's job here is naming
+  the game. No ROMs are fetched to get listed copies.
+- **TOSEC's own DATs name most computer files.** `picture-disc lists tosec
+  DIR` reads tosecdev.org's pack, unzipped (the `.zip` Liner Notes reads as
+  `LINER_NOTES_DATS`), keeping the sha1s of every DAT whose name starts with
+  a system's TOSEC name (`lists::TOSEC_NAMES`) in
+  `lists/tosec-pack/<list name>.tsv`. A dump found there counts as `tosec`,
+  ranked as libretro's TOSEC copy, so publish needs no other gate and the
+  index says `tosec`. `lists update` never touches that folder; run `lists
+  tosec` again when a new pack comes out. Every category counts: games,
+  demos, collection disks and compilations each name what is on them, and
+  review keeps the rest out. Measured 2026-12-24 with the pack
+  TOSEC-v2025-03-13 on rime's library:
+
+  | System | Library files | Listed before | Named by the pack | Listed with it |
+  |---|---|---|---|---|
+  | C64 | 13,065 | 0 | 11,832 | 11,832 (91%) |
+  | Amiga | 4,206 | 0 | 4,115 | 4,115 (98%) |
+  | Apple II | 1,979 | 0 | 1,904 | 1,904 (96%) |
+  | ZX Spectrum | 28,574 | 14,323 | 14,620 | 14,620 (51%) |
+
+  Liner Notes' own reading of the same pack (its `linernotes/tosec.py`,
+  2026-12-17) found 11,738 of 13,027 C64 files then, and names each file's
+  game for the pressing. GameBase64 is out: gb64.com allows its data to be
+  used elsewhere only with written permission. Left: matching the rest by
+  title against Liner Notes' catalogue, and showing on the review page
+  which game a dump was taken for, so a wrong match is caught there.
 
 ## 10. The frames dataset
 

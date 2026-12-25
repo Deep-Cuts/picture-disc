@@ -64,7 +64,7 @@ folder.
 
 | Why | Rule |
 |---|---|
-| `unlisted` | No public dump list names its dump (design section 9) |
+| `unlisted` | No public dump list names its dump, TOSEC's own DATs (`lists tosec`) included (design section 9) |
 | `withdrawn` | Masters' takedown log covers its dump (by its sha1, its headerless sha1 or, for DOS, a program that starts it) or the take |
 | `verdict` | Marked bad, or its kind marked none |
 | `unreviewed` | Nobody marked it ok or best: every take is looked at before it goes in |

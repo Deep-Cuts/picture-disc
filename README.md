@@ -40,6 +40,7 @@ To capture a whole library folder:
 
 ```
 ./picture-disc lists update          # which dumps the public lists name (sha1s only)
+./picture-disc lists tosec DIR       # and TOSEC's own DATs, for the computers libretro has none of
 ./picture-disc scan DIR              # what's there, listed or not, captured or missing
 ./picture-disc batch DIR --jobs 4    # capture what's missing; stop and start it again any time
 ./picture-disc cost                  # what the captures cost so far

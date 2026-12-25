@@ -71,6 +71,19 @@ enum ListsCmd {
         #[arg(long)]
         work: Option<PathBuf>,
     },
+    /// keep the sha1s of TOSEC's own DATs (tosecdev.org's pack, unzipped) for the computers
+    /// libretro-database has no TOSEC list for; they count as tosec
+    Tosec {
+        /// folder of TOSEC .dat files, searched all the way down
+        #[arg(value_name = "DIR")]
+        folder: PathBuf,
+        /// only these (repeatable)
+        #[arg(long, value_parser = system_names())]
+        system: Vec<String>,
+        /// work folder (or PICTURE_DISC_WORK)
+        #[arg(long)]
+        work: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -777,6 +790,26 @@ fn cmd_lists(system: &[String], work: Option<&Path>) -> i32 {
         }
         Err(e) => {
             eprintln!("lists: can't read libretro-database: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_tosec(folder: &Path, system: &[String], work: Option<&Path>) -> i32 {
+    let work = work_folder(work);
+    match lists::read_pack(&work, folder, system) {
+        Ok(done) if done.is_empty() => {
+            eprintln!("lists tosec: no TOSEC DAT of these systems under {}", folder.display());
+            1
+        }
+        Ok(done) => {
+            for (id, dats, keys) in done {
+                println!("{}/{id}: {dats} DATs, {} sha1s", lists::PACK, commas(keys as u64));
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("lists tosec: {}: {}", folder.display(), crate::library::strerror(&e));
             1
         }
     }
@@ -1573,6 +1606,7 @@ pub fn main() -> i32 {
         Cmd::Capture(a) => cmd_capture(a),
         Cmd::Verify(a) => cmd_verify(a),
         Cmd::Lists(ListsCmd::Update { system, work }) => cmd_lists(&system, work.as_deref()),
+        Cmd::Lists(ListsCmd::Tosec { folder, system, work }) => cmd_tosec(&folder, &system, work.as_deref()),
         Cmd::Scan(a) => cmd_scan(a),
         Cmd::Batch(a) => cmd_batch(a),
         Cmd::Cost(a) => cmd_cost(a),
