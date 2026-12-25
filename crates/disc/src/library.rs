@@ -738,7 +738,14 @@ fn side_mark_at(s: &[char], i: usize) -> Option<(usize, u32)> {
 pub fn side_of(name: &str) -> Option<(String, u32)> {
     let base = Path::new(name).file_name().map_or(name.to_string(), |b| b.to_string_lossy().into_owned());
     let ext = suffix(&base);
-    let stem: Vec<char> = base[..base.len() - ext.len()].chars().collect();
+    let mut stem: Vec<char> = base[..base.len() - ext.len()].chars().collect();
+    // An Amiga's disks are named "Game_Disk1.adf": there an underscore parts words, where on
+    // other machines it joins the mark to the word before it.
+    if ext.eq_ignore_ascii_case(".adf") || ext.eq_ignore_ascii_case(".adz") {
+        for c in stem.iter_mut().filter(|c| **c == '_') {
+            *c = ' ';
+        }
+    }
     // re.finditer: the leftmost match, then on from its end (an empty match is impossible)
     let mut marks = Vec::new();
     let mut i = 0;
@@ -828,6 +835,10 @@ mod tests {
             ("Star Ranger-disk.t64", None),
             ("Street Rod 1.d64", None),
             ("Disk 2 -.d64", None),
+            ("18th_Hole_Disk2.adf", Some(("18th hole", 2))),
+            ("Altered Destiny_Disk1.adf", Some(("altered destiny", 1))),
+            ("Some_Game_Disk3.ADZ", Some(("some game", 3))),
+            ("Game_Disk_1.adf", Some(("game", 1))),
         ];
         for (name, want) in cases {
             assert_eq!(side_of(name), want.map(|(t, n)| (t.to_string(), n)), "{name}");
