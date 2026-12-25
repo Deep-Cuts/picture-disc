@@ -267,6 +267,14 @@ whole states, 120 s walks): 27,212 runs of 19,973 dumps, 19,971 reports
   script pinning `fuse_machine` (or another fix); the 128K ones among them
   aren't told apart in the reports, since the recipe keeps the option's
   value (48K), not the machine Fuse switched to.
+- **Re-run of the 57 failures (Waybill bde5ad2e, 2026-12-24):** the 61 entries
+  (57 unique sha1s) from `by-game-zx` were batched again on rime at 4 jobs:
+  4 now capture both a title and gameplay (`Nigel Mansell's Grand Prix` Erbe
+  at 81.3 s and Martech at 143.9 s, `Prince of Persia (ru)` at 45.9 s, and
+  `Shadow Warriors` at 36.2 s), 1 still crashes Fuse with `SIGSEGV`
+  (`Slubberdegullion (2009)(Cronosoft [2])[Demo].z80`, `09e89f59e8f6`), and
+  52 custom/turbo-loader tapes still hit `SIGXCPU` (0.2% of the library,
+  ruled not worth further Fuse patches).
 
 ## Tests
 
