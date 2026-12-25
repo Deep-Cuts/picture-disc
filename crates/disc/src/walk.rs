@@ -1410,13 +1410,18 @@ pub fn walk_again(work: &Path, first: Value, path: &Path, out: &Path, seconds: f
     let opts = crate::json::object(rules.retry.iter().map(|(k, _)| {
         (k.clone(), other.get("recipe").and_then(|r| r.get("options")).and_then(|o| o.get(k)).cloned().unwrap_or(Value::Null))
     }));
-    let note = json!({
+    let mut note = json!({
         "ok": other["ok"] == true,
         "ran": ow.get("ran").cloned().unwrap_or(Value::Null),
         "stuck": ow.get("stuck").cloned().unwrap_or(Value::Null),
         "took": further(&other).1,
         "options": opts,
     });
+    if other["ok"] != true {
+        // Why the walk not kept failed: a crash or a limit leaves no walk to say it.
+        note["error"] = other.get("error").cloned().unwrap_or(Value::Null);
+        note["detail"] = other.get("detail").cloned().unwrap_or(Value::Null);
+    }
     keep["walk"]["other"] = note;
     // What the walk not kept cost, beside the kept one's own.
     if other["cpu"].is_object() && keep["cpu"].is_object() {

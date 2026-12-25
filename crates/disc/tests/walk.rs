@@ -821,6 +821,19 @@ fn test_a_stuck_disk_is_walked_again_on_a_true_drive() {
 }
 
 #[test]
+fn test_a_failed_walk_again_keeps_its_error() {
+    let work = scratch("failed");
+    let calls = Calls::default();
+    let failed = json!({"ok": false, "error": "crashed", "detail": "child ended by SIGSEGV"});
+    let kept = again(&work, report(true, 2), "game.d64", failed, &calls);
+    assert_eq!(kept["walk"]["stuck"], true); // the first is kept
+    assert_eq!(kept["walk"]["other"]["ok"], false);
+    assert_eq!(kept["walk"]["other"]["error"], "crashed");
+    assert_eq!(kept["walk"]["other"]["detail"], "child ended by SIGSEGV");
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
 fn test_a_tie_keeps_the_first_and_its_frames() {
     let work = scratch("tie");
     let calls = Calls::default();
