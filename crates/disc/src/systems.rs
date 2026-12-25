@@ -40,6 +40,9 @@ pub struct System {
     pub cells: usize,
     /// Play may hold still waiting for a key (probe::first_play's still).
     pub waits: bool,
+    /// Its picture is dithered afresh every frame, so samples are compared past the noise
+    /// (pixels::DITHER, pixels::undither).
+    pub dithered: bool,
     /// A state saved before the first frame restores; else samples wait for one.
     pub boot_state: bool,
     /// The name the core is told the dump has, when it is always one (dos.rs's zip).
@@ -193,6 +196,7 @@ const BASE: System = System {
     inner: None,
     cells: 0,
     waits: false,
+    dithered: false,
     boot_state: true,
     content: None,
     halve: 0,
@@ -803,6 +807,8 @@ const ALL: [System; 26] = [
         // retro_serialize refuses while the core is still initializing, before its first frame:
         // samples before the first state can't be made again (Banjo-Kazooie, 2026-12-23).
         boot_state: false,
+        // Angrylion's dither and gamma dither change from one frame to the next (docs/n64.md).
+        dithered: true,
         // A state is 16.8 MB (the 8 MB of RDRAM and more), one a second of each line: 4 GB ran
         // out in a long search.
         memory_mb: 8192,

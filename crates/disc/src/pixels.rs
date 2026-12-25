@@ -16,7 +16,10 @@ use flate2::write::ZlibEncoder;
 use flate2::{Compression, Crc};
 use sha2::{Digest, Sha256};
 
+mod dither;
+
 pub use crate::rotate::{decode_png, rotate, rotate_png};
+pub use dither::{settled_signature, undither, DITHER};
 
 use crate::json::round;
 use retro::{Frame, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};

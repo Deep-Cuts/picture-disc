@@ -401,7 +401,8 @@ two titles and four gameplay takes (section 7, phase 4).
 
 - **Measures** on samples every 6th frame, on a grid of every second pixel:
   `bg` (share of the most common colour), `detail` (neighbouring cells that
-  differ), `colours`, `diff` (cells changed since the last sample).
+  differ), `colours`, `diff` (cells changed since the last sample; past the noise of
+  a dithered system, [n64.md](n64.md)).
 - **Screens are compared by a signature:** the colour at every 4th pixel
   each way, starting 2 pixels in (NES 64x60, GB 40x36, C64 96x68), its
   colours numbered in the order the run meets them. Starting half a step in

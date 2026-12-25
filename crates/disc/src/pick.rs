@@ -463,7 +463,7 @@ impl<M: Machine> Session<M> {
 
     fn sig_of(&mut self, px: &[u32]) -> Vec<u32> {
         let (w, h) = self.size.expect("measured");
-        pixels::signature(px, w, h, &mut self.palette, SIG)
+        pixels::settled_signature(px, w, h, &mut self.palette, self.system.dithered)
     }
 
     fn sig(&mut self) -> Result<Vec<u32>, Error> {
@@ -563,12 +563,11 @@ impl<M: Machine> Session<M> {
                 if let Some(read) = read {
                     let whole = read.map_err(Error::Other)?;
                     self.size = Some((self.sampler.width, self.sampler.height));
-                    let mut grid = Grid::default();
-                    let m = self.sampler.measure(line.prev.as_deref(), cells, &mut grid);
+                    let (m, grid, drawn) = self.measure(line.prev.as_deref(), cells);
                     let mut sig = Vec::new();
                     pixels::grid_signature(&grid, &mut self.palette, &mut sig);
                     let grid = Rc::new(grid);
-                    line.prev = Some(grid.clone());
+                    line.prev = Some(drawn.map_or_else(|| grid.clone(), Rc::new));
                     let samples = Rc::make_mut(&mut line.samples);
                     line.index.insert(f, samples.len());
                     samples.push(Sample { frame: f, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig });
@@ -625,9 +624,8 @@ impl<M: Machine> Session<M> {
         let s = self.screen(false)?;
         let sig = self.sig_of(&s.px);
         self.sampler.px = s.px;
-        let mut grid = Grid::default();
-        let m = self.sampler.measure(None, self.system.cells, &mut grid);
-        new.prev = Some(Rc::new(grid));
+        let (m, grid, drawn) = self.measure(None, self.system.cells);
+        new.prev = Some(Rc::new(drawn.unwrap_or(grid)));
         new.index.insert(frame, 0);
         new.samples = Rc::new(vec![Sample { frame, bg: m.bg, detail: m.detail, colours: m.colours, diff: m.diff, sig }]);
         Ok(new)
@@ -789,7 +787,7 @@ impl<M: Machine> Session<M> {
                     sigs.push(self.sig()?);
                 }
             }
-            if screens[0].data == screens[1].data {
+            if self.same_shots(&screens[0], &screens[1])? {
                 continue;
             }
             if !number && zx {
@@ -1237,6 +1235,7 @@ fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
 
 mod advance;
 mod decide;
+mod dither;
 pub(crate) use decide::sparse;
 pub use decide::*;
 

@@ -743,7 +743,7 @@ pub(crate) fn png_signature(path: &Path, system: &System, palette: &mut Palette)
             sub.push(px[row + view.x0 + x * view.every]);
         }
     }
-    Some(pixels::signature(&sub, view.width, view.height, palette, pixels::SIG))
+    Some(pixels::settled_signature(&sub, view.width, view.height, palette, system.dithered))
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
