@@ -64,7 +64,7 @@ folder.
 
 | Why | Rule |
 |---|---|
-| `unlisted` | No public dump list names its dump, TOSEC's own DATs (`lists tosec`) included (design section 9) |
+| `unidentified` | Neither a public dump list (TOSEC's own DATs via `lists tosec` included) nor a `game` row in `games/<system>.tsv` (`title-match`) names its dump (design section 9) |
 | `withdrawn` | Masters' takedown log covers its dump (by its sha1, its headerless sha1 or, for DOS, a program that starts it) or the take |
 | `verdict` | Marked bad, or its kind marked none |
 | `unreviewed` | Nobody marked it ok or best: every take is looked at before it goes in |
@@ -83,7 +83,11 @@ the capture's own for a take on its main line (the played line, a walk's, a
 script's), or the same recipe with the presses of the line the take was found
 on: none on the untouched boot, Start from the title on the line Start led to.
 The manifest names it by id; the recipe itself stays in the work folder's
-report (or `contributed/`).
+report (or `contributed/`). A dump identified only by `games/<system>.tsv`
+carries `list` = `title-match` in the existing 14-column manifest (compatible
+with Liner Notes' `press check-masters`), and the review sheet and gallery show
+its source badge and original filename beside the matched game name so a wrong
+match can be marked out during review.
 
 ## A folder for your own Liner Notes
 

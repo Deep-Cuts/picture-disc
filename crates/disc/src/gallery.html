@@ -45,6 +45,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .head h2 { margin: 0; font: 600 18px var(--serif); overflow-wrap: anywhere; }
 .tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .tag.finished { color: var(--good); } .tag.pending { color: var(--warn); } .tag.blocked { color: var(--dim); } .tag.unchecked { color: var(--faint); } .tag.adult { color: var(--adult); }
+.tag.idsrc { color: var(--faint); text-transform: uppercase; font-size: 11px; }
+.tag.idsrc.title-match { color: var(--accent); }
+.tag.idsrc.unidentified { color: var(--adult); }
 .why { color: var(--dim); font-size: 13px; }
 .sys { color: var(--faint); font-size: 12px; font-family: ui-monospace, monospace; }
 .pics { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: var(--gap); }
@@ -212,6 +215,7 @@ function tags(g) {
     g.w && h("span", {class: "tag blocked", title: g.w[1]}, g.w[0]),
     g.nt && !g.w && h("span", {class: "tag pending"}, g.t.length ? "Title: wants a better one" : "Needs a title"),
     g.ng && !g.w && h("span", {class: "tag pending"}, g.p.length ? "Gameplay: wants better" : "Needs gameplay"),
+    g.l && h("span", {class: `tag idsrc ${g.l}`}, g.l),
     g.a && h("span", {class: "tag adult"}, "Adult"),
   ];
 }
@@ -297,7 +301,7 @@ function render() {
   // A missing title or gameplay is said in the tags, and the pictures it has take its room.
   if (!pics.length) add(h("div", {class: "cell missing"}, "No pictures yet"), null);
   gameEl.replaceChildren(
-    h("div", {class: "head"}, h("h2", {}, g.n), ...tags(g), g.w && h("span", {class: "why"}, g.w[1]),
+    h("div", {class: "head"}, h("h2", {}, g.n), ...tags(g), g.f && h("span", {class: "sys"}, `(${g.f})`), g.w && h("span", {class: "why"}, g.w[1]),
       h("span", {class: "sys"}, `${g.s} · ${g.h.slice(0, 12)}`)),
     box);
   drawn = {cells, g, box};

@@ -49,6 +49,11 @@ main { padding: 6px 28px 120px; }
 .dump.done .state { border-color: var(--good); background: var(--good); }
 .head h2 { margin: 0; font: 600 19px var(--serif); letter-spacing: .005em; }
 .head .id { font: 12px var(--mono); color: var(--faint); }
+.head .idsrc { font: 600 10px/1 var(--sans); letter-spacing: .04em; text-transform: uppercase; padding: 3px 8px;
+               border-radius: 999px; border: 1px solid var(--line2); color: var(--dim); align-self: center; }
+.head .idsrc.title-match { color: var(--accent); border-color: var(--accent); }
+.head .idsrc.unidentified { color: var(--bad); border-color: var(--bad); }
+.head .file { font: 12px var(--mono); color: var(--dim); }
 .head .all { margin-left: auto; }
 .head .adult-btn { flex: none; padding: 3px 11px; font-size: 12px; align-self: center; }
 .adult-btn[aria-pressed="true"] { color: #fff5ec; border-color: #e07b5f; background: #c8563a; font-weight: 600; }

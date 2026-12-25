@@ -413,8 +413,21 @@ impl Site {
         let (_, rotate) = self.cache.rotate(&self.work)?;
         let complete = &complete::set(&self.work);
         let reasons = &reasons::by_game(&self.work);
+        let keys: BTreeSet<(String, String)> = games.iter().map(|(r, _)| (r.system.clone(), r.sha1.clone())).collect();
+        let idents = &sheet::identify_dumps(&self.work, &keys);
         let (marks, suggestions) = (&v.by_sys, &s.by_sys);
-        Ok(gallery::html(&gallery::Shown { title, games, marks, suggestions, adult: &adult, rotate: &rotate, complete, reasons, list }))
+        Ok(gallery::html(&gallery::Shown {
+            title,
+            games,
+            marks,
+            suggestions,
+            adult: &adult,
+            rotate: &rotate,
+            complete,
+            reasons,
+            idents,
+            list,
+        }))
     }
 
     fn page(&self, system: &str, query: &str, accept_gzip: bool) -> Result<HttpReply, String> {

@@ -800,7 +800,7 @@ fn test_a_dos_game_named_by_its_program() {
         w.manifest("dos").into_iter().map(|r| (r["sha1"].clone(), r["list"].clone())).collect::<Vec<_>>(),
         [(named, "libretro-dos".to_string())]
     );
-    assert!(refused(&p, ["dos", &other, "*", "*", "unlisted"]));
+    assert!(refused(&p, ["dos", &other, "*", "*", "unidentified"]));
 }
 
 #[test]
@@ -855,7 +855,7 @@ fn test_refuses_what_may_not_go_in() {
     let p = w.publish().unwrap();
     let why: HashMap<(String, String), String> = p.refused.iter().map(|r| ((r[1].clone(), r[3].clone()), r[4].clone())).collect();
     let is = |sha1: &str, take: &str, reason: &str| assert_eq!(why[&(sha1.to_string(), take.to_string())], reason, "{sha1} {take}");
-    is(&ee, "*", "unlisted");
+    is(&ee, "*", "unidentified");
     is(&ef, "*", "unpinned");
     is(&fa, &f["title1"], "no frame");
     is(&fb, &g["title1"], "credit");
@@ -1040,6 +1040,59 @@ fn test_masters_check_passes() {
     let done = check();
     assert!(!done.status.success());
     assert!(format!("{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr)).contains("withdrawn"));
+}
+
+#[test]
+fn test_title_match_publishes_and_sheet_shows_identification() {
+    let s = set("titlematch");
+    let w = &s.w;
+    let c1 = rep("c1", 20);
+    let c2 = rep("c2", 20);
+    let c3 = rep("c3", 20);
+    let d1 = w.dump("c64", &c1, &["title"], Dump::default());
+    let d2 = w.dump("c64", &c2, &["title"], Dump::default());
+    let d3 = w.dump("c64", &c3, &["title"], Dump::default());
+    w.ok("c64", &c1, "title", &d1["title1"]);
+    w.ok("c64", &c2, "title", &d2["title1"]);
+    w.ok("c64", &c3, "title", &d3["title1"]);
+    std::fs::create_dir_all(w.work.join("games")).unwrap();
+    std::fs::write(w.work.join("games").join("c64.tsv"), format!("game\tg1\t{c1}\tMatched Title\nother\tother\t{c2}\tCollection Disk\n"))
+        .unwrap();
+    w.listed("c64", "tosec", &[&c3]);
+    let p = w.publish().unwrap();
+    let rows: HashMap<String, String> = w.manifest("c64").into_iter().map(|r| (r["sha1"].clone(), r["list"].clone())).collect();
+    assert_eq!(rows.get(&c1).map(String::as_str), Some("title-match"));
+    assert_eq!(rows.get(&c3).map(String::as_str), Some("tosec"));
+    assert!(!rows.contains_key(&c2));
+    assert!(refused(&p, ["c64", &c2, "*", "*", "unidentified"]));
+
+    // The review sheet carries identification source and raw filename beside the matched name.
+    let mut picked = sheet::reports(&w.work, Some("c64"));
+    for r in &mut picked {
+        if r["sha1"] == c1 {
+            r["name"] = "bopnru.prg".into();
+        }
+    }
+    let page = sheet::data(&w.work, &w.work.join("sheet-c64.html"), &picked, &[], false);
+    let by_sha: HashMap<&str, &Value> = page["dumps"].as_array().unwrap().iter().map(|d| (d["sha1"].as_str().unwrap(), d)).collect();
+    assert_eq!(by_sha[c1.as_str()]["list"], "title-match");
+    assert_eq!(by_sha[c1.as_str()]["name"], "Matched Title");
+    assert_eq!(by_sha[c1.as_str()]["file"], "bopnru.prg");
+    assert_eq!(by_sha[c2.as_str()]["list"], "unidentified");
+    assert_eq!(by_sha[c3.as_str()]["list"], "tosec");
+
+    // Verify masters with list=title-match still passes Liner Notes' check-masters when available.
+    let liner = std::env::var_os("LINER_NOTES")
+        .map_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../liner-notes")), PathBuf::from);
+    if liner.join("linernotes").join("masters.py").is_file() {
+        let done = Command::new("python3")
+            .args(["-m", "linernotes", "press", "check-masters", w.repo.to_str().unwrap()])
+            .current_dir(&liner)
+            .env("LINER_NOTES_DATA", w.root.join("ln-data"))
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    }
 }
 
 // -- the takedown log ---------------------------------------------------------------------

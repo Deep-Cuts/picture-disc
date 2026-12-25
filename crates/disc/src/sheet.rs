@@ -678,6 +678,41 @@ fn keyed_rotate(entries: &[Rotate], shown: &BTreeSet<(&str, &str)>) -> Map<Strin
     out
 }
 
+/// Identification source and matched name for a dump from `lists/` and `games/<system>.tsv`.
+#[derive(Clone, Debug, Default)]
+pub struct Ident {
+    pub list: Option<&'static str>,
+    pub matched: Option<String>,
+}
+
+/// Look up identification metadata (`list` source and matched game name) for every dump in `keys`.
+pub fn identify_dumps(work: &Path, keys: &BTreeSet<(String, String)>) -> HashMap<(String, String), Ident> {
+    let mut kept = crate::lists::Lists::new(work);
+    let hashes = Hashes::new(work);
+    let bare = crate::publish::headerless(&hashes);
+    let progs = hashes.programs();
+    let no_progs = Vec::new();
+    let mut has_lists: HashMap<String, bool> = HashMap::new();
+    let mut known_by_sys: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut out = HashMap::new();
+    for (sid, sha1) in keys {
+        let listed = *has_lists.entry(sid.clone()).or_insert_with(|| kept.read(sid));
+        if !known_by_sys.contains_key(sid) {
+            known_by_sys.insert(sid.clone(), crate::games::known_names(work, sid).unwrap_or_default());
+        }
+        let known = &known_by_sys[sid];
+        let matched = known.get(sha1).cloned();
+        let programs = progs.get(sha1).unwrap_or(&no_progs);
+        let bare_sha1 = bare.get(sha1).map(String::as_str);
+        let src = kept.lookup(sid, sha1, bare_sha1, programs).or_else(|| matched.is_some().then_some("title-match"));
+        let list = src.or_else(|| (listed || !known.is_empty()).then_some("unidentified"));
+        if list.is_some() || matched.is_some() {
+            out.insert((sid.clone(), sha1.clone()), Ident { list, matched });
+        }
+    }
+    out
+}
+
 fn data_with(
     work: &Path,
     out: &Path,
@@ -688,6 +723,8 @@ fn data_with(
     sample: bool,
 ) -> Value {
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|r| (text(r, "system"), text(r, "sha1"))).collect();
+    let owned_keys: BTreeSet<(String, String)> = shown.iter().map(|(s, h)| ((*s).to_string(), (*h).to_string())).collect();
+    let idents = identify_dumps(work, &owned_keys);
     let root = resolve(work);
     let from = out.parent().unwrap_or(Path::new("/"));
     let mut dumps = Vec::new();
@@ -717,8 +754,22 @@ fn data_with(
             .chain(&sent)
             .map(|t| take(t, format!("{rel}/{}.png", text(t, "take")), frame_sizes.get(text(t, "take")).copied(), base))
             .collect();
-        dumps.push(json!({"system": r["system"], "sha1": r["sha1"], "name": r.get("name").filter(|n| truthy(Some(n))).cloned().unwrap_or("".into()),
-                          "w": base.0, "h": base.1, "fps": or("fps", 60.into()), "takes": takes}));
+        let sys = text(r, "system");
+        let sha = text(r, "sha1");
+        let raw_name = r.get("name").filter(|n| truthy(Some(n))).and_then(Value::as_str).unwrap_or("");
+        let orig_file = r.get("file").filter(|n| truthy(Some(n))).and_then(Value::as_str).unwrap_or(raw_name);
+        let ident = idents.get(&(sys.to_string(), sha.to_string()));
+        let matched = ident.and_then(|i| i.matched.as_deref());
+        let name = if matched.is_some() && orig_file == raw_name { matched.unwrap_or(raw_name) } else { raw_name };
+        let mut entry = json!({"system": r["system"], "sha1": r["sha1"], "name": name,
+                               "w": base.0, "h": base.1, "fps": or("fps", 60.into()), "takes": takes});
+        if let Some(list) = ident.and_then(|i| i.list) {
+            entry["list"] = list.into();
+        }
+        if matched.is_some() && !orig_file.is_empty() && orig_file != name {
+            entry["file"] = orig_file.into();
+        }
+        dumps.push(entry);
     }
     let systems: BTreeSet<&str> = dumps.iter().map(|d| d["system"].as_str().unwrap_or("")).collect();
     let marked = keyed(marks, &shown);
@@ -872,6 +923,10 @@ struct DumpOut<'a> {
     system: &'a str,
     sha1: &'a str,
     name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<&'a str>,
     w: u64,
     h: u64,
     fps: FpsOut<'a>,
@@ -944,6 +999,8 @@ pub fn html_slim(
     let root = resolve(work);
     let from = out.parent().unwrap_or(Path::new("/"));
     let shown: BTreeSet<(&str, &str)> = picked.iter().map(|(r, _)| (r.system.as_str(), r.sha1.as_str())).collect();
+    let owned_keys: BTreeSet<(String, String)> = shown.iter().map(|(s, h)| ((*s).to_string(), (*h).to_string())).collect();
+    let idents = identify_dumps(work, &owned_keys);
     let mut rels = Vec::with_capacity(picked.len());
     let mut dumps = Vec::with_capacity(picked.len());
     let mut systems: BTreeSet<&str> = BTreeSet::new();
@@ -997,10 +1054,16 @@ pub fn html_slim(
                 score: t.score,
             });
         }
+        let ident = idents.get(&(r.system.clone(), r.sha1.clone()));
+        let matched = ident.and_then(|i| i.matched.as_deref());
+        let name = name_override.or(matched).unwrap_or(&r.name);
+        let file = matched.filter(|_| !r.name.is_empty() && r.name != name).map(|_| r.name.as_str());
         dumps.push(DumpOut {
             system: &r.system,
             sha1: &r.sha1,
-            name: name_override.unwrap_or(&r.name),
+            name,
+            list: ident.and_then(|i| i.list),
+            file,
             w: base.0,
             h: base.1,
             fps: FpsOut(r.av_fps.as_ref()),

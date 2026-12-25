@@ -677,9 +677,17 @@ it is.
   Liner Notes' own reading of the same pack (its `linernotes/tosec.py`,
   2026-12-17) found 11,738 of 13,027 C64 files then, and names each file's
   game for the pressing. GameBase64 is out: gb64.com allows its data to be
-  used elsewhere only with written permission. Left: matching the rest by
-  title against Liner Notes' catalogue, and showing on the review page
-  which game a dump was taken for, so a wrong match is caught there.
+  used elsewhere only with written permission.
+- **Title-matched dumps (`title-match`) and the review gate.** A dump no list
+  names may still publish when a `game` row in `<work>/games/<system>.tsv`
+  (written by Liner Notes' title match) identifies it: `publish` refuses with
+  `unidentified` (formerly `unlisted`) only when neither a list nor a `game`
+  row names the dump, and writes `list` = `title-match` in the existing
+  14-column manifest so Liner Notes' `press check-masters` stays unchanged.
+  Both the contact sheet and the view-only gallery display each dump's
+  identification badge (`no-intro`, `tosec`, `title-match`, `unidentified`)
+  and the original filename beside the matched game name, so a wrong match
+  can be caught and marked out during review.
 
 ## 10. The frames dataset
 

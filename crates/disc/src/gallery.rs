@@ -158,6 +158,11 @@ struct GameOut<'a> {
     /// why a blocked game has no more to give: its code's name, then the game's own words
     #[serde(skip_serializing_if = "Option::is_none")]
     w: Option<(&'a str, &'a str)>,
+    /// identification source (no-intro, tosec, title-match, unidentified) and raw filename when renamed
+    #[serde(skip_serializing_if = "Option::is_none")]
+    l: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    f: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -180,6 +185,8 @@ pub struct Shown<'a> {
     pub complete: &'a BTreeSet<(String, String)>,
     /// why games have no more to give (reasons::by_game)
     pub reasons: &'a BTreeMap<(String, String), Reason>,
+    /// identification source and matched name per dump (sheet::identify_dumps)
+    pub idents: &'a HashMap<(String, String), crate::sheet::Ident>,
     /// the list it opens on: finished, pending, blocked, unchecked, adult or all
     pub list: &'a str,
 }
@@ -200,13 +207,19 @@ pub fn html(s: &Shown) -> String {
             let complete = s.complete.contains(&(r.system.clone(), r.sha1.clone()));
             let done = done(&p, complete);
             let reason = s.reasons.get(&(r.system.clone(), r.sha1.clone()));
+            let ident = s.idents.get(&(r.system.clone(), r.sha1.clone()));
+            let matched = ident.and_then(|i| i.matched.as_deref());
+            let shown_name = name.filter(|n| !n.is_empty()).or(matched).unwrap_or(&r.name);
+            let raw_file = matched.filter(|_| !r.name.is_empty() && r.name != shown_name).map(|_| r.name.as_str());
             let st = status(r, &mine, complete, reason.is_some());
             GameOut {
                 s: &r.system,
                 h: &r.sha1,
-                n: name.filter(|n| !n.is_empty()).unwrap_or(&r.name),
+                n: shown_name,
                 st,
                 w: reason.filter(|_| st == Status::Blocked).map(|x| (x.label(), x.why.as_str())),
+                l: ident.and_then(|i| i.list),
+                f: raw_file,
                 nt: p.need_title && !done,
                 ng: p.need_play && !done,
                 c: done,

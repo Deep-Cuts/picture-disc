@@ -491,6 +491,8 @@ function band(d, di) {
   const act = h("button", {type: "button", class: "chip-btn all", onclick: () => allGood(di)}, "All kept are good");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
+      d.list ? h("span", {class: `idsrc ${d.list}`}, d.list) : null,
+      d.file && d.file !== d.name ? h("span", {class: "file"}, `(${d.file})`) : null,
       h("span", {class: "id"}, `${d.system} · ${d.sha1.slice(0, 12)}`), rotateButton(d), adultBtn, act),
     h("div", {class: "kinds"}, kinds));
   paint(d);
@@ -845,6 +847,8 @@ function board(d, di) {
     onclick: (e) => { e.currentTarget.blur(); toggleAdult(d); }}, "Adult");
   d.el = h("section", {class: "dump", "data-i": di},
     h("div", {class: "head"}, h("span", {class: "state"}), h("h2", {}, d.name || d.sha1.slice(0, 12)),
+      d.list ? h("span", {class: `idsrc ${d.list}`}, d.list) : null,
+      d.file && d.file !== d.name ? h("span", {class: "file"}, `(${d.file})`) : null,
       h("span", {class: "id"}, `${d.system} \u00b7 ${d.sha1.slice(0, 12)}`),
       rotateButton(d),
       adultBtn,

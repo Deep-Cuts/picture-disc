@@ -35,7 +35,8 @@
 //! `<work>/refused.tsv` (never into masters) with why:
 //!
 //! ```text
-//! unlisted     no public dump list names its dump (design section 9)
+//! unidentified no dump list (No-Intro, Redump, TOSEC, homebrew, libretro-dos) or
+//!              title-match in games/<system>.tsv names its dump (design section 9)
 //! withdrawn    masters' takedown log covers its dump or the take (section 11)
 //! verdict      marked bad, or its kind marked none (section 8)
 //! unreviewed   nobody marked it ok or best: every take is looked at first
@@ -396,6 +397,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     pub_.read_withdrawn = log.is_some();
     let gone = Gone::new(log.as_deref().unwrap_or(&[]));
     let mut kept = Lists::new(work);
+    let mut known_by_sys: HashMap<String, HashMap<String, String>> = HashMap::new();
     let hashes = Hashes::new(work);
     let bare = headerless(&hashes);
     let progs = hashes.programs();
@@ -455,13 +457,16 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         let no_progs = Vec::new();
         let programs = progs.get(&sha1).unwrap_or(&no_progs);
         let bare_sha1 = bare.get(&sha1).map(String::as_str);
-        let lst = kept.lookup(&sid, &sha1, bare_sha1, programs);
+        if !known_by_sys.contains_key(&sid) {
+            known_by_sys.insert(sid.clone(), crate::games::known_names(work, &sid).map_err(Error::Value)?);
+        }
+        let lst = kept.lookup(&sid, &sha1, bare_sha1, programs).or_else(|| known_by_sys[&sid].contains_key(&sha1).then_some("title-match"));
         if excluded.contains(&sha1) {
             refuse(&mut pub_.refused, "*", "*", "excluded");
             continue;
         }
         if lst.is_none() && !own {
-            refuse(&mut pub_.refused, "*", "*", "unlisted");
+            refuse(&mut pub_.refused, "*", "*", "unidentified");
             continue;
         }
         if gone.dump(&sid, &[Some(&sha1), bare_sha1], programs) {

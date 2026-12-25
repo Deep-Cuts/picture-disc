@@ -121,6 +121,18 @@ fn both(report: &Value, marks: &Marks) -> bool {
     !more && kept(report, "title", marks) && kept(report, "snap", marks)
 }
 
+/// Map of `sha1 -> matched game name` for every `known` (`kind == "game"`) row in
+/// `<work>/games/<system>.tsv`. Empty when the file is absent.
+pub fn known_names(work: &Path, system: &str) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    if let Some(plays) = read_file(work, system)? {
+        for p in plays.into_iter().filter(|p| p.known) {
+            out.entry(p.sha1s[0].clone()).or_insert(p.name);
+        }
+    }
+    Ok(out)
+}
+
 /// Read a system's games list from `<work>/games/<system>.tsv`, if present.
 pub fn read_file(work: &Path, system: &str) -> Result<Option<Vec<Play>>, String> {
     let list = list_path(work, system);
@@ -249,6 +261,10 @@ pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String
             let show = if show.is_empty() { [0].into() } else { show };
             for i in show {
                 let mut r = copies[i].clone();
+                let orig = r["name"].as_str().unwrap_or("").to_string();
+                if !orig.is_empty() && orig != p.name {
+                    r["file"] = orig.into();
+                }
                 r["name"] = p.name.as_str().into();
                 out.push(r);
             }
