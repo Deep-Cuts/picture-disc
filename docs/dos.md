@@ -433,7 +433,17 @@ II peaks at 300 MB and Liquid War, with 11 MB states, at 240 to 320 MB. Takes ar
 library. The Rust build runs the same games at 17.8 s at the median against
 the Python build's 33.0 s that day, for the same reports and takes ([rust.md](rust.md)).
 Emeritus Pong passed the 120 s CPU limit in both on 2026-12-17 and keeps
-nothing now. The clicks and the reading of what a poke changed cost little: the six
+nothing now. Counting `Core::restore` revive frames in `Session::spent`
+(`68bfbd6`) explained why: on Zmiy (real mode), `effect` (15,466 frames),
+`look` (22,428 frames), and `search` (25,499 frames) account for 63,393 of
+74,457 total frames (213.92 s CPU on rime) because quitting to DOS forces
+repeated DOSBox Pure reset-and-revive loops. On Emeritus Pong, its unfixable
+CWSDPMI/DJGPP `__dpmi_yield` General Protection Fault drops back to the DOS
+prompt on every play start, and running those same reset-and-revive loops at
+protected-mode `cycles=auto` (`max`) speed still hits the 420 s `SIGXCPU` cap
+on rime (408 s wall) even with revive frames charged honestly against
+`explore`'s budget. Therefore Emeritus Pong keeps nothing within the DOS CPU
+limit (Waybill e5738626). The clicks and the reading of what a poke changed cost little: the six
 fixtures' runs took within 2 s of the CPU they did, and ZZT's 8 s less, as
 its play is found sooner.
 
