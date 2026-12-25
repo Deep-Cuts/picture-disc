@@ -506,23 +506,47 @@ built or measured:
 
 - **fceumm** already has a skip: `FCEUI_Emulate(&gfx, &sound, &ssize, skip)`
   (`src/fceu.c`, which skips the PPU's line rendering), and its libretro
-  port always passes 0 (`src/drivers/libretro/libretro.c`). Honouring the
-  call is a one-line change; whether sprite 0 hits and the mappers' scanline
-  counters come out the same on a skipped frame needs the same purity check.
-  It exposes the NES's 2 KB of RAM; the nametables and pattern tables (the
-  NES's "screen state") are not exposed.
+  port always passes 0 (`src/drivers/libretro/libretro.c`). At the pin,
+  however, `FCEUPPU_Loop(skip)` never reads its `skip` (`src/ppu.c:1253`,
+  read 2026-12-24; only `skip_7bit_overclocking` is checked): every line is
+  still rendered, so honouring the call through it saves only the palette
+  copy into the frontend's buffer (`retro_run_blit`), a few percent at most.
+  A real skip means patching the PPU, with the same purity check on sprite 0
+  hits and mapper scanline counters. Measured on 34 library dumps
+  (`titleset-before`, 2026-12-24): total CPU median 4.53 s (mean 20.87 s),
+  emulation 67.0% median (66.3% mean), non-emulation 1.40 s median (7.59 s
+  mean). It exposes the NES's 2 KB of RAM; the nametables and pattern tables
+  (the NES's "screen state") are not exposed.
 - **gambatte** draws each pixel into the frontend's buffer as the PPU runs
   (`gb.runFor(video_buf, ...)`), so skipping a frame means a PPU change;
-  small gain. It exposes RAM bank 0 only, not VRAM or OAM, which would be a
-  few lines to add (`RETRO_MEMORY_VIDEO_RAM`).
+  small gain. Measured (2026-12-24): GB (15 dumps, `titleset-before`) total
+  median 10.53 s (mean 10.88 s), emulation 76.2% median (76.3% mean); GBC
+  (390 dumps, `by-game-pads`) total median 1.65 s (mean 5.34 s), emulation
+  90.2% median (89.3% mean), non-emulation only 0.15 s median (0.65 s mean).
+  It exposes RAM bank 0 only, not VRAM or OAM, which would be a few lines to
+  add (`RETRO_MEMORY_VIDEO_RAM`), but there is no text walker on GB/GBC to
+  use it.
 - **Fuse** exposes no memory at all (`retro_get_memory_data` returns NULL).
   A Spectrum's screen is 6,912 bytes at $4000 plus the border colour, so
   exposing RAM (a few lines) gives the whole screen state, mid-frame border
-  and multicolour effects aside.
+  and multicolour effects aside. Measured on 399 dumps (`by-game-zx`,
+  2026-12-24): total median 3.59 s (mean 10.36 s), emulation 78.5% median
+  (75.3% mean), non-emulation 0.40 s median (3.65 s mean, mostly search).
+  Reading text/screens from RAM instead of pixels saves at most part of that
+  0.40 s median: not worth maintaining a Fuse patch when `0001` and `0002`
+  already keep the median dump at 4.1 s.
 - **DOSBox Pure** exposes no memory and runs its own frame skip
   (`DBP_NeedFrameSkip`, `render.frameskip`) on its own thread. Exposing the
   text-mode buffer (B800) and the video mode would let DOS's text be read
-  from memory; not measured.
+  from memory. Measured on 302 dumps (`library-dos`, 2026-12-24): total
+  median 18.26 s (mean 23.50 s), emulation 94.5% median (93.5% mean),
+  non-emulation only 1.06 s median (1.31 s mean). Reading B800 saves at most
+  a few percent: not worth a core patch.
+
+Conclusion (2026-12-24, Waybill da448e8c): none of the four cheap hooks
+justifies a core patch. FCEUmm's `skip` is a no-op at the pin, and on GBC,
+ZX and DOS emulation is 79 to 95% of CPU while non-emulation (pixel checks,
+text reads, PNG writes) is 0.15 to 1.06 s median.
 
 ## Keeping the patches and the GPL
 
