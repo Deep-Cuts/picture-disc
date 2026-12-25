@@ -274,7 +274,7 @@ make = ["make"]
 output = "mednafen_supafaust_libretro.so"
 
 [mgba]
-systems = ["gba"]
+systems = ["gba", "gb", "gbc"]
 repo = "https://github.com/libretro/mgba"
 commit = "0756cfb071bf1031b60777cfa02efa360a015c32"
 committed = "2026-12-08"
