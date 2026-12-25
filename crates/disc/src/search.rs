@@ -7,7 +7,7 @@
 //! `apply` adds the staged takes to the work folder's reports, unmarked, for someone to pick
 //! from, and writes each dump's formula (formula.rs).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -221,24 +221,6 @@ fn look(path: &Path, system: &System, palette: &mut Palette) -> Option<Look> {
     Some(Look(shifts.map(sig).collect()))
 }
 
-/// `new` in the colours of `old`: each of its colours becomes the one it most often lies on, each
-/// of those taken once. A C64C or an NTSC machine draws the same screen in other shades.
-fn recoloured(new: &[u32], old: &[u32]) -> Vec<u32> {
-    let mut pairs: BTreeMap<(u32, u32), usize> = BTreeMap::new();
-    for (&n, &o) in new.iter().zip(old) {
-        *pairs.entry((n, o)).or_default() += 1;
-    }
-    let mut pairs: Vec<((u32, u32), usize)> = pairs.into_iter().collect();
-    pairs.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
-    let (mut to, mut taken) = (HashMap::new(), BTreeSet::new());
-    for ((n, o), _) in pairs {
-        if !to.contains_key(&n) && taken.insert(o) {
-            to.insert(n, o);
-        }
-    }
-    new.iter().map(|n| to.get(n).copied().unwrap_or(u32::MAX - n)).collect()
-}
-
 /// The signatures of the pictures in a folder.
 fn pictures(folder: &Path, system: &System, palette: &mut Palette) -> Vec<Look> {
     std::fs::read_dir(folder)
@@ -255,7 +237,7 @@ fn pictures(folder: &Path, system: &System, palette: &mut Palette) -> Vec<Look> 
 fn new_to(new: &Look, refs: &[Look], recolour: bool) -> bool {
     refs.iter().filter_map(|r| r.0.first()).all(|old| {
         new.0.iter().all(|sig| {
-            takes::apart(sig, old) >= takes::VARIETY && (!recolour || takes::apart(&recoloured(sig, old), old) >= takes::VARIETY)
+            takes::apart(sig, old) >= takes::VARIETY && (!recolour || takes::apart(&takes::recoloured(sig, old), old) >= takes::VARIETY)
         })
     })
 }

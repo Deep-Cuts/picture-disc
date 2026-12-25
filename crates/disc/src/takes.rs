@@ -155,6 +155,32 @@ pub fn differ(a: &[u32], b: &[u32]) -> f64 {
     crate::pixels::ne_count(a, b) as f64 / a.len() as f64
 }
 
+/// `new` in the colours of `old`: each of its colours becomes the one it most often lies on, each
+/// of those taken once. A C64C or an NTSC machine draws the same screen in other shades, and a
+/// title that cycles its colours or fades is the same screen in other colours.
+pub fn recoloured(new: &[u32], old: &[u32]) -> Vec<u32> {
+    let mut pairs: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for (&n, &o) in new.iter().zip(old) {
+        *pairs.entry((n, o)).or_default() += 1;
+    }
+    let mut pairs: Vec<((u32, u32), usize)> = pairs.into_iter().collect();
+    pairs.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let (mut to, mut taken) = (std::collections::HashMap::new(), BTreeSet::new());
+    for ((n, o), _) in pairs {
+        if !to.contains_key(&n) && taken.insert(o) {
+            to.insert(n, o);
+        }
+    }
+    new.iter().map(|n| to.get(n).copied().unwrap_or(u32::MAX - n)).collect()
+}
+
+/// How far a sample is from the title, its colours left out: `apart` as it is and recoloured
+/// into the title's, the less. A title whose letters cycle colours (Castlevania III's) or that
+/// darkens before its story (Zelda's) is the title, not play.
+pub fn title_apart(sig: &[u32], title: &[u32]) -> f64 {
+    apart(sig, title).min(apart(&recoloured(sig, title), title))
+}
+
 /// The value most common across `parts`, a tie going to the one seen first (Python's
 /// `max(counts, key=counts.get)` over a dict filled in that order).
 fn most_common(parts: &[&[u32]]) -> u32 {
@@ -564,7 +590,7 @@ pub fn judged(
                 facts.insert("goes_on".into(), float(round(later.iter().filter(|n| moves(n)).count() as f64 / later.len() as f64, 4)));
             }
             if let Some(t) = title {
-                facts.insert("apart".into(), float(apart(&s.sig, &t.sig)));
+                facts.insert("apart".into(), float(title_apart(&s.sig, &t.sig)));
                 facts.insert("logo".into(), logo_share(&s.sig, &t.sig, cells).map_or(Value::Null, float));
             }
             rows.push((name, i, s, facts));
@@ -925,6 +951,16 @@ mod tests {
         let got: Vec<u64> = near(&samples, 5, 12).iter().map(|s| s.frame).collect();
         assert_eq!(got, vec![24, 30, 36, 42, 48]);
         assert_eq!(near(&samples, 0, 12).len(), 3);
+    }
+
+    #[test]
+    fn a_title_in_other_colours_is_the_title() {
+        let title = [0, 0, 1, 2, 2, 0, 3, 0];
+        let cycled = [0, 0, 2, 3, 3, 0, 1, 0]; // its letters' colours moved round
+        assert!(apart(&cycled, &title) >= APART);
+        assert_eq!(title_apart(&cycled, &title), 0.0);
+        let play = [1, 1, 0, 0, 2, 2, 3, 3];
+        assert!(title_apart(&play, &title) >= APART);
     }
 
     #[test]
