@@ -122,11 +122,12 @@ As of the first twelve games; the section above says which are mended.
   same screen a second later is 77% apart; Zelda's title darkens before its
   story. A shift-tolerant compare didn't help Castlevania III (65% at its
   best row shift): the colour cycling alone is most of it.
-  Fixed in `6c22008`/`213c66a`/`872eb24` (Waybill aa2d9b1f, 2026-12-24):
-  `title_apart` now compares one-to-one `recoloured` (dense IDs for extra
+  Fixed for Waybill aa2d9b1f (2026-12-24): on the untouched `boot` line,
+  `title_apart` compares one-to-one `recoloured` (dense IDs for extra
   colours) and guarded many-to-one `faded` (retaining at least
   `min(3, distinct)` colours), and `boot` checks exact-colour
-  `shifted_logo_share` against earlier kept `boot` titles. On the 50-game
+  `shifted_logo_share` against earlier kept `boot` titles; lines with input
+  keep exact `apart`. On the 50-game
   NES/GB/GBC `titleset` run on rime (50/50 captured, 0 failures, 12 games
   changed): Zelda's darkened title (`3639999e`) is now rejected as `title`,
   Bayou Billy (`d1848b92`) and Athena (`888a4e1b`) reject title-like attract

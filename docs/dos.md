@@ -434,7 +434,7 @@ library. The Rust build runs the same games at 17.8 s at the median against
 the Python build's 33.0 s that day, for the same reports and takes ([rust.md](rust.md)).
 Emeritus Pong passed the 120 s CPU limit in both on 2026-12-17 and keeps
 nothing now. Counting `Core::restore` revive frames in `Session::spent`
-(`68bfbd6`) explained why: on Zmiy (real mode), `effect` (15,466 frames),
+(Waybill e5738626) explained why: on Zmiy (real mode), `effect` (15,466 frames),
 `look` (22,428 frames), and `search` (25,499 frames) account for 63,393 of
 74,457 total frames (213.92 s CPU on rime) because quitting to DOS forces
 repeated DOSBox Pure reset-and-revive loops. On Emeritus Pong, its unfixable
