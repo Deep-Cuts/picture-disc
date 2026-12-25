@@ -126,9 +126,9 @@ way is tried until two have given new ones and there are enough of them. No titl
 still come through beside the play, so look at the staged pictures before marking any.
 
 Measured on ten games of each system that had no gameplay (2026-12-24), looking at every picture:
-real play for 6 GBA, 4 Mega Drive, 3 SNES and no Nintendo 64 games. On Nintendo 64 the ways do reach
-races and matches, but fast 3D changes more than half the screen from one sample to the next, which
-the rules take for a transition.
+real play for 6 GBA, 4 Mega Drive, 3 SNES and no Nintendo 64 games. On Nintendo 64 the ways did reach
+races and matches, but its picture is dithered afresh every frame, which the rules took for a transition
+([n64.md](n64.md), fixed 2026-12-25).
 
 ## Complete games
 

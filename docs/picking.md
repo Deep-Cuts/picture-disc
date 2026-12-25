@@ -114,6 +114,13 @@ known screen and a made-up render. CPU went
 up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
 4.8 s).
 
+## Changed 2026-12-25
+
+One rule changed, on the Nintendo 64 only ([n64.md](n64.md)): its picture is
+dithered afresh every frame, so its samples and the pad's answer are compared
+past that noise (`System.dithered`). Every other system is measured pixel for
+pixel, as before.
+
 ## Changed 2026-12-18
 
 From the pictures of the whole library
