@@ -59,7 +59,13 @@ pub struct Host {
     pub disks: Option<DiskControl>,
     /// Whether the host has the disk out (Core::run's swap).
     pub disks_out: bool,
+    /// Whether to take the core's memory map (Core::keep_maps).
+    pub keep_maps: bool,
 }
+
+/// The auxiliary RAM the core's memory map named: its address and length. Apart from the host's
+/// state, whose lock is held while a frame is read (Core::with_frame).
+pub static AUX: Mutex<Option<(usize, usize)>> = Mutex::new(None);
 
 static HOST: OnceLock<Mutex<Host>> = OnceLock::new();
 
@@ -208,6 +214,19 @@ unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
             h.disks_out = false;
         }
         ENV_SET_SERIALIZATION_QUIRKS => host().quirks = *(data as *const u64),
+        ENV_SET_MEMORY_MAPS => {
+            if !host().keep_maps {
+                return None;
+            }
+            let map = &*(data as *const MemoryMap);
+            if !map.descriptors.is_null() {
+                let all = std::slice::from_raw_parts(map.descriptors, map.num_descriptors as usize);
+                *AUX.lock().unwrap_or_else(|e| e.into_inner()) = all
+                    .iter()
+                    .find(|d| !d.ptr.is_null() && text(d.addrspace).as_deref() == Some("AuxRAM"))
+                    .map(|d| (d.ptr as usize + d.offset, d.len));
+            }
+        }
         ENV_SET_GEOMETRY | ENV_SET_SYSTEM_AV_INFO => {
             if !data.is_null() {
                 // GameGeometry is the first field of SystemAvInfo (#[repr(C)]).

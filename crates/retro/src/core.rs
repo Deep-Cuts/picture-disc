@@ -551,6 +551,21 @@ impl Core {
         }
     }
 
+    /// Take the core's memory map when it offers one, for its auxiliary RAM (aux_ram). Call
+    /// before `load`; without it the call is refused, as before.
+    pub fn keep_maps(&mut self) {
+        host().keep_maps = true;
+    }
+
+    /// The auxiliary RAM the core's memory map named (an Apple IIe's, where an 80 column
+    /// screen's even columns are), or None.
+    pub fn aux_ram(&self) -> Option<&[u8]> {
+        let (data, len) = (*host::AUX.lock().unwrap_or_else(|e| e.into_inner()))?;
+        // SAFETY: the core's own buffer from its memory map, valid while the game is loaded;
+        // `run` takes `&mut self`, so it can't change while this borrow lives.
+        Some(unsafe { std::slice::from_raw_parts(data as *const u8, len) })
+    }
+
     /// Save a state. With the clock pinned, the line's frame count goes after the core's
     /// state, so the clock goes back with it (restore).
     pub fn save(&mut self) -> Result<Vec<u8>, CoreError> {

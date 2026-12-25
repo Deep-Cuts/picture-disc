@@ -33,6 +33,26 @@ pub const ENV_GET_DISK_CONTROL_INTERFACE_VERSION: c_uint = 57;
 pub const ENV_SET_DISK_CONTROL_EXT_INTERFACE: c_uint = 58;
 
 pub const MEMORY_SYSTEM_RAM: c_uint = 2;
+/// SET_MEMORY_MAPS, answered only when the caller asked to keep them (Core::keep_maps).
+pub const ENV_SET_MEMORY_MAPS: c_uint = 36 | 0x10000;
+
+#[repr(C)]
+pub struct MemoryDescriptor {
+    pub flags: u64,
+    pub ptr: *mut c_void,
+    pub offset: usize,
+    pub start: usize,
+    pub select: usize,
+    pub disconnect: usize,
+    pub len: usize,
+    pub addrspace: *const c_char,
+}
+
+#[repr(C)]
+pub struct MemoryMap {
+    pub descriptors: *const MemoryDescriptor,
+    pub num_descriptors: c_uint,
+}
 
 #[repr(C)]
 pub struct SystemInfo {
