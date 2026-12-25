@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Batch rime's whole library folder of each system named on hoarfrost and rime at once, each
+# place taking a share of its dumps (batch --share), and merge what they bring back into this
+# checkout's work/ (picture-disc merge; docs/batches.md, "On two places").
+#
+#   scripts/library-split gb gbc nes
+#
+# Run it as scripts/library-run is run: from a checkout of its own that nothing commits
+# from, in a folder named picture-disc, under systemd-run so it outlives the shell:
+#
+#   cd /scratch/picture-disc/library-pads/picture-disc
+#   systemd-run --user --unit pd-pads-split -p WorkingDirectory="$PWD" \
+#     bash -c 'scripts/library-split gb gbc nes >> ../split.log 2>&1'
+#
+# It keeps a checkout for each place beside this one, ../places/<place>/picture-disc, cloned
+# from this checkout, each with a work/ of its own. Before the run it merges this work/ into
+# each (a dump either place captured before is known to both), then runs scripts/library-run
+# in both at once, PLACE and SHARE set, and merges both back into this work/ whether they
+# finished or not. Stopped, run it again: each share goes on from what came back.
+#
+# Environment: SPLIT, a place a word as place:share:jobs:mem (default
+# "hoarfrost:1-8/10:12:8G rime:9-10/10:4:6G": rime keeps two of its six cores and most of its
+# memory for Plex and its own jobs), and BY_GAME, LIMIT, CHUNKS as library-run takes them.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+export PATH="$HOME/.local/bin:$PATH"
+here=$PWD
+split=${SPLIT:-hoarfrost:1-8/10:12:8G rime:9-10/10:4:6G}
+
+[ $# -gt 0 ] || { echo "usage: scripts/library-split SYSTEM..." >&2; exit 2; }
+[ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the places build an image of their own" >&2
+git pull --ff-only || exit 1
+LOWPRIO_HERE=1 lowprio ./picture-disc --help > /dev/null || exit 1   # builds this checkout's merge
+mkdir -p work
+
+pids=()
+places=()
+for spec in $split; do
+  IFS=: read -r place share jobs mem <<< "$spec"
+  dir=$here/../places/$place/picture-disc
+  if [ ! -d "$dir/.git" ]; then
+    mkdir -p "$(dirname "$dir")" && git clone -q "$here" "$dir" || exit 1
+  else
+    git -C "$dir" pull -q --ff-only || exit 1
+  fi
+  mkdir -p "$dir/work"
+  ./picture-disc merge "$here/work" --into "$dir/work" || exit 1
+  echo "=== $place: share $share, $jobs jobs, $mem $(date -Is)"
+  (cd "$dir" && PLACE=$place SHARE=$share JOBS=$jobs MEM=$mem scripts/library-run "$@" > "../run.log" 2>&1) &
+  pids+=($!)
+  places+=("$place")
+done
+
+code=0
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}" || { echo "=== ${places[$i]}: library-run failed (../places/${places[$i]}/run.log)"; code=1; }
+done
+for place in "${places[@]}"; do
+  ./picture-disc merge "$here/../places/$place/picture-disc/work" --into "$here/work" || code=1
+done
+echo "=== merged $(date -Is)"
+exit $code

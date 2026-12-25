@@ -346,6 +346,16 @@ impl Games {
         g.copies.iter().find(left).copied()
     }
 
+    /// Keep only the games a share takes, by their first copy (share.rs).
+    pub fn share(&mut self, share: crate::share::Share, dumps: &[Dump]) {
+        self.games.retain(|g| g.copies.first().is_some_and(|i| share.takes(&dumps[*i].sha1)));
+    }
+
+    /// How many dumps the games left hold.
+    pub fn shared(&self) -> usize {
+        self.games.iter().map(|g| g.copies.len()).sum()
+    }
+
     /// The dumps to capture now: each known game's next copy, else the other files.
     pub fn next(&self, dumps: &[Dump]) -> Vec<Dump> {
         let of = |known: bool| -> Vec<Dump> {

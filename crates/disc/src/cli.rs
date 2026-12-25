@@ -47,6 +47,8 @@ enum Cmd {
     Takedown(TakedownArgs),
     /// what the batches cost so far (runs.tsv)
     Cost(CostArgs),
+    /// bring work folders that captured shares of one library (batch --share) into one
+    Merge(MergeArgs),
     /// build the pinned cores (cores/cores.toml), or say which are built at their pins
     #[command(subcommand)]
     Cores(CoresCmd),
@@ -69,6 +71,16 @@ enum ListsCmd {
         #[arg(long)]
         work: Option<PathBuf>,
     },
+}
+
+#[derive(clap::Args)]
+struct MergeArgs {
+    /// the other work folders
+    #[arg(value_name = "FROM", required = true)]
+    from: Vec<PathBuf>,
+    /// the work folder they go into (or PICTURE_DISC_WORK)
+    #[arg(long)]
+    into: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -117,6 +129,9 @@ struct BatchArgs {
     /// how long to run each (default: the system's)
     #[arg(long)]
     seconds: Option<f64>,
+    /// capture only this share of the dumps, K/N or A-B/N (a game goes by its first copy), to run one library on several places; `merge` brings their work folders together
+    #[arg(long, value_name = "SHARE")]
+    share: Option<crate::share::Share>,
 }
 
 #[derive(clap::Args)]
@@ -833,6 +848,15 @@ fn cmd_batch(a: BatchArgs) -> i32 {
             }
         }
     }
+    if let Some(share) = a.share {
+        let before = dumps.len();
+        match games.as_mut() {
+            Some(g) => g.share(share, &dumps),
+            None => dumps.retain(|d| share.takes(&d.sha1)),
+        }
+        let n = games.as_ref().map_or(dumps.len(), |g| g.shared());
+        println!("share {}-{}/{}: {} of {} dumps", share.from, share.to, share.of, commas(n as u64), commas(before as u64));
+    }
     let mut todo = games.as_ref().map_or_else(|| batch::todo(&dumps), |g| g.next(&dumps));
     let mut left = a.limit.unwrap_or(usize::MAX);
     todo.truncate(left);
@@ -900,6 +924,38 @@ fn cmd_batch(a: BatchArgs) -> i32 {
         return 130;
     }
     0
+}
+
+fn cmd_merge(a: MergeArgs) -> i32 {
+    let into = work_folder(a.into.as_deref());
+    let mut failed = false;
+    for from in &a.from {
+        if !from.is_dir() || std::fs::canonicalize(from).ok() == std::fs::canonicalize(&into).ok() {
+            eprintln!("merge: {} isn't another work folder", from.display());
+            failed = true;
+            continue;
+        }
+        match crate::share::merge(from, &into) {
+            Ok(m) => {
+                let kept =
+                    if m.marks_kept.is_empty() { String::new() } else { format!("; kept this folder's {}", m.marks_kept.join(", ")) };
+                println!(
+                    "merge {}: {} copied, {} the same, {} newer, {} older left, {} lines joined{kept}",
+                    from.display(),
+                    commas(m.copied as u64),
+                    commas(m.same as u64),
+                    commas(m.newer as u64),
+                    commas(m.older as u64),
+                    commas(m.lines as u64)
+                );
+            }
+            Err(e) => {
+                eprintln!("merge {}: {}", from.display(), library::strerror(&e));
+                failed = true;
+            }
+        }
+    }
+    i32::from(failed)
 }
 
 fn cmd_cost(a: CostArgs) -> i32 {
@@ -1520,6 +1576,7 @@ pub fn main() -> i32 {
         Cmd::Scan(a) => cmd_scan(a),
         Cmd::Batch(a) => cmd_batch(a),
         Cmd::Cost(a) => cmd_cost(a),
+        Cmd::Merge(a) => cmd_merge(a),
         Cmd::Sheet(a) => cmd_sheet(a),
         Cmd::Review(a) => cmd_review(a),
         Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),

@@ -16,8 +16,7 @@
 #     bash -c 'scripts/library-run gb gbc nes >> ../run.log 2>&1'
 #
 # Each chunk's log is ../<system>-chunk-<n>.log. It refuses to start while another
-# picture-disc batch holds the same place. Runs on two places need a checkout each and
-# different systems: nothing merges two work folders.
+# picture-disc batch holds the same place.
 #
 # The place runs the picture-disc binary its image builds (docs/rust.md, "The place
 # image"); `lists update` runs here, from this checkout's own build.
@@ -26,13 +25,17 @@
 # (docs/batches.md, "By game"). Put the system's list in work/games/<system>.tsv first;
 # without one, each folder of the library is a game.
 #
+# SHARE=K/N (or A-B/N) captures only that share of the library (batch --share); runs on two
+# places are scripts/library-split, which merges their work folders back.
+#
 # Environment: PLACE (hoarfrost), JOBS (12), MEM (8G), LIMIT (2500), CHUNKS (20, the most
-# a system gets in one run), BY_GAME.
+# a system gets in one run), BY_GAME, SHARE.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 export PATH="$HOME/.local/bin:$PATH" PICTURE_DISC_WORK=work
 place=${PLACE:-hoarfrost} jobs=${JOBS:-12} mem=${MEM:-8G} limit=${LIMIT:-2500} chunks=${CHUNKS:-20}
 by_game=${BY_GAME:+--by-game}
+share=${SHARE:+--share $SHARE}
 
 [ $# -gt 0 ] || { echo "usage: scripts/library-run SYSTEM..." >&2; exit 2; }
 [ "$(basename "$PWD")" = picture-disc ] || echo "warning: not in a folder named picture-disc: the place builds an image of its own" >&2
@@ -58,7 +61,7 @@ for sys in "$@"; do
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
     echo "=== $sys chunk $i $(date -Is)"
-    yard exec --on "$place" --mem "$mem" -- sh -c "${convert}picture-disc batch \"$dir\" --system $sys --jobs $jobs --pace 0 --limit $limit $by_game" > "$log" 2>&1
+    yard exec --on "$place" --mem "$mem" -- sh -c "${convert}picture-disc batch \"$dir\" --system $sys --jobs $jobs --pace 0 --limit $limit $by_game $share" > "$log" 2>&1
     code=$?
     tail -4 "$log"
     echo "=== $sys chunk $i exit $code $(date -Is)"

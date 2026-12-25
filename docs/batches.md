@@ -144,6 +144,18 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   holds the same place (`PLACE=rime` runs on the other box). `BY_GAME=1` plays
   by game. The Game Boys and the NES come to about 5 hours of CPU,
   half an hour on twelve jobs ([gb.md](gb.md), [nes.md](nes.md)).
+- **On two places at once** (2026-12-24): `scripts/library-split <system>...`
+  runs `library-run` on hoarfrost and rime together, each with a share of
+  the library (`batch --share K/N` or `A-B/N`: a dump falls in part `sha1
+  mod N`, a game by its first copy under `--by-game`, so no dump is
+  captured twice and a game's copies stay on one place). Each place gets a
+  checkout of its own beside this one (`../places/<place>/picture-disc`);
+  `picture-disc merge FROM --into WORK` brings this work folder into each
+  first and both back afterwards: a file one hasn't got is copied, of two
+  that differ the newer is kept, `runs.tsv` and `hashes.jsonl` are joined
+  line by line, and the marks (verdicts and the rest) are never replaced.
+  By default hoarfrost takes 8 parts of 10 at 12 jobs and rime 2 at 4 jobs
+  and 6 GB, leaving rime room for Plex (`SPLIT` sets them).
 - **Reading a failure.** `yard exec` writes `===== sync =====`,
   `===== image =====` and `===== output =====` to stderr and leaves stdout
   the batch's own. A failed image build is in the image section with
