@@ -48,3 +48,23 @@ A state is about 1.2 MB and the search keeps many, so a long one needs more
 than 1.5 GB: Accordion and 3D World Tennis ran out after some 900 restores
 ("core couldn't restore a state": PUAE couldn't allocate the next one) and
 peak at 2.1 and 2.4 GB. The limit is 3 GB.
+
+## Where a capture's time goes (2026-12-25)
+
+A capture ran about 182,000 frames, 91% of them the search for play, about 900 CPU seconds on
+a place. Of 851 judged dumps 158 gave a gameplay picture (85 of those from the search); the 693
+that gave none took 130 of 155 CPU hours. Fifty of them were captured again with each find of the
+search logged, 30 whose judged picture came from the search and 20 with none:
+
+| search frames | CPU per capture | judged pictures kept | games keeping one |
+|---|---|---|---|
+| 150,000 | 1.00 | 39 of 39 | 30 of 30 |
+| 90,000 | 0.70 | 38 | 29 |
+| 60,000 | 0.54 | 33 | 26 |
+| 45,000 | 0.45 | 28 | 23 |
+| 30,000 | 0.35 | 25 | 22 |
+| 15,000 | 0.25 | 18 | 17 |
+
+The Amiga's budget is 60,000 (`System.search_frames`). Counting the games whose picture needs no
+search, that keeps about 93% of games with gameplay at 1.85 times the games an hour.
+

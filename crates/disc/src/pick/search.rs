@@ -344,9 +344,7 @@ const SETTLE: (u64, u64) = (30, 240);
 const ALIKE: usize = 3;
 /// Two screens this far apart or more are two places in the game's menus.
 const ELSEWHERE: f64 = 0.20;
-/// Frames a search runs at most, over all its finds.
-const BUDGET: u64 = 150_000;
-/// ... and once it has found something.
+/// Frames a search runs after it has found something, inside System.search_frames.
 const MORE: u64 = 30_000;
 /// A screen that led to others waits this many turns for each, so a story's pages aren't all
 /// tried again,
@@ -418,8 +416,8 @@ pub struct Hunt {
 }
 
 impl Hunt {
-    pub fn new(from: u64) -> Hunt {
-        Hunt { from, places: Vec::new(), spent: 0, found: 0, reached: 0, until: BUDGET }
+    pub fn new(from: u64, frames: u64) -> Hunt {
+        Hunt { from, places: Vec::new(), spent: 0, found: 0, reached: 0, until: frames }
     }
 }
 

@@ -153,8 +153,7 @@ fn test_a_search_stops() {
     let mut line = pick::Line::new("boot");
     s.extend(&mut line, 600, None, None).expect("ran");
     let from = *line.states.keys().last().expect("a state");
-    let mut hunt = Hunt::new(from);
-    hunt.until = 5000;
+    let mut hunt = Hunt::new(from, 5000);
     assert!(s.hunt(&line, &mut hunt, false).expect("searched").is_none());
 }
 

@@ -91,7 +91,7 @@ what a script written by hand did, for any game:
 - **It repeats.** A find is a list of presses from power-on in the report's
   `lines`, like the other lines, so a take is made again the same way.
 
-It runs 150,000 frames at most, 30,000 more once it has found play. A searched
+It runs `System.search_frames` at most (150,000, the Amiga 60,000), 30,000 more once it has found play. A searched
 game takes about 10 s of CPU more, and the limits are raised to match
 (`run::SEARCH_SECONDS`).
 

@@ -1346,7 +1346,8 @@ impl<M: Machine> Oracle for Live<'_, M> {
         if !self.session.system.search {
             return Ok(None);
         }
-        let mut hunt = self.hunt.take().unwrap_or_else(|| Hunt::new(t));
+        let budget = self.session.system.search_frames;
+        let mut hunt = self.hunt.take().unwrap_or_else(|| Hunt::new(t, budget));
         let found = self.with_line("boot", |s, l| s.hunt(l, &mut hunt, reach));
         self.hunt = Some(hunt);
         Ok(found?.map(|Find { line, from, share }| {

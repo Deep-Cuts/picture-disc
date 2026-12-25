@@ -120,6 +120,8 @@ pub struct System {
     pub fullpath: bool,
     /// Extra seconds of machine time added to child CPU/wall limits for search or explore.
     pub search_seconds: f64,
+    /// Frames the search for play runs at most, over all its finds (pick/search.rs).
+    pub search_frames: u64,
     /// Child RLIMIT_AS in MB.
     pub memory_mb: u64,
     /// Skip select rounds during search (for cores where Select is a non-state hotkey).
@@ -234,6 +236,7 @@ const BASE: System = System {
     accept_button: None,
     fullpath: false,
     search_seconds: crate::run::SEARCH_SECONDS,
+    search_frames: 150_000,
     memory_mb: crate::run::MEMORY_MB,
     no_select: false,
     bios: &[],
@@ -882,6 +885,9 @@ const ALL: [System; 26] = [
         // Only the CPU limit: the search runs its frames either way. A game takes 300 to 500 s on
         // the desktop and 1.6 to 3 times that on a place; 360 killed most of hoarfrost's first 54.
         search_seconds: 1200.0,
+        // The search was 91% of a capture's frames. 60,000 of them kept the gameplay of 26 of 30
+        // games whose picture came from it, for about half the CPU of 150,000 (docs/amiga.md).
+        search_frames: 60_000,
         // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
         // after some 900 restores of Accordion (2026-12-23).
         memory_mb: 3072,
@@ -1066,6 +1072,13 @@ pub fn extensions() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_amiga_searches_for_less() {
+        let short: Vec<(&str, u64)> =
+            systems().iter().filter(|s| s.search_frames != BASE.search_frames).map(|s| (s.id, s.search_frames)).collect();
+        assert_eq!(short, [("amiga", 60_000)]);
+    }
 
     #[test]
     fn lookups() {
