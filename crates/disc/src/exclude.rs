@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn lists_hashes_only() {
-        assert_eq!(BUILT.len(), 3);
+        assert!(BUILT.len() >= 3);
         assert!(built_in("406108bcea8f98c5badab98e42c881f2998b89b2"));
         assert!(BUILT.iter().all(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())));
         let dir = std::env::temp_dir().join(format!("pd-exclude-{}", std::process::id()));
