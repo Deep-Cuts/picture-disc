@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
+use crate::pick;
 use crate::pixels::{self, Palette};
 use crate::sheet::SlimReport;
 use crate::systems::{self, System};
@@ -76,12 +77,20 @@ const ZX: &[Variant] = &[
     Variant { sides: true, ..way("sides") },
 ];
 
+/// A pad game's ways of pressing through (pick/advance.rs), by name.
+const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm")];
+const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm")];
+
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
         "c64" => C64,
         "zx" => ZX,
-        _ => &[],
+        _ => match systems::get(system) {
+            Some(s) if s.search && s.accept_button.is_some() => PAD_ACCEPT,
+            Some(s) if s.search => PAD,
+            _ => &[],
+        },
     }
 }
 
@@ -292,8 +301,9 @@ impl Found {
         self.takes.iter().filter(|t| t["kind"] == kind).count()
     }
 
-    fn enough(&self, has: &gallery::Picks) -> bool {
-        let title = !has.need_title || self.count("title") > 0;
+    /// With `titled` a game without a title isn't done until a way gives one.
+    fn enough(&self, has: &gallery::Picks, titled: bool) -> bool {
+        let title = !titled || !has.need_title || self.count("title") > 0;
         let new = self.count("snap");
         title && (new >= PLENTY || (new > 0 && has.play.len() + new >= WANT))
     }
@@ -337,7 +347,10 @@ impl Search<'_> {
                 self.keep(v, &got, &out, &stage, have, &mut refs, &mut palette, &mut found)?;
             }
             let _ = std::fs::remove_dir_all(&out);
-            if found.enough(have) {
+            // A way of pressing through looks only for play, and a menu over a moving background
+            // passes for it: one way's pictures aren't enough, a second is asked for too.
+            let pad = pick::way(v.name).is_some();
+            if found.enough(have, !pad) && (!pad || found.variants.len() > 1) {
                 break;
             }
         }
@@ -345,6 +358,9 @@ impl Search<'_> {
     }
 
     fn walk(&self, v: &Variant, rom: &Path, out: &Path) -> Result<Value, String> {
+        if let Some(way) = pick::way(v.name) {
+            return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, self.screens.as_deref()));
+        }
         let options: serde_json::Map<String, Value> = v.options.iter().map(|&(k, x)| (k.to_string(), x.into())).collect();
         let mut script = json!({"options": options});
         if let Some(c) = v.controls {
@@ -594,7 +610,7 @@ mod tests {
                 assert!(v.controls.is_none_or(|c| systems::controls(system, c).is_some()), "{system} {}", v.name);
             }
         }
-        assert!(variants("gb").is_empty());
+        assert!(variants("dos").is_empty());
     }
 
     #[test]
@@ -620,8 +636,8 @@ mod tests {
         let have = gallery::Picks { need_title: true, play: vec!["a".into(), "b".into()], ..gallery::Picks::default() };
         let mut f = Found { variants: Vec::new(), tried: Vec::new(), takes: Vec::new(), frames: Vec::new(), base: None };
         f.takes.extend([json!({"kind": "snap"}), json!({"kind": "snap"})]);
-        assert!(!f.enough(&have));
+        assert!(!f.enough(&have, true));
         f.takes.push(json!({"kind": "title"}));
-        assert!(f.enough(&have));
+        assert!(f.enough(&have, true));
     }
 }

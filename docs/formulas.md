@@ -98,6 +98,38 @@ with their recipes; `--apply` adds them to the reports, unmarked, keeping each e
 `STAGE/search-<system>.tsv` has. Picking from what it found is then the agents' job (or a person's),
 and `formulas export` writes the final formula from the marks.
 
+### Pad games
+
+A console or handheld game (every system with a pad policy that is searched, `System.search`) has
+one variant for each way of pressing through from power-on (pick/advance.rs). A way presses only
+Start and the buttons that accept, in a fixed rhythm for 180 s: never a direction, B where B goes
+back, or Select, so a name entry isn't typed into and an options screen isn't toggled round.
+
+| Way | Presses, over and over | Frames apart | For |
+| --- | --- | --- | --- |
+| `mash` | Start, confirm, confirm | 40 | name entry (Start jumps to END), pages, selects |
+| `accept` | Start, A, A (SNES, PlayStation, Mega Drive's C) | 40 | games where the confirm button goes back |
+| `start` | Start | 90 | menus where either button changes an option or goes back |
+| `confirm` | confirm | 30 | games where Start opens the options |
+
+"confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
+where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it
+plays (the same question a search asks: does a held direction go on moving something), and from one
+that does the pad policy plays 30 s. The takes must answer the pad as play does, pages of words are
+turned down, and the rest is the usual rules.
+
+A way's presses are all there is to replay: a take's formula is the script of the inputs that led to
+it, the way's up to where play was found and the policy's after. Nothing reads the way's name.
+
+A menu over a moving background can pass for play, so one way's pictures are never enough: the next
+way is tried until two have given new ones and there are enough of them. No title is looked for. Menus
+still come through beside the play, so look at the staged pictures before marking any.
+
+Measured on ten games of each system that had no gameplay (2026-12-24), looking at every picture:
+real play for 6 GBA, 4 Mega Drive, 3 SNES and no Nintendo 64 games. On Nintendo 64 the ways do reach
+races and matches, but fast 3D changes more than half the screen from one sample to the next, which
+the rules take for a transition.
+
 ## Complete games
 
 Some games have less to show than a title and four gameplay pictures: a single screen, one level.

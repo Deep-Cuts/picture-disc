@@ -194,7 +194,8 @@ crates/disc/   everything else, a library and the `picture-disc` binary
   src/run.rs       the child process: one dump, one recipe, a JSON report on stdout
   src/pixels.rs    frame to 0xRRGGBB, the per-sample measures, pixel hash, PNG writer with the credit chunk
   src/pick.rs      runs the lines of play, asks the core for probes, pokes and renders; pick/decide.rs decides the takes,
-                   pick/search.rs looks for play behind menus, pick/replay.rs decides again from a fixture
+                   pick/search.rs looks for play behind menus,
+                   pick/advance.rs presses through them for a search (formulas.md), pick/replay.rs decides again from a fixture
   src/probe.rs     the title's Start probe and its still-run fallback; the title on a walk
   src/play.rs      the pad's reactive input policy
   src/walk.rs      the walker (C64, ZX Spectrum, DOS): presses through crack intros, loaders, setup questions and menus
