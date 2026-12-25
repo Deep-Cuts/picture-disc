@@ -277,7 +277,10 @@ whole states, 120 s walks): 27,212 runs of 19,973 dumps, 19,971 reports
   `Shadow Warriors` at 36.2 s), 1 still crashes Fuse with `SIGSEGV`
   (`Slubberdegullion (2009)(Cronosoft [2])[Demo].z80`, `09e89f59e8f6`), and
   52 custom/turbo-loader tapes still hit `SIGXCPU` (0.2% of the library,
-  ruled not worth further Fuse patches).
+  ruled not worth further Fuse patches). Solo uncontended runs on rime
+  confirmed `Fivers! (1990)(Outlet).tap` and `Formula One (1984)(Spirit
+  Software)(aka Formula 1 Simulator).tap` both still hit `SIGXCPU` alone;
+  both games also have `.sna`/`.z80` snapshots in the library.
 
 ## Tests
 

@@ -122,6 +122,19 @@ As of the first twelve games; the section above says which are mended.
   same screen a second later is 77% apart; Zelda's title darkens before its
   story. A shift-tolerant compare didn't help Castlevania III (65% at its
   best row shift): the colour cycling alone is most of it.
+  Fixed in `6c22008`/`213c66a`/`872eb24` (Waybill aa2d9b1f, 2026-12-24):
+  `title_apart` now compares one-to-one `recoloured` (dense IDs for extra
+  colours) and guarded many-to-one `faded` (retaining at least
+  `min(3, distinct)` colours), and `boot` checks exact-colour
+  `shifted_logo_share` against earlier kept `boot` titles. On the 50-game
+  NES/GB/GBC `titleset` run on rime (50/50 captured, 0 failures, 12 games
+  changed): Zelda's darkened title (`3639999e`) is now rejected as `title`,
+  Bayou Billy (`d1848b92`) and Athena (`888a4e1b`) reject title-like attract
+  frames in favour of gameplay (`b4e8faa6`, `21587022`), Tiny Toon replaces
+  a menu (`ba2e2eac`) with gameplay (`0082b817`), and Crystal Quest and
+  Amagon gain takes. Remaining misses: Castlevania III (`92040099`, sub-SIG
+  9 px vertical scroll while cycling colours) and Pokemon Puzzle Challenge
+  (`95a19950`, ~28 px scroll as Pikachu leaves) are unchanged.
 - **Intro pictures as titles.** Gradius II's still fallback is the Vic
   Viper picture its intro holds; its real title shows only after Start, on
   the played line, where it is a candidate for play (and turned down as story

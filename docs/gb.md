@@ -164,6 +164,15 @@ stillest screen, and the attract demo holds still longer.
   and `mgba`, and are not worth a custom mapper patch. Because `mgba` runs
   slower than `gambatte`, `run` raises `search_seconds` to at least 360 s
   when `mgba_libretro` is selected.
+- **Wisdom Tree carts under gambatte (Waybill 995bb29c).** All four carts
+  that showed garbled tiles or blank screens under `gambatte` capture cleanly
+  with `--core mgba` (measured 2026-12-24 on rime): `Exodus - Journey to the
+  Promised Land` (7 titles, 4 gameplay takes, 336.24 s CPU), `Joshua & the
+  Battle of Jericho` (8 titles, 4 gameplay takes, 335.94 s CPU), `NIV Bible
+  & the 20 Lost Levels of Joshua` (2 titles, 41.80 s CPU), and `Spiritual
+  Warfare` (3 titles, 1 gameplay take, 15.69 s CPU). `Exodus` and `Joshua`
+  needed the raised 360 s `mgba` search limit; `King James Bible` already
+  captures under `gambatte` and segfaults under `mgba`.
 
 ## Cost
 
