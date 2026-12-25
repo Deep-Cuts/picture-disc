@@ -110,6 +110,9 @@ freely licensed homebrew. No owner's dump was run.
   loaded by the next trap, clears it the frame after. So the watch saves a
   state every frame it looks (0.02 ms each), and the line runs one frame
   from the state before. Snapshots have none.
+  On 2026-12-24 Fuse's whole-state patch (`cores/patches/fuse/0002-whole-states.patch`)
+  was confirmed on both Switchyard places: `dev repeats` passed 40 of 40
+  Spectrum dumps (4,800 states, zero mismatches) on both hoarfrost and rime.
 - **BASIC's own screen is no title** (`zx.basic_screen`, reason `boot`): a
   page of nothing but the ROM's font in black on BASIC's white, border and
   all, as a snapshot's listing or a loader's "Program:" lines show. 3D

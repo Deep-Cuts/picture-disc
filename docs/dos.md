@@ -423,8 +423,8 @@ Report, Senet, Zmiy, Block Drop), with their misses written into
 
 8 to 66 s of CPU for a 90 s run, 25 s at the median (Zmiy the most: the
 walk quits it and the core revives it from the prompt; with DOS search on,
-Zmiy ran in 214.65 s CPU on rime on 2026-12-24, inside the 420 s limit
-from `DOS_SEARCH_SECONDS`), and as much wall
+Zmiy ran in 214.65 s CPU on rime and 224.28 s CPU on hoarfrost on 2026-12-24,
+inside the 420 s limit from `DOS_SEARCH_SECONDS`), and as much wall
 time on one core: about 17 s a minute of game, three times the C64's. 140
 to 650 MB at the peak (Queen Tetris and Mirror Magic II at the top, with
 1.5 and 1.7 MB states; the rest under 300 MB and 0.7 MB). Since the states
