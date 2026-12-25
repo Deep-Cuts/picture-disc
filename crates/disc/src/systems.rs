@@ -8,6 +8,33 @@
 
 use std::collections::BTreeMap;
 
+/// Buttons pressed in turn (System.mash): from `from` seconds, one every `every` seconds, each
+/// held `hold` frames, until the line ends at `until` seconds; a picture is offered every `shot`
+/// seconds (pick::hand::offer).
+#[derive(Clone, Copy, Debug)]
+pub struct Mash {
+    pub from: f64,
+    pub every: f64,
+    pub hold: u64,
+    pub until: f64,
+    pub shot: f64,
+    pub cycle: &'static [&'static str],
+}
+
+impl Mash {
+    /// The presses (frame, buttons, frames held) on a core of `fps`, and the line's last frame.
+    pub fn presses(&self, fps: f64) -> (Vec<(u64, String, u64)>, u64) {
+        let frames = |seconds: f64| (seconds * fps).round_ties_even() as u64;
+        let (end, step) = (frames(self.until), frames(self.every).max(1));
+        let inputs = (frames(self.from).max(1)..end)
+            .step_by(step as usize)
+            .zip(self.cycle.iter().cycle())
+            .map(|(frame, button)| (frame, button.to_string(), self.hold))
+            .collect();
+        (inputs, end)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     pub id: &'static str,
@@ -122,6 +149,9 @@ pub struct System {
     pub search_seconds: f64,
     /// Frames the search for play runs at most, over all its finds (pick/search.rs).
     pub search_frames: u64,
+    /// What is pressed on one more line of its own after the rules' own (run.rs), whose frames are
+    /// offered to whoever judges: for what waits on a button the pad rules never press.
+    pub mash: Option<Mash>,
     /// Child RLIMIT_AS in MB.
     pub memory_mb: u64,
     /// Skip select rounds during search (for cores where Select is a non-state hotkey).
@@ -237,6 +267,7 @@ const BASE: System = System {
     fullpath: false,
     search_seconds: crate::run::SEARCH_SECONDS,
     search_frames: 150_000,
+    mash: None,
     memory_mb: crate::run::MEMORY_MB,
     no_select: false,
     bios: &[],
@@ -888,6 +919,16 @@ const ALL: [System; 26] = [
         // The search was 91% of a capture's frames. 60,000 of them kept the gameplay of 26 of 30
         // games whose picture came from it, for about half the CPU of 150,000 (docs/amiga.md).
         search_frames: 60_000,
+        // A crack intro waits on a mouse button, a trainer's menu on the other one or on N, and
+        // neither is the joystick's fire, which the rules press (docs/amiga.md).
+        mash: Some(Mash {
+            from: 18.0,
+            every: 4.0,
+            hold: 8,
+            until: 180.0,
+            shot: 9.0,
+            cycle: &["m:click", "b", "m:rclick", "b", "k:space", "b", "k:n", "b"],
+        }),
         // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
         // after some 900 restores of Accordion (2026-12-23).
         memory_mb: 3072,
@@ -1078,6 +1119,16 @@ mod tests {
         let short: Vec<(&str, u64)> =
             systems().iter().filter(|s| s.search_frames != BASE.search_frames).map(|s| (s.id, s.search_frames)).collect();
         assert_eq!(short, [("amiga", 60_000)]);
+    }
+
+    #[test]
+    fn a_mash_presses_its_buttons_in_turn() {
+        let mash = get("amiga").unwrap().mash.unwrap();
+        let (inputs, end) = mash.presses(50.0);
+        assert_eq!(end, 9000);
+        assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1100, "b".into(), 8), (1300, "m:rclick".into(), 8)]);
+        assert_eq!(inputs[8].1, "m:click");
+        assert!(inputs.iter().all(|(f, b, h)| f + h <= end && retro::control(b).is_some()));
     }
 
     #[test]

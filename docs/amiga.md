@@ -19,12 +19,26 @@ showed.
 - **A game is a folder** of rime's `amiga` library, played by game
   (`BY_GAME=1`, docs/batches.md): the first disk boots, and a game's other
   disks are in drives 1 to 3 (`puae_floppy_multidrive`) when their names mark
-  them as its sides.
+  them as its sides. An underscore parts words in an Amiga's names (`Game_Disk1.adf`,
+  `Game_Disk2.adf`), as most of the library writes them. Until 2026-12-25 it didn't, so disk 1
+  booted alone and every other disk was captured as a game of its own.
 - **The pad**: B is the joystick's fire, which starts most games; A is the
   left mouse button (a virus checker's bootblock waits on "left mouse to
   boot"); Start is Return, X Space and Y F1. Select would bring up PUAE's
   keyboard and is never pressed.
 - **4:3** (`aspect`), with PUAE's status bar off.
+
+## The mouse (2026-12-25)
+
+Of 1,405 counted games 580 had neither a title nor gameplay. Most stood at a crack intro or a
+trainer's menu waiting for a mouse button, which the rules don't press often enough or at all (the
+right one has no pad button). Every Amiga game is played once more after the rules, on the
+`mashed` line: the left button, fire, the right button, fire, Space, fire, N, fire, one every 4
+seconds for 3 minutes (`System.mash`). It doesn't wait for the rules to find nothing: what the
+search takes for play on a crack intro's menu or a password screen would keep it from running
+(Bagitman, Benefactor). A frame every 9 seconds goes among the report's rejects as `mashed`, for
+whoever judges the game. The rules can't pick from this line: no direction is held on it, so a
+screen of play holds still or goes on by itself. It costs about 40 s of CPU.
 
 ## The first games (2026-12-23)
 

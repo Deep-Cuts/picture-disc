@@ -35,6 +35,36 @@ fn by_hand<M: Machine>(session: &mut Session<M>, line: &Line, kind: &'static str
     })
 }
 
+/// What a take of the mashed line (System.mash) says of how it was found, and why it isn't a pick.
+pub const MASHED: &str = "mashed";
+
+/// Frames later a picture that didn't render the same again is looked for.
+const LATER: u64 = 2 * SAMPLE;
+
+/// Offer a mashed line's frames, one every `every` from `from`, among the rejects: whoever judges
+/// the game sees them, and none is a pick before that. The rules can't tell play on such a line:
+/// no direction is ever held, so a screen of play holds still or goes on by itself.
+pub fn offer<M: Machine>(session: &mut Session<M>, line: &Line, picked: &mut Picked, from: u64, every: u64) -> Result<(), Error> {
+    let mut frame = from.next_multiple_of(SAMPLE);
+    while frame <= line.at {
+        let mut at = frame;
+        let mut t = by_hand(session, line, "snap", 1, at)?;
+        if !t.reasons.is_empty() && at + LATER <= line.at {
+            at += LATER;
+            t = by_hand(session, line, "snap", 1, at)?;
+        }
+        t.how = Some(MASHED.into());
+        if t.reasons.is_empty() {
+            t.reasons = vec![MASHED.to_string()];
+        }
+        if !picked.takes.iter().chain(&picked.rejects).any(|have| have.id() == t.id()) {
+            picked.rejects.push(t);
+        }
+        frame = (frame + every.max(1)).next_multiple_of(SAMPLE);
+    }
+    Ok(())
+}
+
 /// Put the frames a script names in `picked`: in place of the rules' own of that kind, or with
 /// `beside` in front of them.
 pub fn choose<M: Machine>(

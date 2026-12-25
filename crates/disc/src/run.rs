@@ -1105,7 +1105,16 @@ pub fn picked(
             (result, lines, None, "advance", inputs)
         }
         (None, None) => {
-            let (result, lines) = pick::pad(&mut session, total, &screens)?;
+            let (mut result, mut lines) = pick::pad(&mut session, total, &screens)?;
+            if let Some(mash) = system.mash {
+                session.power_on(lines.iter().find(|l| l.name == "boot"))?;
+                let (inputs, upto) = mash.presses(ran.av.fps);
+                let mut line = pick::Line::with_pressed("mashed", held(&inputs));
+                session.extend(&mut line, upto, None, None)?;
+                let frames = |seconds: f64| (seconds * ran.av.fps).round_ties_even() as u64;
+                pick::hand::offer(&mut session, &line, &mut result, frames(mash.from), frames(mash.shot))?;
+                lines.push(line);
+            }
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
             (result, lines, None, "play", inputs)
         }
