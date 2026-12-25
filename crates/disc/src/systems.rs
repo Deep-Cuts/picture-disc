@@ -131,6 +131,9 @@ pub struct System {
     pub optional_bios: &'static [(&'static str, &'static [&'static str])],
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
+    /// The walk reads memory the core only shares through its memory maps (Core::keep_maps):
+    /// an Apple IIe's auxiliary RAM, half of its 80-column screen.
+    pub memory_maps: bool,
 }
 
 /// A named way of playing a game, which a formula or a search variant picks in place of the
@@ -236,6 +239,7 @@ const BASE: System = System {
     bios: &[],
     optional_bios: &[],
     disc: false,
+    memory_maps: false,
 };
 
 const GAMBATTE: &[(&str, &str)] =
@@ -910,9 +914,27 @@ const ALL: [System; 26] = [
             ("applewin_joypad_y", "N"),
         ],
         lists: &["Apple - II"],
-        seconds: 90.0,
+        // Two minutes: the walk waits out DOS's loads and answers one prompt after another.
+        seconds: 120.0,
         menus: true,
         search: true,
+        // Most games wait on the keyboard: a walk answers them (walk.rs), and screens it
+        // leaves without play are searched (pick/explore.rs).
+        explore: true,
+        // Text adventures and turn games hold still until a key.
+        waits: true,
+        memory_maps: true,
+        // The joystick, then the keys games move by: the arrows, J and K, A and Z, I and M.
+        pokes: &[("right", "left"), ("up", "down"), ("k:right", "k:left"), ("k:j", "k:k"), ("k:a", "k:z"), ("k:i", "k:m")],
+        // A key is pressed once and the game keeps moving on it, so a change counts only when
+        // it goes on after the key is up.
+        goes_on: &[("k:right", "k:left"), ("k:j", "k:k"), ("k:a", "k:z"), ("k:i", "k:m")],
+        hands: &[
+            ["right", "left", "down", "up"],
+            ["k:right", "k:left", "k:down", "k:up"],
+            ["k:k", "k:j", "k:m", "k:i"],
+            ["k:right", "k:left", "k:z", "k:a"],
+        ],
         sides: true,
         start_button: "start",
         confirm_button: "a",

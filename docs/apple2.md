@@ -32,3 +32,42 @@ Every one gave a title; two gave gameplay the pickers took (Lode Runner's
 play was taken as more titles). A cracked disk's intro is often what is kept
 as its title (Karateka's "Racketeers present" beside the real one). A dump
 took a median 64 s of CPU, 1.1 GB at most.
+
+## The walk (2026-12-24)
+
+The first pass of the library (1,569 dumps) left about 1,000 without
+gameplay: most games wait on a key before anything happens, and the pad
+policy only knows Return, Space, Y, N and the joystick. Apple II dumps are now
+walked as the C64's are (`walk_of`), and what the walk leaves without play is
+searched (`explore`, pick/explore.rs).
+
+- **Reading the screen** (walk/apple.rs): text page 1 or 2 of main RAM
+  ($400, $800), or 80 columns with the even columns in auxiliary RAM, which
+  AppleWin shares only through its memory maps (`Core::keep_maps`). Which page
+  is shown, and whether text is shown at all, sit in soft switches that are not
+  in RAM, so each row of each layout is held against the frame: spaces must be
+  bare cells and each character must draw the same way wherever it stands. The
+  words under a graphics screen are read and the picture above them is not.
+- **Text a game draws in its own graphics is not read** (many cracked menus,
+  such as Beautiful Boot's, use a hi-res font of their own). The walk's list of
+  keys and the search's still try letters, digits, Space and Return there, A
+  first: Beautiful Boot takes its letters only until Space turns it to asking
+  for a drive.
+- **What it answers**: Y/N (N first when yes would read saved data from a
+  disk that is not there), Return, Space and any key, Escape, "A through D"
+  and "1 or 2" menus, numbered lines, name entry, and LOOK, N and I at an
+  adventure's prompt. A catalog is run: a menu program's letters pressed
+  alone (after R where the menu is "R(UN"), or at BASIC's prompt `RUN`, `BRUN`
+  or `-NAME` typed for up to three programs, as is a command the screen says to
+  type, passing over HELLO, DOS's tools and text files. A bare `]` asks for
+  `CATALOG`. A typed command is never typed twice in a walk.
+- **Keys during play**: besides the joystick, the arrows, J and K, A and Z, and
+  I and M are tried as pairs, and count only when what they changed goes on
+  changing after the key is up (AppleWin does not repeat a held key).
+- **Screens with nothing to capture**: BASIC's or the monitor's prompt, and a
+  disk that says it will not start, are rejected as the machine's own.
+- **Flashing cursors can cost a take**: AppleWin counts frames for its flash in
+  a variable it leaves out of save states, so a screen with a flashing cursor,
+  rendered again from a state, may show the other phase and be turned down as
+  `unstable`. A core patch that saves the counter would fix it.
+

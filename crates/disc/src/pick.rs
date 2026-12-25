@@ -147,6 +147,10 @@ pub trait Machine {
     /// The machine's main memory, in place, when the core shares it (the C64's walker
     /// reads the screen's text there).
     fn ram(&self) -> Option<&[u8]>;
+    /// Its auxiliary memory, when the core shares it too (an Apple IIe's).
+    fn aux(&self) -> Option<&[u8]> {
+        None
+    }
 }
 
 impl Machine for retro::Core {
@@ -172,6 +176,10 @@ impl Machine for retro::Core {
 
     fn ram(&self) -> Option<&[u8]> {
         retro::Core::ram(self)
+    }
+
+    fn aux(&self) -> Option<&[u8]> {
+        self.aux_ram()
     }
 }
 
@@ -1156,7 +1164,7 @@ impl<M: Machine> Session<M> {
         let (nw, nh) = (s.width as usize, s.height as usize);
         let (mut words, mut machine, mut txt) = (Vec::new(), false, String::new());
         if let Some((walk, reader)) = crate::walk::walk_of(self.system.id).and_then(|w| w.text.map(|r| (w, r))) {
-            txt = crate::walk::read_text(reader, self.core.ram(), nw, nh, &full);
+            txt = crate::walk::read_text(reader, self.core.ram(), self.core.aux(), nw, nh, &full);
             words = takes::intro_words(&txt);
             machine = walk.machine_screen(&txt, nw, &full);
         }
@@ -1216,7 +1224,7 @@ impl<M: Machine> Session<M> {
 pub fn screen_text<M: Machine>(core: &M, reader: Option<crate::walk::Reader>) -> String {
     let Some(reader) = reader else { return String::new() };
     core.with_frame(|fr| match pixels::to_rgb(fr, 1) {
-        Ok(rgb) => crate::walk::read_text(reader, core.ram(), fr.width as usize, fr.height as usize, &rgb),
+        Ok(rgb) => crate::walk::read_text(reader, core.ram(), core.aux(), fr.width as usize, fr.height as usize, &rgb),
         Err(_) => String::new(),
     })
     .unwrap_or_default()

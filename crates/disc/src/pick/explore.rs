@@ -89,8 +89,14 @@ pub(super) struct Ways {
 
 static C64: Ways = Ways { moves: &MOVES, pages: &PAGES, budget: 45_000, more: 9_000, fires: &["b", "2:b"] };
 
+static APPLE: Ways =
+    Ways { moves: &APPLE_MOVES, pages: &APPLE_PAGES, budget: 45_000, more: 9_000, fires: &["a", "k:space", "k:space", "k:space"] };
+
 /// The ways of a system.
 fn ways(system: &crate::systems::System) -> &'static Ways {
+    if system.id == "apple2" {
+        return &APPLE;
+    }
     match system.font {
         "rom" => &spectrum::WAYS,
         "dos" => &pc::WAYS,
@@ -137,6 +143,38 @@ const MOVES: [(&str, u64); 30] = [
     ("2:up", 15),
     ("", 1500),
 ];
+
+/// The same on an Apple II, which has no function keys: the joystick's buttons, the keys a title
+/// or a menu takes, then the letters and digits a menu lists.
+const APPLE_MOVES: [(&str, u64); 25] = [
+    ("a", 20),
+    ("k:space", 6),
+    ("k:return", 6),
+    ("b", 20),
+    ("k:1", 6),
+    ("k:n", 6),
+    ("k:y", 6),
+    ("k:a", 6),
+    ("k:s", 6),
+    ("k:p", 6),
+    ("k:j", 6),
+    ("k:k", 6),
+    ("k:2", 6),
+    ("k:1,k:return", 6),
+    ("k:b", 6),
+    ("k:g", 6),
+    ("", 150),
+    ("k:right", 6),
+    ("k:right,k:return", 6),
+    ("k:a,k:return", 6),
+    ("k:n,k:return", 6),
+    ("k:c,k:d,k:e,k:l,k:m,k:r", 6),
+    ("k:3,k:4,k:5", 6),
+    ("k:escape", 6),
+    ("", 1500),
+];
+
+const APPLE_PAGES: [(&str, u64); 5] = [("k:space", 6), ("k:return", 6), ("k:n", 6), ("a", 20), ("k:y", 6)];
 
 /// ... and first on a page of words: a trainer's.
 const PAGES: [(&str, u64); 5] = [("k:space", 6), ("b", 20), ("k:n", 6), ("k:return", 6), ("k:y", 6)];
@@ -396,6 +434,11 @@ impl<M: Machine> Session<M> {
             || said && !crate::crack::shown(ram, &px, w, h).is_empty())
     }
 
+    /// An Apple II, whose text is read and whose screens are answered its own way.
+    fn apple(&self) -> bool {
+        self.system.id == "apple2"
+    }
+
     pub(super) fn text(&self) -> String {
         screen_text(&self.core, walk::walk_of(self.system.id).and_then(|w| w.text))
     }
@@ -452,7 +495,7 @@ impl<M: Machine> Session<M> {
             restless = if flickers { RESTS } else { restless.max(1) - 1 };
             sig = now;
             if own && n.is_multiple_of(30) {
-                let over = self.system.font == "dos" || walk::at_ready(&self.text());
+                let over = self.system.font == "dos" || walk::at_ready(&self.text()) || self.apple() && walk::at_basic(&self.text());
                 idle = if over { idle + 1 } else { 0 };
                 if idle >= 3 {
                     return Ok((Seen::Machine, n));
@@ -645,7 +688,12 @@ impl<M: Machine> Session<M> {
             }
             p.asks = menu(&text);
             let read = walk::prompts(&text, &walk::KEYED, false, false, &quest.disks, at.disk);
-            p.asks.extend(read);
+            if self.apple() {
+                // The Apple II's own asks first: a catalog's programs, a prompt to type at.
+                p.asks = walk::apple(&text, read);
+            } else {
+                p.asks.extend(read);
+            }
             p.asks.truncate(8);
             for m in choices(&text) {
                 if !p.asks.contains(&m) {
@@ -778,7 +826,8 @@ impl<M: Machine> Session<M> {
             if quest.places[k].dark {
                 quest.places[k].tried = WAITS;
             }
-            let text = if self.reads_rom() { self.text() } else { String::new() };
+            // Words tell two menus apart where their pictures hardly differ.
+            let text = if self.reads_rom() || self.apple() { self.text() } else { String::new() };
             let other = |p: &Place| !text.is_empty() && !(moving && p.moving) && walk::reworded(&p.text, &text);
             let same =
                 |p: &Place| !p.dark && !other(p) && (apart(&p.sig, &sig) < ELSEWHERE || moving && p.moving && kin(&p.sig, &sig) >= KIN);
@@ -820,7 +869,9 @@ impl<M: Machine> Session<M> {
     pub(super) fn parses(&mut self, at: &At, page: &str) -> Result<Option<At>, Error> {
         let asks = |p: &str| p.is_empty() || p.len() > 32 || ASKED.is_match(&p.to_uppercase()).unwrap_or(true);
         let letters = |t: &str| t.chars().filter(char::is_ascii_alphabetic).count();
-        if letters(page) < 20 {
+        // On an Apple II a page that says what to press, or to put a disk in, is no adventure's.
+        let told = page.to_uppercase();
+        if letters(page) < 20 || self.apple() && (told.contains("PRESS ") || told.contains("INSERT ")) {
             return Ok(None);
         }
         let mut now = at.clone();

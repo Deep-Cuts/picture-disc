@@ -629,6 +629,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         devices,
     };
     let mut core = Core::new(&job.core, setup)?;
+    if system.memory_maps {
+        core.keep_maps();
+    }
     let mut name = content_name(system, &dump.name);
     let mut fullpath: Option<PathBuf> = None;
     // In a folder below the core's own: VICE takes a path beginning with its save folder's
@@ -942,6 +945,10 @@ impl pick::Machine for Timed {
 
     fn ram(&self) -> Option<&[u8]> {
         self.core.ram()
+    }
+
+    fn aux(&self) -> Option<&[u8]> {
+        self.core.aux_ram()
     }
 }
 

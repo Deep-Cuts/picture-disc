@@ -66,12 +66,14 @@ use crate::library::Dump;
 use crate::pick::{Observer, Press};
 use crate::pixels::{Grid, Tally};
 
+mod apple;
 mod ask;
 mod boot;
 mod pal;
+pub use apple::{apple, apple_text, at_basic, machines, typed_once, APPLE_SAID};
 pub use ask::{disk_asked, is_load_error, loading_wait, prompt_changed, prompts, side_number, spectrum};
 pub use boot::{c64_boot, d64_id, d64_name, d64_programs, t64_boot, t64_programs, zx_boot, D64_SIZES};
-use pal::pal_shaped;
+use pal::{c64_cells, pal_shaped, SPARE};
 
 /// Seconds of the machine's own reset, its screen blank.
 pub const EARLIEST: f64 = 3.0;
@@ -149,6 +151,8 @@ pub enum Reader {
     Dos,
     /// The Spectrum's, read off the screen in its ROM's font (zx::read).
     Zx,
+    /// The Apple II's text pages, main and auxiliary RAM (apple_text).
+    Apple2,
 }
 
 /// What a boot starts a dump with: the options it pins and the presses it makes.
@@ -239,29 +243,13 @@ impl Walk {
         if self.said == DOS_SAID && crate::dos::banner(text) {
             return true;
         }
+        if self.text == Some(Reader::Apple2) {
+            return machines(text);
+        }
         let own = rgb.chunk_by(|a, b| a == b).all(|run| self.machine.contains(&run[0]));
         let cells = if self.text == Some(Reader::C64) { c64_cells(width, rgb) } else { None };
         own && machine_text(text, self.said) || cells.is_some_and(|n| n == 0 || own && n < SPARE)
     }
-}
-
-/// Under this many of the C64's cells drawn is next to nothing: a READY, what the walk typed
-/// after it, a loader's one line.
-const SPARE: usize = 40;
-
-/// How many of the C64's characters have something drawn in them, leaving out the outermost, which
-/// a narrowed border covers. None for a frame that isn't VICE's.
-fn c64_cells(width: usize, rgb: &[u32]) -> Option<usize> {
-    let rgb = &pal_shaped(width, rgb)?[..];
-    let (top, left) = (TOPS[0], 32);
-    let back = background(rgb, width, top, left, 320);
-    let drawn = |r: usize, c: usize| {
-        (r * 8..r * 8 + 8).any(|y| {
-            let at = (top + y) * width + left + c * 8;
-            rgb[at..at + 8].iter().any(|&v| v != back)
-        })
-    };
-    Some((1..24).flat_map(|r| (1..39).map(move |c| (r, c))).filter(|&(r, c)| drawn(r, c)).count())
 }
 
 /// The walks of the systems that have one.
@@ -348,6 +336,7 @@ pub fn walk_of(system: &str) -> Option<Walk> {
             joystick: moves(&[("2:up+2:left,2:down+2:right,2:b", 12), ("2:b", 12)]),
             ..Walk::new(&[("k:space", 6), ("k:return", 6), ("k:1", 6), ("k:y", 6), ("k:n", 6), ("k:2", 6), ("k:right", 6)])
         }),
+        "apple2" => Some(apple::walk()),
         _ => None,
     }
 }
@@ -726,10 +715,11 @@ pub fn machine_text(text: &str, said: &str) -> bool {
     }
 }
 
-/// The text a system's walk reads from a frame and the machine's memory ("" when it
-/// reads none, or none is there).
-pub fn read_text(reader: Reader, ram: Option<&[u8]>, width: usize, height: usize, rgb: &[u32]) -> String {
+/// The text a system's walk reads from a frame and the machine's memory, main and auxiliary
+/// ("" when it reads none, or none is there).
+pub fn read_text(reader: Reader, ram: Option<&[u8]>, aux: Option<&[u8]>, width: usize, height: usize, rgb: &[u32]) -> String {
     match reader {
+        Reader::Apple2 => apple_text(ram, aux, width, height, rgb),
         Reader::C64 => c64_text(ram, width, height, rgb),
         Reader::Dos => crate::dos::text(rgb, width, height),
         Reader::Zx => crate::zx::read(rgb, width, height),
@@ -901,6 +891,9 @@ pub struct Walker {
     seen: VecDeque<(u64, Rc<Grid>)>,
     start: Option<u64>,
     pub ran: bool,
+    /// The Apple II's own prompts (apple), and the commands it has typed already.
+    apple: bool,
+    commands: Vec<String>,
     // The frame of the last press; the end of what the dump was started with, which the walker
     // doesn't press into (an NTSC C64's READY isn't seen as the machine's own).
     last: Option<i64>,
@@ -963,6 +956,8 @@ impl Walker {
             seen: VecDeque::new(),
             start: None,
             ran: false,
+            apple: walk.text == Some(Reader::Apple2),
+            commands: Vec::new(),
             last: first.iter().map(|p| (p.frame + p.hold) as i64).max(),
             before: None,
             from: 0,
@@ -976,6 +971,10 @@ impl Walker {
     }
 
     fn ask_for(&self, text: &str) -> Vec<Move> {
+        if self.apple {
+            let asked = prompts(text, &self.keyed, self.keyboard, self.mouse, &self.disks, self.inserted);
+            return apple::asks(text, asked, &self.commands);
+        }
         if machine_text(text, self.said) {
             return Vec::new();
         }
@@ -1271,6 +1270,9 @@ impl Walker {
             if let Some(probe) = self.pending_probe.take() {
                 (buttons, hold) = probe;
             }
+        }
+        if self.apple && typed_once(&buttons) {
+            self.commands.push(buttons.clone());
         }
         let mut made = Vec::new();
         let mut at = f + 1;
