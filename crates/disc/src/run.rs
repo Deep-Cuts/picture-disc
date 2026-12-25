@@ -279,6 +279,10 @@ pub struct Job {
     /// Play further from a known gameplay frame to gather more takes (more.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<crate::more::Ask>,
+    /// Press through from power-on by this way, then play on where the screen answers
+    /// (pick/advance.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance: Option<String>,
 }
 
 /// Why a child's capture failed, as `_classify` sorts it.
@@ -1086,6 +1090,13 @@ pub fn picked(
             }
             (result, lines, width, "script", presses)
         }
+        (None, None) if job.advance.is_some() => {
+            let name = job.advance.as_deref().unwrap_or_default();
+            let way = pick::way(name).ok_or_else(|| Failure::Other(format!("ValueError: no {name} way of pressing through")))?;
+            let (result, lines) = pick::advance(&mut session, way, total, &screens)?;
+            let inputs = lines.first().map_or(Vec::new(), pick::Line::inputs);
+            (result, lines, None, "advance", inputs)
+        }
         (None, None) => {
             let (result, lines) = pick::pad(&mut session, total, &screens)?;
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
@@ -1191,6 +1202,8 @@ pub fn picked(
         "walk"
     } else if script.is_some_and(|s| !s.beside) {
         "script"
+    } else if job.advance.is_some() {
+        "advance"
     } else {
         "played"
     };

@@ -1235,6 +1235,7 @@ fn shots_apart(a: &Shot, b: &Shot) -> Result<f64, Error> {
 
 // -- deciding (decide.rs) ----------------------------------------------------------------
 
+mod advance;
 mod decide;
 pub(crate) use decide::sparse;
 pub use decide::*;
@@ -1251,6 +1252,7 @@ pub use replay::{fixture, picked, replay, summary};
 
 mod search;
 mod spectrum;
+pub use advance::{advance, capture as advance_capture, presses, way, Beat, Way, WAYS};
 pub(crate) use search::wordy;
 pub use search::{played, Answer, Find, Hunt, FINDS, SEARCHED, WATCH};
 pub(crate) use spectrum::front as spectrum_front;

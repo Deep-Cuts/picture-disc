@@ -110,6 +110,9 @@ pub struct System {
     /// Extra start or confirm buttons tried early in search, and the third tap of a still round
     /// when `start_button == confirm_button`.
     pub alt_buttons: &'static [&'static str],
+    /// A second button that accepts in menus where the pad has one, for a way that presses it
+    /// (pick/advance.rs): the SNES's A, the PlayStation's Circle, the Mega Drive's C.
+    pub accept_button: Option<&'static str>,
     /// Write the dump to disk and pass its path even when the core sets need_fullpath = false.
     pub fullpath: bool,
     /// Extra seconds of machine time added to child CPU/wall limits for search or explore.
@@ -221,6 +224,7 @@ const BASE: System = System {
     start_button: "start",
     confirm_button: "a",
     alt_buttons: &[],
+    accept_button: None,
     fullpath: false,
     search_seconds: crate::run::SEARCH_SECONDS,
     memory_mb: crate::run::MEMORY_MB,
@@ -657,6 +661,7 @@ const ALL: [System; 26] = [
         fullpath: true,
         // pcsx_rearmed maps RetroPad B to Cross (confirm) and A to Circle.
         confirm_button: "b",
+        accept_button: Some("a"),
         alt_buttons: &["a"],
         aspect: true,
         search_seconds: 600.0,
@@ -726,6 +731,7 @@ const ALL: [System; 26] = [
         search: true,
         start_button: "start",
         confirm_button: "b",
+        accept_button: Some("a"),
         alt_buttons: &["a", "y"],
         no_select: true,
         search_seconds: 420.0,
@@ -744,6 +750,7 @@ const ALL: [System; 26] = [
         search: true,
         start_button: "start",
         confirm_button: "b",
+        accept_button: Some("a"),
         alt_buttons: &["a"],
         search_seconds: 420.0,
         ..BASE

@@ -1132,6 +1132,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             title: None,
                             play: None,
                             more: Some(ask),
+                            advance: None,
                         };
                         let r = run::supervise(&job, wall, None);
                         if r["ok"] != true {

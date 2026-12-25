@@ -1,0 +1,217 @@
+//! Getting a pad game past menus, name entry and intros with no eyes on it: a fixed rhythm of
+//! presses from power-on, never the pad's directions, B or Select, so an options screen isn't
+//! toggled and a name entry isn't typed into. Every few seconds the screen is asked whether it
+//! plays (the same question a search asks, Session::answer), and from one that does the pad
+//! policy plays on. The takes are judged as a search's are, and what made each is a line of
+//! presses from power-on, so a formula replays it with nothing of this.
+//!
+//! `picture-disc search` tries the ways in turn (search.rs, docs/formulas.md).
+
+use std::path::Path;
+
+use super::decide::Asks;
+use super::*;
+
+/// What a beat of a way presses, by what the system calls it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beat {
+    Start,
+    /// The button that confirms (System.confirm_button).
+    Confirm,
+    /// Another that accepts, where the pad has one (System.accept_button).
+    Accept,
+}
+
+/// One rhythm of presses.
+#[derive(Debug, PartialEq)]
+pub struct Way {
+    pub name: &'static str,
+    /// Pressed in turn, over and over,
+    pub beats: &'static [Beat],
+    /// this many frames apart,
+    pub apart: u64,
+    /// for this long.
+    pub seconds: f64,
+}
+
+pub const WAYS: [Way; 4] = [
+    // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
+    // rest.
+    Way { name: "mash", beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0 },
+    // Where the other button accepts and the first one goes back.
+    Way { name: "accept", beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0 },
+    // Where either goes back or changes an option, and Start goes on.
+    Way { name: "start", beats: &[Beat::Start], apart: 90, seconds: 180.0 },
+    // Where Start opens the options, or quits what A began.
+    Way { name: "confirm", beats: &[Beat::Confirm], apart: 30, seconds: 180.0 },
+];
+
+/// The frame of the first press: the machine has started.
+const FIRST_PRESS: u64 = 120;
+/// Frames a button is held.
+const HOLD: u64 = 6;
+/// State intervals (Session.every, a second) between looks at whether the screen plays: not a
+/// multiple of any way's round, so a look doesn't always come after the same button.
+const CHECK: u64 = 5;
+/// Looks start this many checks in.
+const EARLY: u64 = 2;
+/// Screens of play followed at most.
+const FOLLOWS: usize = 4;
+/// The share of looks that must play for a follow to count as found play.
+const PLAYING: f64 = 0.2;
+
+pub fn way(name: &str) -> Option<&'static Way> {
+    WAYS.iter().find(|w| w.name == name)
+}
+
+fn button(system: &System, beat: Beat) -> &'static str {
+    match beat {
+        Beat::Start => system.start_button,
+        Beat::Confirm => system.confirm_button,
+        Beat::Accept => system.accept_button.unwrap_or(system.confirm_button),
+    }
+}
+
+/// A way's presses on a system, up to `upto`.
+pub fn presses(way: &Way, system: &System, upto: u64) -> Vec<Press> {
+    (0..)
+        .map(|k: u64| (FIRST_PRESS + k * way.apart, way.beats[(k % way.beats.len() as u64) as usize]))
+        .take_while(|&(frame, _)| frame <= upto)
+        .map(|(frame, beat)| Press::new(frame, button(system, beat), HOLD))
+        .collect()
+}
+
+/// Press through a way for `upto` frames, then play on from the screens that answer the pad.
+/// Returns what was picked and the lines: the way's own first, then each played on from it.
+pub fn advance<M: Machine>(
+    session: &mut Session<M>,
+    way: &Way,
+    upto: u64,
+    screens: &[(String, String)],
+) -> Result<(Picked, Vec<Line>), Error> {
+    let system = session.system;
+    let mut line = Line::new("advance");
+    for p in presses(way, system, upto) {
+        line.press(p.frame, &p.buttons, p.hold);
+    }
+    session.extend(&mut line, upto, None, None)?;
+    let fps = session.fps as u64;
+    let step = CHECK * session.every;
+    let was = session.phase("search");
+    let (mut lines, mut after, mut plays) = (Vec::<Line>::new(), BTreeMap::new(), 0);
+    let mut shares = BTreeMap::new();
+    let mut at = EARLY * step;
+    while at <= upto && lines.len() < FOLLOWS && plays < 2 {
+        let Some(state) = line.states.get(&at) else {
+            at += step;
+            continue;
+        };
+        let state = state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?.to_vec();
+        session.watch(&state, "", search::GLANCE)?;
+        if session.wordy()? || !session.plays(&state)?.1 {
+            at += step;
+            continue;
+        }
+        let on = session.fork(&line, at, &format!("{SEARCHED}{}", lines.len() + 1))?;
+        let found = session.follow_on(on, at)?;
+        plays += usize::from(found.share >= PLAYING);
+        after.insert(found.line.name.clone(), at);
+        shares.insert(found.line.name.clone(), found.share);
+        lines.push(found.line);
+        at += (search::FOLLOW * fps).div_ceil(step).max(1) * step;
+    }
+    session.phase(was);
+
+    let samples: Lines = lines.iter().map(|l| (l.name.clone(), l.samples.clone())).collect();
+    let judged = {
+        let of: Vec<(&str, &[takes::Sample])> = samples.iter().map(|(n, s)| (n.as_str(), s.as_slice())).collect();
+        takes::judged(None, &[], &of, session.fps, &after)
+    };
+    let mut all = vec![line];
+    all.append(&mut lines);
+    let (kept, rejects) = {
+        let fps = session.fps;
+        let mut live = Live { session, lines: all, main: "advance".into(), hunt: None, quest: Quest::default() };
+        let mut walk = Walk::new(&samples, fps, screens, false);
+        walk.asks = Asks::Play;
+        // Room for those turned down below.
+        walk.most_snaps = 2 * takes::SNAPS;
+        live.phase("poke");
+        walk.snaps(&mut live, &judged)?;
+        // A page of words answering the pad is a menu or a help page, not play.
+        let (mut play, words): (Vec<Take>, Vec<Take>) = std::mem::take(&mut walk.snaps).into_iter().partition(|t| !search::wordy(&t.facts));
+        play.truncate(takes::SNAPS);
+        walk.snaps = play;
+        walk.rejects.extend(words.into_iter().map(|t| Take { reasons: vec!["text".into()], ..t }));
+        for t in &mut walk.snaps {
+            t.facts.insert("plays_on".into(), float(round(shares[&t.line], 2)));
+            if let Some(moved) = live.answer(&t.line, t.frame)? {
+                t.facts.insert("moved".into(), moved);
+            }
+        }
+        all = live.lines;
+        walk.result()
+    };
+    Ok((Picked { takes: kept, rejects, ..Picked::default() }, all))
+}
+
+/// A dump pressed through one way in a child process: its report, as a capture's.
+pub fn capture(core: &Path, rom: &Path, out: &Path, system: &'static System, way: &Way, screens: Option<&Path>) -> Value {
+    let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
+    let (cpu_seconds, wall) = crate::run::limits(way.seconds + system.search_seconds);
+    let job = crate::run::Job {
+        core: abs(core),
+        rom: abs(rom),
+        out: std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf()),
+        system: Some(system.id.into()),
+        seconds: way.seconds,
+        at: Vec::new(),
+        script: None,
+        memory_mb: system.memory_mb,
+        cpu_seconds,
+        programs: None,
+        parent: Some(retro::sys::pid()),
+        timeline: None,
+        screens: screens.map(abs),
+        walk: false,
+        purity: None,
+        title: None,
+        play: None,
+        more: None,
+        advance: Some(way.name.into()),
+    };
+    let report = crate::run::supervise(&job, wall, None);
+    // The search takes a failed child for a way that found nothing: say which failed.
+    if report["ok"] != true {
+        let of = |k: &str| report[k].as_str().unwrap_or("");
+        eprintln!("search: {} {}: {} {}", rom.display(), way.name, of("error"), of("detail"));
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::systems;
+
+    #[test]
+    fn a_way_presses_no_direction_no_b_and_no_select() {
+        for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
+            let system = systems::get(id).unwrap();
+            for w in &WAYS {
+                for p in presses(w, system, 3600) {
+                    let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
+                    assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn beats_take_turns() {
+        let snes = systems::get("snes").unwrap();
+        let p = presses(way("accept").unwrap(), snes, 250);
+        let got: Vec<(u64, &str)> = p.iter().map(|p| (p.frame, p.buttons.as_str())).collect();
+        assert_eq!(got, [(120, "start"), (160, "a"), (200, "a"), (240, "start")]);
+    }
+}

@@ -347,7 +347,7 @@ const WORDY: f64 = 0.15;
 const LOOKS: usize = 3;
 pub(super) const GOOD: f64 = 0.2;
 /// Frames of the first look at whether the pad does anything.
-const GLANCE: u64 = 24;
+pub(super) const GLANCE: u64 = 24;
 /// Frames nothing is held before a take on a computer's line is asked what moves it.
 const LET_GO: u64 = 4;
 /// Frames a key is held to see whether it is typed.
@@ -427,7 +427,7 @@ impl<M: Machine> Session<M> {
 
     /// Whether the screen of a state is play: what the pad does to it goes on as play does.
     /// First whether the pad does anything.
-    fn plays(&mut self, state: &[u8]) -> Result<(bool, bool), Error> {
+    pub(super) fn plays(&mut self, state: &[u8]) -> Result<(bool, bool), Error> {
         let none = self.watch(state, "", GLANCE)?.pop();
         let mut any = false;
         for held in ["right", "down", "left", "up"] {
@@ -557,6 +557,12 @@ impl<M: Machine> Session<M> {
             line.press(p.frame, &p.buttons, p.hold);
         }
         self.extend(&mut line, at, None, None)?;
+        self.follow_on(line, at)
+    }
+
+    /// Play a line on from frame `at` for FOLLOW seconds, and say what share of the looks at it
+    /// answer as play does.
+    pub(super) fn follow_on(&mut self, mut line: Line, at: u64) -> Result<Find, Error> {
         let mut policy = Policy::new(self.fps, at + 1, SAMPLE, self.system.still_buttons(), self.system.confirm_button);
         self.extend(&mut line, at + FOLLOW * self.fps as u64, Some(&mut policy), None)?;
         let looks: Vec<State> = line.states.range(at + 1..).map(|(_, s)| s.clone()).step_by(LOOKS).collect();

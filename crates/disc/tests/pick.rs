@@ -640,3 +640,94 @@ fn test_a_game_that_quits_while_play_is_looked_for_keeps_its_title() {
     assert_eq!(kinds, ["title"]);
     assert!(session.spent.get("search").is_some_and(|&n| n > 0), "play was looked for");
 }
+
+/// A pad game behind a title and a name entry: any letter typed moves the cursor on, Start jumps
+/// to END and confirm there submits. Then play, where the pad moves a ship over a landscape.
+#[derive(Default)]
+struct Named {
+    scene: i64,
+    /// The cursor is on END.
+    end: bool,
+    typed: i64,
+    x: i64,
+    held: bool,
+}
+
+impl Named {
+    fn shown(&self) -> Vec<u8> {
+        let mut px = vec![0x101030u32; 160 * 144];
+        let mut fill = |x: usize, y: usize, w: usize, h: usize, c: u32| (y..y + h).for_each(|y| px[y * 160 + x..y * 160 + x + w].fill(c));
+        match self.scene {
+            0 => (0..10).for_each(|k| fill(8 + 15 * k, 30 + 5 * (k % 3), 11, 60, [0xE0C040, 0x40C0E0, 0xC040C0][k % 3])),
+            1 => {
+                (0..24).for_each(|k| fill(12 + 18 * (k % 8), 30 + 24 * (k / 8), 9, 12, 0xC0C0C0));
+                fill(120, 110, 30, 14, if self.end { 0xF04040 } else { 0x606060 });
+                (0..self.typed.min(8) as usize).for_each(|k| fill(20 + 12 * k, 10, 8, 10, 0xF0F0F0));
+            }
+            _ => {
+                (0..16).for_each(|k| fill(10 * k, 96 + 6 * (k % 4), 10, 48 - 6 * (k % 4), [0x208020, 0x30A030][k % 2]));
+                (0..6).for_each(|k| fill(12 + 26 * k, 12 + 9 * (k % 3), 14, 8, 0xF0F0F0));
+                fill(self.x.rem_euclid(144) as usize, 70, 16, 12, 0xE02020);
+            }
+        }
+        px.iter().flat_map(|p| p.to_le_bytes()).collect()
+    }
+}
+
+impl pick::Machine for Named {
+    fn run(&mut self, frames: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
+        for _ in 0..frames {
+            let (start, confirm) = (pressed.contains("start"), pressed.contains("a"));
+            let down = !self.held && (start || confirm);
+            self.held = start || confirm;
+            match self.scene {
+                0 if down && start => self.scene = 1,
+                1 if down && start => self.end = true,
+                1 if down && confirm && self.end => (self.scene, self.x) = (2, 72),
+                1 if down && confirm => self.typed += 1,
+                2 => self.x += i64::from(pressed.contains("right")) - i64::from(pressed.contains("left")),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, retro::CoreError> {
+        let all = [self.scene, i64::from(self.end), self.typed, self.x, i64::from(self.held)];
+        Ok(all.iter().flat_map(|v| v.to_le_bytes()).collect())
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), retro::CoreError> {
+        let v: Vec<i64> = state.chunks(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect();
+        *self = Named { scene: v[0], end: v[1] != 0, typed: v[2], x: v[3], held: v[4] != 0 };
+        Ok(())
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &self.shown() }))
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+#[test]
+fn test_pressing_through_a_name_entry_finds_play() {
+    let system = disc::systems::get("gba").expect("a system");
+    let mut session = pick::Session::new(Named::default(), 60.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let way = pick::way("mash").expect("a way");
+    let (r, lines) = pick::advance(&mut session, way, 40 * 60, &[]).expect("picked");
+    let snaps: Vec<&pick::Take> = r.takes.iter().filter(|t| t.kind == "snap").collect();
+    assert!(!snaps.is_empty(), "no play found: {:?}", r.rejects.iter().map(|t| t.reason()).collect::<Vec<_>>());
+    for t in snaps {
+        let line = lines.iter().find(|l| l.name == t.line).expect("its line");
+        assert!(line.name.starts_with(pick::SEARCHED), "{}", line.name);
+        // Its presses alone, from power-on, reach it.
+        let mut again = Named::default();
+        for f in 1..=t.frame {
+            pick::Machine::run(&mut again, 1, &line.pressed.get(&f).cloned().unwrap_or_default()).unwrap();
+        }
+        assert_eq!(again.scene, 2, "frame {} is not play", t.frame);
+    }
+}
