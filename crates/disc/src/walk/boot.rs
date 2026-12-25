@@ -5,17 +5,20 @@ use super::*;
 /// A 1541 disk image's sizes: 35 tracks (40 on some), with an error byte a sector on some.
 pub const D64_SIZES: [usize; 4] = [174848, 175531, 196608, 197376];
 
+type D64File = ((String, u32, u32), Vec<u8>, usize);
+
 /// The programs in a .d64's directory, in its order: (name, the address it loads at, how
 /// many bytes it loads), followed along each file's chain of sectors. Empty for an image of
 /// another size.
 pub fn d64_programs(data: &[u8]) -> Vec<(String, u32, u32)> {
-    d64_files(data).into_iter().map(|f| f.0).collect()
+    d64_files(data).0.into_iter().map(|f| f.0).collect()
 }
 
-/// The programs of `d64_programs`, each with the first bytes it loads.
-fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
+/// The readable PRGs of `d64_programs`, each with the first bytes it loads and its starting
+/// track, plus whether an unreadable closed PRG appeared before the first readable one.
+fn d64_files(data: &[u8]) -> (Vec<D64File>, bool) {
     if !D64_SIZES.contains(&data.len()) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let mut zones = vec![0usize];
     zones.extend([21; 17]);
@@ -30,6 +33,7 @@ fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
         (at + 256 <= data.len()).then(|| &data[at..at + 256])
     };
     let mut out = Vec::new();
+    let mut first_unreadable = false;
     let mut seen = std::collections::HashSet::new();
     let (mut t, mut s) = (18usize, 1usize);
     while t != 0 && !seen.contains(&(t, s)) {
@@ -41,7 +45,7 @@ fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
                 continue; // not a closed PRG
             }
             let name = latin1(rstrip_a0(&entry[5..21]));
-            let (mut size, mut ft, mut fs) = (0usize, entry[3] as usize, entry[4] as usize);
+            let (mut size, start_track, mut ft, mut fs) = (0usize, entry[3] as usize, entry[3] as usize, entry[4] as usize);
             let mut chain = std::collections::HashSet::new();
             let first = sector(ft, fs);
             while ft != 0 && !chain.contains(&(ft, fs)) {
@@ -51,17 +55,17 @@ fn d64_files(data: &[u8]) -> Vec<((String, u32, u32), Vec<u8>)> {
                 ft = b[0] as usize;
                 fs = b[1] as usize;
             }
-            if let Some(first) = first {
-                if size >= 2 {
-                    let at = u32::from(first[2]) | u32::from(first[3]) << 8;
-                    out.push(((name, at, (size - 2) as u32), first[4..].to_vec()));
-                }
+            if let Some(first) = first.filter(|_| size >= 2) {
+                let at = u32::from(first[2]) | u32::from(first[3]) << 8;
+                out.push(((name, at, (size - 2) as u32), first[4..].to_vec(), start_track));
+            } else if out.is_empty() {
+                first_unreadable = true;
             }
         }
         t = d[0] as usize;
         s = d[1] as usize;
     }
-    out
+    (out, first_unreadable)
 }
 
 /// A .d64's own name, from its header: "GAME DISK 2". Empty for an image of another size.
@@ -170,22 +174,48 @@ fn matches_1541(pattern: &str, candidate: &str) -> bool {
     pattern.chars().count() == candidate.chars().count() && pattern.chars().zip(candidate.chars()).all(|(p, c)| p == '?' || p == c)
 }
 
+/// A typeable name or unambiguous 1541 wildcard for `files[game]`, or None if earlier entries
+/// collide or the name has no ASCII letters or digits.
+fn typed_d64_name(files: &[D64File], game: usize) -> Option<String> {
+    let name = &files[game].0 .0;
+    if typeable(name) && name.len() < 16 {
+        return Some(name.clone());
+    }
+    let prefix: String = name.chars().take_while(|c| typeable(&c.to_string())).collect();
+    if !prefix.trim().is_empty() && !files[..game].iter().any(|f| f.0 .0.starts_with(&prefix)) {
+        return Some(format!("{prefix}*"));
+    }
+    let pat: String = name.chars().map(|c| if typeable(&c.to_string()) { c } else { '?' }).collect();
+    if !pat.chars().any(|c| c.is_ascii_alphanumeric()) || files[..game].iter().any(|f| matches_1541(&pat, &f.0 .0)) {
+        return None;
+    }
+    Some(pat)
+}
+
 /// How to start a disk whose first program isn't one BASIC can run, or is clearly a doc/info
 /// or standalone picture viewer sitting in front of a larger game PRG.
 fn runs(data: &[u8], again: bool) -> Option<Booted> {
-    let files = d64_files(data);
-    let ((first_name, at, size), head) = files.first()?;
-    let skip_first = found(&DOC_FIRST, &upper(first_name)) || (basic(*at, head) && found(&PIC_FIRST, &upper(first_name)));
-    // Below $0400 it may take over as it loads, and one that loads over BASIC's start is run.
+    let (files, first_unreadable) = d64_files(data);
+    let ((first_name, at, size), head, first_track) = files.first()?;
+    let skip_first =
+        !first_unreadable && (found(&DOC_FIRST, &upper(first_name)) || (basic(*at, head) && found(&PIC_FIRST, &upper(first_name))));
+    // Below $0400 it may take over as it loads, and one that loads over BASIC's start is run,
+    // except track-18 BAM/directory-art separators whose load address is bogus bytes.
     let over = *at < 0x0801 && at + size > 0x0801;
-    if *at < 0x0400 && *size > 0 || over {
+    if !first_unreadable && *first_track != 18 && (*at < 0x0400 && *size > 0 || over) {
         return None;
     }
     let basic_loader = basic(*at, head) && (*size > 254 || head.iter().any(|&b| matches!(b, 0x93 | 0x97 | 0x9E)));
-    if !skip_first && (!again || basic_loader) {
+    if first_unreadable {
+        if !again {
+            return None;
+        }
+    } else if !skip_first && (!again || basic_loader) {
         return None;
     }
-    let games: Vec<usize> = (1..files.len()).filter(|&i| basic(files[i].0 .1, &files[i].1)).collect();
+    let start = if first_unreadable { 0 } else { 1 };
+    let games: Vec<usize> =
+        (start..files.len()).filter(|&i| basic(files[i].0 .1, &files[i].1) && typed_d64_name(&files, i).is_some()).collect();
     let beside = |i: &&usize| !found(&BESIDE, &upper(&files[**i].0 .0));
     let first_up = upper(first_name);
     let doc_or_intro = found(&DOC_FIRST, &first_up) || found(&INTRO_WORD, &first_up);
@@ -206,21 +236,7 @@ fn runs(data: &[u8], again: bool) -> Option<Booted> {
     } else {
         *games.iter().filter(beside).max_by_key(|&&i| (files[i].0 .2, std::cmp::Reverse(i))).or(games.first())?
     };
-    let name = &files[game].0 .0;
-    let typed_name = if typeable(name) && name.len() < 16 {
-        name.clone()
-    } else {
-        let prefix: String = name.chars().take_while(|c| typeable(&c.to_string())).collect();
-        if !prefix.trim().is_empty() && !files[..game].iter().any(|f| f.0 .0.starts_with(&prefix)) {
-            format!("{prefix}*")
-        } else {
-            let pat: String = name.chars().map(|c| if typeable(&c.to_string()) { c } else { '?' }).collect();
-            if !pat.chars().any(|c| c.is_ascii_alphanumeric()) || files[..game].iter().any(|f| matches_1541(&pat, &f.0 .0)) {
-                return None;
-            }
-            pat
-        }
-    };
+    let typed_name = typed_d64_name(&files, game)?;
     let load = typed(BOOT, &format!("LOAD\"{typed_name}\",8,1\n"));
     let done = load.last()?.frame;
     // Typed while a slow drive loads, RUN waits in the keyboard's buffer.
@@ -490,5 +506,61 @@ mod tests {
             off += sz as usize;
         }
         assert!(t64_boot(&t64).is_some());
+    }
+
+    #[test]
+    fn c64_boot_skips_bad_chain_track18_art_and_untypeable_biggest() {
+        let render = |inputs: &[Press]| -> String {
+            let mut out = String::new();
+            let mut i = 0;
+            while i < inputs.len() {
+                if inputs[i].buttons == "k:shift" && i + 1 < inputs.len() {
+                    out.push(match inputs[i + 1].buttons.as_str() {
+                        "k:2" => '"',
+                        "k:slash" => '?',
+                        _ => '#',
+                    });
+                    i += 2;
+                    continue;
+                }
+                let b = &inputs[i].buttons;
+                out.push(match b.as_str() {
+                    "k:space" => ' ',
+                    "k:comma" => ',',
+                    "k:return" => '\n',
+                    "k:rightbracket" => '*',
+                    _ => b.strip_prefix("k:").and_then(|s| s.chars().next()).unwrap_or('#'),
+                });
+                i += 1;
+            }
+            out
+        };
+        let bam_off = 357 * 256;
+        let dir_off = 358 * 256;
+
+        // Unreadable first PRG at track/sector (0, 0) before a valid BASIC PRG.
+        let mut bad_chain = make_d64(&[("BAD", 0x0801, 200), ("KNIGHTLOAD", 0x0801, 2000)]);
+        bad_chain[dir_off + 3] = 0;
+        bad_chain[dir_off + 4] = 0;
+        assert!(c64_boot("knight.d64", &bad_chain, false).is_none());
+        let (pins, inputs) = c64_boot("knight.d64", &bad_chain, true).expect("skip unreadable first prg");
+        assert!(pins.contains(&("vice_autostart".to_string(), "disabled".to_string())));
+        assert_eq!(render(&inputs), "load\"knightload\",8,1\nrun\n");
+
+        // Track-18 BAM/directory-art separator PRG with bogus load address < $0400.
+        let mut art = make_d64(&[("ART", 0x0042, 760), ("GAME", 0x0801, 2000)]);
+        art[dir_off + 3] = 18;
+        art[dir_off + 4] = 0;
+        art[bam_off] = 0;
+        art[bam_off + 1] = 200;
+        art[bam_off + 2] = 0x42;
+        art[bam_off + 3] = 0x00;
+        let (_, inputs) = c64_boot("gh.d64", &art, true).expect("skip track-18 art");
+        assert_eq!(render(&inputs), "load\"game\",8,1\nrun\n");
+
+        // Largest BASIC PRG is untypeable; fall back to next typeable BASIC PRG.
+        let untypeable = make_d64(&[("ART", 0x12C2, 760), ("LOGAN PART1/F4CG", 0x0801, 7932), ("```byteriders```", 0x0801, 26917)]);
+        let (_, inputs) = c64_boot("logan.d64", &untypeable, true).expect("fallback to typeable prg");
+        assert_eq!(render(&inputs), "load\"logan part1*\",8,1\nrun\n");
     }
 }
