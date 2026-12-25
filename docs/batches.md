@@ -198,6 +198,12 @@ Measured 2026-12-25 on 12 Game Boy dumps on rime (`--jobs 2 --pace 0`, Waybill
 12-dump single run (113.8 s CPU, 60 s wall, peak 92 MB) across all 12 reports,
 all take IDs, all 208 PNGs (SHA-256 byte-for-byte identical), 12 sorted
 `runs.tsv` lines, and 12 `hashes.jsonl` entries. Resuming either share against
-the merged work folder reported `captured 12, to capture 0`. The live
-hoarfrost half of a two-place run was blocked during this check by Codeberg
-returning HTTP 504 while fetching `dosbox-pure` for the Docker image rebuild.
+the merged work folder reported `captured 12, to capture 0`. After Codeberg
+recovered, the live two-place split ran `share 1/2` on hoarfrost
+(`--jobs 2 --pace 0`, alongside a 12-core batch: 6 dumps, 100.0 s CPU, 59 s
+wall, peak 92 MB) against `share 2/2` on rime (6 dumps, 31.8 s CPU, 18 s wall,
+peak 56 MB): 0 overlap, and all 12 reports, take IDs, and 208 PNGs matched
+rime's unsplit 12-dump run byte for byte (59 s wall across both places vs 60 s
+on rime alone at 2 jobs each, skewed by `4-in-1 Funpak - Volume II` at 47.0 s
+CPU on hoarfrost; on balanced shares `library-split`'s 12+4 jobs combine both
+hosts).
