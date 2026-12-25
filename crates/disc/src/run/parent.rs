@@ -187,7 +187,11 @@ pub fn capture(
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let searched = system.and_then(crate::systems::get).filter(|s| s.search || s.explore);
     let beside = script.filter(|s| s.beside).and(system.and_then(crate::systems::get)).map_or(0.0, |s| s.seconds);
-    let long = seconds + beside + searched.map_or(0.0, |s| s.search_seconds);
+    let mut search_seconds = searched.map_or(0.0, |s| s.search_seconds);
+    if searched.is_some() && core.file_stem().and_then(|s| s.to_str()) == Some("mgba_libretro") {
+        search_seconds = search_seconds.max(360.0);
+    }
+    let long = seconds + beside + search_seconds;
     let (cpu_seconds, wall) = limits(long);
     let job = Job {
         core: abs(core),

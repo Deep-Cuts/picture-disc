@@ -150,6 +150,20 @@ stillest screen, and the attract demo holds still longer.
 - **Intros longer than 75 s** (Dragon Warrior III, Metal Gear Solid) keep
   an intro screen as the title. Longer boots cost little on a Game Boy (a
   125 s boot is 3 to 4 s of CPU), but Metal Gear Solid's ran past 120 s.
+- **Cartridges gambatte refuses.** Of 2,111 GB, GBC and NES library dumps,
+  gambatte refused 13 with `core refused the game` (Waybill e166a3f5). Adding
+  `mgba` as an alternate core (`--core mgba`) captures two of them cleanly
+  (measured 2026-12-24 on rime): `Game Boy Camera` (type `0xfc`, Pocket
+  Camera; 19.86 s CPU, title and Space Fever II gameplay) and
+  `Kirby - Tilt 'n' Tumble` (type `0x22`, MBC7 tilt sensor; 7.94 s CPU, title
+  and rolling gameplay). The other 11 GBC dumps (`ATV Racing`, `ATV Racing &
+  Karate Joe`, `Full Time Soccer`, `Hang Time Basketball`, `Karate Joe`,
+  `Painter`, `Pocket Smash Out`, `Pocket Smash Out & Race Time`, `Race Time`,
+  `Space Invasion`, `Space Invasion & Karate Joe`) all use unlicensed Rocket
+  Games Europe mapper bytes `0x97` or `0x99`, are refused by both `gambatte`
+  and `mgba`, and are not worth a custom mapper patch. Because `mgba` runs
+  slower than `gambatte`, `run` raises `search_seconds` to at least 360 s
+  when `mgba_libretro` is selected.
 
 ## Cost
 
