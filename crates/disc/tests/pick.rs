@@ -731,3 +731,70 @@ fn test_pressing_through_a_name_entry_finds_play() {
         assert_eq!(again.scene, 2, "frame {} is not play", t.frame);
     }
 }
+
+/// Named as a Nintendo 64 draws it: B confirms, and every frame is dithered afresh, one step on
+/// a lit pixel and up to 16 on a dark one, as the gamma dither does.
+#[derive(Default)]
+struct Dithered {
+    game: Named,
+    frame: u64,
+}
+
+impl pick::Machine for Dithered {
+    fn run(&mut self, frames: u32, pressed: &std::collections::BTreeSet<String>) -> Result<(), retro::CoreError> {
+        let pressed = pressed.iter().map(|b| if b == "b" { "a".into() } else { b.clone() }).collect();
+        self.frame += u64::from(frames);
+        self.game.run(frames, &pressed)
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, retro::CoreError> {
+        let mut out = self.frame.to_le_bytes().to_vec();
+        out.extend(self.game.save()?);
+        Ok(out)
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), retro::CoreError> {
+        self.frame = u64::from_le_bytes(state[..8].try_into().unwrap());
+        self.game.restore(&state[8..])
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        let mut data = self.game.shown();
+        for (i, p) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let noise = (self.frame.wrapping_mul(0x9E37_79B9).wrapping_add(i as u64).wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as u8;
+            let most = if p[..3].iter().all(|&c| c < 0x60) { 17 } else { 2 };
+            p[..3].iter_mut().for_each(|c| *c = c.saturating_add(noise % most));
+        }
+        Some(f(&retro::Frame { width: 160, height: 144, pitch: 640, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &data }))
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+/// The takes of play a way finds in Dithered on `system`, each with the game's scene there.
+fn pressed_through(system: &'static disc::systems::System) -> Vec<i64> {
+    let mut session = pick::Session::new(Dithered::default(), 60.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let way = pick::way("mash").expect("a way");
+    let (r, lines) = pick::advance(&mut session, way, 40 * 60, &[]).expect("picked");
+    let scene = |t: &pick::Take| {
+        let line = lines.iter().find(|l| l.name == t.line).expect("its line");
+        let mut again = Dithered::default();
+        for f in 1..=t.frame {
+            pick::Machine::run(&mut again, 1, &line.pressed.get(&f).cloned().unwrap_or_default()).unwrap();
+        }
+        again.game.scene
+    };
+    r.takes.iter().filter(|t| t.kind == "snap").map(scene).collect()
+}
+
+#[test]
+fn test_play_under_a_dither_drawn_afresh_every_frame() {
+    let n64 = disc::systems::get("n64").expect("a system");
+    let scenes = pressed_through(n64);
+    assert!(!scenes.is_empty() && scenes.iter().all(|&s| s == 2), "{scenes:?}");
+    // Read pixel for pixel, every sample is a cut and the same play gives nothing.
+    let exact = Box::leak(Box::new(disc::systems::System { dithered: false, ..n64.clone() }));
+    assert!(pressed_through(exact).is_empty());
+}

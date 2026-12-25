@@ -89,14 +89,28 @@ pub(super) struct Picture {
     pub(super) data: Vec<u8>,
     pub(super) row: usize,
     pub(super) pixel: usize,
+    /// How far a channel of a pixel may be from another's and be the same: the noise of a
+    /// dithered system (pixels::DITHER), else nothing.
+    slack: u32,
 }
 
 impl Picture {
-    fn of(fr: &Frame) -> Picture {
+    fn of(fr: &Frame, slack: u32) -> Picture {
         let pixel = if fr.format == retro::PIXEL_XRGB8888 { 4 } else { 2 };
         let row = fr.width as usize * pixel;
         let data = (0..fr.height as usize).flat_map(|y| fr.data[y * fr.pitch..y * fr.pitch + row].iter().copied()).collect();
-        Picture { data, row, pixel }
+        // Channels are bytes of their own only in XRGB8888, which a dithered core draws.
+        Picture { data, row, pixel, slack: if pixel == 4 { slack } else { 0 } }
+    }
+
+    /// Whether two of its pixels aren't the same.
+    fn pixels_differ(&self, p: &[u8], q: &[u8]) -> bool {
+        p != q && (self.slack == 0 || p.iter().zip(q).any(|(a, b)| u32::from(a.abs_diff(*b)) > self.slack))
+    }
+
+    /// Whether it is another picture than this one.
+    fn differs(&self, other: &Picture) -> bool {
+        self.data != other.data && (self.slack == 0 || self.apart(other).is_some())
     }
 
     /// The box round the pixels that differ from another picture, and how many do.
@@ -110,7 +124,7 @@ impl Picture {
                 continue;
             }
             for (x, (p, q)) in a.chunks_exact(self.pixel).zip(b.chunks_exact(self.pixel)).enumerate() {
-                if p != q {
+                if self.pixels_differ(p, q) {
                     n += 1;
                     let [x0, y0, x1, y1] = at.unwrap_or([x, y, x, y]);
                     at = Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)]);
@@ -128,14 +142,18 @@ impl Picture {
         let rows = self.data.chunks_exact(self.row).zip(before.data.chunks_exact(self.row)).zip(alone.data.chunks_exact(self.row));
         rows.filter(|((a, b), c)| a != b && a != c).any(|((a, b), c)| {
             let k = self.pixel;
-            a.chunks_exact(k).zip(b.chunks_exact(k)).zip(c.chunks_exact(k)).any(|((p, q), r)| p != q && p != r)
+            a.chunks_exact(k)
+                .zip(b.chunks_exact(k))
+                .zip(c.chunks_exact(k))
+                .any(|((p, q), r)| self.pixels_differ(p, q) && self.pixels_differ(p, r))
         })
     }
 }
 
 impl<M: Machine> Session<M> {
     pub(super) fn picture(&self) -> Result<Picture, Error> {
-        self.core.with_frame(Picture::of).ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))
+        let slack = if self.system.dithered { pixels::DITHER } else { 0 };
+        self.core.with_frame(|fr| Picture::of(fr, slack)).ok_or_else(|| Error::Other("AttributeError: the core has shown no frame".into()))
     }
 
     /// The pictures of `frames` frames from a state with `held` held.
@@ -200,7 +218,7 @@ impl<M: Machine> Session<M> {
 
     fn answer_of(&mut self, state: &[u8], frames: u64, hand: usize, none: &[Picture]) -> Result<Answer, Error> {
         let slow = self.reads_rom();
-        let mut out = Answer { hand, slow, alone: none.windows(2).filter(|w| w[0].data != w[1].data).count(), ..Answer::default() };
+        let mut out = Answer { hand, slow, alone: none.windows(2).filter(|w| w[0].differs(&w[1])).count(), ..Answer::default() };
         let mut ends = Vec::new();
         for (held, m) in self.system.hands[hand].iter().zip(&mut out.moved) {
             let with = self.watch(state, held, frames)?;
@@ -432,7 +450,7 @@ impl<M: Machine> Session<M> {
         let mut any = false;
         for held in ["right", "down", "left", "up"] {
             let with = self.watch(state, held, GLANCE)?.pop();
-            any |= with.zip(none.as_ref()).is_some_and(|(a, b)| a.data != b.data);
+            any |= with.zip(none.as_ref()).is_some_and(|(a, b)| a.differs(b));
         }
         Ok((any, any && self.answer(state, WATCH)?.plays()))
     }
@@ -701,6 +719,25 @@ pub(super) fn searched(
 mod tests {
     use super::*;
     use crate::systems;
+
+    #[test]
+    fn a_dithered_pictures_noise_is_no_movement() {
+        let of = |px: &[u32], slack: u32| {
+            let data: Vec<u8> = px.iter().flat_map(|p| p.to_le_bytes()).collect();
+            Picture::of(&Frame { width: 4, height: 2, pitch: 16, format: retro::PIXEL_XRGB8888, aspect: 0.0, data: &data }, slack)
+        };
+        let drawn = [0x000000, 0x101010, 0x204060, 0x808080, 0x000000, 0x101010, 0x204060, 0x808080];
+        let again = drawn.map(|p| p + 0x010001);
+        let mut moved = again;
+        moved[5] = 0xE02020;
+        let (a, b, c) = (of(&drawn, pixels::DITHER), of(&again, pixels::DITHER), of(&moved, pixels::DITHER));
+        assert!(!a.differs(&b) && a.apart(&b).is_none());
+        assert_eq!(c.apart(&a), Some(([1, 1, 1, 1], 1)));
+        assert!(c.moved(&b, &a) && !b.moved(&a, &a));
+        // Without a slack every pixel of the next frame is another.
+        assert!(of(&drawn, 0).differs(&of(&again, 0)));
+        assert_eq!(of(&again, 0).apart(&of(&drawn, 0)), Some(([0, 0, 3, 1], 8)));
+    }
 
     #[test]
     fn rounds_match_legacy_for_standard_pads() {
