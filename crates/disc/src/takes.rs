@@ -1061,7 +1061,7 @@ mod tests {
         assert_eq!(title_apart(&cycled, &title), 0.0);
         // Darkening merges background and shadow while keeping distinct foreground colours.
         let bright = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
-        let darkened = [5, 5, 5, 5, 5, 5, 6, 6, 7, 7, 8, 8];
+        let darkened = [5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 7, 7];
         assert!(apart(&darkened, &bright) >= APART);
         assert!(apart(&recoloured(&darkened, &bright), &bright) >= APART);
         assert_eq!(title_apart(&darkened, &bright), 0.0);
