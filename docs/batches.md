@@ -189,3 +189,15 @@ has a hand script in the proof set.
 
 (Median and longest are of the 57 that ran as a batch.) The longest takes half
 the 120 s of CPU a child may use.
+
+Measured 2026-12-25 on 12 Game Boy dumps on rime (`--jobs 2 --pace 0`, Waybill
+3a74367f): `batch --share 1/2` captured 6 dumps (83.4 s CPU, 50 s wall, peak
+91 MB) and `--share 2/2` captured the other 6 (31.8 s CPU, 18 s wall, peak
+56 MB) with 0 overlap. `picture-disc merge` joined both into one work folder
+(`123` + `97` files copied, `19` + `6` lines joined), matching the unsplit
+12-dump single run (113.8 s CPU, 60 s wall, peak 92 MB) across all 12 reports,
+all take IDs, all 208 PNGs (SHA-256 byte-for-byte identical), 12 sorted
+`runs.tsv` lines, and 12 `hashes.jsonl` entries. Resuming either share against
+the merged work folder reported `captured 12, to capture 0`. The live
+hoarfrost half of a two-place run was blocked during this check by Codeberg
+returning HTTP 504 while fetching `dosbox-pure` for the Docker image rebuild.
