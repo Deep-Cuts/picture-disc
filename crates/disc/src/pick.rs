@@ -1333,6 +1333,10 @@ impl<M: Machine> Oracle for Live<'_, M> {
         self.session.system.title_first
     }
 
+    fn sig_width(&self) -> Option<usize> {
+        self.session.sig_width()
+    }
+
     fn answer(&mut self, line: &str, frame: u64) -> Result<Option<Value>, Error> {
         if !self.session.system.search && !self.session.system.explore {
             return Ok(None);

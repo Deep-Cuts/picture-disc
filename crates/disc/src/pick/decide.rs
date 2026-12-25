@@ -30,6 +30,10 @@ pub trait Oracle {
     fn title_first(&self) -> bool {
         false
     }
+    /// How many cells across a signature is, when known.
+    fn sig_width(&self) -> Option<usize> {
+        None
+    }
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error>;
     /// What the pad does from a frame (Session::answer_at), on a system searched for play
     /// (System.search).
@@ -291,6 +295,29 @@ impl<'a> Walk<'a> {
         }
         let seen = oracle.look(&t.line, t.frame)?;
         t.facts.extend(seen);
+        if self.titles.iter().any(|k| k.id() == t.id()) {
+            return self.reject(oracle, t, vec!["title".into()]);
+        }
+        if t.line == "boot" {
+            let gap = (takes::GAP * self.fps as f64) as u64;
+            let current = takes::num(&t.facts, "apart");
+            let mut closest = current;
+            let sig = self.sig(&t);
+            for k in self.titles.iter().filter(|k| k.line == "boot") {
+                let near_shown = k.frame <= t.frame && t.frame - k.frame <= gap;
+                if k.how.as_deref() != Some(SHOWN) || near_shown {
+                    let d = takes::title_apart(sig, self.sig(k));
+                    if d < takes::APART && closest.is_none_or(|c| d < c) {
+                        closest = Some(d);
+                    }
+                }
+            }
+            if closest != current {
+                if let Some(d) = closest {
+                    t.facts.insert("apart".into(), float(d));
+                }
+            }
+        }
         if self.sparse && sparse(&t.facts) {
             t.facts.insert("sparse".into(), true.into());
         }
@@ -554,7 +581,7 @@ pub fn gameplay(
     let cells = title.as_ref().map_or(Vec::new(), |t| takes::logo(samples, t.index, fps, width, t.press));
     let gameplay_lines: Vec<(&str, &[Sample])> =
         lines.iter().filter(|(n, _)| !TITLE_LINES.contains(&n.as_str())).map(|(n, s)| (n.as_str(), s.as_slice())).collect();
-    let every = takes::judged(tsample, &cells, &gameplay_lines, fps, after);
+    let every = takes::judged_with(tsample, &cells, &gameplay_lines, fps, after, width);
     let ranked: Vec<&Candidate> = every.iter().filter(|c| c.reasons.is_empty()).collect();
     let mut walk = Walk::new(lines, fps, screens, pictures);
     if lines.iter().any(|(n, _)| n == "menus") {
@@ -718,7 +745,7 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
         ("boot".to_string(), title.as_ref().map_or(boot.last().map_or(0, |s| s.frame), |t| t.frame)),
         ("played".to_string(), branch + PRESS),
     ]);
-    let mut result = gameplay(&lines, fps, title, "boot", &after, oracle, &found, screens, None, false)?;
+    let mut result = gameplay(&lines, fps, title, "boot", &after, oracle, &found, screens, oracle.sig_width(), false)?;
     result.branch = Some(branch);
     if let Some(a) = answers {
         // the screen Start led to answers the pad: play, not a title

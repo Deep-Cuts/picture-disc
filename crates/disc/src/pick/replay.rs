@@ -126,6 +126,10 @@ impl Oracle for Replay<'_> {
         self.data["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.title_first)
     }
 
+    fn sig_width(&self) -> Option<usize> {
+        self.data.get("width").and_then(Value::as_u64).map(|w| w as usize)
+    }
+
     fn poke(&mut self, line: &str, index: usize) -> Result<bool, Error> {
         let frame = self.lines.iter().find(|(n, _)| n == line).ok_or_else(|| missing(line))?.1[index].frame;
         self.said("pokes", line, frame)?.as_bool().ok_or_else(|| Error::Other(format!("poke {line} {frame} isn't true or false")))

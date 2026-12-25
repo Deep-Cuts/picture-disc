@@ -174,11 +174,42 @@ pub fn recoloured(new: &[u32], old: &[u32]) -> Vec<u32> {
     new.iter().map(|n| to.get(n).copied().unwrap_or(u32::MAX - n)).collect()
 }
 
-/// How far a sample is from the title, its colours left out: `apart` as it is and recoloured
-/// into the title's, the less. A title whose letters cycle colours (Castlevania III's) or that
-/// darkens before its story (Zelda's) is the title, not play.
+/// `old` mapped onto `new`'s colours, many-to-one: each colour of `old` becomes the one it most
+/// often lies on in `new`, modelling a fade or darkening where distinct bright colours collapse
+/// into black. None when the sizes differ, the slice is empty, or fewer than `min(3, distinct)`
+/// colours survive (so a flat screen cannot swallow a title).
+pub fn faded(old: &[u32], new: &[u32]) -> Option<Vec<u32>> {
+    if old.len() != new.len() || old.is_empty() {
+        return None;
+    }
+    let old_distinct: BTreeSet<u32> = old.iter().copied().collect();
+    let mut pairs: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    for (&o, &n) in old.iter().zip(new) {
+        *pairs.entry((o, n)).or_default() += 1;
+    }
+    let mut pairs: Vec<((u32, u32), usize)> = pairs.into_iter().collect();
+    pairs.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let mut to = std::collections::HashMap::new();
+    for ((o, n), _) in pairs {
+        to.entry(o).or_insert(n);
+    }
+    let kept: BTreeSet<u32> = to.values().copied().collect();
+    if kept.len() < old_distinct.len().min(3) {
+        return None;
+    }
+    Some(old.iter().map(|o| to[o]).collect())
+}
+
+/// How far a sample is from the title, its colours left out: `apart` as it is, recoloured
+/// one-to-one into the title's, and with the title faded many-to-one into the sample's, the less.
+/// A title whose letters cycle colours (Castlevania III's) or that darkens before its story
+/// (Zelda's) is the title, not play.
 pub fn title_apart(sig: &[u32], title: &[u32]) -> f64 {
-    apart(sig, title).min(apart(&recoloured(sig, title), title))
+    let mut best = apart(sig, title).min(apart(&recoloured(sig, title), title));
+    if let Some(m) = faded(title, sig) {
+        best = best.min(apart(sig, &m));
+    }
+    best
 }
 
 /// The value most common across `parts`, a tie going to the one seen first (Python's
@@ -346,6 +377,45 @@ pub fn logo_share(sig: &[u32], title: &[u32], cells: &[usize]) -> Option<f64> {
         return None;
     }
     Some(cells.iter().filter(|&&k| sig[k] == title[k]).count() as f64 / cells.len() as f64)
+}
+
+/// Best exact-colour match of the title's fixed `cells` shifted horizontally or vertically by up
+/// to half the screen (a title scrolling off on boot, such as Super Mario Bros.). Requires at least
+/// 40% of `cells` and `LOGO_MIN` of the screen to stay in bounds.
+pub fn shifted_logo_share(sig: &[u32], title: &[u32], cells: &[usize], width: usize) -> Option<f64> {
+    if cells.is_empty() || sig.len() != title.len() || width == 0 || !sig.len().is_multiple_of(width) {
+        return None;
+    }
+    let w = width as isize;
+    let h = (sig.len() / width) as isize;
+    let min_vis = (cells.len() * 2).div_ceil(5).max((LOGO_MIN * sig.len() as f64).ceil() as usize);
+    let coords: Vec<(isize, isize, u32)> = cells.iter().map(|&k| ((k % width) as isize, (k / width) as isize, title[k])).collect();
+    let mut best: Option<f64> = None;
+    let mut check = |dx: isize, dy: isize| {
+        let (mut vis, mut eq) = (0usize, 0usize);
+        for &(x, y, c) in &coords {
+            let (nx, ny) = (x + dx, y + dy);
+            if (0..w).contains(&nx) && (0..h).contains(&ny) {
+                vis += 1;
+                eq += usize::from(sig[(ny * w + nx) as usize] == c);
+            }
+        }
+        if vis >= min_vis {
+            let share = eq as f64 / vis as f64;
+            best = Some(best.map_or(share, |b| b.max(share)));
+        }
+    };
+    for dx in -(w / 2)..=(w / 2) {
+        if dx != 0 {
+            check(dx, 0);
+        }
+    }
+    for dy in -(h / 2)..=(h / 2) {
+        if dy != 0 {
+            check(0, dy);
+        }
+    }
+    best
 }
 
 // -- the rules ---------------------------------------------------------------------------
@@ -565,6 +635,19 @@ pub fn judged(
     fps: u32,
     after: &BTreeMap<String, u64>,
 ) -> Vec<Candidate> {
+    judged_with(title, cells, lines, fps, after, None)
+}
+
+/// Like `judged`, also checking `shifted_logo_share` on the untouched `boot` line when `width`
+/// is known, so a title scrolling off screen stays classified as the title.
+pub fn judged_with(
+    title: Option<&Sample>,
+    cells: &[usize],
+    lines: &[(&str, &[Sample])],
+    fps: u32,
+    after: &BTreeMap<String, u64>,
+    width: Option<usize>,
+) -> Vec<Candidate> {
     let mut rows: Vec<(&str, usize, &Sample, Facts)> = Vec::new();
     for &(name, samples) in lines {
         let first = after.get(name).copied().unwrap_or(0);
@@ -591,7 +674,15 @@ pub fn judged(
             }
             if let Some(t) = title {
                 facts.insert("apart".into(), float(title_apart(&s.sig, &t.sig)));
-                facts.insert("logo".into(), logo_share(&s.sig, &t.sig, cells).map_or(Value::Null, float));
+                let mut logo = logo_share(&s.sig, &t.sig, cells);
+                if name == "boot" {
+                    if let Some(w) = width {
+                        if let Some(shifted) = shifted_logo_share(&s.sig, &t.sig, cells, w) {
+                            logo = Some(logo.map_or(shifted, |l| l.max(shifted)));
+                        }
+                    }
+                }
+                facts.insert("logo".into(), logo.map_or(Value::Null, float));
             }
             rows.push((name, i, s, facts));
         }
@@ -959,8 +1050,43 @@ mod tests {
         let cycled = [0, 0, 2, 3, 3, 0, 1, 0]; // its letters' colours moved round
         assert!(apart(&cycled, &title) >= APART);
         assert_eq!(title_apart(&cycled, &title), 0.0);
+        // Darkening merges background and shadow while keeping distinct foreground colours.
+        let bright = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4];
+        let darkened = [5, 5, 5, 5, 5, 5, 6, 6, 7, 7, 8, 8];
+        assert!(apart(&darkened, &bright) >= APART);
+        assert!(apart(&recoloured(&darkened, &bright), &bright) >= APART);
+        assert_eq!(title_apart(&darkened, &bright), 0.0);
+        // A collapse to fewer than 3 distinct colours is ignored by faded().
+        let flat = [9; 12];
+        assert_eq!(faded(&bright, &flat), None);
         let play = [1, 1, 0, 0, 2, 2, 3, 3];
         assert!(title_apart(&play, &title) >= APART);
+    }
+
+    #[test]
+    fn shifted_logo_catches_scrolling_title() {
+        let (w, h) = (16usize, 12usize);
+        let mut title = vec![0u32; w * h];
+        let mut cells = Vec::new();
+        for y in 2..6 {
+            for x in 4..12 {
+                let c = 1 + ((x + y) % 3) as u32;
+                title[y * w + x] = c;
+                cells.push(y * w + x);
+            }
+        }
+        let mut scrolled = vec![0u32; w * h];
+        for y in 2..6 {
+            for x in 4..12 {
+                if x >= 6 {
+                    scrolled[y * w + x - 6] = title[y * w + x];
+                }
+            }
+        }
+        assert!(logo_share(&scrolled, &title, &cells).unwrap() < LOGO);
+        assert_eq!(shifted_logo_share(&scrolled, &title, &cells, w), Some(1.0));
+        let play = vec![4u32; w * h];
+        assert_eq!(shifted_logo_share(&play, &title, &cells, w), Some(0.0));
     }
 
     #[test]
