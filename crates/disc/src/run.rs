@@ -939,6 +939,10 @@ impl pick::Machine for Timed {
         r
     }
 
+    fn take_revived(&mut self) -> u64 {
+        self.core.take_revived()
+    }
+
     fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
         self.core.with_frame(f)
     }

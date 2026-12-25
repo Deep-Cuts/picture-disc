@@ -117,6 +117,8 @@ pub struct Core {
     pub clock_rate: f64,
     /// Frames to run after a reset when a state won't restore (Core::restore).
     pub revive: u32,
+    /// Frames run inside Core::restore while reviving since the last `take_revived`.
+    revived: u64,
     /// Restore each state as soon as it is saved, and save, restore or send a key only
     /// once the core's own thread has finished its frame (DOSBox Pure).
     pub reload: bool,
@@ -245,6 +247,7 @@ impl Core {
             clock: clock_at,
             clock_rate: 60.0,
             revive: 0,
+            revived: 0,
             reload: false,
             whole: false,
             game: None,
@@ -649,6 +652,7 @@ impl Core {
             unsafe { (self.api.reset)() };
             for f in 1..=self.revive {
                 self.pass(1, &BTreeSet::new())?;
+                self.revived += 1;
                 // SAFETY: as above.
                 if f % REVIVE_EVERY == 0 && unsafe { (self.api.unserialize)(state.as_ptr() as *const c_void, state.len()) } {
                     restored = true;
@@ -665,6 +669,11 @@ impl Core {
             NOW.store(clock + (line.saturating_sub(1) as f64 / self.clock_rate) as i64, Ordering::SeqCst);
         }
         Ok(())
+    }
+
+    /// Take the number of frames run inside `restore` while reviving since the last call.
+    pub fn take_revived(&mut self) -> u64 {
+        std::mem::take(&mut self.revived)
     }
 
     /// Unload the game and deinit the core. The library stays loaded: the process ends
@@ -859,6 +868,7 @@ pub(crate) mod tests {
             clock: None,
             clock_rate: 60.0,
             revive: 0,
+            revived: 0,
             reload: false,
             whole: false,
             game: None,
@@ -941,13 +951,17 @@ pub(crate) mod tests {
         c.revive = 50;
         c.restore(b"four").unwrap();
         CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran, x.restores.len()), (1, 2 * REVIVE_EVERY, 3)));
+        assert_eq!(c.take_revived(), 2 * u64::from(REVIVE_EVERY));
+        assert_eq!(c.take_revived(), 0);
         let mut c = core(99);
         c.revive = 50;
         assert!(c.restore(b"four").is_err());
         CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran), (1, 50)));
+        assert_eq!(c.take_revived(), 50);
         let mut c = core(99);
         assert!(c.restore(b"four").is_err());
         CALLS.with_borrow(|x| assert_eq!((x.resets, x.ran), (0, 0)));
+        assert_eq!(c.take_revived(), 0);
     }
     fn pressed(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|n| n.to_string()).collect()

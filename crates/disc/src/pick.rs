@@ -142,6 +142,10 @@ pub trait Machine {
     }
     fn save(&mut self) -> Result<Vec<u8>, CoreError>;
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError>;
+    /// Frames run inside `restore` while reviving since the last call.
+    fn take_revived(&mut self) -> u64 {
+        0
+    }
     /// The last frame, if any, to look at.
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R>;
     /// The machine's main memory, in place, when the core shares it (the C64's walker
@@ -168,6 +172,10 @@ impl Machine for retro::Core {
 
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
         retro::Core::restore(self, state)
+    }
+
+    fn take_revived(&mut self) -> u64 {
+        retro::Core::take_revived(self)
     }
 
     fn with_frame<R>(&self, f: impl FnOnce(&Frame) -> R) -> Option<R> {
@@ -408,9 +416,18 @@ impl<M: Machine> Session<M> {
         self.step(pressed.get(&f).unwrap_or(&NONE), read)
     }
 
+    pub(super) fn restore(&mut self, state: &[u8]) -> Result<(), Error> {
+        let r = self.core.restore(state);
+        let n = self.core.take_revived();
+        if n > 0 {
+            self.count(n);
+        }
+        Ok(r?)
+    }
+
     fn restore_state(&mut self, state: &State) -> Result<(), Error> {
         let bytes = state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?;
-        Ok(self.core.restore(&bytes)?)
+        self.restore(&bytes)
     }
 
     /// Restore the latest state of `line` at or before `before`; returns its frame.
@@ -627,7 +644,7 @@ impl<M: Machine> Session<M> {
         let mut new = Line::with_pressed(name, line.pressed.range(..=frame).map(|(&f, b)| (f, b.clone())).collect());
         (new.start, new.at) = (t, frame);
         new.states.insert(t, self.keep(state.to_vec())?);
-        self.core.restore(state)?;
+        self.restore(state)?;
         self.run_at(&new.pressed, frame, true)?;
         let s = self.screen(false)?;
         let sig = self.sig_of(&s.px);
@@ -1497,4 +1514,52 @@ pub fn walked<M: Machine>(
         &machine,
     )?;
     Ok((result, live.lines, width))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Reviving {
+        revived: u64,
+        fail: bool,
+    }
+
+    impl Machine for Reviving {
+        fn run(&mut self, _frames: u32, _pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+            Ok(Vec::new())
+        }
+        fn restore(&mut self, _state: &[u8]) -> Result<(), CoreError> {
+            if self.fail {
+                Err(CoreError("no restore".into()))
+            } else {
+                Ok(())
+            }
+        }
+        fn take_revived(&mut self) -> u64 {
+            std::mem::take(&mut self.revived)
+        }
+        fn with_frame<R>(&self, _f: impl FnOnce(&Frame) -> R) -> Option<R> {
+            None
+        }
+        fn ram(&self) -> Option<&[u8]> {
+            None
+        }
+    }
+
+    #[test]
+    fn restore_charges_revive_frames_to_active_phase() {
+        let system = crate::systems::get("dos").unwrap();
+        let mut s = Session::new(Reviving { revived: 210, fail: false }, 60.0, system, None, Spill::new(std::env::temp_dir()));
+        s.phase("search");
+        s.restore(b"state").unwrap();
+        assert_eq!(s.spent.get("search").copied(), Some(210));
+        s.core.revived = 90;
+        s.core.fail = true;
+        assert!(s.restore(b"state").is_err());
+        assert_eq!(s.spent.get("search").copied(), Some(300));
+    }
 }

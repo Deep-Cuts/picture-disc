@@ -407,7 +407,7 @@ pub(super) fn bytes(state: &State) -> Result<std::borrow::Cow<'_, [u8]>, Error> 
 
 impl<M: Machine> Session<M> {
     pub(super) fn back(&mut self, state: &State) -> Result<(), Error> {
-        Ok(self.core.restore(&bytes(state)?)?)
+        self.restore(&bytes(state)?)
     }
 
     /// The machine's state, written out: a search keeps hundreds. None where it has stopped, as a

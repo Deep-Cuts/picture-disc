@@ -601,7 +601,7 @@ impl<M: Machine> Session<M> {
 
     /// The picture after `frames` frames from a state with `held` held.
     pub(super) fn end(&mut self, state: &[u8], held: &str, frames: u64) -> Result<Picture, Error> {
-        self.core.restore(state)?;
+        self.restore(state)?;
         let held = if held.is_empty() { BTreeSet::new() } else { keys(held) };
         for f in 1..=frames {
             self.step(&held, f == frames)?;

@@ -158,7 +158,7 @@ impl<M: Machine> Session<M> {
 
     /// The pictures of `frames` frames from a state with `held` held.
     pub(super) fn watch(&mut self, state: &[u8], held: &str, frames: u64) -> Result<Vec<Picture>, Error> {
-        self.core.restore(state)?;
+        self.restore(state)?;
         let held = if held.is_empty() { BTreeSet::new() } else { keys(held) };
         (0..frames)
             .map(|_| {
@@ -494,7 +494,7 @@ impl<M: Machine> Session<M> {
         if hunt.places.is_empty() {
             let state = boot.states.get(&hunt.from).ok_or_else(|| missing(hunt.from))?;
             let state = Rc::new(state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?.to_vec());
-            self.core.restore(&state)?;
+            self.restore(&state)?;
             let (sig, _) = self.settle()?;
             hunt.places.push(Place::new(sig, At { state, frame: hunt.from, presses: Vec::new(), through: BTreeSet::new() }));
         }
@@ -511,7 +511,7 @@ impl<M: Machine> Session<M> {
                 if turn > 0 && turn.is_multiple_of(rounds.len()) { place.first.clone() } else { place.last.clone() };
             // The title wants Start first when Start differs from the confirm button.
             let round = &rounds[(if k == 0 && rounds.len() > 1 && start_first_diff { turn + 1 } else { turn }) % rounds.len()];
-            self.core.restore(&state)?;
+            self.restore(&state)?;
             for &(buttons, hold, then) in round {
                 if hold > 0 {
                     presses.push(Press::new(at + 1, buttons, hold));
