@@ -229,8 +229,8 @@ The misses:
 - **3D Dungeon** keeps three views of play, not four: two others didn't
   answer a second's poke (`story`). Poked again for longer (above), one
   still doesn't, and the rest are near twins of the three.
-- **Turbo loaders** longer than 120 s were not met here but will be in a
-  library.
+- **Turbo loaders** longer than 120 s were not met here; in the owner's
+  library they are rare (below).
 
 ## Cost
 
@@ -242,6 +242,31 @@ Dungeon the most, for its pokes and renders), up from 3 to 4 s before
 On 53 files (these games and 46 library dumps, 2026-12-17) the Python build took
 7.25 s at the median and the Rust build 1.01 s, for the same reports, takes
 and PNGs ([rust.md](rust.md), "What the Spectrum port measured").
+
+### On the owner's library (Waybill 210762ef)
+
+Read from the by-game run of rime's Spectrum library on hoarfrost
+(`/scratch/picture-disc/by-game-zx`, 2026-12-18, Fuse with 0001 and the
+whole states, 120 s walks): 27,212 runs of 19,973 dumps, 19,971 reports
+(19,914 ok).
+
+- **Cost:** 4.1 s of CPU a dump at the median, 23.9 s at the 90th
+  percentile, 75.6 s at the 99th and 279.6 s at most; 9.6 s on average. Snapshots
+  (`.sna`, `.z80`) are the cheap half; tapes load in real time where fast
+  loading can't skip their loader.
+- **Runs that end before play:** 56 dumps (0.3%) still passed the CPU
+  limit after their retries, most of them tapes with a custom or turbo
+  loader that runs in real time (Double Dragon, Shinobi, Sonic Boom: task
+  bde5ad2e), and one crashed Fuse. Of the 7,995 tapes with ok reports, 2,141
+  walks ended stuck and 34 never left the machine's screen; 5,700 have no
+  picture of play and 1,273 no title (715 neither), mostly menus and keys the
+  walk doesn't answer rather than loading.
+- **128K-only tapes:** Fuse took a 128K by itself for every `.tap` named
+  "(128K)" (151 ok reports, 44 with both pictures). Of the 2,780 other `.tap`
+  files, 199 gave no picture at all: that is the most that could need a
+  script pinning `fuse_machine` (or another fix); the 128K ones among them
+  aren't told apart in the reports, since the recipe keeps the option's
+  value (48K), not the machine Fuse switched to.
 
 ## Tests
 
