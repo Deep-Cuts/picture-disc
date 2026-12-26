@@ -14,7 +14,9 @@ use crate::verdicts::py_lines;
 pub const HEADER: &str = "# Why a game is not finished: system, sha1, code, why, day";
 
 /// The codes a reason may carry, each with what the page calls it.
-pub const CODES: [(&str, &str); 8] = [
+pub const CODES: [(&str, &str); 10] = [
+    ("missing-roms", "ROMs missing"),
+    ("not-a-game", "Not a game"),
     ("licence", "Licence blocks it"),
     ("broken", "Broken or truncated dump"),
     ("missing-media", "Missing disk or tape side"),
