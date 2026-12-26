@@ -445,7 +445,7 @@ fn holds(dir: &Path, extension: &str) -> bool {
 /// Build one core at its pin into the cores folder, with the pin's patches, flags and
 /// training; returns its build record.
 pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
-    let Paths { root, out, patches: patch_root, jobs, .. } = paths;
+    let Paths { root, patches: patch_root, jobs, .. } = paths;
     let t = &pin.table;
     let text = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
     let make: Vec<String> = t["make"].as_array().expect("checked").iter().filter_map(|a| a.as_str().map(String::from)).collect();
@@ -501,19 +501,29 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
     if !built.is_file() {
         return Err(format!("error: {name}: the build left no {output}"));
     }
+    keep(name, pin, &built, &src.join(text("licence_file")), paths, &head, applied)
+}
+
+/// Put a built core and its licence into the cores folder and write its build record.
+fn keep(name: &str, pin: &Pin, built: &Path, licence_file: &Path, paths: &Paths, head: &str, applied: Vec<Value>) -> Result<Value, Failed> {
+    let Paths { out, .. } = paths;
+    let t = &pin.table;
+    let text = |k: &str| t.get(k).and_then(toml::Value::as_str).unwrap_or("").to_string();
+    let make: Vec<String> = t["make"].as_array().expect("checked").iter().filter_map(|a| a.as_str().map(String::from)).collect();
+    let output = text("output");
     let io = |e: std::io::Error| format!("error: {name}: {e}");
     let out_name = Path::new(&output).file_name().ok_or_else(|| format!("error: {name}: bad output path {output}"))?.to_string_lossy();
     std::fs::create_dir_all(out).map_err(io)?;
     let so = out.join(out_name.as_ref());
     let part = so.with_file_name(format!("{out_name}.part"));
-    std::fs::copy(&built, &part).map_err(io)?;
+    std::fs::copy(built, &part).map_err(io)?;
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
     }
     std::fs::rename(&part, &so).map_err(io)?; // a capture running now keeps the file it opened
     let licence = so.with_file_name(format!("{}.LICENSE", out_name.strip_suffix(".so").unwrap_or(&out_name)));
-    std::fs::copy(src.join(text("licence_file")), licence).map_err(io)?;
+    std::fs::copy(licence_file, licence).map_err(io)?;
     let digest = sha256(&so).map_err(io)?;
     let bytes = std::fs::metadata(&so).map_err(io)?.len();
     let mut rec = serde_json::json!({
@@ -535,6 +545,20 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
     std::fs::write(record_path(&so), crate::json::dumps(&rec, Some(1)) + "\n").map_err(io)?;
     println!("{name}: {} sha256 {}, {} bytes", so.display(), &digest[..16], crate::cli::commas(bytes));
     Ok(rec)
+}
+/// Take a core built at its pin outside `cores build` (the place image builds MAME in a stage
+/// of its own, docker/yard.Dockerfile): the pin's patches are read to say what it was built with.
+pub fn adopt(name: &str, pin: &Pin, built: &Path, licence_file: &Path, paths: &Paths) -> Result<Value, Failed> {
+    let mut applied = Vec::new();
+    for p in &pin.patches {
+        let path = paths.patches.join(&p.file);
+        let digest = sha256(&path).map_err(|e| format!("error: {name}: {}: {e}", path.display()))?;
+        if digest != p.sha256 {
+            return Err(format!("error: {name}: {} isn't the patch cores.toml pins (sha256 {})", path.display(), &digest[..16]));
+        }
+        applied.push(serde_json::json!({"name": p.name(), "sha256": digest}));
+    }
+    keep(name, pin, built, licence_file, paths, &pin.commit, applied)
 }
 
 /// CWSDPMI, the DPMI host DJGPP games need (dos::CWSDPMI): release 7's zip, its hashes.
