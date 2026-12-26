@@ -27,7 +27,7 @@ use crate::verify;
 pub const FORMAT: u32 = 1;
 /// Core options a formula keeps besides the system's own: the ones a walk's boot, a retry, a
 /// control scheme or a search pins.
-const PINNED: [&str; 14] = [
+const PINNED: [&str; 15] = [
     "vice_autostart",
     "vice_c64_model",
     "vice_drive_true_emulation",
@@ -42,6 +42,8 @@ const PINNED: [&str; 14] = [
     "puae_chipmem_size",
     "parallel-n64-cpucore",
     "parallel-n64-rspplugin",
+    // An Apple II game that saves a character or a disk before it plays.
+    "applewin_floppy_write_protect",
     "fuse_machine",
     "fuse_auto_machine",
     "fuse_fast_load",
