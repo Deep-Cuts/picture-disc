@@ -335,3 +335,17 @@ patches = [
   { file = "applewin/0001-fixed-power-on-bytes.patch", sha256 = "5f13f6658fa8ffd68b2d1246599c7953a5593217ca3914367944dbe65b7c8af9", changes_frames = true },
 ]
 note = "Carries the Apple II's own ROMs inside the core, as VICE does the C64's. Its resources take a font from the imgui submodule, so configure fetches that alone; xxd turns them into source. Networking off: no libslirp or libpcap. The apple2 system (docs/apple2.md)."
+
+[jgenesis]
+systems = ["32x"]
+repo = "https://github.com/jsgroth/jgenesis"
+commit = "0c8b052428efc1567d902694ca8e70481edf4bf8"
+committed = "2026-12-24"
+licence = "GPL-3.0-only"
+licence_file = "LICENSE"
+make = ["sh", "-c", "cargo build --locked --profile release-lto --target-dir target -p jgenesis-libretro \"$@\" && cp target/release-lto/libjgenesis_libretro.so jgenesis_libretro.so", "sh"]
+output = "jgenesis_libretro.so"
+patches = [
+  { file = "jgenesis/0001-libretro.patch", sha256 = "f19144c4def109a729c64fe01f4abff2954cd481215acb647ffe1c6c542fb90b", changes_frames = true, whole_states = true },
+]
+note = "A Rust emulator with no libretro core of its own: the patch adds one (GPL-3.0, as jgenesis). Needs cargo. Carries the 32X's three boot ROMs inside the core, as VICE does the C64's. The 32x system (docs/32x.md)."

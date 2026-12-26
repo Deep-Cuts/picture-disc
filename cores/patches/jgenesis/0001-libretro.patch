@@ -1,0 +1,553 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4cb8a123..54282b94 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2156,6 +2156,16 @@ dependencies = [
+  "winresource",
+ ]
+ 
++[[package]]
++name = "jgenesis-libretro"
++version = "0.15.1"
++dependencies = [
++ "bincode",
++ "genesis-config",
++ "genesis-core",
++ "jgenesis-common",
++]
++
+ [[package]]
+ name = "jgenesis-native-config"
+ version = "0.15.1"
+diff --git a/frontend/jgenesis-libretro/Cargo.toml b/frontend/jgenesis-libretro/Cargo.toml
+new file mode 100644
+index 00000000..77415b1c
+--- /dev/null
++++ b/frontend/jgenesis-libretro/Cargo.toml
+@@ -0,0 +1,20 @@
++# Picture Disc's libretro core of jgenesis: the Genesis with a 32X attached.
++[package]
++name = "jgenesis-libretro"
++version = { workspace = true }
++edition = "2024"
++license = "GPL-3.0-only"
++publish = false
++
++[lib]
++name = "jgenesis_libretro"
++crate-type = ["cdylib"]
++
++[dependencies]
++genesis-core = { workspace = true }
++genesis-config = { workspace = true }
++jgenesis-common = { workspace = true }
++bincode = { workspace = true }
++
++[lints]
++workspace = true
+diff --git a/frontend/jgenesis-libretro/src/lib.rs b/frontend/jgenesis-libretro/src/lib.rs
+new file mode 100644
+index 00000000..f5bb738e
+--- /dev/null
++++ b/frontend/jgenesis-libretro/src/lib.rs
+@@ -0,0 +1,500 @@
++//! A libretro core around `jgenesis`'s Genesis core with a 32X attached, for Picture Disc's
++//! headless captures: one frame a `retro_run`, states that hold the whole machine, sound
++//! emulated and thrown away. GPL-3.0, as jgenesis.
++//!
++//! The pad follows the usual libretro mapping for this console: Y, B, A are its A, B, C;
++//! L, X, R are X, Y, Z; Select is Mode. A pad in port 2 is plugged in only when asked for.
++
++use std::ffi::{c_char, c_uint, c_void};
++use std::fmt;
++use std::sync::Mutex;
++
++use genesis_config::{
++    GenesisAspectRatio, GenesisController, GenesisControllerType, GenesisEmulatorConfig,
++    GenesisInputs, Opn2BusyBehavior, S32XPwmResampling, Sega32XEmulatorConfig,
++    SegaCdEmulatorConfig,
++};
++use genesis_core::GenesisEmulator;
++use genesis_core::api::GenesisHardware;
++use jgenesis_common::frontend::{
++    AudioOutput, Color, ConstantInputPoller, EmulatorTrait, FrameSize, FrameTiming,
++    RenderFrameOptions, Renderer, SaveWriter, TickEffect, TimingMode,
++};
++
++const API_VERSION: c_uint = 1;
++const ENV_SET_PIXEL_FORMAT: c_uint = 10;
++const PIXEL_XRGB8888: c_uint = 1;
++const DEVICE_JOYPAD: c_uint = 1;
++const NTSC_FPS: f64 = 53_693_175.0 / 3420.0 / 262.0;
++const PAL_FPS: f64 = 53_203_424.0 / 3420.0 / 313.0;
++/// How far a state may grow past the first one's size.
++const STATE_SLACK: usize = 1 << 19;
++/// The most 68000 instructions run looking for the next frame: a frame is about 15,000.
++const TICKS_MOST: u32 = 10_000_000;
++
++type Environment = unsafe extern "C" fn(c_uint, *mut c_void) -> bool;
++type Video = unsafe extern "C" fn(*const c_void, c_uint, c_uint, usize);
++type AudioSample = unsafe extern "C" fn(i16, i16);
++type AudioBatch = unsafe extern "C" fn(*const i16, usize) -> usize;
++type InputPoll = unsafe extern "C" fn();
++type InputState = unsafe extern "C" fn(c_uint, c_uint, c_uint, c_uint) -> i16;
++
++#[repr(C)]
++pub struct SystemInfo {
++    library_name: *const c_char,
++    library_version: *const c_char,
++    valid_extensions: *const c_char,
++    need_fullpath: bool,
++    block_extract: bool,
++}
++
++#[repr(C)]
++pub struct Geometry {
++    base_width: c_uint,
++    base_height: c_uint,
++    max_width: c_uint,
++    max_height: c_uint,
++    aspect_ratio: f32,
++}
++
++#[repr(C)]
++pub struct Timing {
++    fps: f64,
++    sample_rate: f64,
++}
++
++#[repr(C)]
++pub struct AvInfo {
++    geometry: Geometry,
++    timing: Timing,
++}
++
++#[repr(C)]
++pub struct GameInfo {
++    path: *const c_char,
++    data: *const c_void,
++    size: usize,
++    meta: *const c_char,
++}
++
++#[derive(Clone, Copy)]
++struct Callbacks {
++    environment: Option<Environment>,
++    video: Option<Video>,
++    poll: Option<InputPoll>,
++    state: Option<InputState>,
++}
++
++static CALLBACKS: Mutex<Callbacks> =
++    Mutex::new(Callbacks { environment: None, video: None, poll: None, state: None });
++static MACHINE: Mutex<Option<Machine>> = Mutex::new(None);
++
++/// The picture of the frame last drawn, 0x00RRGGBB.
++#[derive(Default)]
++struct Screen {
++    width: u32,
++    height: u32,
++    pixels: Vec<u32>,
++}
++
++impl Renderer for Screen {
++    type Err = fmt::Error;
++
++    fn render_frame(
++        &mut self,
++        frame_buffer: &[Color],
++        frame_size: FrameSize,
++        _timing: FrameTiming,
++        _options: RenderFrameOptions,
++    ) -> Result<(), Self::Err> {
++        // With the Genesis side 256 pixels wide, the 32X's 320 are laid over it in a picture
++        // 1280 wide (each 32X pixel four of them): take one in four, the 320 the machine shows.
++        let step = if frame_size.width >= 1280 { 4 } else { 1 };
++        self.width = frame_size.width / step;
++        self.height = frame_size.height;
++        self.pixels.clear();
++        let width = frame_size.width as usize;
++        for line in frame_buffer.chunks_exact(width).take(frame_size.height as usize) {
++            self.pixels.extend(
++                line.iter()
++                    .step_by(step as usize)
++                    .map(|c| u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)),
++            );
++        }
++        Ok(())
++    }
++}
++
++struct Silence;
++
++impl AudioOutput for Silence {
++    type Err = fmt::Error;
++
++    fn push_sample(&mut self, _left: f64, _right: f64) -> Result<(), Self::Err> {
++        Ok(())
++    }
++}
++
++/// Saves stay in the machine: nothing is read from disk or written to it.
++struct NoSaves;
++
++impl SaveWriter for NoSaves {
++    type Err = fmt::Error;
++
++    fn load_bytes(&mut self, _extension: &str) -> Result<Vec<u8>, Self::Err> {
++        Err(fmt::Error)
++    }
++
++    fn persist_bytes(&mut self, _extension: &str, _bytes: &[u8]) -> Result<(), Self::Err> {
++        Ok(())
++    }
++
++    fn load_serialized<D: bincode::Decode<()>>(
++        &mut self,
++        _extension: &str,
++    ) -> Result<D, Self::Err> {
++        Err(fmt::Error)
++    }
++
++    fn persist_serialized<E: bincode::Encode>(
++        &mut self,
++        _extension: &str,
++        _data: E,
++    ) -> Result<(), Self::Err> {
++        Ok(())
++    }
++}
++
++struct Machine {
++    emulator: GenesisEmulator,
++    screen: Screen,
++    second_pad: bool,
++    /// What `retro_serialize_size` answered, once asked.
++    state_size: usize,
++}
++
++fn config() -> GenesisEmulatorConfig {
++    GenesisEmulatorConfig {
++        sega_cd: SegaCdEmulatorConfig::default(),
++        // The sound is thrown away: the cheap resampler.
++        sega_32x: Sega32XEmulatorConfig {
++            pwm_resampling: S32XPwmResampling::CubicHermite,
++            ..Sega32XEmulatorConfig::default()
++        },
++        forced_region: None,
++        pretend_to_be_region: None,
++        allow_opposing_joypad_directions: false,
++        mega_mouse_sensitivity: 1.0,
++        auto_3_button_mode: true,
++        aspect_ratio: GenesisAspectRatio::default(),
++        force_square_pixels_in_h40: false,
++        adjust_aspect_ratio_in_2x_resolution: true,
++        anamorphic_widescreen: false,
++        remove_sprite_limits: false,
++        m68k_clock_divider: genesis_config::NATIVE_M68K_DIVIDER,
++        non_linear_color_scale: true,
++        deinterlace: true,
++        render_vertical_border: false,
++        render_horizontal_border: false,
++        plane_a_enabled: true,
++        plane_b_enabled: true,
++        sprites_enabled: true,
++        window_enabled: true,
++        quantize_ym2612_output: true,
++        emulate_ym2612_ladder_effect: true,
++        opn2_busy_behavior: Opn2BusyBehavior::default(),
++        genesis_lpf_enabled: false,
++        genesis_lpf_cutoff: genesis_config::MODEL_1_VA2_LPF_CUTOFF,
++        ym2612_2nd_lpf_enabled: false,
++        ym2612_2nd_lpf_cutoff: genesis_config::MODEL_2_2ND_LPF_CUTOFF,
++        ym2612_channels_enabled: [true; 6],
++        psg_channels_enabled: [true; 4],
++        ym2612_enabled: true,
++        psg_enabled: true,
++        ym2612_volume_adjustment_db: 0.0,
++        psg_volume_adjustment_db: 0.0,
++        cheat_codes: Vec::new(),
++    }
++}
++
++fn machine(rom: Vec<u8>) -> Option<Machine> {
++    let emulator = GenesisEmulator::create(
++        GenesisHardware::Sega32X,
++        Some(rom),
++        None,
++        None,
++        config(),
++        &mut NoSaves,
++    )
++    .ok()?;
++    Some(Machine { emulator, screen: Screen::default(), second_pad: false, state_size: 0 })
++}
++
++fn callbacks() -> Callbacks {
++    *CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++}
++
++fn set(f: impl FnOnce(&mut Callbacks)) {
++    f(&mut CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
++}
++
++fn with<R>(f: impl FnOnce(&mut Machine) -> R) -> Option<R> {
++    MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut().map(f)
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_api_version() -> c_uint {
++    API_VERSION
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_environment(callback: Environment) {
++    set(|c| c.environment = Some(callback));
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_video_refresh(callback: Video) {
++    set(|c| c.video = Some(callback));
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_audio_sample(_callback: AudioSample) {}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_audio_sample_batch(_callback: AudioBatch) {}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_input_poll(callback: InputPoll) {
++    set(|c| c.poll = Some(callback));
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_input_state(callback: InputState) {
++    set(|c| c.state = Some(callback));
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_init() {}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_deinit() {
++    *MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
++}
++
++/// # Safety
++/// `info` points at a struct to fill in.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
++    let filled = SystemInfo {
++        library_name: c"jgenesis".as_ptr(),
++        library_version: c"0.15.1-32x".as_ptr(),
++        valid_extensions: c"32x|bin|md".as_ptr(),
++        need_fullpath: false,
++        block_extract: false,
++    };
++    // SAFETY: the frontend's own struct.
++    unsafe { info.write(filled) };
++}
++
++/// # Safety
++/// `info` points at a struct to fill in.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn retro_get_system_av_info(info: *mut AvInfo) {
++    let pal = with(|m| m.emulator.timing_mode() == TimingMode::Pal).unwrap_or(false);
++    let filled = AvInfo {
++        geometry: Geometry {
++            base_width: 320,
++            base_height: if pal { 240 } else { 224 },
++            max_width: 320,
++            max_height: 480,
++            aspect_ratio: 4.0 / 3.0,
++        },
++        timing: Timing { fps: if pal { PAL_FPS } else { NTSC_FPS }, sample_rate: 48_000.0 },
++    };
++    // SAFETY: the frontend's own struct.
++    unsafe { info.write(filled) };
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_set_controller_port_device(port: c_uint, device: c_uint) {
++    if port == 1 {
++        with(|m| m.second_pad = device == DEVICE_JOYPAD);
++    }
++}
++
++/// # Safety
++/// `game` points at the frontend's game, its data `size` bytes long.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
++    let Some(environment) = callbacks().environment else { return false };
++    let mut format = PIXEL_XRGB8888;
++    // SAFETY: the call takes a pixel format.
++    if !unsafe { environment(ENV_SET_PIXEL_FORMAT, (&raw mut format).cast()) } {
++        return false;
++    }
++    // SAFETY: a game of `size` bytes, or none.
++    let rom = unsafe {
++        let Some(game) = game.as_ref() else { return false };
++        if game.data.is_null() || game.size == 0 {
++            return false;
++        }
++        std::slice::from_raw_parts(game.data.cast::<u8>(), game.size).to_vec()
++    };
++    let loaded = machine(rom);
++    let ok = loaded.is_some();
++    *MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = loaded;
++    ok
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_load_game_special(
++    _kind: c_uint,
++    _game: *const GameInfo,
++    _n: usize,
++) -> bool {
++    false
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_unload_game() {
++    *MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
++}
++
++fn pad(state: InputState, port: c_uint) -> GenesisController {
++    let mut pad = GenesisController::new(GenesisControllerType::SixButton);
++    if let GenesisController::SixButton(joypad) = &mut pad {
++        // SAFETY: the frontend's own input callback, with RetroPad ids.
++        let held = |id: c_uint| unsafe { state(port, DEVICE_JOYPAD, 0, id) != 0 };
++        joypad.b = held(0);
++        joypad.a = held(1);
++        joypad.mode = held(2);
++        joypad.start = held(3);
++        joypad.up = held(4);
++        joypad.down = held(5);
++        joypad.left = held(6);
++        joypad.right = held(7);
++        joypad.c = held(8);
++        joypad.y = held(9);
++        joypad.x = held(10);
++        joypad.z = held(11);
++    }
++    pad
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_run() {
++    let callbacks = callbacks();
++    let (Some(poll), Some(state), Some(video)) = (callbacks.poll, callbacks.state, callbacks.video)
++    else {
++        return;
++    };
++    // SAFETY: the frontend's own input callback.
++    unsafe { poll() };
++    with(|m| {
++        let inputs = GenesisInputs {
++            p1: pad(state, 0),
++            p2: if m.second_pad { pad(state, 1) } else { GenesisController::None },
++        };
++        let mut poller = ConstantInputPoller(&inputs);
++        for _ in 0..TICKS_MOST {
++            match m.emulator.tick(&mut m.screen, &mut Silence, &mut poller, &mut NoSaves) {
++                Ok(TickEffect::None) => {}
++                Ok(TickEffect::FrameRendered) | Err(_) => break,
++            }
++        }
++        let screen = &m.screen;
++        if screen.width > 0 && screen.height > 0 {
++            // SAFETY: width by height pixels of 4 bytes, alive through the call.
++            unsafe {
++                video(
++                    screen.pixels.as_ptr().cast(),
++                    screen.width,
++                    screen.height,
++                    screen.width as usize * 4,
++                );
++            }
++        }
++    });
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_reset() {
++    with(|m| m.emulator.soft_reset());
++}
++
++fn encoded(emulator: &GenesisEmulator) -> Option<Vec<u8>> {
++    bincode::encode_to_vec(emulator.to_save_state(), bincode::config::standard()).ok()
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_serialize_size() -> usize {
++    with(|m| {
++        if m.state_size == 0 {
++            m.state_size = encoded(&m.emulator).map_or(0, |s| 8 + s.len() + STATE_SLACK);
++        }
++        m.state_size
++    })
++    .unwrap_or(0)
++}
++
++/// # Safety
++/// `data` has `size` bytes.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn retro_serialize(data: *mut c_void, size: usize) -> bool {
++    with(|m| {
++        let Some(state) = encoded(&m.emulator) else { return false };
++        if data.is_null() || state.len() + 8 > size {
++            return false;
++        }
++        // SAFETY: the frontend's buffer of `size` bytes.
++        let out = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), size) };
++        out.fill(0);
++        out[..8].copy_from_slice(&(state.len() as u64).to_le_bytes());
++        out[8..8 + state.len()].copy_from_slice(&state);
++        true
++    })
++    .unwrap_or(false)
++}
++
++/// # Safety
++/// `data` has `size` bytes.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn retro_unserialize(data: *const c_void, size: usize) -> bool {
++    if data.is_null() || size < 8 {
++        return false;
++    }
++    // SAFETY: the frontend's buffer of `size` bytes.
++    let data = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) };
++    let mut length = [0; 8];
++    length.copy_from_slice(&data[..8]);
++    let length = u64::from_le_bytes(length);
++    let Some(state) = usize::try_from(length).ok().and_then(|n| data[8..].get(..n)) else {
++        return false;
++    };
++    let config = bincode::config::standard();
++    let Ok((state, _)) = bincode::decode_from_slice::<GenesisEmulator, _>(state, config) else {
++        return false;
++    };
++    with(|m| m.emulator.load_state(state)).is_some()
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_cheat_reset() {}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_cheat_set(_index: c_uint, _enabled: bool, _code: *const c_char) {}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_get_region() -> c_uint {
++    c_uint::from(with(|m| m.emulator.timing_mode() == TimingMode::Pal).unwrap_or(false))
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_get_memory_data(_id: c_uint) -> *mut c_void {
++    std::ptr::null_mut()
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn retro_get_memory_size(_id: c_uint) -> usize {
++    0
++}

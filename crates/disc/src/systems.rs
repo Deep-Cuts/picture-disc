@@ -302,7 +302,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 26] = [
+const ALL: [System; 27] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -797,6 +797,25 @@ const ALL: [System; 26] = [
         ..BASE
     },
     System {
+        id: "32x",
+        name: "32X",
+        core: "jgenesis",
+        extensions: &[".32x"],
+        options: &[],
+        lists: &["Sega - 32X"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "b",
+        accept_button: Some("a"),
+        alt_buttons: &["a", "y"],
+        no_select: true,
+        // Two SH-2s beside the 68000: each frame costs several Mega Drive frames.
+        search_seconds: 900.0,
+        ..BASE
+    },
+    System {
         id: "snes",
         name: "Super Nintendo",
         core: "mednafen_supafaust",
@@ -1042,7 +1061,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 10] = [
+pub const LINER_NOTES: [(&str, &str); 11] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -1053,6 +1072,7 @@ pub const LINER_NOTES: [(&str, &str); 10] = [
     ("sms", "mastersystem"),
     ("a2600", "atari2600"),
     ("md", "megadrive"),
+    ("32x", "sega32x"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
@@ -1161,7 +1181,7 @@ mod tests {
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
             [
                 "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg", "psx",
-                "coleco", "sms", "a2600", "md", "snes", "gba", "n64", "neogeo", "amiga", "apple2"
+                "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2"
             ]
         );
     }

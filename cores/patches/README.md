@@ -8,7 +8,8 @@ libretro/vice-libretro, which both `vice_x64sc` and `vice_x64` are built from. A
 
 **Licence.** Each patch changes a core's source, so it carries that core's
 licence, not this repository's MIT licence: everything under `vice/` is
-GPL-2.0-or-later, as VICE is, and under `fuse/` too, as Fuse is. Keeping them
+GPL-2.0-or-later, as VICE is, under `fuse/` too, as Fuse is, and under
+`jgenesis/` GPL-3.0-only, as jgenesis is. Keeping them
 here, in the open, is what lets a core built with them be handed on with its
 source.
 
@@ -61,3 +62,8 @@ and what it saves.
   $4E/$4F and a few bytes of each page from the clock at power-on, so a game
   that uses them played differently on every run and its formula didn't
   replay. They are fixed now. It changes frames.
+- `jgenesis/0001-libretro.patch`: jgenesis has no libretro core, so this adds
+  one, `frontend/jgenesis-libretro`: the Genesis with a 32X, one frame a
+  `retro_run`, states of the whole machine, no sound out
+  ([docs/32x.md](../../docs/32x.md)). It is a new frontend rather than a
+  change, so `changes_frames` and `whole_states` are true of it.

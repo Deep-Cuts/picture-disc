@@ -364,7 +364,8 @@ The changes:
 | Neo Geo | Geolith (sets made `.neo` by lithogen) | BSD-3-Clause | `b165a0d` | 12 to 14 s CPU a game, 74 s when play is searched for (2026-12-23, docs/neogeo.md) |
 | Amiga | PUAE (Kickstart 1.3 and 3.1 supplied) | GPL-2.0-or-later | `cf9ae8b` | about 300 s CPU a game with its search (2026-12-23, docs/amiga.md) |
 | Apple II | AppleWin (carries the Apple II's ROMs) | GPL-2.0-or-later | `21727fe` | about 64 s CPU a game (2026-12-23, docs/apple2.md) |
-| Arcade (MAME 0.78 sets), Sega 32X | MAME 2003, FinalBurn Neo, PicoDrive | non-commercial | never | not measured |
+| Arcade (MAME 0.78 sets) | MAME 2003, FinalBurn Neo | non-commercial | never | not measured |
+| Sega 32X | jgenesis (a patch adds its libretro core) | GPL-3.0-only | `0c8b052` | see docs/32x.md |
 
 Decided: **Picture Disc publishes no binaries at all.**
 `picture-disc cores build` clones each GPL core at its pinned commit and builds it

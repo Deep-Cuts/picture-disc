@@ -47,6 +47,7 @@ core's commit and the sha256 of its `.so`.
 | C64 (`c64`) | vice_x64sc | `cd72607` (2026-12-14) | GPL-2.0-or-later | https://github.com/libretro/vice-libretro |
 | ZX Spectrum (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
 | DOS (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
+| 32X (`32x`) | jgenesis, with a patch | `0c8b052` (2026-12-24) | GPL-3.0-only | https://github.com/jsgroth/jgenesis |
 
 `vice_x64`, VICE's fast C64 built from the same commit (`make EMUTYPE=x64`), is
 pinned too but runs a dump only when named: `capture --core vice_x64` or `batch
@@ -56,13 +57,15 @@ not by core. It isn't cycle exact, so some pictures come out otherwise
 
 `cores.toml` has the full commits, the build command for each and notes.
 Some cores carry a machine's own ROMs inside them: vice_x64sc holds the
-C64's KERNAL, BASIC and character ROMs, and fuse the Spectrum's. That is a
-matter between you and whoever holds those ROMs' rights.
+C64's KERNAL, BASIC and character ROMs, fuse the Spectrum's, and jgenesis the
+32X's three boot ROMs. That is a matter between you and whoever holds those
+ROMs' rights.
 
 ## Building them
 
 You need `git`, `make` and a C and C++ compiler (`gcc` and `g++`, or
-`build-essential` on Debian and Ubuntu). Then, from the repo:
+`build-essential` on Debian and Ubuntu); `jgenesis` needs `cargo` too. Then,
+from the repo:
 
 ```
 ./picture-disc cores build

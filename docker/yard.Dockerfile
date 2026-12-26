@@ -44,6 +44,10 @@ RUN git init -q /lithogen \
  && git -C /lithogen checkout -q FETCH_HEAD \
  && cd /lithogen && autoreconf -fi >/dev/null && ./configure -q --disable-shared --enable-static \
  && make -s -j"$(nproc)" && cp lithogen /usr/local/bin/lithogen && cd / && rm -rf /lithogen
+# jgenesis, the 32X's core (docs/32x.md), is Rust: it takes the toolchain of the stage above.
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
