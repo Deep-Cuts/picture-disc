@@ -27,7 +27,7 @@ use crate::verify;
 pub const FORMAT: u32 = 1;
 /// Core options a formula keeps besides the system's own: the ones a walk's boot, a retry, a
 /// control scheme or a search pins.
-const PINNED: [&str; 11] = [
+const PINNED: [&str; 14] = [
     "vice_autostart",
     "vice_c64_model",
     "vice_drive_true_emulation",
@@ -37,6 +37,11 @@ const PINNED: [&str; 11] = [
     "puae_joyport",
     "puae_mapper_save_disk_toggle",
     "puae_cpu_compatibility",
+    // More chip RAM for an Amiga game that asks for it, and the N64 processor and graphics chip
+    // an emulation that fails on the defaults is run with.
+    "puae_chipmem_size",
+    "parallel-n64-cpucore",
+    "parallel-n64-rspplugin",
     "fuse_machine",
     "fuse_auto_machine",
     "fuse_fast_load",
