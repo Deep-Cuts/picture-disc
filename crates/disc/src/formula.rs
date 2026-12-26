@@ -227,10 +227,17 @@ impl Replay<'_> {
     /// the report of the child that ran it. `out` gets the frames' PNGs.
     pub fn run(&self, f: &Formula, r: &Run, out: &Path, tmp: &Path) -> Result<Value, String> {
         let system = systems::get(&f.system).ok_or_else(|| format!("unknown system {}", f.system))?;
-        let script = run::read_script(&r.script)?;
+        let mut script = run::read_script(&r.script)?;
         let rom = rom_for(f, r, self.file, tmp)?;
         let walk = r.takes.is_empty() && script.inputs.is_empty() && crate::walk::walk_of(system.id).is_some();
-        let at: Vec<i64> = r.takes.iter().map(|t| t.frame as i64).collect();
+        // PUAE's states aren't exact, and a capture's take is the render of a restored state
+        // (pick.rs), not the frame a straight run draws: an Amiga take is made the way it was.
+        let picked = system.id == "amiga" && !r.takes.is_empty();
+        if picked {
+            let frames = |kind: &str| r.takes.iter().filter(|t| t.kind == kind).map(|t| t.frame).collect();
+            (script.title, script.snaps) = (Some(frames("title")), Some(frames("snap")));
+        }
+        let at: Vec<i64> = if picked { Vec::new() } else { r.takes.iter().map(|t| t.frame as i64).collect() };
         let last = r.takes.iter().map(|t| t.frame).max().unwrap_or(0);
         let seconds = script.seconds.unwrap_or(if walk { system.seconds } else { (last + SAMPLE) as f64 / 49.0 + 1.0 });
         Ok(run::capture(

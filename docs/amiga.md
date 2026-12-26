@@ -92,3 +92,8 @@ on every run. The Amiga now takes a render that differs in at most 4% of the sam
 (pick.rs), as the DOS systems do. Of 1,613 pending games with reports, 639 had gameplay turned
 down only as `unstable`, and 393 of those would reach four gameplay pictures if all of those
 passed. How many do is not known until they are captured again.
+
+A restored render is not the frame a straight run draws, so a formula's Amiga takes are replayed
+the way a capture picks them (formula.rs), and a take's pixels can depend on which other frames
+the capture was asked for. After a hand play, capture with exactly the frames kept and check them
+with `formulas replay` (the hand pilot's 30 Amiga takes: 30 came out the same).
