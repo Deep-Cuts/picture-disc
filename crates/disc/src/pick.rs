@@ -1167,7 +1167,12 @@ impl<M: Machine> Session<M> {
         let (s_w, s_h, aspect) = (s.width, s.height, s.aspect);
         let sig = self.sig_of(&s.px);
         let k = *line.index.get(&frame).ok_or_else(|| missing(frame))?;
-        let repeats = sig == line.samples[k].sig || (self.system.font == "rom" && differ(&sig, &line.samples[k].sig) <= 0.04);
+        // PUAE's states aren't exact: a restored run draws the same screen with a colour cycle
+        // a step out (BC Kid's lava, 0.04% of the pixels), the same on every run of the capture.
+        // Asked for the very same grid, every Amiga picture with something animated in it was
+        // turned down as unstable (2026-12-25).
+        let loose = self.system.font == "rom" || self.system.id == "amiga";
+        let repeats = sig == line.samples[k].sig || (loose && differ(&sig, &line.samples[k].sig) <= 0.04);
         let mut full = s.whole.expect("asked for whole");
         self.sampler.px = s.px;
         if self.system.greys {

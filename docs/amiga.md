@@ -82,3 +82,13 @@ search logged, 30 whose judged picture came from the search and 20 with none:
 The Amiga's budget is 60,000 (`System.search_frames`). Counting the games whose picture needs no
 search, that keeps about 93% of games with gameplay at 1.85 times the games an hour.
 
+
+## Restored states are not exact (2026-12-25)
+
+A capture renders each pick by restoring a saved state and playing to its frame, and turns it
+down as `unstable` when the screen differs from the straight run. PUAE's states are not exact:
+the restored run draws a colour cycle a step out (BC Kid's lava, 0.04% of the pixels), the same
+on every run. The Amiga now takes a render that differs in at most 4% of the sampled grid
+(pick.rs), as the DOS systems do. Of 1,613 pending games with reports, 639 had gameplay turned
+down only as `unstable`, and 393 of those would reach four gameplay pictures if all of those
+passed. How many do is not known until they are captured again.
