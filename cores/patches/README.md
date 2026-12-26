@@ -57,3 +57,7 @@ and what it saves.
   place and the flash phase, so a picture rendered from one often wasn't the
   picture of the run. It changes frames. The states load only in the process
   that saved them.
+- `applewin/0001-fixed-power-on-bytes.patch`: AppleWin fills the random seed at
+  $4E/$4F and a few bytes of each page from the clock at power-on, so a game
+  that uses them played differently on every run and its formula didn't
+  replay. They are fixed now. It changes frames.

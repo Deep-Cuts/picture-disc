@@ -331,4 +331,7 @@ licence_file = "LICENSE"
 configure = ["sh", "-c", "git submodule update --init --depth 1 source/frontends/sdl/imgui/imgui && cmake -B build -DBUILD_LIBRETRO=ON -DENABLE_NETWORKING=OFF -DCMAKE_BUILD_TYPE=Release"]
 make = ["cmake", "--build", "build", "--target", "applewin_libretro"]
 output = "build/source/frontends/libretro/applewin_libretro.so"
+patches = [
+  { file = "applewin/0001-fixed-power-on-bytes.patch", sha256 = "5f13f6658fa8ffd68b2d1246599c7953a5593217ca3914367944dbe65b7c8af9", changes_frames = true },
+]
 note = "Carries the Apple II's own ROMs inside the core, as VICE does the C64's. Its resources take a font from the imgui submodule, so configure fetches that alone; xxd turns them into source. Networking off: no libslirp or libpcap. The apple2 system (docs/apple2.md)."

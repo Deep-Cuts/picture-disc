@@ -1,0 +1,26 @@
+Boot every run with the same "random" power-on bytes.
+
+For audetto/AppleWin at 21727fe017b629d21245af9ac150ab233c97b133.
+GPL-2.0-or-later, as AppleWin.
+
+MemReset fills $4E/$4F (the seed most games' random numbers come from) and a
+few bytes of every page from rand() ^ timeGetTime(), so two runs of one dump
+with the same presses played different games: Dragon Maze drew another maze,
+and 1 of its 5 takes came out the same when its formula was replayed. The
+value is fixed now. It changes frames.
+
+diff --git a/source/Memory.cpp b/source/Memory.cpp
+index 43e1215..8fe11ad 100644
+--- a/source/Memory.cpp
++++ b/source/Memory.cpp
+@@ -2282,7 +2282,9 @@ void MemInitializeFromSnapshot()
+ 
+ inline uint32_t getRandomTime()
+ {
+-	return rand() ^ timeGetTime(); // We can't use g_nCumulativeCycles as it will be zero on a fresh execution.
++	// Picture Disc: the same bytes on every boot, so a game that seeds its random
++	// numbers from them plays the same when a run is made again.
++	return 0x2A6F91C3u;
+ }
+ 
+ //===========================================================================
