@@ -163,6 +163,12 @@ pub struct System {
     pub optional_bios: &'static [(&'static str, &'static [&'static str])],
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
+    /// The zip is the dump: the core reads the set itself and tells the game by its file name
+    /// (arcade sets, docs/arcade.md). It is keyed by the zip's sha1.
+    pub whole_zip: bool,
+    /// The button that inserts a coin, pressed a moment before each Start the rules press.
+    /// Empty for a machine that takes none.
+    pub coin: &'static str,
     /// The walk reads memory the core only shares through its memory maps (Core::keep_maps):
     /// an Apple IIe's auxiliary RAM, half of its 80-column screen.
     pub memory_maps: bool,
@@ -288,6 +294,8 @@ const BASE: System = System {
     bios: &[],
     optional_bios: &[],
     disc: false,
+    whole_zip: false,
+    coin: "",
     memory_maps: false,
 };
 
@@ -302,7 +310,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-const ALL: [System; 27] = [
+static ALL: [System; 28] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1028,6 +1036,49 @@ const ALL: [System; 27] = [
         memory_mb: 1536,
         ..BASE
     },
+    System {
+        id: "arcade",
+        name: "Arcade",
+        core: "mame",
+        // Sets rebuilt for the pinned MAME by `picture-disc arcade sets` (docs/arcade.md). No
+        // extension of its own: a .zip is a set only when the system is named.
+        whole_zip: true,
+        options: &[
+            ("mame_thread_mode", "disabled"),
+            ("mame_buttons_profiles", "disabled"),
+            ("mame_rotation_mode", "none"),
+            ("mame_boot_to_osd", "disabled"),
+            ("mame_boot_to_bios", "disabled"),
+            ("mame_read_config", "disabled"),
+            ("mame_write_config", "disabled"),
+            ("mame_mame_paths_enable", "disabled"),
+            ("mame_auto_save", "disabled"),
+            ("mame_softlists_enable", "disabled"),
+            ("mame_alternate_renderer", "disabled"),
+            ("mame_cheats_enable", "disabled"),
+        ],
+        lists: &[],
+        // A board tests its RAM and ROMs before the attract loop shows the title.
+        seconds: 90.0,
+        menus: true,
+        search: true,
+        // MAME maps RetroPad Select to the coin, B to button 1 and A to button 2.
+        start_button: "start",
+        confirm_button: "b",
+        alt_buttons: &["a"],
+        coin: "select",
+        no_select: true,
+        aspect: true,
+        fullpath: true,
+        // retro_serialize refuses until the machine has started.
+        boot_state: false,
+        // Only the CPU limit: a late 2D or early 3D board takes over 600 s of it on the desktop.
+        search_seconds: 1800.0,
+        // A coin and Start reach play without much searching; a board that needs more is a hand's.
+        search_frames: 60_000,
+        memory_mb: 3072,
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -1152,10 +1203,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_amiga_searches_for_less() {
+    fn only_the_amiga_and_arcade_search_for_less() {
         let short: Vec<(&str, u64)> =
             systems().iter().filter(|s| s.search_frames != BASE.search_frames).map(|s| (s.id, s.search_frames)).collect();
-        assert_eq!(short, [("amiga", 60_000)]);
+        assert_eq!(short, [("amiga", 60_000), ("arcade", 60_000)]);
     }
 
     #[test]
@@ -1181,7 +1232,7 @@ mod tests {
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
             [
                 "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg", "psx",
-                "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2"
+                "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade"
             ]
         );
     }

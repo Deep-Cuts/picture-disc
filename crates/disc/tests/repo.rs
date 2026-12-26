@@ -131,3 +131,12 @@ fn a_game_is_caught() {
         ]
     );
 }
+
+/// The place image builds MAME in a stage that can't read cores.toml (docker/yard.Dockerfile).
+#[test]
+fn the_image_builds_mame_at_its_pin() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let image = std::fs::read_to_string(root.join("docker/yard.Dockerfile")).unwrap();
+    let pin = &disc::cores::pins()["mame"];
+    assert!(image.contains(&format!("ARG MAME_COMMIT={}\n", pin.commit)), "docker/yard.Dockerfile's MAME_COMMIT isn't cores.toml's");
+}

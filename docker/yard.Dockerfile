@@ -29,6 +29,23 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --release --locked --bin picture-disc \
  && cp target/release/picture-disc /picture-disc
 
+# MAME in a stage of its own that copies nothing from the binary, so only its pin or patch
+# builds it again (an hour or so a place). cores.toml holds the pin: crates/disc/tests/repo.rs
+# checks this commit against it.
+FROM gcc:16.2.0-trixie AS mame
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+COPY cores/patches/mame /patches-mame
+ARG MAME_COMMIT=cc989eb6a2682f4f49ed968cfe24176714c933bf
+# A job takes up to 2 GB: 12 on a big place, 4 on a small one (rime runs Plex).
+RUN git init -q /mame \
+ && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
+ && git -C /mame checkout -q FETCH_HEAD \
+ && git -C /mame apply /patches-mame/*.patch \
+ && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+ && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && make -s -f Makefile.libretro SOURCES="$(cat picture-disc-sources.txt)" NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
+ && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
+
 # GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
@@ -51,7 +68,9 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame
+COPY --from=mame /built /built
+RUN picture-disc cores adopt mame /built/mame_libretro.so --licence /built/COPYING --out /cores --patches /patches && rm -rf /built
 
 FROM debian:trixie-slim
 RUN apt-get update \

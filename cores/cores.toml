@@ -349,3 +349,17 @@ patches = [
   { file = "jgenesis/0001-libretro.patch", sha256 = "f19144c4def109a729c64fe01f4abff2954cd481215acb647ffe1c6c542fb90b", changes_frames = true, whole_states = true },
 ]
 note = "A Rust emulator with no libretro core of its own: the patch adds one (GPL-3.0, as jgenesis). Needs cargo. Carries the 32X's three boot ROMs inside the core, as VICE does the C64's. The 32x system (docs/32x.md)."
+
+[mame]
+systems = ["arcade"]
+repo = "https://github.com/libretro/mame"
+commit = "cc989eb6a2682f4f49ed968cfe24176714c933bf"
+committed = "2026-12-18"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["sh", "-c", "exec make -f Makefile.libretro SOURCES=\"$(cat picture-disc-sources.txt)\" NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\"", "make"]
+output = "mame_libretro.so"
+patches = [
+  { file = "mame/0001-arcade-sources.patch", sha256 = "858908878bd3a7ebf5a2f4c6be03e0264a472ea41f1d3e055ffbb2392249ce18", changes_frames = false },
+]
+note = "Current MAME (0.289), GPL-2.0+ as a whole. Built with SOURCES= for the drivers of the arcade sets only (the patch adds the list); `picture-disc arcade sets` rebuilds the sets it loads from older romsets. Needs python3 to build, and about 2 GB of RAM a job. The arcade system (docs/arcade.md)."

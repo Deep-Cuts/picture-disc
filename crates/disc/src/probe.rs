@@ -27,6 +27,8 @@ use crate::takes::{apart, differ, most_detailed, near, still_title, Sample, APAR
 pub const PRESS: u64 = 6;
 /// Frames run after letting go before comparing.
 pub const AFTER: u64 = 84;
+/// Frames from a coin to the Start after it, on a machine that takes coins (System.coin).
+pub const COIN_LEAD: u64 = 30;
 /// Start (or a press) left the title when the screens differ this much.
 pub const LEFT: f64 = 0.08;
 /// A screen Start lands on is one the boot reaches by itself when it is this close to one the

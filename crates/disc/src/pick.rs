@@ -217,6 +217,19 @@ impl Shot {
 
 // -- lines ------------------------------------------------------------------------------
 
+/// One of the rules' own presses on a line: on a machine that takes coins, a Start has a coin
+/// ahead of it and comes probe::COIN_LEAD frames later. How much later it is pressed.
+pub fn coined(system: &System, line: &mut Line, frame: u64, buttons: &str, hold: u64) -> u64 {
+    let waited = if !system.coin.is_empty() && buttons == system.start_button {
+        line.press(frame, system.coin, PRESS);
+        probe::COIN_LEAD
+    } else {
+        0
+    };
+    line.press(frame + waited, buttons, hold);
+    waited
+}
+
 /// One line of play from power-on: the buttons on each frame, its own samples (after
 /// `start`), and the states saved on it (a parent's up to `start` included).
 pub struct Line {
@@ -605,7 +618,7 @@ impl<M: Machine> Session<M> {
                         let core = &self.core;
                         let mut text = || screen_text(core, reader);
                         for p in o.observe(f, &grid, whole.as_ref(), &mut text) {
-                            line.press(p.frame, &p.buttons, p.hold);
+                            coined(self.system, line, p.frame, &p.buttons, p.hold);
                         }
                     }
                 }
@@ -681,6 +694,11 @@ impl<M: Machine> Session<M> {
     pub fn probe(&mut self, boot: &Line, t: u64) -> Result<Vec<u32>, Error> {
         let state = boot.states.get(&t).ok_or_else(|| missing(t))?;
         self.restore_state(state)?;
+        if !self.system.coin.is_empty() {
+            self.count(PRESS);
+            self.core.pass(PRESS as u32, &keys(self.system.coin))?;
+            self.run(probe::COIN_LEAD - PRESS, &BTreeSet::new())?;
+        }
         self.count(PRESS);
         self.core.pass(PRESS as u32, &keys(self.system.start_button))?;
         self.run(AFTER, &BTreeSet::new())?;
@@ -1090,8 +1108,8 @@ impl<M: Machine> Session<M> {
     /// logo menu, the better title.
     pub fn land(&mut self, boot: &Line, t: u64) -> Result<Line, Error> {
         let mut line = self.fork(boot, t, "landing")?;
-        line.press(t + 1, self.system.start_button, PRESS);
-        self.extend(&mut line, t + PRESS + AFTER + self.fps as u64, None, None)?;
+        let waited = coined(self.system, &mut line, t + 1, self.system.start_button, PRESS);
+        self.extend(&mut line, t + waited + PRESS + AFTER + self.fps as u64, None, None)?;
         Ok(line)
     }
 
@@ -1106,7 +1124,8 @@ impl<M: Machine> Session<M> {
             self.system.alt_buttons.first().copied().unwrap_or(self.system.confirm_button)
         };
         for k in 0..probe::MENU_PRESSES {
-            line.press(t + 1 + k * every, if k % 2 == 0 { self.system.start_button } else { second }, PRESS);
+            let button = if k % 2 == 0 { self.system.start_button } else { second };
+            coined(self.system, &mut line, t + 1 + k * every, button, PRESS);
         }
         self.extend(&mut line, t + probe::MENU_PRESSES * every, None, None)?;
         Ok(line)

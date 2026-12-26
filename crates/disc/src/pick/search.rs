@@ -327,7 +327,15 @@ fn rounds_for(system: &System) -> Vec<Vec<Step>> {
         if system.start_button == system.confirm_button && template.len() > 1 && template.iter().all(|(b, _, _)| *b == "start") {
             continue;
         }
-        let resolved: Vec<Step> = template.iter().map(|&(b, h, t)| (resolve(b), h, t)).collect();
+        let resolved: Vec<Step> = template
+            .iter()
+            .flat_map(|&(b, h, t)| {
+                let step = (resolve(b), h, t);
+                // A coin before each Start.
+                let coin = (step.0 == system.start_button && !system.coin.is_empty()).then_some((system.coin, 6, probe::COIN_LEAD - 6));
+                coin.into_iter().chain([step])
+            })
+            .collect();
         push_unique(&mut out, resolved);
         if idx == 1 {
             for &alt in system.alt_buttons {

@@ -127,6 +127,15 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     if lower == ".cue" {
         return read_disc(path, want);
     }
+    if want.is_some_and(|w| w.whole_zip) && lower == ".zip" {
+        if size > DISC_READ_LIMIT {
+            return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));
+        }
+        let data = std::fs::read(path).map_err(|e| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false })?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let sha1 = sha1(&data);
+        return Ok(Dump { name, data, sha1, system: want, files: None, disks: None });
+    }
     if lower == ".chd" && want.is_some_and(|w| w.disc) {
         if size > DISC_READ_LIMIT {
             return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));

@@ -57,11 +57,18 @@ for sys in "$@"; do
   # folder of the place's own checkout (docs/neogeo.md; yard refuses paths outside it).
   # Each chunk makes them again; it takes seconds.
   if [ "$sys" = neogeo ]; then dir=neo convert="mkdir -p neo && lithogen -o neo \"\$YARD_VOLUME_ROMS/library/neogeo\" 2>&1 | grep -v ' -> '; "; fi
+  # MAME's sets are rebuilt for the pinned core the same way (docs/arcade.md), with the games
+  # list batch --by-game reads, and removed once the chunk is done.
+  clear=
+  if [ "$sys" = arcade ]; then
+    r="\$YARD_VOLUME_ROMS"
+    dir=arcade-sets convert="picture-disc arcade sets \"$r/library/mame-libretro\" \"$r/library/fba\" --roms \"$r/bios-retrobios\" --roms \"$r/library/neogeo\" --out arcade-sets --work work && " clear="; code=\$?; rm -rf arcade-sets; exit \$code"
+  fi
   fails=0
   for i in $(seq 1 "$chunks"); do
     log=../$sys-chunk-$i.log
     echo "=== $sys chunk $i $(date -Is)"
-    yard exec --on "$place" --mem "$mem" -- sh -c "${convert}picture-disc batch \"$dir\" --system $sys --jobs $jobs --pace 0 --limit $limit $by_game $share" > "$log" 2>&1
+    yard exec --on "$place" --mem "$mem" -- sh -c "${convert}picture-disc batch \"$dir\" --system $sys --jobs $jobs --pace 0 --limit $limit $by_game $share$clear" > "$log" 2>&1
     code=$?
     tail -4 "$log"
     echo "=== $sys chunk $i exit $code $(date -Is)"

@@ -1,0 +1,73 @@
+# Arcade
+
+Added 2026-12-26. This note keeps how an arcade game runs, why this way, and what the first runs
+showed.
+
+## How an arcade game runs
+
+- **Current MAME's libretro core** (libretro/mame, MAME 0.289, pinned in `cores/cores.toml`).
+  MAME as a whole is GPL-2.0-or-later (its `COPYING` and README; most source files are
+  BSD-3-Clause), which allows commercial use. The cores that load the library's sets as they are
+  (mame2003, mame2003-plus, FinalBurn Neo for the `fba` folder) forbid it, so none is pinned here
+  (design section 5).
+- **Built for the drivers in the library only** (`SOURCES=`, the list a patch adds,
+  `cores/patches/mame/`): 646 of MAME's 3,349 driver files, 175 MB instead of a full build. A set
+  of a driver outside the list is not found by the core; add its source file and repin.
+- **The library's sets are MAME 0.78's**, and current MAME asks for its own. `picture-disc arcade
+  sets` rebuilds each one from the same ROMs:
+  - What a set holds comes from the release's own `-listxml` (`mame0289lx.zip`, pinned by
+    sha256), every ROM found by CRC-32 and size in any zip of the folders named, and checked
+    against MAME's SHA-1.
+  - One zip holds everything a game needs: its ROMs, its default BIOS's and its devices'. MAME
+    looks for a device's ROMs in the game's own zip too. The zips are stored and sorted, so the
+    same ROMs give the same bytes, and a dump's sha1 (the built zip's) is stable.
+  - A set that can't be built whole tries its family: another version of the same game that can
+    be, and whose ROMs are at least half in the library's zip. The library's `1942.zip` is
+    current MAME's `1942a`; the current `1942` wants dumps nobody had then.
+  - **Logic chips get zeros.** A programmable logic chip's fuse map (a `plds` region) is kept by
+    MAME for the record and never read, and most were dumped after 0.78. A set short only of those
+    is built with zeros in their place; `arcade-sets.tsv` counts them. Nothing else is ever made
+    up: a PROM, a microcontroller or an EEPROM's factory contents missing means no set.
+  - The converted sets are never kept: a place builds them into its checkout for a chunk and
+    removes them after (`scripts/library-run`).
+- **It also writes** into the work folder: `games/arcade.tsv` (a game is a parent and its
+  versions, for `batch --by-game`), `rotate.tsv` for vertical games (the frames stay as the board
+  drew them, as the other turned systems do), `reasons.tsv` for each set not built
+  (`missing-roms`, `missing-media` for a CHD the library has not got, `not-a-game` for BIOS sets,
+  mechanical machines and gambling boards) and `arcade-sets.tsv`, a line for every library set.
+- **Neo Geo sets are the neogeo system's** ([neogeo.md](neogeo.md)): skipped here.
+- **A coin before each Start** (`System.coin`): the rules' own Starts press Select, MAME's coin,
+  30 frames earlier. Recorded presses hold both, so a replay needs no rule. B is button 1, A
+  button 2.
+- **No warning screens:** MAME's libretro build shows none.
+
+## Running it
+
+```
+picture-disc cores build mame                      # about 25 minutes; python3 too
+picture-disc arcade sets $LIB/mame-libretro $LIB/fba \
+  --roms $BIOS/bios-retrobios --roms $LIB/neogeo --out sets
+picture-disc batch sets --system arcade --by-game
+```
+
+On a place: `BY_GAME=1 scripts/library-run arcade`. The image builds MAME in a stage of its own
+(`docker/yard.Dockerfile`), which only a new pin or patch builds again; `cores adopt` writes the
+record for it.
+
+## What the first runs showed
+
+The library holds 2,290 arcade sets outside Neo Geo (`mame-libretro` and `fba`).
+
+| Sets | Count |
+| --- | --- |
+| Built for MAME 0.289 (1,513 games) | 1,526 (67%), 135 of them with zeroed logic chips |
+| `missing-roms` | 702 |
+| `missing-media` (a CHD) | 25 |
+| `not-a-game` (13 BIOS, 22 gambling, 2 mechanical) | 37 |
+
+By CRC-32 alone, before the family fallback and the logic chips, 1,204 of 2,258 sets matched whole.
+
+A sample of 50 library sets (48 outside Neo Geo) built 29, and 28 of them ran unattended: 20 got a
+title and 4 gameplay pictures, 8 fewer (light guns and steering wheels among them), and one hit
+the CPU limit. CPU a set was 58 s at the median, 295 s at the 90th percentile and 659 s at most;
+peak memory 1.2 GB.

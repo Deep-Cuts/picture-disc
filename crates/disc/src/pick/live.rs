@@ -35,7 +35,7 @@ impl<M: Machine> Oracle for Live<'_, M> {
         let made: Result<Line, Error> = (|| {
             let mut played = self.session.fork(&boot, branch, "played")?;
             let start_button = self.session.system.start_button;
-            played.press(branch + 1, start_button, PRESS);
+            crate::pick::coined(self.session.system, &mut played, branch + 1, start_button, PRESS);
             let mut policy =
                 Policy::new(fps, branch + PRESS + 1, SAMPLE, self.session.system.still_buttons(), self.session.system.confirm_button);
             self.session.extend(&mut played, branch + PLAY_SECONDS * fps as u64, Some(&mut policy), None)?;

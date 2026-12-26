@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
+mod arcade;
 mod formulas;
 use serde_json::{json, Value};
 
@@ -49,6 +50,9 @@ enum Cmd {
     Cost(CostArgs),
     /// bring work folders that captured shares of one library (batch --share) into one
     Merge(MergeArgs),
+    /// arcade sets rebuilt for the pinned MAME (docs/arcade.md)
+    #[command(subcommand)]
+    Arcade(arcade::ArcadeCmd),
     /// build the pinned cores (cores/cores.toml), or say which are built at their pins
     #[command(subcommand)]
     Cores(CoresCmd),
@@ -310,6 +314,9 @@ enum CoresCmd {
         /// build dosbox_pure without fetching CWSDPMI
         #[arg(long)]
         no_cwsdpmi: bool,
+        /// cores left out (repeatable): one built apart (cores adopt)
+        #[arg(long, value_name = "CORE")]
+        skip: Vec<String>,
         /// the folder cores.toml's patches are in (default: this repository's cores/patches)
         #[arg(long, value_name = "DIR")]
         patches: Option<PathBuf>,
@@ -322,6 +329,21 @@ enum CoresCmd {
         /// build with the cores' own makefile flags alone: the same frames, slower
         #[arg(long, conflicts_with = "tests")]
         untuned: bool,
+    },
+    /// take a core built at its pin outside `cores build`, and write its record
+    Adopt {
+        name: String,
+        /// the built <name>_libretro.so
+        file: PathBuf,
+        /// its licence file
+        #[arg(long)]
+        licence: PathBuf,
+        /// cores folder (or PICTURE_DISC_CORES, else <work folder>/cores)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// the folder cores.toml's patches are in (default: this repository's cores/patches)
+        #[arg(long, value_name = "DIR")]
+        patches: Option<PathBuf>,
     },
     /// say which cores are built at their pins; fails when one a system runs isn't
     Check {
@@ -1391,7 +1413,8 @@ fn cmd_cores(c: CoresCmd) -> i32 {
     let folder = |out: Option<PathBuf>| out.map_or_else(|| cores_folder(None, &work_folder(None)), |o| expand(&o));
     match c {
         CoresCmd::Check { out } => cores::check(&folder(out)),
-        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, patches, unpatched, tests, untuned } => {
+        CoresCmd::Adopt { name, file, licence, out, patches } => arcade::adopt(&name, &file, &licence, &folder(out), patches),
+        CoresCmd::Build { names, out, build, jobs, no_cwsdpmi, skip, patches, unpatched, tests, untuned } => {
             let out = folder(out);
             let mut pins = cores::pins();
             if unpatched {
@@ -1400,7 +1423,8 @@ fn cmd_cores(c: CoresCmd) -> i32 {
             if untuned {
                 pins.values_mut().for_each(cores::Pin::untune);
             }
-            let names = if names.is_empty() { cores::used() } else { names };
+            let mut names = if names.is_empty() { cores::used() } else { names };
+            names.retain(|n| !skip.contains(n));
             let unknown: Vec<&str> = names.iter().map(String::as_str).filter(|n| !pins.contains_key(*n) && *n != cores::CWSDPMI).collect();
             if !unknown.is_empty() {
                 let pinned: Vec<String> = cores::pin_order().into_iter().map(|(n, _)| n).collect();
@@ -1621,6 +1645,7 @@ pub fn main() -> i32 {
         Cmd::Formulas(c) => formulas::formulas(c),
         Cmd::Search(a) => formulas::search_cmd(a),
         Cmd::Cores(c) => cmd_cores(c),
+        Cmd::Arcade(c) => arcade::arcade(c),
         Cmd::Child => run::child_main(),
         Cmd::Dev(d) => cmd_dev(d),
     }
