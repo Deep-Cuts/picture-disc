@@ -33,7 +33,7 @@ if [[ ! -t 0 ]]; then
 fi
 
 if command -v lowprio >/dev/null 2>&1; then
-  LOWPRIO_HERE=1 lowprio make check
+  LOWPRIO_HERE=1 LOWPRIO_ONCE=1 lowprio make check
 else
   make check
 fi
