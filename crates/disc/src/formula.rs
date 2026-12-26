@@ -27,11 +27,16 @@ use crate::verify;
 pub const FORMAT: u32 = 1;
 /// Core options a formula keeps besides the system's own: the ones a walk's boot, a retry, a
 /// control scheme or a search pins.
-const PINNED: [&str; 8] = [
+const PINNED: [&str; 11] = [
     "vice_autostart",
     "vice_c64_model",
     "vice_drive_true_emulation",
     "vice_joyport",
+    // What a hand player sets to get an Amiga game started: the mouse in the joystick port, the
+    // key that puts a blank save disk in, and a slower, exact CPU.
+    "puae_joyport",
+    "puae_mapper_save_disk_toggle",
+    "puae_cpu_compatibility",
     "fuse_machine",
     "fuse_auto_machine",
     "fuse_fast_load",
