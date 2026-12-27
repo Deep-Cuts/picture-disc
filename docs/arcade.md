@@ -11,8 +11,9 @@ showed.
   (mame2003, mame2003-plus, FinalBurn Neo for the `fba` folder) forbid it, so none is pinned here
   (design section 5).
 - **Built for the drivers in the library only** (`SOURCES=`, the list a patch adds,
-  `cores/patches/mame/`): 646 of MAME's 3,349 driver files, 175 MB instead of a full build. A set
-  of a driver outside the list is not found by the core; add its source file and repin.
+  `cores/patches/mame/`): 650 of MAME's 3,349 driver files, 175 MB instead of a full build. A set
+  of a driver outside the list is not found by the core: `arcade sets` warns of one, and its source
+  file is added to the list and the core repinned.
 - **The library's sets are MAME 0.78's**, and current MAME asks for its own. `picture-disc arcade
   sets` rebuilds each one from the same ROMs:
   - What a set holds comes from the release's own `-listxml` (`mame0289lx.zip`, pinned by
@@ -75,3 +76,21 @@ A sample of 50 library sets (48 outside Neo Geo) built 29, and 28 of them ran un
 title and 4 gameplay pictures, 8 fewer (light guns and steering wheels among them), and one hit
 the CPU limit. CPU a set was 58 s at the median, 295 s at the 90th percentile and 659 s at most;
 peak memory 1.2 GB.
+
+The whole library, on 2026-12-26 and 27:
+
+| Games (1,513) | Count |
+| --- | --- |
+| A title and 4 gameplay pictures, with a formula | 1,452 |
+| Held under the content rules, waiting on a decision | 56 |
+| The core can't show it (`core`: BeatHead aborts, Double Dribble stays black) | 2 |
+| Nothing more to show without nudity | 3 |
+
+Unattended capture on hoarfrost (10 jobs) did about 200 games an hour, 140 s of CPU a game, and
+kept about 9 takes a dump. The pictures were then picked from contact sheets, and hand
+play (docs/hand.md) finished 175 games that stayed short. What hand play most often had to get
+past: settings or back-up-error screens (`k:f3*10` resets), mahjong boards' own keys, and games
+whose attract loop shows the title only late.
+
+Four sets were refused at first because their drivers were missing from the build list, which is why
+`arcade sets` now warns.
