@@ -92,5 +92,9 @@ play (docs/hand.md) finished 175 games that stayed short. What hand play most of
 past: settings or back-up-error screens (`k:f3*10` resets), mahjong boards' own keys, and games
 whose attract loop shows the title only late.
 
+`formulas replay` over all 1,454 formulas gave every picture for 1,453 (7,263 of 7,267 takes).
+Tekken 3's fights differ from one run to the next, so only its title comes out again. Screens that
+show the board's clock (quizzes) never replay: take the ones around them.
+
 Four sets were refused at first because their drivers were missing from the build list, which is why
 `arcade sets` now warns.
