@@ -607,8 +607,10 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     });
     let reader = walker.as_ref().and_then(|_| walk::walk_of(system.id)).and_then(|w| w.text);
     // A script's frames were counted at the rate of the game's own screen, which can be more than
-    // the one it starts at (a CGA page's 60 a second, then a VGA's 70).
-    let named = script.as_ref().and_then(Script::last).unwrap_or(0);
+    // the one it starts at (a CGA page's 60 a second, then a VGA's 70). Frames named with `at`
+    // are run to as well: a formula's replay guesses its seconds, and a board can draw 40 a second.
+    let asked = job.at.iter().copied().max().map_or(0, |f| f.max(0) as u64);
+    let named = script.as_ref().and_then(Script::last).unwrap_or(0).max(asked);
     let total = (((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64).max(named);
     if job.at.is_empty() {
         let ran = Ran {

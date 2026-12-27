@@ -83,6 +83,15 @@ fn ucity_frames_are_pythons() {
     assert!(png.windows(credit.len()).any(|w| w == credit.as_bytes()));
 }
 
+/// A replay's guess at the seconds ran short on boards under 49 frames a second, and the frames
+/// past it were left out without a word.
+#[test]
+fn a_frame_named_past_the_seconds_is_still_captured() {
+    let Some((_work, r)) = capture("ucity/ucity.gbc", "gambatte", &["--at", "600", "--seconds", "5"]) else { return };
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["frames"][0]["frame"], 600, "{r}");
+}
+
 #[test]
 fn a_script_presses_and_pins() {
     let script = std::env::temp_dir().join(format!("pd-script-test-{}.json", std::process::id()));
