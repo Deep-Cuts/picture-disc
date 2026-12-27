@@ -21,7 +21,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::pick::{Error, Press};
-use crate::takes::{apart, differ, most_detailed, near, still_title, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
+use crate::takes::{apart, differ, most_detailed, near, still_title, still_title_for, Sample, APART, MOVE_HIGH, MOVE_LOW, POKES};
 
 /// Frames Start is held for.
 pub const PRESS: u64 = 6;
@@ -59,12 +59,27 @@ impl Title {
 
 /// The most detailed non-blank sample in the second up to `frame`, preferring settled non-partial frames.
 pub fn best_before(samples: &[Sample], frame: i64, fps: u32) -> Option<usize> {
+    best_before_for(samples, frame, fps, false)
+}
+
+/// Like `best_before`, accounting for vector displays.
+pub fn best_before_for(samples: &[Sample], frame: i64, fps: u32, vector: bool) -> Option<usize> {
     let window: Vec<usize> = (0..samples.len())
         .filter(|&i| {
             let f = samples[i].frame as i64;
-            frame - (fps as i64) < f && f <= frame && !samples[i].blank_title()
+            frame - (fps as i64) < f && f <= frame && !samples[i].blank_title_for(vector)
         })
         .collect();
+    if vector {
+        let settled = |&i: &usize| {
+            !crate::takes::mid_transition(samples, i)
+                && samples[i].diff <= crate::takes::STILL_VECTOR
+                && samples.get(i + 1).is_none_or(|n| n.diff <= crate::takes::STILL_VECTOR)
+        };
+        if let Some(best) = most_detailed(samples, window.iter().copied().filter(settled)) {
+            return Some(best);
+        }
+    }
     most_detailed(samples, window.iter().copied().filter(|&i| !crate::takes::mid_transition(samples, i) && samples[i].diff <= 0.15))
         .or_else(|| most_detailed(samples, window.iter().copied().filter(|&i| !crate::takes::partial_draw(samples, i))))
         .or_else(|| most_detailed(samples, window))
@@ -80,6 +95,20 @@ pub fn start_probe(
     fps: u32,
     probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
 ) -> Result<Option<Title>, Error> {
+    start_probe_for(boot, states, fps, false, probe)
+}
+
+/// Like `start_probe`, accounting for vector displays where screens are >95% black so comparisons
+/// read drawn cells (`apart`) rather than whole-screen pixel share (`differ`).
+pub fn start_probe_for(
+    boot: &[Sample],
+    states: &[u64],
+    fps: u32,
+    vector: bool,
+    probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
+) -> Result<Option<Title>, Error> {
+    let cmp = |a: &[u32], b: &[u32]| if vector { apart(a, b) } else { differ(a, b) };
+    let left = if vector { APART } else { LEFT };
     for &t in states {
         if t < fps as u64 {
             continue;
@@ -87,15 +116,15 @@ pub fn start_probe(
         let end = t + PRESS + AFTER;
         // The boot's samples are in frame order, one a frame at most.
         let Ok(j) = boot.binary_search_by_key(&end, |s| s.frame) else { break };
-        let Some(title) = best_before(boot, t as i64, fps) else { continue };
+        let Some(title) = best_before_for(boot, t as i64, fps, vector) else { continue };
         let sig = probe(t)?;
-        if differ(&sig, &boot[j].sig) < LEFT {
+        if cmp(&sig, &boot[j].sig) < left {
             continue;
         }
-        if boot[j + 1..].iter().any(|s| differ(&sig, &s.sig) < REACHED) {
+        if boot[j + 1..].iter().any(|s| cmp(&sig, &s.sig) < REACHED) {
             continue;
         }
-        let index = went_back(boot, &sig, t, fps).unwrap_or(title);
+        let index = went_back_for(boot, &sig, t, fps, vector).unwrap_or(title);
         return Ok(Some(Title { state: Some(t), ..Title::at(boot, index, "probe") }));
     }
     Ok(None)
@@ -107,9 +136,9 @@ pub fn start_probe(
 /// the demo goes back to the title, and the demo was kept as one (Fist of the North Star,
 /// Bomberman, 2026-12-18). Read by what is drawn (takes::apart): a fade all but empty is like
 /// every other sparse page (Pokemon's copyright). The most detailed sample that shows it.
-fn went_back(boot: &[Sample], sig: &[u32], t: u64, fps: u32) -> Option<usize> {
+fn went_back_for(boot: &[Sample], sig: &[u32], t: u64, fps: u32, vector: bool) -> Option<usize> {
     let before = boot.iter().take_while(|s| s.frame + (fps as u64) < t).count();
-    most_detailed(boot, (0..before).filter(|&i| !boot[i].blank_title() && apart(sig, &boot[i].sig) < REACHED))
+    most_detailed(boot, (0..before).filter(|&i| !boot[i].blank_title_for(vector) && apart(sig, &boot[i].sig) < REACHED))
 }
 
 /// Non-blank with no blank sample within a second, and moving in half of them.
@@ -137,26 +166,34 @@ pub const REDRAWN: f64 = 0.85;
 /// of those the screen came back to most (half as often as its commonest or more): the end of a
 /// fade that changed little a step, and a blinking PRESS START while it shows.
 pub fn shown(samples: &[Sample], fps: u32) -> Vec<(usize, u64)> {
+    shown_for(samples, fps, false)
+}
+
+/// Like `shown`, accounting for vector displays where blank checks and screen boundaries read
+/// drawn cells rather than whole-screen pixel share.
+pub fn shown_for(samples: &[Sample], fps: u32, vector: bool) -> Vec<(usize, u64)> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < samples.len() {
         let mut j = i;
-        while j + 1 < samples.len() && differ(&samples[j].sig, &samples[j + 1].sig) <= SAME {
+        let same_next = |a: &[u32], b: &[u32]| if vector { apart(a, b) <= SAME } else { differ(a, b) <= SAME };
+        while j + 1 < samples.len() && same_next(&samples[j].sig, &samples[j + 1].sig) {
             j += 1;
         }
         if samples[j].frame - samples[i].frame >= fps as u64 {
             let mut counts: HashMap<&[u32], usize> = HashMap::new();
-            for s in samples[i..=j].iter().filter(|s| !s.blank_title()) {
+            for s in samples[i..=j].iter().filter(|s| !s.blank_title_for(vector)) {
                 *counts.entry(&s.sig).or_default() += 1;
             }
             let most = counts.values().copied().max().unwrap_or(0);
             if most == 1
-                && !(i..=j).any(|k| !samples[k].blank_title() && samples[k].diff <= 0.15 && !crate::takes::partial_draw(samples, k))
+                && !(i..=j)
+                    .any(|k| !samples[k].blank_title_for(vector) && samples[k].diff <= 0.15 && !crate::takes::partial_draw(samples, k))
             {
                 i = j + 1;
                 continue;
             }
-            let often = |k: &usize| !samples[*k].blank_title() && 2 * counts[samples[*k].sig.as_slice()] >= most;
+            let often = |k: &usize| !samples[*k].blank_title_for(vector) && 2 * counts[samples[*k].sig.as_slice()] >= most;
             let settled = |k: &usize| {
                 !crate::takes::mid_transition(samples, *k) && samples[*k].diff <= 0.05 && samples.get(*k + 1).is_none_or(|n| n.diff <= 0.05)
             };
@@ -258,10 +295,21 @@ pub fn pad_title(
     fps: u32,
     probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
 ) -> Result<Option<Title>, Error> {
-    if let Some(t) = start_probe(boot, states, fps, probe)? {
+    pad_title_for(boot, states, fps, false, probe)
+}
+
+/// Like `pad_title`, accounting for vector displays.
+pub fn pad_title_for(
+    boot: &[Sample],
+    states: &[u64],
+    fps: u32,
+    vector: bool,
+    probe: &mut dyn FnMut(u64) -> Result<Vec<u32>, Error>,
+) -> Result<Option<Title>, Error> {
+    if let Some(t) = start_probe_for(boot, states, fps, vector, probe)? {
         return Ok(Some(t));
     }
-    Ok(still_title(boot, fps, 0).map(|i| {
+    Ok(still_title_for(boot, fps, 0, vector).map(|i| {
         let t = states.iter().copied().filter(|&f| f >= boot[i].frame).min().unwrap_or(*states.last().expect("a boot has states"));
         Title { state: Some(t), ..Title::at(boot, i, "still") }
     }))

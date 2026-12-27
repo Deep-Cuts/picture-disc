@@ -30,6 +30,10 @@ pub trait Oracle {
     fn title_first(&self) -> bool {
         false
     }
+    /// Whether the system draws on a vector CRT (System.vector).
+    fn vector(&self) -> bool {
+        false
+    }
     /// How many cells across a signature is, when known.
     fn sig_width(&self) -> Option<usize> {
         None
@@ -444,6 +448,9 @@ impl<'a> Walk<'a> {
             facts.insert("detail".into(), float(s.detail));
             facts.insert("colours".into(), s.colours.into());
             facts.insert("diff".into(), float(s.diff));
+            if oracle.vector() {
+                facts.insert("vector".into(), true.into());
+            }
             if f.how == EMPTIED {
                 facts.insert("emptied".into(), true.into());
             }
@@ -576,12 +583,13 @@ pub fn gameplay(
     width: Option<usize>,
     pictures: bool,
 ) -> Result<Picked, Error> {
+    let vector = oracle.vector();
     let samples = line_of(lines, title_line);
     let tsample = title.as_ref().map(|t| &samples[t.index]);
-    let cells = title.as_ref().map_or(Vec::new(), |t| takes::logo(samples, t.index, fps, width, t.press));
+    let cells = title.as_ref().map_or(Vec::new(), |t| takes::logo_for(samples, t.index, fps, width, t.press, vector));
     let gameplay_lines: Vec<(&str, &[Sample])> =
         lines.iter().filter(|(n, _)| !TITLE_LINES.contains(&n.as_str())).map(|(n, s)| (n.as_str(), s.as_slice())).collect();
-    let every = takes::judged_with(tsample, &cells, &gameplay_lines, fps, after, width);
+    let every = takes::judged_for(tsample, &cells, &gameplay_lines, fps, after, width, vector);
     let ranked: Vec<&Candidate> = every.iter().filter(|c| c.reasons.is_empty()).collect();
     let mut walk = Walk::new(lines, fps, screens, pictures);
     if lines.iter().any(|(n, _)| n == "menus") {
@@ -630,6 +638,20 @@ pub fn found_titles(
     play: Option<usize>,
     left: &[Title],
 ) -> Vec<Found> {
+    found_titles_for(lines, fps, title, title_line, landing, play, left, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn found_titles_for(
+    lines: &Lines,
+    fps: u32,
+    title: Option<&Title>,
+    title_line: &str,
+    landing: Option<&str>,
+    play: Option<usize>,
+    left: &[Title],
+    vector: bool,
+) -> Vec<Found> {
     let mut out = Vec::new();
     let found =
         |line: &str, index: usize, how: &str, spare: bool| Found { line: line.into(), index, how: how.into(), spare, facts: Facts::new() };
@@ -646,7 +668,7 @@ pub fn found_titles(
     if title_line == "boot" || title.is_none() {
         let samples = line_of(lines, title_line);
         let upto = play.unwrap_or(samples.len());
-        if let Some(i) = takes::still_title(&samples[..upto], fps, 0) {
+        if let Some(i) = takes::still_title_for(&samples[..upto], fps, 0, vector) {
             if !title.is_some_and(|t| t.index == i) {
                 out.push(found(title_line, i, "still", title.is_some()));
             }
@@ -659,7 +681,7 @@ pub fn found_titles(
 /// every screen the boot or the `menus` line held, each with what takes::title_score ranks them
 /// by: the seconds and the `times` the boot held it, its place on the `menus` line, and whether
 /// Start `left` it.
-fn menu_titles(lines: &Lines, fps: u32, title: Option<&Title>, on_boot: &[(usize, u64)]) -> Vec<Found> {
+fn menu_titles(lines: &Lines, fps: u32, title: Option<&Title>, on_boot: &[(usize, u64)], vector: bool) -> Vec<Found> {
     struct Screen {
         found: Found,
         held: u64,
@@ -687,7 +709,7 @@ fn menu_titles(lines: &Lines, fps: u32, title: Option<&Title>, on_boot: &[(usize
     for &(i, held) in on_boot {
         add("boot", i, SHOWN, held, None);
     }
-    for (n, (i, _)) in probe::shown(menus, fps).into_iter().enumerate() {
+    for (n, (i, _)) in probe::shown_for(menus, fps, vector).into_iter().enumerate() {
         add("menus", i, SHOWN, 0, Some(n));
     }
     screens
@@ -706,10 +728,11 @@ fn menu_titles(lines: &Lines, fps: u32, title: Option<&Title>, on_boot: &[(usize
 /// A pad game's takes: the Start probe, play from the title's state, the screen Start leads
 /// to, then the walk over the candidates.
 pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Oracle, screens: &[(String, String)]) -> Result<Picked, Error> {
-    let mut title = probe::pad_title(&boot, states, fps, &mut |t| oracle.probe(t))?;
+    let vector = oracle.vector();
+    let mut title = probe::pad_title_for(&boot, states, fps, vector, &mut |t| oracle.probe(t))?;
     let branch = title.as_ref().and_then(|t| t.state).unwrap_or(*states.last().expect("a boot has states"));
     let menus = oracle.menus(branch)?;
-    let on_boot = if menus.is_some() { probe::shown(&boot, fps) } else { Vec::new() };
+    let on_boot = if menus.is_some() { probe::shown_for(&boot, fps, vector) } else { Vec::new() };
     let before = title.clone();
     if let Some(t) = &mut title {
         t.index = probe::settled(&boot, &on_boot, t.index, fps);
@@ -728,13 +751,13 @@ pub fn decide_pad(boot: Samples, states: &[u64], fps: u32, oracle: &mut dyn Orac
             landing = (!a).then_some("landing");
         }
     }
-    let mut found = found_titles(&lines, fps, title.as_ref(), "boot", landing, None, &[]);
+    let mut found = found_titles_for(&lines, fps, title.as_ref(), "boot", landing, None, &[], vector);
     if let Some(menus) = menus {
         lines.push(("menus".into(), menus));
         // The pick as it was before the screen settled, and where else a title may be, are kept
         // beside the screens held: as rejects, when one of those is a title.
-        let others = found_titles(&lines, fps, before.as_ref(), "boot", landing, None, &[]);
-        found = menu_titles(&lines, fps, title.as_ref(), &on_boot);
+        let others = found_titles_for(&lines, fps, before.as_ref(), "boot", landing, None, &[], vector);
+        found = menu_titles(&lines, fps, title.as_ref(), &on_boot, vector);
         let picked = title.as_ref().map(|t| t.index);
         let others = others.into_iter().filter(|f| f.line != "boot" || Some(f.index) != picked).map(|f| Found { spare: true, ..f });
         // Where the pick stays first they are looked at straight after it, as with no menus.

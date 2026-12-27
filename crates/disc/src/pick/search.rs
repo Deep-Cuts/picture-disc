@@ -605,6 +605,9 @@ impl<M: Machine> Session<M> {
 
     /// Whether the screen is words: a menu, a name entry, a story page.
     pub(super) fn wordy(&mut self) -> Result<bool, Error> {
+        if self.system.vector {
+            return Ok(false);
+        }
         let shot = self.shot()?;
         let page = pixels::page(&shot.rgb(1)?, shot.width as usize, shot.height as usize, self.sampler.tally());
         Ok(words(page.letters as f64, page.filled as f64, page.lines as f64))
@@ -663,9 +666,10 @@ pub(super) fn searched(
     if plays > 0 && plays * 2 >= snaps {
         return Ok(());
     }
+    let vector = oracle.vector();
     let title = result.title.as_ref().map(|t| {
         let of = line_of(&lines, result.title_line.as_deref().unwrap_or("boot"));
-        (of[t.index].clone(), takes::logo(of, t.index, fps, None, t.press))
+        (of[t.index].clone(), takes::logo_for(of, t.index, fps, None, t.press, vector))
     });
     let (tsample, cells) = title.map_or((None, Vec::new()), |(t, c)| (Some(t), c));
     let (mut found, mut rejects): (Vec<Take>, Vec<Take>) = (Vec::new(), Vec::new());
@@ -680,7 +684,8 @@ pub(super) fn searched(
             continue;
         };
         lines.push((name.clone(), samples.clone()));
-        let every = takes::judged(tsample.as_ref(), &cells, &[(&name, &samples)], fps, &BTreeMap::from([(name.clone(), from)]));
+        let every =
+            takes::judged_for(tsample.as_ref(), &cells, &[(&name, &samples)], fps, &BTreeMap::from([(name.clone(), from)]), None, vector);
         let mut walk = Walk::new(&lines, fps, screens, false);
         walk.asks = match reach {
             false => Asks::Play,

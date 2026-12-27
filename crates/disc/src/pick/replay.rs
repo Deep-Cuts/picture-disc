@@ -126,6 +126,10 @@ impl Oracle for Replay<'_> {
         self.data["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.title_first)
     }
 
+    fn vector(&self) -> bool {
+        self.data["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.vector)
+    }
+
     fn sig_width(&self) -> Option<usize> {
         self.data.get("width").and_then(Value::as_u64).map(|w| w as usize)
     }

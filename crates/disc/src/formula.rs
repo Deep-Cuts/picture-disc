@@ -219,13 +219,14 @@ pub fn export(system: &System, sha1: &str, sources: &[Value], picks: &[(String, 
 /// the capture's.
 pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, f64, &[i64]) -> Value) -> Value {
     let mut runs: BTreeMap<String, (Value, BTreeSet<i64>)> = BTreeMap::new();
-    let mut of: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    let mut of: BTreeMap<(String, i64), (String, String)> = BTreeMap::new();
     for t in ["takes", "rejects"].iter().flat_map(|k| report[k].as_array().into_iter().flatten()) {
         let (Some(take), Some(frame)) = (t["take"].as_str(), t["frame"].as_i64()) else { continue };
         let Some(script) = run::take_recipe(&report, t).and_then(|r| script_of(system, &r).ok()) else { continue };
         let key = canonical(&script).unwrap_or_default();
         runs.entry(key.clone()).or_insert((script, BTreeSet::new())).1.insert(frame);
-        of.insert(take.to_string(), (key, frame));
+        let line = t["line"].as_str().unwrap_or("").to_string();
+        of.insert((line, frame), (key, take.to_string()));
     }
     let fps = report["av"]["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(60.0);
     let mut now: BTreeMap<(&str, i64), String> = BTreeMap::new();
@@ -241,14 +242,25 @@ pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, 
             }
         }
     }
-    let swap: BTreeMap<String, String> = of
+    let swap_by_frame: BTreeMap<(String, i64), String> = of
         .iter()
-        .filter_map(|(take, (key, frame))| now.get(&(key.as_str(), *frame)).filter(|n| *n != take).map(|n| (take.clone(), n.clone())))
+        .filter_map(|((line, frame), (key, take))| {
+            now.get(&(key.as_str(), *frame)).filter(|n| *n != take).map(|n| ((line.clone(), *frame), n.clone()))
+        })
+        .collect();
+    let swap_by_take: BTreeMap<String, String> = of
+        .iter()
+        .filter_map(|((_, frame), (key, take))| now.get(&(key.as_str(), *frame)).filter(|n| *n != take).map(|n| (take.clone(), n.clone())))
         .collect();
     for k in ["takes", "rejects", "frames"] {
         let Some(rows) = report[k].as_array_mut() else { continue };
         for row in rows.iter_mut() {
-            if let Some(n) = row["take"].as_str().and_then(|t| swap.get(t)) {
+            let swapped = row["line"]
+                .as_str()
+                .zip(row["frame"].as_i64())
+                .and_then(|(line, f)| swap_by_frame.get(&(line.to_string(), f)))
+                .or_else(|| row["take"].as_str().and_then(|t| swap_by_take.get(t)));
+            if let Some(n) = swapped {
                 if row.get("file").is_some() {
                     row["file"] = format!("{n}.png").into();
                 }
@@ -260,7 +272,7 @@ pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, 
         rows.retain(|r| seen.insert((r["kind"].to_string(), r["take"].to_string(), r["frame"].to_string())));
     }
     report["cpu"]["total"] = float(round(cpu, 3));
-    report["again"] = json!({"ok": now.len() >= runs.len(), "takes": of.len(), "redrawn": swap.len()});
+    report["again"] = json!({"ok": now.len() >= runs.len(), "takes": of.len(), "redrawn": swap_by_frame.len()});
     report
 }
 

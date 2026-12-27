@@ -175,6 +175,9 @@ pub struct System {
     /// The button that inserts a coin, pressed a moment before each Start the rules press.
     /// Empty for a machine that takes none.
     pub coin: &'static str,
+    /// Vector CRT display (lines drawn on black): a frame is blank only when it draws nothing,
+    /// monochrome 1px strokes aren't font glyphs, and screen comparisons look at drawn cells.
+    pub vector: bool,
     /// The walk reads memory the core only shares through its memory maps (Core::keep_maps):
     /// an Apple IIe's auxiliary RAM, half of its 80-column screen.
     pub memory_maps: bool,
@@ -304,6 +307,7 @@ const BASE: System = System {
     disc: false,
     whole_zip: false,
     coin: "",
+    vector: false,
     memory_maps: false,
 };
 
@@ -1278,6 +1282,10 @@ static ALL: [System; 45] = [
         confirm_button: "a",
         alt_buttons: &["y", "b", "x"],
         no_select: true,
+        vector: true,
+        // vecx's save states omit fcycles, vectors_set/vector_hash, alg_dx/alg_dy, via_t2lh and
+        // its software framebuffer, so restored frames shift phase; replay takes from power-on.
+        replayed: true,
         ..BASE
     },
     System {

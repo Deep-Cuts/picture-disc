@@ -69,6 +69,10 @@ impl<M: Machine> Oracle for Live<'_, M> {
         self.session.system.title_first
     }
 
+    fn vector(&self) -> bool {
+        self.session.system.vector
+    }
+
     fn sig_width(&self) -> Option<usize> {
         self.session.sig_width()
     }

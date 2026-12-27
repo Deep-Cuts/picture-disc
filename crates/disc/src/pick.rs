@@ -1189,11 +1189,16 @@ impl<M: Machine> Session<M> {
         // PUAE's states aren't exact: a restored run draws the same screen with a colour cycle
         // a step out (BC Kid's lava, 0.04% of the pixels), the same on every run of the capture.
         // Asked for the very same grid, every Amiga picture with something animated in it was
-        // turned down as unstable (2026-12-25).
-        let loose = self.system.font == "rom" || self.system.id == "amiga";
-        let repeats = sig == line.samples[k].sig || (loose && differ(&sig, &line.samples[k].sig) <= 0.04);
+        // turned down as unstable (2026-12-25). vecx's save states likewise omit fcycles and the
+        // vector draw buffers, shifting the refresh phase by a frame on restore; vectrex replays
+        // its final takes straight from power-on (System.replayed).
         let mut full = s.whole.expect("asked for whole");
         self.sampler.px = s.px;
+        let colours = self.sampler.colours(&full);
+        let loose = self.system.font == "rom" || self.system.id == "amiga";
+        let repeats = sig == line.samples[k].sig
+            || (loose && differ(&sig, &line.samples[k].sig) <= 0.04)
+            || (self.system.vector && (colours > 1) == (line.samples[k].colours > 1) && differ(&sig, &line.samples[k].sig) <= 0.04);
         if self.system.greys {
             full = pixels::snap_greys(full, 8);
         }
@@ -1232,7 +1237,6 @@ impl<M: Machine> Session<M> {
         };
         let screen = pixels::screen(&full, nw, nh);
         let bars = pixels::bars(&full, nw, nh, self.system.border as usize);
-        let colours = self.sampler.colours(&full);
         let (letters, lines_n) = text_words.unwrap_or((0, 0));
         let s = &line.samples[k];
         let noise = crate::noise::is_noise(self.system.id, &full, nw, nh, glyphs, letters, colours);
