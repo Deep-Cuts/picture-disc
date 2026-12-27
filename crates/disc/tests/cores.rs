@@ -23,8 +23,18 @@ fn test_the_pins_parse() {
         assert!(c.len() == 10 && c.as_bytes()[4] == b'-' && c.as_bytes()[7] == b'-', "{name}");
         let l = s("licence");
         assert!(
-            ["BSD-3-Clause", "GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later", "MPL-2.0", "Zlib"]
-                .contains(&l.as_str()),
+            [
+                "Artistic-2.0",
+                "BSD-3-Clause",
+                "GPL-2.0-only",
+                "GPL-2.0-or-later",
+                "GPL-3.0-only",
+                "GPL-3.0-or-later",
+                "MIT",
+                "MPL-2.0",
+                "Zlib"
+            ]
+            .contains(&l.as_str()),
             "{name}"
         );
         assert!(!s("licence_file").is_empty(), "{name}");
@@ -69,7 +79,15 @@ fn test_every_system_runs_a_pinned_core() {
             "puae",
             "applewin",
             "jgenesis",
-            "mame"
+            "mame",
+            "mednafen_supergrafx",
+            "pokemini",
+            "sameduck",
+            "mednafen_vb",
+            "freechaf",
+            "vecx",
+            "o2em",
+            "freeintv"
         ]
     );
 }
@@ -77,7 +95,7 @@ fn test_every_system_runs_a_pinned_core() {
 #[test]
 fn test_no_core_that_forbids_commercial_use() {
     for name in cores::pins().keys() {
-        for nc in ["snes9x", "genesis_plus_gx", "picodrive"] {
+        for nc in ["snes9x", "genesis_plus_gx", "picodrive", "cap32", "potator", "neocd", "fmsx"] {
             assert!(!name.contains(nc));
         }
     }
@@ -358,5 +376,5 @@ fn test_the_command_refuses_a_core_with_no_pin() {
         Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame (and cwsdpmi)"));
+        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame, mednafen_supergrafx, pokemini, sameduck, mednafen_vb, freechaf, vecx, o2em, freeintv (and cwsdpmi)"));
 }

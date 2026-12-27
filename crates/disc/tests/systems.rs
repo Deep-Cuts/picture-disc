@@ -34,14 +34,17 @@ fn test_ids_are_short_and_plain() {
 #[test]
 fn test_each_extension_names_one_system() {
     // .tap is the C64's and the Spectrum's (by_extension tells them apart by the bytes);
-    // disc systems share .cue and .chd and require --system.
+    // disc systems share .cue and .chd, several cartridge systems share .bin, and PC Engine
+    // and SuperGrafx share .pce; all shared extensions require --system.
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for s in systems::systems() {
         for e in s.extensions {
             assert!(e.starts_with('.') && *e == e.to_lowercase(), "{e}");
             let before = seen.insert(e, s.id);
             let shared_disc = s.disc && matches!(*e, ".cue" | ".chd");
-            assert!(before.is_none() || *e == ".tap" || shared_disc, "{e} in {before:?} and {}", s.id);
+            let shared_bin = *e == ".bin" && matches!(s.id, "megaduck" | "channelf" | "videopac" | "intv");
+            let shared_pce = *e == ".pce" && s.id == "sgx";
+            assert!(before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce, "{e} in {before:?} and {}", s.id);
         }
     }
 }
@@ -265,4 +268,32 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::liner_notes_id("pcecd"), "pcenginecd");
     assert_eq!(systems::from_liner_notes("pcenginecd"), Some("pcecd"));
     assert_eq!(systems::from_liner_notes("pcecd"), None);
+    for id in ["pokemini", "megaduck", "channelf", "vectrex", "segacd"] {
+        assert_eq!(systems::liner_notes_id(id), id);
+        assert_eq!(systems::from_liner_notes(id), Some(id));
+    }
+    assert_eq!(of("game.sgx"), Some("sgx"));
+    assert_eq!(of("game.min"), Some("pokemini"));
+    assert_eq!(of("game.vb"), Some("vb"));
+    assert_eq!(of("game.chf"), Some("channelf"));
+    assert_eq!(of("game.vec"), Some("vectrex"));
+    assert_eq!(of("game.int"), Some("intv"));
+    assert_eq!(system("sgx").core, "mednafen_supergrafx");
+    assert_eq!(system("pokemini").core, "pokemini");
+    assert_eq!(system("megaduck").core, "sameduck");
+    assert_eq!(system("vb").core, "mednafen_vb");
+    assert_eq!(system("channelf").core, "freechaf");
+    assert_eq!(system("vectrex").core, "vecx");
+    assert_eq!(system("videopac").core, "o2em");
+    assert_eq!(system("intv").core, "freeintv");
+    assert_eq!(system("segacd").core, "jgenesis");
+    assert!(system("segacd").disc && system("segacd").fullpath && system("segacd").sides);
+    assert_eq!(systems::liner_notes_id("sgx"), "supergrafx");
+    assert_eq!(systems::liner_notes_id("vb"), "virtualboy");
+    assert_eq!(systems::liner_notes_id("videopac"), "odyssey2");
+    assert_eq!(systems::liner_notes_id("intv"), "intellivision");
+    assert_eq!(systems::from_liner_notes("supergrafx"), Some("sgx"));
+    assert_eq!(systems::from_liner_notes("virtualboy"), Some("vb"));
+    assert_eq!(systems::from_liner_notes("odyssey2"), Some("videopac"));
+    assert_eq!(systems::from_liner_notes("intellivision"), Some("intv"));
 }

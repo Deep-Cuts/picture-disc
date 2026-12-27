@@ -337,7 +337,7 @@ patches = [
 note = "Carries the Apple II's own ROMs inside the core, as VICE does the C64's. Its resources take a font from the imgui submodule, so configure fetches that alone; xxd turns them into source. Networking off: no libslirp or libpcap. The apple2 system (docs/apple2.md)."
 
 [jgenesis]
-systems = ["32x"]
+systems = ["32x", "segacd"]
 repo = "https://github.com/jsgroth/jgenesis"
 commit = "0c8b052428efc1567d902694ca8e70481edf4bf8"
 committed = "2026-12-24"
@@ -347,8 +347,9 @@ make = ["sh", "-c", "cargo build --locked --profile release-lto --target-dir tar
 output = "jgenesis_libretro.so"
 patches = [
   { file = "jgenesis/0001-libretro.patch", sha256 = "f19144c4def109a729c64fe01f4abff2954cd481215acb647ffe1c6c542fb90b", changes_frames = true, whole_states = true },
+  { file = "jgenesis/0002-segacd.patch", sha256 = "1a6009593df9e1c33ccd728f268da33bb1bae719f02ccfc322c686513dcfc7b9", changes_frames = false },
 ]
-note = "A Rust emulator with no libretro core of its own: the patch adds one (GPL-3.0, as jgenesis). Needs cargo. Carries the 32X's three boot ROMs inside the core, as VICE does the C64's. The 32x system (docs/32x.md)."
+note = "A Rust emulator with no libretro core of its own: 0001 adds the 32X core (GPL-3.0, as jgenesis), 0002 adds Sega CD (.chd/.cue/.m3u) without altering 32X frames or version string. Needs cargo. Carries the 32X boot ROMs inside; Sega CD requires bios_CD_U.bin (and optionally bios_CD_E.bin / bios_CD_J.bin) via PICTURE_DISC_BIOS."
 
 [mame]
 systems = ["arcade"]
@@ -363,3 +364,89 @@ patches = [
   { file = "mame/0001-arcade-sources.patch", sha256 = "858908878bd3a7ebf5a2f4c6be03e0264a472ea41f1d3e055ffbb2392249ce18", changes_frames = false },
 ]
 note = "Current MAME (0.289), GPL-2.0+ as a whole. Built with SOURCES= for the drivers of the arcade sets only (the patch adds the list); `picture-disc arcade sets` rebuilds the sets it loads from older romsets. Needs python3 to build, and about 2 GB of RAM a job. The arcade system (docs/arcade.md)."
+
+[mednafen_supergrafx]
+systems = ["sgx"]
+repo = "https://github.com/libretro/beetle-supergrafx-libretro"
+commit = "9c11dcd213a79d57d2c86313971631af801f2cdc"
+committed = "2026-10-06"
+licence = "GPL-2.0-only"
+licence_file = "COPYING"
+make = ["make"]
+output = "mednafen_supergrafx_libretro.so"
+
+[pokemini]
+systems = ["pokemini"]
+repo = "https://github.com/libretro/PokeMini"
+commit = "132111b76343559860532a1ccc094f93f1ed5650"
+committed = "2026-07-31"
+licence = "GPL-3.0-or-later"
+licence_file = "LICENSE"
+make = ["make", "-f", "Makefile.libretro"]
+output = "pokemini_libretro.so"
+note = "Uses bios.min via PICTURE_DISC_BIOS when present (falls back to built-in freebios). Reads time() for RTC, so systems.rs pins the clock."
+
+[sameduck]
+systems = ["megaduck"]
+repo = "https://github.com/libretro/SameDuck"
+commit = "040e19c379f00dae10afe0eb0c1b2b019b985bbe"
+committed = "2026-09-04"
+licence = "MIT"
+licence_file = "LICENSE"
+make = ["make", "-C", "libretro"]
+output = "libretro/sameduck_libretro.so"
+
+[mednafen_vb]
+systems = ["vb"]
+repo = "https://github.com/libretro/beetle-vb-libretro"
+commit = "3d8052cfee21bf3987545edc684c37f150155d4f"
+committed = "2026-12-03"
+licence = "GPL-2.0-only"
+licence_file = "COPYING"
+make = ["make"]
+output = "mednafen_vb_libretro.so"
+
+[freechaf]
+systems = ["channelf"]
+repo = "https://github.com/libretro/FreeChaF"
+commit = "76c7a84f1f7e80f3e6f2bba96fe100cb24e99124"
+committed = "2026-04-20"
+licence = "GPL-3.0-or-later"
+licence_file = "LICENSE"
+configure = ["git", "submodule", "update", "--init", "--depth", "1"]
+make = ["make"]
+output = "freechaf_libretro.so"
+note = "Requires libretro-common submodule via configure. Requires sl31253.bin (or sl90025.bin) and sl31254.bin via PICTURE_DISC_BIOS."
+
+[vecx]
+systems = ["vectrex"]
+repo = "https://github.com/libretro/libretro-vecx"
+commit = "12140f798801cff7e4d132b4eb6f0483538ed243"
+committed = "2026-12-26"
+licence = "GPL-3.0-only"
+licence_file = "LICENSE.md"
+make = ["make", "HAS_GPU=0"]
+output = "vecx_libretro.so"
+note = "Built with HAS_GPU=0 for deterministic headless software rendering (330x410 native, no OpenGL/Vulkan). Carries the Vectrex BIOS inside the core."
+
+[o2em]
+systems = ["videopac"]
+repo = "https://github.com/libretro/libretro-o2em"
+commit = "14629e951febf3ff15d3ecb47cc8b4d010e8f535"
+committed = "2026-12-13"
+licence = "Artistic-2.0"
+licence_file = "COPYING"
+make = ["make"]
+output = "o2em_libretro.so"
+note = "Requires o2rom.bin via PICTURE_DISC_BIOS."
+
+[freeintv]
+systems = ["intv"]
+repo = "https://github.com/libretro/FreeIntv"
+commit = "73d7dc863e0cadc798c0cdf110901dd0a0ed8c36"
+committed = "2026-12-15"
+licence = "GPL-2.0-or-later"
+licence_file = "LICENSE"
+make = ["make"]
+output = "freeintv_libretro.so"
+note = "Requires exec.bin (RetroBIOS INTV_EROM.bin) and grom.bin (RetroBIOS INTV_GROM.bin) via PICTURE_DISC_BIOS."

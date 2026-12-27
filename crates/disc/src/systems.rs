@@ -314,7 +314,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-static ALL: [System; 32] = [
+static ALL: [System; 41] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1153,6 +1153,186 @@ static ALL: [System; 32] = [
         bios: &[("syscard3.pce", &["syscard3.pce"])],
         ..BASE
     },
+    System {
+        id: "sgx",
+        name: "SuperGrafx",
+        core: "mednafen_supergrafx",
+        extensions: &[".sgx", ".pce"],
+        options: &[("sgx_palette", "RGB"), ("sgx_forcesgx", "enabled"), ("sgx_disable_softreset", "enabled")],
+        lists: &["NEC - PC Engine SuperGrafx"],
+        menus: true,
+        title_first: true,
+        search: true,
+        fullpath: true,
+        ..BASE
+    },
+    System {
+        id: "pokemini",
+        name: "Pokemon Mini",
+        core: "pokemini",
+        extensions: &[".min"],
+        options: &[
+            ("pokemini_video_scale", "1x"),
+            ("pokemini_lcdfilter", "none"),
+            ("pokemini_lcdmode", "analog"),
+            ("pokemini_palette", "Default"),
+            ("pokemini_screen_shake_lv", "0"),
+        ],
+        lists: &["Nintendo - Pokemon Mini"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // PokeMini has no Start button; A starts/confirms, B cancels, R is C, and Select is Power.
+        start_button: "a",
+        confirm_button: "a",
+        alt_buttons: &["b", "r"],
+        no_select: true,
+        // PokeMini reads time(NULL) and localtime() for its RTC.
+        clock: "2001-11-16",
+        optional_bios: &[("bios.min", &["bios.min"])],
+        ..BASE
+    },
+    System {
+        id: "megaduck",
+        name: "Mega Duck",
+        core: "sameduck",
+        extensions: &[".bin"],
+        options: &[("sameduck_color_correction_mode", "off")],
+        lists: &[],
+        menus: true,
+        title_first: true,
+        search: true,
+        fullpath: true,
+        ..BASE
+    },
+    System {
+        id: "vb",
+        name: "Virtual Boy",
+        core: "mednafen_vb",
+        extensions: &[".vb"],
+        options: &[
+            ("vb_3dmode", "anaglyph"),
+            ("vb_anaglyph_preset", "disabled"),
+            ("vb_color_mode", "black & red"),
+            ("vb_cpu_emulation", "accurate"),
+        ],
+        lists: &["Nintendo - Virtual Boy"],
+        menus: true,
+        title_first: true,
+        search: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["b"],
+        ..BASE
+    },
+    System {
+        id: "channelf",
+        name: "Channel F",
+        core: "freechaf",
+        extensions: &[".bin", ".chf"],
+        options: &[("freechaf_fast_scrclr", "disabled")],
+        lists: &["Fairchild - Channel F"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // FreeChaF maps B to Push, X to Pull, A/Y to Rotate, Select to controller swap, and Start
+        // to the console-button OSD toggle.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["a", "x", "y", "start"],
+        no_select: true,
+        bios: &[("sl31253.bin", &["sl31253.bin"]), ("sl31254.bin", &["sl31254.bin"])],
+        ..BASE
+    },
+    System {
+        id: "vectrex",
+        name: "Vectrex",
+        core: "vecx",
+        extensions: &[".vec"],
+        options: &[("vecx_renderer", "software"), ("vecx_res_multi", "1"), ("vecx_line_color", "White"), ("vecx_bloom_brightness", "0")],
+        lists: &["GCE - Vectrex"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // Vectrex has four buttons (1..4 mapped to A, B, X, Y) and no Start/Select.
+        start_button: "a",
+        confirm_button: "a",
+        alt_buttons: &["y", "b", "x"],
+        no_select: true,
+        ..BASE
+    },
+    System {
+        id: "videopac",
+        name: "Videopac",
+        core: "o2em",
+        extensions: &[".bin"],
+        options: &[
+            ("o2em_bios", "o2rom.bin"),
+            ("o2em_region", "auto"),
+            ("o2em_crop_overscan", "disabled"),
+            ("o2em_mix_frames", "disabled"),
+        ],
+        lists: &["Magnavox - Odyssey2", "Philips - Videopac+"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // Most Odyssey2/Videopac games start on Numeric Key 1 (L); B is Action, R is Key 2, X is 0,
+        // L2 is Key 3, and Select toggles the virtual keyboard.
+        start_button: "l",
+        confirm_button: "b",
+        alt_buttons: &["r", "x", "l2"],
+        no_select: true,
+        bios: &[("o2rom.bin", &["o2rom.bin"])],
+        ..BASE
+    },
+    System {
+        id: "intv",
+        name: "Intellivision",
+        core: "freeintv",
+        extensions: &[".int", ".bin"],
+        options: &[],
+        lists: &["Mattel - Intellivision"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // FreeIntv maps Start to Console Pause and Select to Swap Controllers; action buttons are
+        // A/B/Y and Keypad Enter is R2.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["a", "r2", "y", "x"],
+        no_select: true,
+        fullpath: true,
+        bios: &[("exec.bin", &["exec.bin", "INTV_EROM.bin"]), ("grom.bin", &["grom.bin", "INTV_GROM.bin"])],
+        ..BASE
+    },
+    System {
+        id: "segacd",
+        name: "Sega CD",
+        core: "jgenesis",
+        extensions: &[".cue", ".chd"],
+        options: &[],
+        lists: &["Sega - Mega-CD - Sega CD"],
+        seconds: 75.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        disc: true,
+        fullpath: true,
+        start_button: "start",
+        confirm_button: "b",
+        accept_button: Some("a"),
+        alt_buttons: &["a", "y"],
+        no_select: true,
+        search_seconds: 900.0,
+        memory_mb: 2048,
+        bios: &[("bios_CD_U.bin", &["bios_CD_U.bin", "us_scd2_9306.bin", "us_scd1_9210.bin"])],
+        optional_bios: &[
+            ("bios_CD_E.bin", &["bios_CD_E.bin", "eu_mcd2_9306.bin", "eu_mcd1_9210.bin", "eu_mcd2_9303.bin"]),
+            ("bios_CD_J.bin", &["bios_CD_J.bin", "jp_mcd2_921222.bin", "jp_mcd1_9112.bin", "jp_mcd1_9111.bin"]),
+        ],
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -1186,7 +1366,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 12] = [
+pub const LINER_NOTES: [(&str, &str); 16] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -1199,6 +1379,10 @@ pub const LINER_NOTES: [(&str, &str); 12] = [
     ("md", "megadrive"),
     ("32x", "sega32x"),
     ("pcecd", "pcenginecd"),
+    ("sgx", "supergrafx"),
+    ("vb", "virtualboy"),
+    ("videopac", "odyssey2"),
+    ("intv", "intellivision"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
@@ -1308,7 +1492,7 @@ mod tests {
             [
                 "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "ngp", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg",
                 "psx", "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade", "sg1000", "fds",
-                "pcecd"
+                "pcecd", "sgx", "pokemini", "megaduck", "vb", "channelf", "vectrex", "videopac", "intv", "segacd"
             ]
         );
     }

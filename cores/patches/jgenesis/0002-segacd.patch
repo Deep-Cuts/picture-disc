@@ -1,0 +1,165 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 54282b9..5b5a584 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2161,9 +2161,11 @@ name = "jgenesis-libretro"
+ version = "0.15.1"
+ dependencies = [
+  "bincode",
++ "cdrom",
+  "genesis-config",
+  "genesis-core",
+  "jgenesis-common",
++ "segacd-core",
+ ]
+ 
+ [[package]]
+diff --git a/frontend/jgenesis-libretro/Cargo.toml b/frontend/jgenesis-libretro/Cargo.toml
+index 77415b1..d2bfc7d 100644
+--- a/frontend/jgenesis-libretro/Cargo.toml
++++ b/frontend/jgenesis-libretro/Cargo.toml
+@@ -11,9 +11,11 @@ name = "jgenesis_libretro"
+ crate-type = ["cdylib"]
+ 
+ [dependencies]
++cdrom = { workspace = true }
+ genesis-core = { workspace = true }
+ genesis-config = { workspace = true }
+ jgenesis-common = { workspace = true }
++segacd-core = { workspace = true }
+ bincode = { workspace = true }
+ 
+ [lints]
+diff --git a/frontend/jgenesis-libretro/src/lib.rs b/frontend/jgenesis-libretro/src/lib.rs
+index f5bb738..4558a20 100644
+--- a/frontend/jgenesis-libretro/src/lib.rs
++++ b/frontend/jgenesis-libretro/src/lib.rs
+@@ -5,13 +5,16 @@
+ //! The pad follows the usual libretro mapping for this console: Y, B, A are its A, B, C;
+ //! L, X, R are X, Y, Z; Select is Mode. A pad in port 2 is plugged in only when asked for.
+ 
+-use std::ffi::{c_char, c_uint, c_void};
++use std::ffi::{CStr, OsStr, c_char, c_uint, c_void};
+ use std::fmt;
++use std::os::unix::ffi::OsStrExt;
++use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+ 
++use cdrom::reader::{CdRom, CdRomFileFormat};
+ use genesis_config::{
+     GenesisAspectRatio, GenesisController, GenesisControllerType, GenesisEmulatorConfig,
+-    GenesisInputs, Opn2BusyBehavior, S32XPwmResampling, Sega32XEmulatorConfig,
++    GenesisInputs, GenesisRegion, Opn2BusyBehavior, S32XPwmResampling, Sega32XEmulatorConfig,
+     SegaCdEmulatorConfig,
+ };
+ use genesis_core::GenesisEmulator;
+@@ -22,6 +25,7 @@ use jgenesis_common::frontend::{
+ };
+ 
+ const API_VERSION: c_uint = 1;
++const ENV_GET_SYSTEM_DIRECTORY: c_uint = 9;
+ const ENV_SET_PIXEL_FORMAT: c_uint = 10;
+ const PIXEL_XRGB8888: c_uint = 1;
+ const DEVICE_JOYPAD: c_uint = 1;
+@@ -230,6 +234,61 @@ fn machine(rom: Vec<u8>) -> Option<Machine> {
+     Some(Machine { emulator, screen: Screen::default(), second_pad: false, state_size: 0 })
+ }
+ 
++fn resolve_disc_path(path: &Path) -> Option<(PathBuf, CdRomFileFormat)> {
++    if let Some(format) = CdRomFileFormat::from_file_path(path) {
++        return Some((path.to_path_buf(), format));
++    }
++    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("m3u")) {
++        let text = std::fs::read_to_string(path).ok()?;
++        let first = text
++            .lines()
++            .map(str::trim)
++            .find(|line| !line.is_empty() && !line.starts_with('#'))?;
++        let candidate = Path::new(first);
++        let resolved = if candidate.is_absolute() {
++            candidate.to_path_buf()
++        } else {
++            path.parent().unwrap_or_else(|| Path::new(".")).join(candidate)
++        };
++        let format = CdRomFileFormat::from_file_path(&resolved)?;
++        return Some((resolved, format));
++    }
++    None
++}
++
++fn sega_cd_machine(
++    disc_path: &Path,
++    format: CdRomFileFormat,
++    environment: Environment,
++) -> Option<Machine> {
++    let mut dir_ptr: *const c_char = std::ptr::null();
++    // SAFETY: ENV_GET_SYSTEM_DIRECTORY writes a NUL-terminated C string pointer.
++    let got_dir = unsafe { environment(ENV_GET_SYSTEM_DIRECTORY, (&raw mut dir_ptr).cast()) };
++    if !got_dir || dir_ptr.is_null() {
++        return None;
++    }
++    // SAFETY: pointer returned by the frontend is a valid NUL-terminated path string.
++    let sys_dir = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(dir_ptr) }.to_bytes()));
++
++    let mut disc = CdRom::open(disc_path, format).ok()?;
++    let region = segacd_core::parse_disc_region(&mut disc).unwrap_or(GenesisRegion::NtscUs);
++    let candidates: &[&str] = match region {
++        GenesisRegion::NtscUs => &["bios_CD_U.bin"],
++        GenesisRegion::Pal => &["bios_CD_E.bin", "bios_CD_U.bin"],
++        GenesisRegion::NtscJp => &["bios_CD_J.bin", "bios_CD_U.bin"],
++    };
++    let bios = candidates.iter().find_map(|name| std::fs::read(sys_dir.join(name)).ok())?;
++    let hardware = if segacd_core::is_cd_32x_disc(&mut disc) {
++        GenesisHardware::SegaCd32X
++    } else {
++        GenesisHardware::SegaCd
++    };
++    let emulator =
++        GenesisEmulator::create(hardware, None, Some(bios), Some(disc), config(), &mut NoSaves)
++            .ok()?;
++    Some(Machine { emulator, screen: Screen::default(), second_pad: false, state_size: 0 })
++}
++
+ fn callbacks() -> Callbacks {
+     *CALLBACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+ }
+@@ -288,7 +347,7 @@ pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
+     let filled = SystemInfo {
+         library_name: c"jgenesis".as_ptr(),
+         library_version: c"0.15.1-32x".as_ptr(),
+-        valid_extensions: c"32x|bin|md".as_ptr(),
++        valid_extensions: c"32x|bin|md|chd|cue|m3u".as_ptr(),
+         need_fullpath: false,
+         block_extract: false,
+     };
+@@ -332,15 +391,25 @@ pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
+     if !unsafe { environment(ENV_SET_PIXEL_FORMAT, (&raw mut format).cast()) } {
+         return false;
+     }
+-    // SAFETY: a game of `size` bytes, or none.
+-    let rom = unsafe {
+-        let Some(game) = game.as_ref() else { return false };
++    // SAFETY: `game` is provided by the frontend.
++    let Some(game) = (unsafe { game.as_ref() }) else { return false };
++    let disc_target = if game.path.is_null() {
++        None
++    } else {
++        // SAFETY: non-null `game.path` is a NUL-terminated C string from the frontend.
++        let path = Path::new(OsStr::from_bytes(unsafe { CStr::from_ptr(game.path) }.to_bytes()));
++        resolve_disc_path(path)
++    };
++    let loaded = if let Some((disc_path, format)) = disc_target {
++        sega_cd_machine(&disc_path, format, environment)
++    } else {
+         if game.data.is_null() || game.size == 0 {
+             return false;
+         }
+-        std::slice::from_raw_parts(game.data.cast::<u8>(), game.size).to_vec()
++        // SAFETY: `game.data` has `game.size` readable bytes.
++        let rom = unsafe { std::slice::from_raw_parts(game.data.cast::<u8>(), game.size).to_vec() };
++        machine(rom)
+     };
+-    let loaded = machine(rom);
+     let ok = loaded.is_some();
+     *MACHINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = loaded;
+     ok
