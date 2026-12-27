@@ -361,7 +361,7 @@ licence_file = "COPYING"
 make = ["sh", "-c", "exec make -f Makefile.libretro SOURCES=\"$(cat picture-disc-sources.txt)\" NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\"", "make"]
 output = "mame_libretro.so"
 patches = [
-  { file = "mame/0001-arcade-sources.patch", sha256 = "858908878bd3a7ebf5a2f4c6be03e0264a472ea41f1d3e055ffbb2392249ce18", changes_frames = false },
+  { file = "mame/0001-arcade-sources.patch", sha256 = "fdbdbea4393c8b8878f2890f50fadb6de4583ab4a3b5436525623c87c26c4eab", changes_frames = false },
 ]
 note = "Current MAME (0.289), GPL-2.0+ as a whole. Built with SOURCES= for the drivers of the arcade sets only (the patch adds the list); `picture-disc arcade sets` rebuilds the sets it loads from older romsets. Needs python3 to build, and about 2 GB of RAM a job. The arcade system (docs/arcade.md)."
 
