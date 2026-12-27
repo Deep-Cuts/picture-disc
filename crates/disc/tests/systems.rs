@@ -44,7 +44,12 @@ fn test_each_extension_names_one_system() {
             let shared_disc = s.disc && matches!(*e, ".cue" | ".chd");
             let shared_bin = *e == ".bin" && matches!(s.id, "megaduck" | "channelf" | "videopac" | "intv");
             let shared_pce = *e == ".pce" && s.id == "sgx";
-            assert!(before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce, "{e} in {before:?} and {}", s.id);
+            let shared_msx = matches!(s.id, "msx" | "msx2" | "msx2p" | "msxtr") && matches!(*e, ".rom" | ".dsk");
+            assert!(
+                before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx,
+                "{e} in {before:?} and {}",
+                s.id
+            );
         }
     }
 }
@@ -296,4 +301,21 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::from_liner_notes("virtualboy"), Some("vb"));
     assert_eq!(systems::from_liner_notes("odyssey2"), Some("videopac"));
     assert_eq!(systems::from_liner_notes("intellivision"), Some("intv"));
+    for id in ["msx", "msx2"] {
+        assert_eq!(systems::liner_notes_id(id), id);
+        assert_eq!(systems::from_liner_notes(id), Some(id));
+    }
+    assert_eq!(of("game.mx1"), Some("msx"));
+    assert_eq!(of("game.mx2"), Some("msx2"));
+    for id in ["msx", "msx2", "msx2p", "msxtr"] {
+        assert_eq!(system(id).core, "bluemsx");
+        assert_eq!(system(id).bios_dirs, ["Machines", "Databases"]);
+        assert!(system(id).no_select && system(id).sides && system(id).fullpath);
+    }
+    assert_eq!(systems::liner_notes_id("msx2p"), "msx2+");
+    assert_eq!(systems::liner_notes_id("msxtr"), "msxturbor");
+    assert_eq!(systems::from_liner_notes("msx2+"), Some("msx2p"));
+    assert_eq!(systems::from_liner_notes("msxturbor"), Some("msxtr"));
+    assert_eq!(systems::from_liner_notes("msx2p"), None);
+    assert_eq!(systems::from_liner_notes("msxtr"), None);
 }

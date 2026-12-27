@@ -450,3 +450,14 @@ licence_file = "LICENSE"
 make = ["make"]
 output = "freeintv_libretro.so"
 note = "Requires exec.bin (RetroBIOS INTV_EROM.bin) and grom.bin (RetroBIOS INTV_GROM.bin) via PICTURE_DISC_BIOS."
+
+[bluemsx]
+systems = ["msx", "msx2", "msx2p", "msxtr"]
+repo = "https://github.com/libretro/blueMSX-libretro"
+commit = "75de53a3c851e1e951f09add6b59314cdf06b46b"
+committed = "2026-11-25"
+licence = "GPL-2.0-or-later"
+licence_file = "license.txt"
+make = ["make"]
+output = "bluemsx_libretro.so"
+note = "Deterministic float-free build (DETERMINISM.md); blueMSX core code is GPL-2.0-or-later/Zlib with V9938.c permitting commercial MSX emulators (license.txt). Requires Machines/ and Databases/ directories in system_dir via PICTURE_DISC_BIOS or YARD_VOLUME_ROMS/bios."

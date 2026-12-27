@@ -42,8 +42,11 @@ use crate::walk;
 use crate::zx;
 use retro::{Core, CoreError, Setup};
 
+mod bios;
 mod parent;
 mod script;
+use bios::bios_value;
+pub use bios::{bios_dirs, resolve_bios};
 pub use parent::{again, capture, children_run, supervise, twice, Started};
 pub(crate) use parent::{py_g, temp_dir};
 pub use script::{read_script, read_script_file, Cd, Script};
@@ -416,90 +419,6 @@ fn read_keys(path: &Path) -> BTreeSet<String> {
     std::fs::read_to_string(path)
         .map(|t| t.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect())
         .unwrap_or_default()
-}
-
-/// Search directories for BIOS files: `extra`, `PICTURE_DISC_BIOS` (colon-separated), and
-/// standard Switchyard ROM-volume BIOS folders when present.
-pub fn bios_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = extra.to_vec();
-    if let Ok(env) = std::env::var("PICTURE_DISC_BIOS") {
-        dirs.extend(env.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
-    }
-    if let Ok(roms) = std::env::var("YARD_VOLUME_ROMS") {
-        let r = PathBuf::from(roms);
-        dirs.push(r.join("library/BIOS"));
-        dirs.push(r.join("bios"));
-        dirs.push(r.join("bios/Machines"));
-        // RetroBIOS's tree, by maker and machine: the Amiga's Kickstarts and the Neo Geo's
-        // aes.zip are there and nowhere above.
-        dirs.push(r.join("bios-retrobios"));
-    }
-    if let Ok(work) = std::env::var("PICTURE_DISC_WORK") {
-        dirs.push(PathBuf::from(work).join("bios"));
-    }
-    dirs
-}
-
-fn find_bios_file(dir: &Path, candidates: &[&str], depth: u8) -> Option<PathBuf> {
-    let rd = std::fs::read_dir(dir).ok()?;
-    let mut subdirs = Vec::new();
-    let mut found: Vec<(usize, PathBuf)> = Vec::new();
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_file() {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            if let Some(pos) = candidates.iter().position(|c| c.to_lowercase() == name) {
-                found.push((pos, p));
-            }
-        } else if depth > 0 && p.is_dir() && !p.is_symlink() {
-            subdirs.push(p);
-        }
-    }
-    if let Some((_, p)) = found.into_iter().min_by_key(|(pos, _)| *pos) {
-        return Some(p);
-    }
-    subdirs.sort();
-    for sub in subdirs {
-        if let Some(p) = find_bios_file(&sub, candidates, depth - 1) {
-            return Some(p);
-        }
-    }
-    None
-}
-
-/// Copy any BIOS files required by `system` into `here` (the core's system dir), returning
-/// destination filename -> sha256. Returns empty map when `system.bios` is empty.
-pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BTreeMap<String, String>, Failure> {
-    let mut hashes = BTreeMap::new();
-    for (dest, candidates) in system.bios {
-        let found = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3));
-        let Some(src) = found else {
-            return Err(Failure::Core(CoreError(format!("missing BIOS {dest}; set PICTURE_DISC_BIOS"))));
-        };
-        let target = here.join(dest);
-        std::fs::copy(&src, &target).map_err(Failure::io)?;
-        let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
-        hashes.insert((*dest).to_string(), digest);
-    }
-    for (dest, candidates) in system.optional_bios {
-        let Some(src) = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3)) else { continue };
-        let target = here.join(dest);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(Failure::io)?;
-        }
-        std::fs::copy(&src, &target).map_err(Failure::io)?;
-        let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
-        hashes.insert((*dest).to_string(), digest);
-    }
-    Ok(hashes)
-}
-
-fn bios_value(hashes: &BTreeMap<String, String>) -> Value {
-    if hashes.is_empty() {
-        Value::Null
-    } else {
-        object(hashes.iter().map(|(k, v)| (k.clone(), Value::from(v.clone()))))
-    }
 }
 
 /// Run a job with frames named: run to each and write it as it is.
@@ -1359,43 +1278,5 @@ mod tests {
         assert_eq!(w["pads"], json!([1]));
         assert_eq!(w["wiring"]["down"], json!(["k:a", "k:s"]));
         assert_eq!(w["content_name"], json!("game.tap"));
-    }
-
-    #[test]
-    fn bios_resolution_and_recipe() {
-        let dir = temp_dir("pd-bios-test-").unwrap();
-        let search = dir.join("search/sub");
-        let here = dir.join("here");
-        std::fs::create_dir_all(&search).unwrap();
-        std::fs::create_dir_all(&here).unwrap();
-        std::fs::write(search.join("SCPH1001.BIN"), b"psx-bios-bytes").unwrap();
-        let psx = systems::get("psx").unwrap();
-        let hashes = resolve_bios(psx, &here, &[dir.join("search")]).unwrap();
-        assert!(here.join("scph1001.bin").is_file());
-        assert_eq!(hashes.len(), 1);
-        assert_eq!(hashes["scph1001.bin"].len(), 64);
-        assert!(bios_value(&hashes).is_object());
-        assert_eq!(bios_value(&BTreeMap::new()), Value::Null);
-        let empty = dir.join("empty");
-        std::fs::create_dir_all(&empty).unwrap();
-        assert!(resolve_bios(psx, &here, &[empty]).is_err());
-        assert!(resolve_bios(systems::get("nes").unwrap(), &here, &[]).unwrap().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn optional_bios_goes_to_its_folder_or_is_skipped() {
-        let dir = temp_dir("pd-bios-optional-").unwrap();
-        let search = dir.join("search/fuse");
-        let here = dir.join("here");
-        std::fs::create_dir_all(&search).unwrap();
-        std::fs::create_dir_all(&here).unwrap();
-        let zx = systems::get("zx").unwrap();
-        assert!(resolve_bios(zx, &here, &[dir.join("search")]).unwrap().is_empty());
-        std::fs::write(search.join("128p-0.rom"), b"pentagon").unwrap();
-        let hashes = resolve_bios(zx, &here, &[dir.join("search")]).unwrap();
-        assert!(here.join("fuse/128p-0.rom").is_file());
-        assert_eq!(hashes.keys().collect::<Vec<_>>(), ["fuse/128p-0.rom"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

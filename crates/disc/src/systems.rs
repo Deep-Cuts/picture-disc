@@ -164,6 +164,9 @@ pub struct System {
     /// BIOS files copied when found and skipped when not, for machines a core offers beside
     /// its own (destination path in the system dir, which may name a folder; candidates).
     pub optional_bios: &'static [(&'static str, &'static [&'static str])],
+    /// Required BIOS/support directories symlinked read-only into the core's system dir
+    /// (e.g. blueMSX's "Machines" and "Databases").
+    pub bios_dirs: &'static [&'static str],
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
     /// The zip is the dump: the core reads the set itself and tells the game by its file name
@@ -297,6 +300,7 @@ const BASE: System = System {
     no_select: false,
     bios: &[],
     optional_bios: &[],
+    bios_dirs: &[],
     disc: false,
     whole_zip: false,
     coin: "",
@@ -314,7 +318,22 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-static ALL: [System; 41] = [
+/// MSX games read either Joystick 1 or the keyboard (cursor keys + Space/Return/F1/1/GRAPH),
+/// while blueMSX's RetroPad Start is unused on MSX and Select toggles its on-screen keyboard.
+const MSX_WIRING: &[(&str, &[&str])] = &[
+    ("right", &["k:right"]),
+    ("left", &["k:left"]),
+    ("up", &["k:up"]),
+    ("down", &["k:down"]),
+    ("start", &["k:space", "k:return"]),
+    ("a", &["k:space"]),
+    ("b", &["k:alt"]),
+    ("x", &["k:return"]),
+    ("y", &["k:f1"]),
+    ("l", &["k:1"]),
+];
+
+static ALL: [System; 45] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1333,6 +1352,136 @@ static ALL: [System; 41] = [
         ],
         ..BASE
     },
+    System {
+        id: "msx",
+        name: "MSX",
+        core: "bluemsx",
+        // .cas tapes (433 files under BLOAD/, CLOAD/, RUN/) require typing BASIC load commands
+        // (blueMSX passes forceAutostart = 0) and are deferred until an MSX walker exists.
+        extensions: &[".rom", ".dsk", ".mx1"],
+        options: &[
+            ("bluemsx_msxtype", "MSX"),
+            ("bluemsx_rtc_source", "fixed epoch"),
+            ("bluemsx_overscan", "disabled"),
+            ("bluemsx_vdp_synctype", "Auto"),
+            ("bluemsx_nospritelimits", "OFF"),
+            ("bluemsx_ym2413_enable", "enabled"),
+            ("bluemsx_sound_io_enable", "disabled"),
+            ("bluemsx_sunriseide_enable", "disabled"),
+        ],
+        lists: &["Microsoft - MSX"],
+        seconds: 75.0,
+        wiring: MSX_WIRING,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        fullpath: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["x", "y", "b", "l"],
+        no_select: true,
+        search_seconds: 360.0,
+        memory_mb: 1536,
+        bios_dirs: &["Machines", "Databases"],
+        ..BASE
+    },
+    System {
+        id: "msx2",
+        name: "MSX2",
+        core: "bluemsx",
+        extensions: &[".rom", ".dsk", ".mx2"],
+        options: &[
+            ("bluemsx_msxtype", "MSX2"),
+            ("bluemsx_rtc_source", "fixed epoch"),
+            ("bluemsx_overscan", "disabled"),
+            ("bluemsx_vdp_synctype", "Auto"),
+            ("bluemsx_nospritelimits", "OFF"),
+            ("bluemsx_ym2413_enable", "enabled"),
+            ("bluemsx_sound_io_enable", "disabled"),
+            ("bluemsx_sunriseide_enable", "disabled"),
+        ],
+        lists: &["Microsoft - MSX2", "Microsoft - MSX"],
+        seconds: 90.0,
+        wiring: MSX_WIRING,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        fullpath: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["x", "y", "b", "l"],
+        no_select: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        bios_dirs: &["Machines", "Databases"],
+        ..BASE
+    },
+    System {
+        id: "msx2p",
+        name: "MSX2+",
+        core: "bluemsx",
+        extensions: &[".dsk", ".rom"],
+        options: &[
+            ("bluemsx_msxtype", "MSX2+"),
+            ("bluemsx_rtc_source", "fixed epoch"),
+            ("bluemsx_overscan", "disabled"),
+            ("bluemsx_vdp_synctype", "Auto"),
+            ("bluemsx_nospritelimits", "OFF"),
+            ("bluemsx_ym2413_enable", "enabled"),
+            ("bluemsx_sound_io_enable", "disabled"),
+            ("bluemsx_sunriseide_enable", "disabled"),
+        ],
+        lists: &["Microsoft - MSX2", "Microsoft - MSX"],
+        seconds: 90.0,
+        wiring: MSX_WIRING,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        fullpath: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["x", "y", "b", "l"],
+        no_select: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        bios_dirs: &["Machines", "Databases"],
+        ..BASE
+    },
+    System {
+        id: "msxtr",
+        name: "MSX turbo R",
+        core: "bluemsx",
+        extensions: &[".dsk", ".rom"],
+        options: &[
+            ("bluemsx_msxtype", "MSXturboR"),
+            ("bluemsx_rtc_source", "fixed epoch"),
+            ("bluemsx_overscan", "disabled"),
+            ("bluemsx_vdp_synctype", "Auto"),
+            ("bluemsx_nospritelimits", "OFF"),
+            ("bluemsx_ym2413_enable", "enabled"),
+            ("bluemsx_sound_io_enable", "disabled"),
+            ("bluemsx_sunriseide_enable", "disabled"),
+        ],
+        lists: &["Microsoft - MSX2", "Microsoft - MSX"],
+        seconds: 90.0,
+        wiring: MSX_WIRING,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        fullpath: true,
+        start_button: "start",
+        confirm_button: "a",
+        alt_buttons: &["x", "y", "b", "l"],
+        no_select: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        bios_dirs: &["Machines", "Databases"],
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -1366,7 +1515,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 16] = [
+pub const LINER_NOTES: [(&str, &str); 18] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -1383,6 +1532,8 @@ pub const LINER_NOTES: [(&str, &str); 16] = [
     ("vb", "virtualboy"),
     ("videopac", "odyssey2"),
     ("intv", "intellivision"),
+    ("msx2p", "msx2+"),
+    ("msxtr", "msxturbor"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
@@ -1492,7 +1643,8 @@ mod tests {
             [
                 "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "ngp", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg",
                 "psx", "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade", "sg1000", "fds",
-                "pcecd", "sgx", "pokemini", "megaduck", "vb", "channelf", "vectrex", "videopac", "intv", "segacd"
+                "pcecd", "sgx", "pokemini", "megaduck", "vb", "channelf", "vectrex", "videopac", "intv", "segacd", "msx", "msx2", "msx2p",
+                "msxtr"
             ]
         );
     }
