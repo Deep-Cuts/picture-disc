@@ -314,7 +314,7 @@ const GAMBATTE: &[(&str, &str)] =
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
 
-static ALL: [System; 28] = [
+static ALL: [System; 32] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -577,13 +577,32 @@ static ALL: [System; 28] = [
         id: "ngpc",
         name: "Neo Geo Pocket Color",
         core: "mednafen_ngp",
-        extensions: &[".ngc", ".ngp"],
+        extensions: &[".ngc"],
         options: &[("ngp_language", "english")],
         lists: &["SNK - Neo Geo Pocket Color", "SNK - Neo Geo Pocket"],
         menus: true,
         title_first: true,
         search: true,
         // mednafen_ngp maps RetroPad B to NGPC A (confirm/start), A to NGPC B (cancel), and
+        // Start to Option.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["start"],
+        no_select: true,
+        search_seconds: 300.0,
+        ..BASE
+    },
+    System {
+        id: "ngp",
+        name: "Neo Geo Pocket",
+        core: "mednafen_ngp",
+        extensions: &[".ngp"],
+        options: &[("ngp_language", "english")],
+        lists: &["SNK - Neo Geo Pocket", "SNK - Neo Geo Pocket Color"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // mednafen_ngp maps RetroPad B to NGP A (confirm/start), A to NGP B (cancel), and
         // Start to Option.
         start_button: "b",
         confirm_button: "b",
@@ -1084,6 +1103,56 @@ static ALL: [System; 28] = [
         memory_mb: 3072,
         ..BASE
     },
+    System {
+        id: "sg1000",
+        name: "SG-1000",
+        core: "gearsystem",
+        extensions: &[".sg"],
+        options: &[],
+        lists: &["Sega - SG-1000"],
+        menus: true,
+        title_first: true,
+        search: true,
+        // SG-1000 has no Start button on the controller; Button 1 (RetroPad B) starts play,
+        // Button 2 is RetroPad A, and Select triggers a hard reset in gearsystem.
+        start_button: "b",
+        confirm_button: "b",
+        alt_buttons: &["a"],
+        no_select: true,
+        ..BASE
+    },
+    System {
+        id: "fds",
+        name: "Famicom Disk System",
+        core: "fceumm",
+        extensions: &[".fds"],
+        options: &[("fceumm_overscan_v_top", "0"), ("fceumm_overscan_v_bottom", "0"), ("fceumm_palette", "default")],
+        lists: &["Nintendo - Family Computer Disk System"],
+        seconds: 60.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        bios: &[("disksys.rom", &["disksys.rom", "FDS_disksys-twinfc.rom"])],
+        ..BASE
+    },
+    System {
+        id: "pcecd",
+        name: "PC Engine CD",
+        core: "mednafen_pce_fast",
+        extensions: &[".cue", ".chd"],
+        options: &[("pce_fast_palette", "RGB"), ("pce_fast_frameskip", "disabled"), ("pce_fast_cdbios", "System Card 3")],
+        lists: &["NEC - PC Engine CD - TurboGrafx-CD"],
+        seconds: 75.0,
+        menus: true,
+        search: true,
+        sides: true,
+        disc: true,
+        fullpath: true,
+        search_seconds: 420.0,
+        memory_mb: 1536,
+        bios: &[("syscard3.pce", &["syscard3.pce"])],
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -1117,7 +1186,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 11] = [
+pub const LINER_NOTES: [(&str, &str); 12] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -1129,6 +1198,7 @@ pub const LINER_NOTES: [(&str, &str); 11] = [
     ("a2600", "atari2600"),
     ("md", "megadrive"),
     ("32x", "sega32x"),
+    ("pcecd", "pcenginecd"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
@@ -1236,8 +1306,9 @@ mod tests {
         assert_eq!(
             systems().iter().map(|s| s.id).collect::<Vec<_>>(),
             [
-                "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg", "psx",
-                "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade"
+                "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "ngp", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg",
+                "psx", "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade", "sg1000", "fds",
+                "pcecd"
             ]
         );
     }

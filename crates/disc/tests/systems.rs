@@ -33,13 +33,15 @@ fn test_ids_are_short_and_plain() {
 
 #[test]
 fn test_each_extension_names_one_system() {
-    // .tap is the C64's and the Spectrum's: by_extension tells them apart by the bytes.
+    // .tap is the C64's and the Spectrum's (by_extension tells them apart by the bytes);
+    // disc systems share .cue and .chd and require --system.
     let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for s in systems::systems() {
         for e in s.extensions {
             assert!(e.starts_with('.') && *e == e.to_lowercase(), "{e}");
             let before = seen.insert(e, s.id);
-            assert!(before.is_none() || *e == ".tap", "{e} in {before:?} and {}", s.id);
+            let shared_disc = s.disc && matches!(*e, ".cue" | ".chd");
+            assert!(before.is_none() || *e == ".tap" || shared_disc, "{e} in {before:?} and {}", s.id);
         }
     }
 }
@@ -141,7 +143,7 @@ fn test_its_border_is_read_for_raster_bars() {
 fn test_added_consoles_and_handhelds() {
     assert_eq!(of("game.a78"), Some("a7800"));
     assert_eq!(of("game.ngc"), Some("ngpc"));
-    assert_eq!(of("game.ngp"), Some("ngpc"));
+    assert_eq!(of("game.ngp"), Some("ngp"));
     assert_eq!(of("game.pce"), Some("pcengine"));
     assert_eq!(of("game.ws"), Some("ws"));
     assert_eq!(of("game.wsc"), Some("wsc"));
@@ -244,8 +246,23 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(system("neogeo").bios[0].0, "aes.zip");
     assert_eq!(system("amiga").bios.iter().map(|b| b.0).collect::<Vec<_>>(), ["kick34005.A500", "kick40068.A1200"]);
     assert!(system("apple2").bios.is_empty());
-    for id in ["n64", "neogeo", "amiga", "apple2"] {
+    for id in ["n64", "neogeo", "amiga", "apple2", "ngp", "sg1000", "fds"] {
         assert_eq!(systems::liner_notes_id(id), id);
         assert_eq!(systems::from_liner_notes(id), Some(id));
     }
+    assert_eq!(of("game.sg"), Some("sg1000"));
+    assert_eq!(of("game.fds"), Some("fds"));
+    assert_eq!(system("sg1000").core, "gearsystem");
+    assert_eq!(system("sg1000").start_button, "b");
+    assert_eq!(system("sg1000").confirm_button, "b");
+    assert_eq!(system("sg1000").alt_buttons, ["a"]);
+    assert!(system("sg1000").no_select);
+    assert_eq!(system("fds").core, "fceumm");
+    assert_eq!(system("fds").bios[0].0, "disksys.rom");
+    assert_eq!(system("pcecd").core, "mednafen_pce_fast");
+    assert!(system("pcecd").disc && system("pcecd").fullpath && system("pcecd").sides);
+    assert_eq!(system("pcecd").bios[0].0, "syscard3.pce");
+    assert_eq!(systems::liner_notes_id("pcecd"), "pcenginecd");
+    assert_eq!(systems::from_liner_notes("pcenginecd"), Some("pcecd"));
+    assert_eq!(systems::from_liner_notes("pcecd"), None);
 }

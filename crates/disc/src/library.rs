@@ -440,9 +440,14 @@ impl Hashes {
 }
 
 /// The sha1 of a dump without its copier header, where the lists also name dumps that way
-/// (a NES file's 16-byte iNES header); else None.
+/// (a NES file's 16-byte iNES header or an FDS file's 16-byte fwNES header); else None.
 pub fn headerless(system: Option<&System>, data: &[u8]) -> Option<String> {
-    (system.is_some_and(|s| s.id == "nes") && data.starts_with(b"NES\x1a") && data.len() > 16).then(|| sha1(&data[16..]))
+    let strip = match system.map(|s| s.id) {
+        Some("nes") => data.starts_with(b"NES\x1a"),
+        Some("fds") => data.starts_with(b"FDS\x1a"),
+        _ => false,
+    };
+    (strip && data.len() > 16).then(|| sha1(&data[16..]))
 }
 
 // -- scanning a folder ------------------------------------------------------------------

@@ -50,7 +50,7 @@ train = [
 ]
 
 [fceumm]
-systems = ["nes"]
+systems = ["nes", "fds"]
 repo = "https://github.com/libretro/libretro-fceumm"
 commit = "fb919fb6fa881aaa6279b765d480220579e5c606"
 committed = "2026-11-22"
@@ -152,7 +152,7 @@ make = ["make"]
 output = "prosystem_libretro.so"
 
 [mednafen_ngp]
-systems = ["ngpc"]
+systems = ["ngpc", "ngp"]
 repo = "https://github.com/libretro/beetle-ngp-libretro"
 commit = "a50d5ac288a81f2104ddf43195a4efdd15c72227"
 committed = "2026-06-14"
@@ -162,7 +162,7 @@ make = ["make"]
 output = "mednafen_ngp_libretro.so"
 
 [mednafen_pce_fast]
-systems = ["pcengine"]
+systems = ["pcengine", "pcecd"]
 repo = "https://github.com/libretro/beetle-pce-fast-libretro"
 commit = "2e08e70fdb558ad865b738d48ffab5b03c4716e7"
 committed = "2026-11-27"
@@ -212,7 +212,7 @@ make = ["make"]
 output = "virtualjaguar_libretro.so"
 
 [gearsystem]
-systems = ["gg", "sms"]
+systems = ["gg", "sms", "sg1000"]
 repo = "https://github.com/drhelius/Gearsystem"
 commit = "68274737200a1a1af361c74a433731edc3bd6dad"
 committed = "2026-12-20"
