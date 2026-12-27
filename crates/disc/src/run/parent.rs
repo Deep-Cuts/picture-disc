@@ -223,20 +223,35 @@ pub fn capture(
 /// (cores::whole_states) (`again`).
 pub fn twice(report: Value, job: &Job, started: Started) -> Value {
     let (core, rom, system, programs) = (&job.core, &job.rom, job.system.as_deref(), job.programs.as_deref());
-    let twice = report["system"].as_str().and_then(crate::systems::get).is_some_and(|s| s.twice)
-        && !crate::cores::whole_states(&crate::cores::pins(), &report["recipe"]["core_patches"]);
-    if !job.at.is_empty() || !(job.walk || job.script.is_some()) || report["ok"] != true || !twice {
+    let of = report["system"].as_str().and_then(crate::systems::get);
+    let twice = of.is_some_and(|s| s.twice) && !crate::cores::whole_states(&crate::cores::pins(), &report["recipe"]["core_patches"]);
+    let replayed = of.filter(|s| s.replayed);
+    let checked = twice && (job.walk || job.script.is_some());
+    if !job.at.is_empty() || report["ok"] != true || !(checked || replayed.is_some()) {
         return report;
     }
-    again(report, &|script: &Script, seconds: f64, frames: &[i64]| {
+    // `keep` gets the run's pictures.
+    let run = |script: &Script, seconds: f64, frames: &[i64], keep: Option<&Path>| {
         let tmp = match temp_dir("picture-disc-again-") {
             Ok(t) => t,
             Err(e) => return json!({"ok": false, "error": "core", "detail": format!("no temporary folder: {e}")}),
         };
-        let r = capture(core, rom, &tmp.join("frames"), system, seconds, frames, Some(script), false, programs, None, started);
+        let mut r = capture(core, rom, &tmp.join("frames"), system, seconds, frames, Some(script), false, programs, None, started);
+        if let Some(out) = keep {
+            for png in std::fs::read_dir(tmp.join("frames")).into_iter().flatten().flatten() {
+                if let Err(e) = std::fs::copy(png.path(), out.join(png.file_name())) {
+                    r = json!({"ok": false, "error": "core", "detail": format!("picture not kept: {e}")});
+                    break;
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&tmp);
         r
-    })
+    };
+    match replayed {
+        Some(s) => crate::formula::rebase(s, report, &|script, seconds, frames| run(script, seconds, frames, Some(&job.out))),
+        None => again(report, &|script, seconds, frames| run(script, seconds, frames, None)),
+    }
 }
 
 /// A capture's walk or script run again from power-on in a fresh process, to see that its

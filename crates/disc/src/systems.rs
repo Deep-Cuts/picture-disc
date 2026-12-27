@@ -125,6 +125,9 @@ pub struct System {
     /// A walk or script is run again from power-on in a fresh process, to check its takes
     /// (run::again), on a core whose patches don't make its states whole (cores::whole_states).
     pub twice: bool,
+    /// Takes are made again from power-on, as their formulas run, and those pictures kept
+    /// (formula::rebase): a core whose states don't come back as they were.
+    pub replayed: bool,
     /// A game on several disks is captured as one, its sides swapped in as it asks
     /// (batch::plan). Elsewhere each side is a dump of its own: Fuse loads one tape.
     pub sides: bool,
@@ -278,6 +281,7 @@ const BASE: System = System {
     files: &[],
     border: 0,
     twice: false,
+    replayed: false,
     sides: false,
     alternates: &[],
     aspect: false,
@@ -1073,6 +1077,7 @@ static ALL: [System; 28] = [
         // retro_serialize refuses until the machine has started.
         boot_state: false,
         // Only the CPU limit: a late 2D or early 3D board takes over 600 s of it on the desktop.
+        replayed: true,
         search_seconds: 1800.0,
         // A coin and Start reach play without much searching; a board that needs more is a hand's.
         search_frames: 60_000,

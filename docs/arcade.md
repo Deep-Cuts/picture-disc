@@ -40,6 +40,10 @@ showed.
   30 frames earlier. Recorded presses hold both, so a replay needs no rule. B is button 1, A
   button 2.
 - **No warning screens:** MAME's libretro build shows none.
+- **Takes are made again from power-on** (`System.replayed`, `formula::rebase`): MAME's save
+  states don't come back exactly, so a screen the search reached through them differs a little from
+  the same presses played straight, and its formula would not give it. After a capture each line is
+  run again from power-on and those pictures are the ones kept, for about a quarter more CPU.
 
 ## Running it
 

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::batch;
-use crate::json::{canonical, dumps};
+use crate::json::{canonical, dumps, float, round};
 use crate::run::{self, SAMPLE};
 use crate::systems::{self, System};
 use crate::verdicts::{self, Verdict};
@@ -208,6 +208,58 @@ pub fn export(system: &System, sha1: &str, sources: &[Value], picks: &[(String, 
     (formula, lost)
 }
 
+/// A capture's takes made again from power-on, as their formulas run them, and those pictures
+/// kept (System.replayed). MAME's states don't come back as they were, so a take the search
+/// reached through them shows a little otherwise than a run straight from power-on does, and a
+/// formula is such a run. `replay(script, seconds, frames)` runs one, leaving its PNGs beside
+/// the capture's.
+pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, f64, &[i64]) -> Value) -> Value {
+    let mut runs: BTreeMap<String, (Value, BTreeSet<i64>)> = BTreeMap::new();
+    let mut of: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    for t in ["takes", "rejects"].iter().flat_map(|k| report[k].as_array().into_iter().flatten()) {
+        let (Some(take), Some(frame)) = (t["take"].as_str(), t["frame"].as_i64()) else { continue };
+        let Some(script) = run::take_recipe(&report, t).and_then(|r| script_of(system, &r).ok()) else { continue };
+        let key = canonical(&script).unwrap_or_default();
+        runs.entry(key.clone()).or_insert((script, BTreeSet::new())).1.insert(frame);
+        of.insert(take.to_string(), (key, frame));
+    }
+    let fps = report["av"]["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(60.0);
+    let mut now: BTreeMap<(&str, i64), String> = BTreeMap::new();
+    let mut cpu = report["cpu"]["total"].as_f64().unwrap_or(0.0);
+    for (key, (script, frames)) in &runs {
+        let Ok(script) = run::read_script(script) else { continue };
+        let frames: Vec<i64> = frames.iter().copied().collect();
+        let got = replay(&script, *frames.last().expect("a take") as f64 / fps + 1.0, &frames);
+        cpu += got["cpu"]["total"].as_f64().unwrap_or(0.0);
+        for f in got["frames"].as_array().into_iter().flatten() {
+            if let (Some(frame), Some(take)) = (f["frame"].as_i64(), f["take"].as_str()) {
+                now.insert((key, frame), take.to_string());
+            }
+        }
+    }
+    let swap: BTreeMap<String, String> = of
+        .iter()
+        .filter_map(|(take, (key, frame))| now.get(&(key.as_str(), *frame)).filter(|n| *n != take).map(|n| (take.clone(), n.clone())))
+        .collect();
+    for k in ["takes", "rejects", "frames"] {
+        let Some(rows) = report[k].as_array_mut() else { continue };
+        for row in rows.iter_mut() {
+            if let Some(n) = row["take"].as_str().and_then(|t| swap.get(t)) {
+                if row.get("file").is_some() {
+                    row["file"] = format!("{n}.png").into();
+                }
+                row["take"] = n.clone().into();
+            }
+        }
+        // Two takes that drew apart may now be one picture.
+        let mut seen = BTreeSet::new();
+        rows.retain(|r| seen.insert((r["kind"].to_string(), r["take"].to_string(), r["frame"].to_string())));
+    }
+    report["cpu"]["total"] = float(round(cpu, 3));
+    report["again"] = json!({"ok": now.len() >= runs.len(), "takes": of.len(), "redrawn": swap.len()});
+    report
+}
+
 /// What runs a formula: the cores folder's core and the file for each dump it names.
 pub struct Replay<'a> {
     pub core: PathBuf,
@@ -347,6 +399,23 @@ mod tests {
                "takes": [{"kind": "title", "take": "t1", "frame": 60, "line": "walk", "rank": 1},
                           {"kind": "snap", "take": "s1", "frame": 120, "line": "walk", "rank": 1}],
                "rejects": [{"kind": "snap", "take": "r1", "frame": 180, "line": "boot"}]})
+    }
+
+    #[test]
+    fn a_replayed_system_keeps_the_pictures_a_run_from_power_on_makes() {
+        let arcade = systems::get("arcade").unwrap();
+        let report = json!({"av": {"fps": 60.0}, "cpu": {"total": 1.0},
+            "recipe": {"core": "mame", "policy": "walk", "options": {}, "inputs": [[60, "start", 6]]},
+            "lines": {"searched": [[90, "b", 6]]},
+            "takes": [{"kind": "title", "line": "boot", "frame": 120, "take": "same"},
+                      {"kind": "snap", "line": "searched", "frame": 600, "take": "restored"}],
+            "frames": [{"frame": 600, "take": "restored", "file": "restored.png"}]});
+        let got = rebase(arcade, report, &|_, _, frames| {
+            let take = if frames == [120] { "same" } else { "straight" };
+            json!({"cpu": {"total": 2.0}, "frames": [{"frame": frames[0], "take": take}]})
+        });
+        assert_eq!([&got["takes"][0]["take"], &got["takes"][1]["take"]], ["same", "straight"]);
+        assert_eq!(got["frames"][0]["file"], "straight.png");
     }
 
     #[test]
