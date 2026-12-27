@@ -400,10 +400,24 @@ pub fn marked(work: &Path, only: Option<&str>) -> Result<BTreeMap<(String, Strin
     Ok(out)
 }
 
-/// The reports that may know a dump's takes: the other work folders first (hand play, a tape
-/// retitle, a search), then the work folder's own.
+/// The reports that may know a dump's takes: what the work folder's own holds a recipe for take
+/// by take, then the other work folders (hand play, a tape retitle, a search), then the own whole.
 pub fn sources(work: &Path, also: &[PathBuf], system: &str, sha1: &str) -> Vec<Value> {
-    also.iter().map(PathBuf::as_path).chain([work]).filter_map(|w| batch::read_report(w, system, sha1)).collect()
+    let own = batch::read_report(work, system, sha1);
+    let others = also.iter().filter_map(|w| batch::read_report(w, system, sha1));
+    own.as_ref().map(published).into_iter().chain(others).chain(own.clone()).collect()
+}
+
+/// A report cut to the takes it holds their own recipe for: each was published with it, so it is
+/// newer than what another folder says made the same picture.
+fn published(report: &Value) -> Value {
+    let mut out = report.clone();
+    for k in ["takes", "rejects"] {
+        if let Some(rows) = out.get_mut(k).and_then(Value::as_array_mut) {
+            rows.retain(|t| t.get("recipe").is_some());
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -453,6 +467,19 @@ mod tests {
         let text = serde_json::to_string(&f).unwrap();
         assert_eq!(parse(&text).unwrap(), f);
         assert!(parse(&text.replace("\"formula\":1", "\"formula\":2")).is_err());
+    }
+
+    #[test]
+    fn a_published_takes_own_recipe_beats_another_folders() {
+        let zx = systems::get("zx").unwrap();
+        let stale = report(json!({"core": "fuse", "policy": "walk", "options": {}, "inputs": []}));
+        let mut own = stale.clone();
+        own["takes"][1]["recipe"] = json!({"core": "fuse", "policy": "script", "options": {}, "inputs": [[6, "k:1", 6]]});
+        let sources = [published(&own), stale, own];
+        let (f, lost) = export(zx, &"a".repeat(40), &sources, &[("snap".into(), "s1".into()), ("title".into(), "t1".into())], "2026-12-27");
+        let runs = f.unwrap().runs;
+        assert_eq!((lost, runs.len()), (0, 2));
+        assert_eq!(runs[0].script["inputs"], json!([[6, "k:1", 6]]));
     }
 
     #[test]

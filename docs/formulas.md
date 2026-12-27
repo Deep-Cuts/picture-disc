@@ -62,8 +62,9 @@ picture-disc formulas replay --work W --system zx --out /tmp/replay --cores C \
   --hashes W/hashes.jsonl --under /volumes/roms/=/mnt/pd-roms/
 ```
 
-`--also` reads other work folders first: a take merged into the live report from a hand script or a
-retitle round carries its own recipe there (`take["recipe"]`), and older merges didn't.
+A take merged into the live report from a hand script or a retitle round carries its own recipe
+there (`take["recipe"]`), and that one is used. Older merges didn't, so for a take without one
+`--also`'s work folders are read first, then the live report.
 
 A sample replayed on 2026-12-24 gave 213 of 214 C64 takes and 296 of 314 ZX ones. Every ZX miss
 was from a `.sna` or `.z80` snapshot, where the same screen came out with small moving details
