@@ -335,6 +335,20 @@ fn refused(m: &Machine, missing: &[String]) -> Option<(&'static str, String)> {
     }
 }
 
+/// The driver files of built sets that the pinned core was built without (`SOURCES=`, the list
+/// cores.toml's patch adds): the core would refuse those sets as unknown.
+pub fn unbuilt_drivers<'a>(all: &'a HashMap<String, Machine>, made: &[Made]) -> BTreeSet<&'a str> {
+    const LIST: &str = include_str!("../../../cores/patches/mame/0001-arcade-sources.patch");
+    let listed: HashSet<&str> = LIST
+        .lines()
+        .filter_map(|l| l.strip_prefix("+src/"))
+        .flat_map(|l| l.split(','))
+        .map(|p| p.trim_start_matches("src/").trim_start_matches("mame/"))
+        .collect();
+    let built = made.iter().filter(|m| !m.sha1.is_empty()).filter_map(|m| all.get(&m.machine));
+    built.map(|m| m.source.as_str()).filter(|s| !listed.contains(s)).collect()
+}
+
 /// What became of one library set.
 #[derive(Clone, Debug, Default)]
 pub struct Made {

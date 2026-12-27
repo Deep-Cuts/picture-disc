@@ -38,7 +38,11 @@ fn sets(folders: &[PathBuf], roms: &[PathBuf], out: &Path, work: Option<&Path>, 
     let work = work_folder(work);
     let made = crate::arcade::list(&work).and_then(|all| {
         let plan = crate::arcade::Plan { sets: folders, roms, out, only, skip_neogeo: true };
-        crate::arcade::build(&all, &plan).map_err(|e| format!("error: {e}"))
+        let made = crate::arcade::build(&all, &plan).map_err(|e| format!("error: {e}"))?;
+        for driver in crate::arcade::unbuilt_drivers(&all, &made) {
+            eprintln!("warning: the pinned core lacks src/mame/{driver}: add it to cores/patches/mame and repin");
+        }
+        Ok(made)
     });
     // A part of the library says nothing of the rest: its games list would drop them.
     let done = made.and_then(|m| if only.is_empty() { crate::arcade::record(&work, &m).map(|()| m) } else { Ok(m) });
