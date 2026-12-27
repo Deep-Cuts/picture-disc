@@ -1196,7 +1196,11 @@ impl<M: Machine> Session<M> {
         self.sampler.px = s.px;
         let colours = self.sampler.colours(&full);
         let loose = self.system.font == "rom" || self.system.id == "amiga";
-        let repeats = sig == line.samples[k].sig
+        // Arcade takes are made again from power-on (formula::rebase), so how a restored state
+        // drew one says nothing of what is kept: asked to repeat, Halley's Comet had no
+        // picture at all (2026-12-27).
+        let repeats = self.system.id == "arcade"
+            || sig == line.samples[k].sig
             || (loose && differ(&sig, &line.samples[k].sig) <= 0.04)
             || (self.system.vector && (colours > 1) == (line.samples[k].colours > 1) && differ(&sig, &line.samples[k].sig) <= 0.04);
         if self.system.greys {
