@@ -49,6 +49,7 @@ RUN git init -q /mame \
  && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
  && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
  && make -s -f Makefile.libretro SOURCES="$(cat picture-disc-sources.txt)" NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
+ && if ldd -r mame_libretro.so | grep -m5 'undefined symbol'; then echo 'error: a source file is missing from SOURCES='; exit 1; fi \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
 
 # MAME's SAM Coupe driver alone (docs/samcoupe.md): a stage of its own for the same reason
