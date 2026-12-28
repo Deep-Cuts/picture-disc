@@ -31,6 +31,7 @@ shows on the next load.
 | Address | What it shows |
 |---|---|
 | `/` | the front page, from `--board` (without one, the system named by `--system`) |
+| `/summary` | the front page's Summary tab: funnel and DAG of where each system and its games sit in the process |
 | `/<system>` | a system's games, a game each with `--by-game` |
 | `/<system>?set=<name>` | only the games in `<work>/review/<name>.txt`, in its order |
 | `/<system>?only=<sha1>,...` | only those dumps |
@@ -81,6 +82,14 @@ visit doesn't wait either. For a system captured in another work folder, give
 `games` and `both` (the games with a title and gameplay) in place of the
 counts. Change the file whenever the work moves on: the page reads it afresh,
 with no restart. A card at the top links to the adult list with its count.
+
+The **Summary** tab (`/summary` or `/?tab=summary`) shows the same live counts
+without double-counting review sets: a 5-stage system funnel (`Not started`,
+`Capturing / raw`, `Suggested`, `In review / gaps`, `Settled`), an interactive
+SVG game-flow DAG from tracked dumps through capture failures, verdicts,
+suggestions, block reasons, and finished detail (`full 1+4`, `complete <4`,
+`finished <4`), and a filterable, sortable per-system pipeline table linking
+directly into each gallery list.
 
 ### The lists
 

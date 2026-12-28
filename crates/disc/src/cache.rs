@@ -8,7 +8,7 @@
 //! Lock discipline: never hold two mutexes at once (other than briefly looking up a per-system
 //! `Arc<Mutex<SystemReportsEntry>>` inside `systems` and dropping `systems` immediately).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -74,29 +74,45 @@ pub struct VerdictsSnapshot {
     pub sys_hash: Arc<HashMap<String, [u8; 32]>>,
 }
 
-/// Snapshot of `suggestions.tsv`, pre-indexed by system and sha1.
+/// Snapshot of `suggestions.tsv`, pre-indexed by system and sha1 with per-system content hashes.
 #[derive(Clone)]
 pub struct SuggestionsSnapshot {
     pub stamp: FileStamp,
     pub by_sys: Arc<MarksBySys>,
+    pub sys_hash: Arc<HashMap<String, [u8; 32]>>,
+}
+
+enum CachedTake {
+    Report(Box<SlimReport>),
+    Failed(String),
+    Ignored,
 }
 
 struct SystemReportsEntry {
-    takes: HashMap<PathBuf, (FileStamp, Option<SlimReport>)>,
+    takes: HashMap<PathBuf, (FileStamp, CachedTake)>,
     contributed: HashMap<String, (FileStamp, verify::Contributed)>,
     hashes_stamp: Option<FileStamp>,
     sorted: Arc<Vec<SlimReport>>,
+    failed: Arc<BTreeMap<String, u64>>,
     gen: u64,
 }
 
 impl Default for SystemReportsEntry {
     fn default() -> Self {
-        SystemReportsEntry { takes: HashMap::new(), contributed: HashMap::new(), hashes_stamp: None, sorted: Arc::new(Vec::new()), gen: 0 }
+        SystemReportsEntry {
+            takes: HashMap::new(),
+            contributed: HashMap::new(),
+            hashes_stamp: None,
+            sorted: Arc::new(Vec::new()),
+            failed: Arc::new(BTreeMap::new()),
+            gen: 0,
+        }
     }
 }
 
 pub type Plays = Arc<Vec<games::Play>>;
 pub type GamesEntry = (FileStamp, Option<Plays>);
+pub type FormulasEntry = (FileStamp, Arc<HashSet<String>>);
 pub type GameIndices = Arc<Vec<(usize, Option<String>)>>;
 
 struct ByGameCached {
@@ -120,6 +136,7 @@ pub struct ReviewCache {
     adult: Mutex<Option<(FileStamp, Arc<Vec<Adult>>)>>,
     rotate: Mutex<Option<(FileStamp, Arc<Vec<Rotate>>)>>,
     games: Mutex<HashMap<String, GamesEntry>>,
+    formulas: Mutex<HashMap<String, FormulasEntry>>,
     systems: Mutex<HashMap<String, Arc<Mutex<SystemReportsEntry>>>>,
     by_game_cache: Mutex<HashMap<String, ByGameCached>>,
     page_cache: Mutex<VecDeque<CachedPage>>,
@@ -251,7 +268,9 @@ impl ReviewCache {
             return Ok(snap.clone());
         }
         let lines = read_verdicts_file(&path)?;
-        let snap = SuggestionsSnapshot { stamp, by_sys: Arc::new(index_by_sys(&lines)) };
+        let by_sys = index_by_sys(&lines);
+        let sys_hash: HashMap<String, [u8; 32]> = by_sys.iter().map(|(sys, map)| (sys.clone(), hash_system_map(map))).collect();
+        let snap = SuggestionsSnapshot { stamp, by_sys: Arc::new(by_sys), sys_hash: Arc::new(sys_hash) };
         *guard = Some(snap.clone());
         Ok(snap)
     }
@@ -292,6 +311,34 @@ impl ReviewCache {
         Ok((stamp, loaded))
     }
 
+    pub fn formulas(&self, work: &Path, system: &str) -> (FileStamp, Arc<HashSet<String>>) {
+        let dir = work.join("formulas").join(system);
+        let stamp = FileStamp::of(&dir);
+        {
+            let guard = self.formulas.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((s, set)) = guard.get(system).filter(|(s, _)| *s == stamp) {
+                return (*s, Arc::clone(set));
+            }
+        }
+        let mut set = HashSet::new();
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "json") {
+                    if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                        if verify::is_hex(stem, 40) {
+                            set.insert(stem.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+        }
+        let set = Arc::new(set);
+        let mut guard = self.formulas.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(system.to_string(), (stamp, Arc::clone(&set)));
+        (stamp, set)
+    }
+
     fn system_lock(&self, system: &str) -> Arc<Mutex<SystemReportsEntry>> {
         let mut map = self.systems.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(map.entry(system.to_string()).or_default())
@@ -299,6 +346,16 @@ impl ReviewCache {
 
     /// Incrementally refresh and return one system's sorted `SlimReport`s and generation number.
     pub fn reports(&self, work: &Path, system: &str) -> (Arc<Vec<SlimReport>>, u64) {
+        let (reps, _, gen) = self.reports_inner(work, system);
+        (reps, gen)
+    }
+
+    /// Incrementally refresh and return one system's sorted `SlimReport`s, failed error counts, and generation number.
+    pub fn reports_with_failed(&self, work: &Path, system: &str) -> (Arc<Vec<SlimReport>>, Arc<BTreeMap<String, u64>>, u64) {
+        self.reports_inner(work, system)
+    }
+
+    fn reports_inner(&self, work: &Path, system: &str) -> (Arc<Vec<SlimReport>>, Arc<BTreeMap<String, u64>>, u64) {
         let lock = self.system_lock(system);
         let mut entry = lock.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -328,7 +385,7 @@ impl ReviewCache {
         let hashes_changed = entry.hashes_stamp.is_some() && entry.hashes_stamp != hashes_stamp;
 
         if to_read.is_empty() && !takes_removed && contrib_to_read.is_empty() && !contrib_removed && !hashes_changed && entry.gen > 0 {
-            return (Arc::clone(&entry.sorted), entry.gen);
+            return (Arc::clone(&entry.sorted), Arc::clone(&entry.failed), entry.gen);
         }
 
         if takes_removed {
@@ -339,11 +396,18 @@ impl ReviewCache {
         }
 
         let parse_one = |(p, stamp): &(PathBuf, FileStamp)| {
-            let parsed = sheet::read_slim_report(p)
-                .filter(|r| r.ok && (!r.takes.is_empty() || !r.rejects.is_empty()) && !r.system.is_empty() && !r.sha1.is_empty());
+            let parsed = match sheet::read_slim_report(p) {
+                Some(r) if r.ok && (!r.takes.is_empty() || !r.rejects.is_empty()) && !r.system.is_empty() && !r.sha1.is_empty() => {
+                    CachedTake::Report(Box::new(r))
+                }
+                Some(r) if !r.ok && !r.sha1.is_empty() => {
+                    CachedTake::Failed(r.error.filter(|e| !e.is_empty()).unwrap_or_else(|| "failed".into()))
+                }
+                _ => CachedTake::Ignored,
+            };
             (p.clone(), *stamp, parsed)
         };
-        let loaded: Vec<(PathBuf, FileStamp, Option<SlimReport>)> = if to_read.len() >= 16 {
+        let loaded: Vec<(PathBuf, FileStamp, CachedTake)> = if to_read.len() >= 16 {
             let hands = std::thread::available_parallelism().map_or(1, usize::from).min(4);
             let share = to_read.len().div_ceil(hands).max(1);
             std::thread::scope(|s| {
@@ -365,16 +429,23 @@ impl ReviewCache {
         paths.sort();
         let mut out: Vec<SlimReport> = Vec::with_capacity(paths.len());
         let mut at: HashMap<(String, String), usize> = HashMap::with_capacity(paths.len());
+        let mut failed: BTreeMap<String, u64> = BTreeMap::new();
         for p in paths {
-            if let Some(r) = entry.takes[p].1.as_ref() {
-                let key = (r.system.clone(), r.sha1.clone());
-                match at.get(&key) {
-                    Some(&i) => out[i] = r.clone(),
-                    None => {
-                        at.insert(key, out.len());
-                        out.push(r.clone());
+            match &entry.takes[p].1 {
+                CachedTake::Report(r) => {
+                    let key = (r.system.clone(), r.sha1.clone());
+                    match at.get(&key) {
+                        Some(&i) => out[i] = r.as_ref().clone(),
+                        None => {
+                            at.insert(key, out.len());
+                            out.push(r.as_ref().clone());
+                        }
                     }
                 }
+                CachedTake::Failed(err) => {
+                    *failed.entry(err.clone()).or_insert(0) += 1;
+                }
+                CachedTake::Ignored => {}
             }
         }
 
@@ -410,8 +481,9 @@ impl ReviewCache {
 
         out.sort_by_cached_key(|r| (r.name.to_lowercase(), r.system.clone(), r.sha1.clone()));
         entry.sorted = Arc::new(out);
+        entry.failed = Arc::new(failed);
         entry.gen += 1;
-        (Arc::clone(&entry.sorted), entry.gen)
+        (Arc::clone(&entry.sorted), Arc::clone(&entry.failed), entry.gen)
     }
 
     #[allow(clippy::too_many_arguments)]

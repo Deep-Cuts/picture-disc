@@ -178,7 +178,7 @@ fn the_gallery_and_front_page_scripts_parse() {
     let file = s.work.join("board.toml");
     std::fs::write(&file, "[[system]]\nname = \"NES\"\nid = \"nes\"\nstage = \"ready\"\n").unwrap();
     let site = Site::new(&s.work, "nes", &[HOST.into()], false).with_board(Some(file));
-    for (url, has) in [("/nes", "function openLb("), ("/", "function links(")] {
+    for (url, has) in [("/nes", "function openLb("), ("/", "function links("), ("/summary", "function renderDag(")] {
         let page = String::from_utf8(ask(&site, "GET", url).body).unwrap();
         let start = page.find("<script>\n").unwrap() + "<script>\n".len();
         let script = &page[start..start + page[start..].find("</script>").unwrap()];
@@ -254,6 +254,93 @@ fn the_served_page_filters_by_only_and_set_and_board_counts_sets() {
     std::fs::write(review_dir.join("sample1.txt"), format!("{}\n{}\n", s.a, s.b)).unwrap(); // the set grew
     let systems = gallery(ask(&site, "GET", "/"))["systems"].clone();
     assert_eq!(&systems[0]["count"]["games"], &json!(2));
+}
+
+#[test]
+fn the_summary_route_counts_failed_captures_suggestions_and_formulas() {
+    let s = Sheet::new("summary");
+    let full_sha = rep("11", 20);
+    let comp_sha = rep("22", 20);
+    let blk_sha = rep("33", 20);
+    let sred_sha = rep("44", 20);
+    let ssht_sha = rep("55", 20);
+    let fail_sha = rep("66", 20);
+
+    let nes_dir = s.work.join("takes/nes");
+    std::fs::create_dir_all(nes_dir.join("66")).unwrap();
+    // Replace Sheet::new's reports with a clean set covering every pipeline bucket.
+    std::fs::remove_dir_all(&nes_dir).unwrap();
+    s.report(
+        &full_sha,
+        "full.nes",
+        vec![kept("title", 1, 1), kept("snap", 2, 1), kept("snap", 3, 2), kept("snap", 4, 3), kept("snap", 5, 4)],
+        vec![],
+        "nes",
+    );
+    s.report(&comp_sha, "comp.nes", vec![kept("title", 1, 1), kept("snap", 2, 1)], vec![], "nes");
+    s.report(&blk_sha, "blk.nes", vec![kept("title", 1, 1), kept("snap", 2, 1)], vec![], "nes");
+    s.report(&sred_sha, "sred.nes", vec![kept("title", 1, 1), kept("snap", 2, 1)], vec![], "nes");
+    s.report(&ssht_sha, "ssht.nes", vec![kept("title", 1, 1), kept("snap", 2, 1)], vec![], "nes");
+    s.report(&s.a, "raw.nes", vec![kept("title", 1, 1), kept("snap", 2, 1)], vec![], "nes");
+
+    let marks = [
+        v("nes", &full_sha, "title", &rep("1", 16), "best", "", ""),
+        v("nes", &full_sha, "snap", &rep("2", 16), "best", "", ""),
+        v("nes", &full_sha, "snap", &rep("3", 16), "ok", "", "@2"),
+        v("nes", &full_sha, "snap", &rep("4", 16), "ok", "", "@3"),
+        v("nes", &full_sha, "snap", &rep("5", 16), "ok", "", "@4"),
+        v("nes", &comp_sha, "title", &rep("1", 16), "best", "", ""),
+        v("nes", &comp_sha, "snap", &rep("2", 16), "best", "", "more"),
+        v("nes", &blk_sha, "title", &rep("1", 16), "best", "", ""),
+        v("nes", &blk_sha, "snap", "*", "none", "", ""),
+    ];
+    verdicts::write(&s.work.join("verdicts.tsv"), &marks).unwrap();
+    std::fs::write(s.work.join("complete.tsv"), format!("{}\nnes\t{comp_sha}\t1\tsingle screen\t{DAY}\n", disc::complete::HEADER)).unwrap();
+    std::fs::write(s.work.join("reasons.tsv"), format!("{}\nnes\t{blk_sha}\tbroken\tcrashes on start\t{DAY}\n", disc::reasons::HEADER))
+        .unwrap();
+
+    let file = s.work.join("board.toml");
+    std::fs::write(&file, "[[system]]\nname = \"NES\"\nid = \"nes\"\nstage = \"working\"\n").unwrap();
+    let site = Site::new(&s.work, "nes", &[HOST.into()], false).with_board(Some(file));
+
+    let summary = || gallery(ask(&site, "GET", "/summary"));
+    let first = summary();
+    assert_eq!(first["tab"], "summary");
+    assert_eq!(first["reason_labels"]["broken"], "Broken or truncated dump");
+    let c0 = &first["systems"][0]["count"];
+    assert_eq!(
+        (&c0["games"], &c0["finished"], &c0["full"], &c0["complete"], &c0["blocked"]),
+        (&json!(6), &json!(2), &json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!((&c0["raw"], &c0["suggested"], &c0["failed"], &c0["formulas"]), (&json!(3), &json!(0), &json!(0), &json!(0)));
+    assert_eq!(c0["reasons"]["broken"], json!(1));
+
+    // Cache invalidates on suggestions.tsv, formulas/<sys>/<sha1>.json, and failed reports.
+    let suggs = [
+        v("nes", &sred_sha, "title", &rep("1", 16), "best", "", ""),
+        v("nes", &sred_sha, "snap", &rep("2", 16), "best", "", ""),
+        v("nes", &ssht_sha, "title", &rep("1", 16), "best", "", ""),
+        v("nes", &ssht_sha, "snap", &rep("2", 16), "best", "", "more"),
+    ];
+    verdicts::write(&s.work.join("suggestions.tsv"), &suggs).unwrap();
+    let fdir = s.work.join("formulas/nes");
+    std::fs::create_dir_all(&fdir).unwrap();
+    std::fs::write(fdir.join(format!("{full_sha}.json")), "{}").unwrap();
+    std::fs::write(fdir.join(format!("{sred_sha}.json")), "{}").unwrap();
+    let fail_path = s.work.join("takes/nes/66").join(format!("{fail_sha}.json"));
+    std::fs::create_dir_all(fail_path.parent().unwrap()).unwrap();
+    std::fs::write(&fail_path, json!({"ok": false, "system": "nes", "sha1": fail_sha, "error": "cpu limit"}).to_string()).unwrap();
+
+    let second = summary();
+    let c1 = &second["systems"][0]["count"];
+    assert_eq!(
+        (&c1["suggested"], &c1["suggested_ready"], &c1["suggested_short"], &c1["raw"]),
+        (&json!(2), &json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!((&c1["formulas"], &c1["finished_formula"]), (&json!(2), &json!(1)));
+    assert_eq!((&c1["failed"], &c1["failed_by"]["cpu limit"]), (&json!(1), &json!(1)));
+
+    assert_eq!(gallery(ask(&site, "GET", "/nes?list=blocked"))["list"], "blocked");
 }
 
 #[test]

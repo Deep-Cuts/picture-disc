@@ -172,7 +172,7 @@ fn parse_query(query: &str) -> HashMap<&str, &str> {
 /// The list a page opens on, from `?list=`.
 fn list_of(query: &str) -> &str {
     match parse_query(query).get("list") {
-        Some(&l) if matches!(l, "finished" | "pending" | "unchecked" | "adult" | "all") => l,
+        Some(&l) if matches!(l, "finished" | "pending" | "blocked" | "unchecked" | "adult" | "all") => l,
         _ => "all",
     }
 }
@@ -314,7 +314,8 @@ impl Site {
         let (path, query) = ask.url.split_once('?').unwrap_or((ask.url, ""));
         let parts: Vec<&str> = path.split('/').skip(1).collect();
         let done: Result<HttpReply, String> = match parts.as_slice() {
-            [""] if self.board.is_some() => self.front().map(HttpReply::from),
+            [""] if self.board.is_some() => self.front("board").map(HttpReply::from),
+            ["summary"] if self.board.is_some() => self.front("summary").map(HttpReply::from),
             [""] => Ok(reply(302, &format!("/{}", self.first), "").into()),
             ["frames", system, sha1, name] => Ok(self.frame(system, sha1, name).into()),
             ["all"] => self.page_all(query, accept_gzip),
@@ -464,9 +465,9 @@ impl Site {
         })
     }
 
-    fn front(&self) -> Result<Reply, String> {
+    fn front(&self, tab: &str) -> Result<Reply, String> {
         let file = self.board.as_deref().unwrap_or(Path::new(""));
-        Ok(reply(200, "text/html; charset=utf-8", board::page_cached(file, &self.work, self.by_game, &self.cache, &self.counts)?))
+        Ok(reply(200, "text/html; charset=utf-8", board::page_cached_tab(file, &self.work, self.by_game, tab, &self.cache, &self.counts)?))
     }
 
     fn page_all(&self, query: &str, accept_gzip: bool) -> Result<HttpReply, String> {
@@ -625,7 +626,7 @@ pub fn serve(site: Site, listener: &TcpListener) {
     if site.board.is_some() {
         let site = site.clone();
         std::thread::spawn(move || {
-            let _ = site.front(); // counted now, so the first visit doesn't wait
+            let _ = site.front("board"); // counted now, so the first visit doesn't wait
             let _ = site.cache.suggestions(&site.work);
         });
     }

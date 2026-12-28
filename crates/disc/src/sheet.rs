@@ -485,6 +485,7 @@ impl<'de> serde::de::DeserializeSeed<'de> for OptAv {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlimReport {
     pub ok: bool,
+    pub error: Option<String>,
     pub system: String,
     pub sha1: String,
     pub name: String,
@@ -516,6 +517,7 @@ impl<'de> Deserialize<'de> for SlimReport {
                 while let Some(k) = map.next_key::<Key<'de>>()? {
                     match k.0.as_ref() {
                         "ok" => r.ok = map.next_value::<Option<bool>>()?.unwrap_or(false),
+                        "error" => r.error = map.next_value::<Option<String>>()?,
                         "system" => r.system = map.next_value::<Option<String>>()?.unwrap_or_default(),
                         "sha1" => r.sha1 = map.next_value::<Option<String>>()?.unwrap_or_default(),
                         "name" => r.name = map.next_value::<Option<String>>()?.unwrap_or_default(),
