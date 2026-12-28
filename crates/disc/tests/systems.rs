@@ -225,7 +225,7 @@ fn test_added_consoles_and_handhelds() {
     assert!(system("psx").disc);
     assert!(system("psx").fullpath);
     assert!(system("psx").sides);
-    assert_eq!(system("psx").memory_mb, 2048);
+    assert_eq!(system("psx").memory_mb, 3072);
     assert_eq!(system("sms").start_button, "b");
     assert_eq!(system("coleco").start_button, "y");
     assert_eq!(systems::liner_notes_id("coleco"), "colecovision");

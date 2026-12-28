@@ -777,8 +777,8 @@ static ALL: [System; 45] = [
         accept_button: Some("a"),
         alt_buttons: &["a"],
         aspect: true,
-        search_seconds: 600.0,
-        memory_mb: 2048,
+        search_seconds: 1200.0,
+        memory_mb: 3072,
         bios: &[("scph1001.bin", &["scph1001.bin", "SCPH1001.BIN", "scph5501.bin", "SCPH5501.BIN"])],
         ..BASE
     },

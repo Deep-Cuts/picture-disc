@@ -207,3 +207,12 @@ rime's unsplit 12-dump run byte for byte (59 s wall across both places vs 60 s
 on rime alone at 2 jobs each, skewed by `4-in-1 Funpak - Volume II` at 47.0 s
 CPU on hoarfrost; on balanced shares `library-split`'s 12+4 jobs combine both
 hosts).
+
+## PlayStation limits (2026-12-28)
+
+At 600 s of allowance and 2048 MB, 196 of the first 1,830 PlayStation captures
+died on their CPU or wall limit (median CPU 390 s, 90th percentile 640 s) and 5
+on a failed allocation, so `psx` now allows 1200 s and 3072 MB. 23 `.cue` files in
+the library name a `(Track 1).bin` that is saved without that suffix; they are
+captured from a repaired copy of the cue beside links to the tracks
+(`/scratch/picture-disc/psx-cuefix`), since the library is mounted read only.
