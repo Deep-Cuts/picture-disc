@@ -137,7 +137,11 @@ pub fn script_of(system: &System, recipe: &Value) -> Result<Value, String> {
     let mut script = verify::script(recipe)?;
     let o = script.as_object_mut().expect("a script is an object");
     o.remove("note");
-    let kept = o.get("options").and_then(Value::as_object).map(|m| pins(system, m)).unwrap_or_default();
+    let mut kept = o.get("options").and_then(Value::as_object).map(|m| pins(system, m)).unwrap_or_default();
+    // Not a core option, so a recipe only shows it in the base cartridge it recorded.
+    if system.id == "bsx" && recipe.get("bios").and_then(|b| b.get("BS-X.bin")).is_some() {
+        kept.insert("bsx_town".into(), "on".into());
+    }
     o.insert("options".into(), Value::Object(kept));
     Ok(script)
 }

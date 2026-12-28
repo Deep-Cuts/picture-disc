@@ -44,6 +44,7 @@ use retro::{Core, CoreError, Setup};
 
 mod bios;
 mod cart;
+mod town;
 mod parent;
 mod script;
 use bios::bios_value;
@@ -550,6 +551,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     let mut bios_hashes = resolve_bios(system, &here, &bios_dirs(&[]))?;
     cart::boot_rom(system, &dump.sha1, &here, &mut bios_hashes)?;
+    town::base_cartridge(system, &options, &here, &mut bios_hashes)?;
     let setup = Setup {
         directory: here.clone(),
         options: options.iter().cloned().collect(),
