@@ -27,8 +27,11 @@ COPY cores/cores.toml cores/
 # The binary also reads this patch's list of arcade sources (arcade.rs).
 COPY cores/patches/mame/0001-arcade-sources.patch cores/patches/mame/
 COPY crates crates
+# The target folder is a cache every tree built on this host shares, and cargo judges a file
+# by its time alone: touched, this tree's sources are built and never another's binary kept.
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/build/target \
-    cargo build --release --locked --bin picture-disc \
+    find Cargo.toml Cargo.lock cores crates -type f -exec touch {} + \
+ && cargo build --release --locked --bin picture-disc \
  && cp target/release/picture-disc /picture-disc
 
 # MAME in a stage of its own that copies nothing from the binary, so only its pin or patch
