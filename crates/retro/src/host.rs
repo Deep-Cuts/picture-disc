@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::controls::{
-    DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_AWAY, GUN_TRIGGER, GUN_X, GUN_Y, JOYPAD_MASK, MOUSE_X, MOUSE_Y,
+    DEVICE_ANALOG, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_AWAY, GUN_TRIGGER, GUN_X, GUN_Y, JOYPAD_MASK,
+    MOUSE_X, MOUSE_Y,
 };
 use crate::ffi::*;
 use crate::gl::{self, HwRenderCallback};
@@ -24,6 +25,8 @@ pub const PORTS: usize = 8;
 pub struct Input {
     pub pads: [u16; PORTS],
     pub mouse: [u8; PORTS],
+    /// Pad 1's stick directions held, a bit each (controls::STICKS).
+    pub sticks: u8,
     pub keys: BTreeSet<u32>,
     pub moved: (i16, i16),
     /// The pixel the light gun in port 1 points at, or none of the picture.
@@ -289,7 +292,7 @@ pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uin
     h.stale = false;
 }
 
-pub extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: c_uint) -> i16 {
+pub extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c_uint) -> i16 {
     let h = host();
     let i = &h.input;
     let device = device & 0xFF;
@@ -304,6 +307,13 @@ pub extern "C" fn input_state(port: c_uint, device: c_uint, _index: c_uint, id: 
             } else {
                 0
             }
+        }
+        // index is the stick, id its axis; index 2 asks for analog buttons, never held here.
+        DEVICE_ANALOG if port == 0 && index < 2 && id < 2 => {
+            let held = i.sticks >> (index * 4);
+            // Up and left are the negative ends.
+            let (less, more) = if id == 0 { (held >> 2 & 1, held >> 3 & 1) } else { (held & 1, held >> 1 & 1) };
+            (i16::from(more) - i16::from(less)) * i16::MAX
         }
         DEVICE_MOUSE if id == MOUSE_X || id == MOUSE_Y => match (port, id) {
             (0, MOUSE_X) => i.moved.0,

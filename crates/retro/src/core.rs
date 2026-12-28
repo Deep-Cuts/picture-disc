@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::clock;
 use crate::controls::{
-    aim, control, moves, Control, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_TRIGGER,
+    aim, control, moves, Control, DEVICE_ANALOG, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_TRIGGER,
 };
 use crate::ffi::*;
 use crate::host::{self, host, NOW, PORTS};
@@ -748,6 +748,7 @@ fn publish(held: &BTreeSet<Control>) {
     i.pads = [0; PORTS];
     i.mouse = [0; PORTS];
     i.trigger = false;
+    i.sticks = 0;
     i.keys.clear();
     for c in held {
         let port = c.port as usize;
@@ -760,6 +761,7 @@ fn publish(held: &BTreeSet<Control>) {
             DEVICE_JOYPAD if port < PORTS && c.id < 16 => i.pads[port] |= 1 << c.id,
             DEVICE_MOUSE if port < PORTS && c.id < 8 => i.mouse[port] |= 1 << c.id,
             DEVICE_LIGHTGUN => i.trigger |= c.id == GUN_TRIGGER,
+            DEVICE_ANALOG if c.id < 8 => i.sticks |= 1 << c.id,
             _ => {}
         }
     }

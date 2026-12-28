@@ -4,6 +4,7 @@ pub const DEVICE_JOYPAD: u32 = 1;
 pub const DEVICE_MOUSE: u32 = 2;
 pub const DEVICE_KEYBOARD: u32 = 3;
 pub const DEVICE_LIGHTGUN: u32 = 4;
+pub const DEVICE_ANALOG: u32 = 5;
 /// A disk swap is held like a button: "d:2" takes the disk out and picks the second
 /// image (from 1, as sides are counted) while held, and puts it in on the first frame
 /// it isn't (Core::run). Not a libretro device: the core is never asked for it.
@@ -84,6 +85,10 @@ pub const KEYS: [(&str, u32); 38] = [
 ];
 const SHIFTS: [(&str, u32); 4] = [("shift", 304), ("rshift", 303), ("ctrl", 306), ("alt", 308)];
 
+/// The analog sticks' directions, in the order of a stick Control's id: the left stick's
+/// four, then the right's.
+pub const STICKS: [&str; 8] = ["ls:up", "ls:down", "ls:left", "ls:right", "rs:up", "rs:down", "rs:left", "rs:right"];
+
 /// What a held name stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Control {
@@ -108,11 +113,15 @@ fn key(name: &str) -> Option<u32> {
 /// "k:s" the keyboard's S key; "m:click" and "m:rclick" the mouse's buttons; "m:x12" and
 /// "m:y-8" move the mouse that far each frame they are held, and stand for its X or Y
 /// axis; "g:120,80" aims the light gun in port 1 at that pixel of the picture and "g:fire"
-/// pulls its trigger; "d:2" swaps in the second disk image. None when the name is none of these.
+/// pulls its trigger; "d:2" swaps in the second disk image; "ls:up" and "rs:left" push pad
+/// 1's left or right analog stick all the way. None when the name is none of these.
 pub fn control(name: &str) -> Option<Control> {
     let c = |port, device, id| Some(Control { port, device, id });
     if let Some(k) = name.strip_prefix("k:") {
         return c(0, DEVICE_KEYBOARD, key(k)?);
+    }
+    if let Some(id) = STICKS.iter().position(|s| *s == name) {
+        return c(0, DEVICE_ANALOG, id as u32);
     }
     if let Some(m) = name.strip_prefix("m:") {
         return match m {

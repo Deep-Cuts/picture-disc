@@ -13,7 +13,8 @@ picture-disc dev play DIR FILE --system nes [--script SCRIPT]
 It loads the game as a capture does, headless, and answers commands at the socket `DIR/sock`, a line
 each, until `quit`. `DIR/start` appears when it is ready, or `DIR/failed` with the reason. A command is
 steps joined by `;`: run on with pictures, press, type, click, play on alone for a while (`auto`), go
-back to an earlier second. `crates/disc/src/dev/play.rs` lists them. The answer is JSON: the frame it
+back to an earlier second. `ls:up`, `rs:left` and the like push pad 1's analog sticks (Dolphin's
+and PCSX2's games mostly read those, not the d-pad). `crates/disc/src/dev/play.rs` lists them. The answer is JSON: the frame it
 is at, the pictures it wrote, what the screen says, and every press so far, which are the script's
 `inputs`.
 
