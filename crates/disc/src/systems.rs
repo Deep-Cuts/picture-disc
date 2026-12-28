@@ -1388,7 +1388,7 @@ static ALL: [System; 57] = [
         accept_button: Some("a"),
         alt_buttons: &["a"],
         aspect: true,
-        search_seconds: 900.0,
+        search_seconds: 2700.0,
         // A state holds the machine's memory: 3 GB ran out in the search.
         memory_mb: 6144,
         clock: "1996-01-01",
@@ -1477,7 +1477,7 @@ static ALL: [System; 57] = [
         seconds: 120.0,
         folders: true,
         fullpath: true,
-        // No save states: a game's pictures come from its script (docs/scummvm.md).
+        // No save states, so nothing is captured yet (docs/scummvm.md).
         boot_state: false,
         start_button: "start",
         confirm_button: "a",
