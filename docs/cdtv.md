@@ -21,3 +21,21 @@ Core: `puae`, the Amiga's ([amiga.md](amiga.md)), set to the CDTV model.
   and language) are known bad screens built into the binary (`crates/disc/src/screens/cdtv.tsv`):
   the search had kept the preferences screen as gameplay (2026-12-28). 3 of 3 tried reached a title
   and, with the search, some play.
+
+## Playing one by hand (2026-12-28)
+
+Most of the games that had "dead buttons" were being pressed too briefly. What worked:
+
+- **Hold presses 20 to 30 frames** (`b*30`, `m:click*30`, `k:return*20`). The default 6 frames
+  often don't register.
+- **The mouse moves a menu's selection** even where no pointer is drawn and the joystick does
+  nothing (Cubulus and Magic Serpent): `by:0,80`, then a held click.
+- **More memory.** Alien Breed Tower Assault needs 2 MB of chip memory (`puae_chipmem_size`
+  `"4"`), and some games of a compilation disc want fast memory too (`puae_fastmem_size`). A
+  formula keeps both options.
+- A game that draws the same screen with more memory, without the delayed disc insert and with
+  every button is recorded in the work folder's `reasons.tsv`.
+- Casino Games (Full House) still deals differently from one run to the next after the deal
+  button, though its menus and its roulette replay. Its pictures are taken from screens that do.
+  The likely cause, not proven: CD audio is still played by a host thread
+  (`blkdev_cdimage.c`, `cdda_play_func`).
