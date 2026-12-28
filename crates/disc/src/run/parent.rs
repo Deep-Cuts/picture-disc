@@ -75,8 +75,25 @@ pub fn children_run(binary: &Path) {
     let _ = CHILD.set(binary.to_path_buf());
 }
 
-/// Run a child in a fresh temporary folder, kill it at `wall_seconds`, and turn however
-/// it ended into a report. The folder is removed whatever happens. With `started`, the
+/// CPU seconds a child must have used since its last wall deadline to be given another one.
+const WORKING_CPU: f64 = 1.0;
+/// The most wall limits a child that is still working may take.
+const WALL_STRETCH: f64 = 12.0;
+
+/// The CPU seconds a process and its threads have used, from `/proc/<pid>/stat`.
+fn cpu_used(pid: i32) -> f64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    // Fields 14 and 15, in Linux's USER_HZ of 100; the name before them may hold spaces.
+    let after = stat.rsplit_once(')').map_or("", |(_, a)| a);
+    after.split_whitespace().skip(11).take(2).filter_map(|t| t.parse::<u64>().ok()).sum::<u64>() as f64 / 100.0
+}
+
+/// Run a child in a fresh temporary folder, kill it at `wall_seconds` unless it is still
+/// working, and turn however
+/// it ended into a report. A child runs at idle priority, so on a busy machine it may get a
+/// small part of a core: one that used `WORKING_CPU` since its last deadline gets
+/// `wall_seconds` more, up to `WALL_STRETCH` times in all (its CPU limit still holds).
+/// The folder is removed whatever happens. With `started`, the
 /// child gets a session of its own, so a Ctrl-C at the terminal reaches only the caller (a
 /// batch kills its children itself), and `started(pid)` is called once it runs. The child
 /// dies with the thread that started it (PR_SET_PDEATHSIG), which waits for it here.
@@ -120,14 +137,22 @@ pub fn supervise(job: &Job, wall_seconds: f64, started: Started) -> Value {
         std::thread::spawn(move || {
             let _ = tx.send(child.wait());
         });
-        let status = match rx.recv_timeout(Duration::from_secs_f64(wall_seconds)) {
-            Ok(s) => s,
-            Err(_) => {
-                retro::sys::kill(pid, libc_signals::SIGKILL);
-                let _ = rx.recv();
-                let err = err_reader.join().unwrap_or_default();
-                return Err(failed("timed out", format!("no report after {} s", py_g(wall_seconds)), &err, start));
+        let mut used = 0.0;
+        let mut waited = 0.0;
+        let status = loop {
+            if let Ok(s) = rx.recv_timeout(Duration::from_secs_f64(wall_seconds)) {
+                break s;
             }
+            waited += wall_seconds;
+            let now = cpu_used(pid);
+            if now - used >= WORKING_CPU && waited < wall_seconds * WALL_STRETCH {
+                used = now;
+                continue;
+            }
+            retro::sys::kill(pid, libc_signals::SIGKILL);
+            let _ = rx.recv();
+            let err = err_reader.join().unwrap_or_default();
+            return Err(failed("timed out", format!("no report after {} s", py_g(waited)), &err, start));
         };
         let _ = feeder.join();
         let out = out_reader.join().unwrap_or_default();

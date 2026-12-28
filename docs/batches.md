@@ -216,3 +216,9 @@ on a failed allocation, so `psx` now allows 1200 s and 3072 MB. 23 `.cue` files 
 the library name a `(Track 1).bin` that is saved without that suffix; they are
 captured from a repaired copy of the cue beside links to the tracks
 (`/scratch/picture-disc/psx-cuefix`), since the library is mounted read only.
+
+A child's wall limit is for one that has stopped: at each deadline, a child that
+used a CPU second since the last one gets as long again, up to 12 times. Captures
+run at `SCHED_IDLE`, and on 2026-12-28 two MAME image builds beside a batch on
+hoarfrost (load 36 on 16 threads) left 12 of them 0.3 cores, so healthy dumps
+"timed out" after 1,335 s.
