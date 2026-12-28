@@ -78,6 +78,8 @@ pub struct Setup {
     pub clock: Option<i64>,
     /// Ports plugged in as another kind of controller when the game is loaded.
     pub devices: BTreeMap<u32, u32>,
+    /// Let the core draw with OpenGL, on llvmpipe with no window (crate::gl).
+    pub hardware: bool,
 }
 
 static LOADED: AtomicBool = AtomicBool::new(false);
@@ -155,6 +157,7 @@ impl Core {
                 CString::new(setup.directory.as_os_str().as_encoded_bytes()).map_err(|_| CoreError("a folder with a NUL".into()))?;
             h.pinned = setup.options.clone().into_iter().collect();
             h.format = PIXEL_0RGB1555;
+            h.hardware = setup.hardware;
         }
         let cpath = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| CoreError("a path with a NUL".into()))?;
         // SAFETY: loading a libretro core is what this crate is for; it runs the core's
@@ -336,6 +339,14 @@ impl Core {
             (self.api.get_system_av_info)(&mut av);
             let ar = av.geometry.aspect_ratio;
             host().aspect = if ar.is_finite() && ar > 0.0 { ar } else { 0.0 };
+            let asked = host().asked;
+            if let Some(asked) = asked {
+                let g = &av.geometry;
+                crate::gl::start(&asked, g.max_width.max(g.base_width), g.max_height.max(g.base_height)).map_err(CoreError)?;
+                if let Some(reset) = asked.context_reset {
+                    reset();
+                }
+            }
             (self.api.set_controller_port_device)(0, DEVICE_JOYPAD);
             for (&port, &device) in &self.devices {
                 (self.api.set_controller_port_device)(port, device);

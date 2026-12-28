@@ -178,6 +178,8 @@ pub struct System {
     /// The walk reads memory the core only shares through its memory maps (Core::keep_maps):
     /// an Apple IIe's auxiliary RAM, half of its 80-column screen.
     pub memory_maps: bool,
+    /// The core draws with OpenGL, on llvmpipe with no window (retro::Setup::hardware).
+    pub hardware: bool,
 }
 
 /// A named way of playing a game, which a formula or a search variant picks in place of the
@@ -308,4 +310,5 @@ pub(super) const BASE: System = System {
     coin: "",
     vector: false,
     memory_maps: false,
+    hardware: false,
 };

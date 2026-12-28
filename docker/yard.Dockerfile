@@ -77,11 +77,30 @@ RUN mkdir -p /extras /s && cd /s && git init -q . \
  && git show FETCH_HEAD:dists/engine-data/kyra.dat > /extras/kyra.dat \
  && git show FETCH_HEAD:dists/engine-data/queen.tbl > /extras/queen.tbl
 
+# The 3D cores (docs/dreamcast.md), each in a stage of its own
+# that copies nothing from the binary, so only its pin builds it again. cores.toml holds the
+# pins: crates/disc/tests/repo.rs checks these commits against it.
+FROM gcc:16.2.0-trixie AS heavy
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cmake pkg-config libgl-dev libegl-dev libudev-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+FROM heavy AS flycast
+ARG FLYCAST_COMMIT=b515623c6a88a10b76417891119cbe5c02faee23
+RUN git init -q /src \
+ && git -C /src fetch -q --depth 1 https://github.com/flyinghead/flycast "$FLYCAST_COMMIT" \
+ && git -C /src checkout -q FETCH_HEAD \
+ && cd /src && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+ && git submodule update -q --init --recursive --depth 1 \
+ && cmake -B build -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release -DUSE_VULKAN=OFF \
+ && cmake --build build -j"$(nproc)" \
+ && mkdir /built && cp build/flycast_libretro.so /built/ && cp LICENSE /built/flycast.LICENSE && cd / && rm -rf /src
+
 # GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake xxd nasm mesa-common-dev autoconf automake libtool \
+ && apt-get install -y --no-install-recommends cmake xxd nasm mesa-common-dev libgl-dev libegl-dev autoconf automake libtool \
  && rm -rf /var/lib/apt/lists/*
 # lithogen (BSD-3-Clause) turns a MAME Neo Geo set into the .neo Geolith reads
 # (docs/neogeo.md). Pinned like a core; built static, so the binary needs no library of
@@ -99,7 +118,9 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe --skip flycast
+COPY --from=flycast /built /built-flycast
+RUN picture-disc cores adopt flycast /built-flycast/flycast_libretro.so --licence /built-flycast/flycast.LICENSE --out /cores --patches /patches && rm -rf /built-flycast
 COPY --from=mame /built /built
 COPY --from=mame-sam /built /built-sam
 RUN picture-disc cores adopt mame /built/mame_libretro.so --licence /built/COPYING --out /cores --patches /patches && rm -rf /built
@@ -107,7 +128,7 @@ RUN picture-disc cores adopt mame_samcoupe /built-sam/mame_libretro.so --licence
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends zlib1g liblzma5 ca-certificates \
+ && apt-get install -y --no-install-recommends zlib1g liblzma5 ca-certificates libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0 libgl1 libgles2 \
  && rm -rf /var/lib/apt/lists/*
 # The cores' C++ library is that GCC's, newer than Debian's.
 COPY --from=cores /usr/local/lib64/libstdc++.so.6 /usr/local/lib64/libgcc_s.so.1 /usr/local/lib/

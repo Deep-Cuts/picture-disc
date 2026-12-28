@@ -545,6 +545,7 @@ fn the_test_snapshot_is_made_again_at_the_pin() {
         wiring: system.wiring_map(),
         clock: None,
         devices: BTreeMap::new(),
+        hardware: false,
     };
     let mut core = retro::Core::new(&so, setup).unwrap();
     core.load(std::fs::read(roms.join("snake/snake-1.01.tzx")).unwrap(), "game.tzx", None).unwrap();

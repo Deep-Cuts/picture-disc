@@ -572,3 +572,15 @@ licence_file = "COPYING"
 make = ["sh", "-c", "make -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoupe.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\" && cp mame_libretro.so mame_samcoupe_libretro.so", "make"]
 output = "mame_samcoupe_libretro.so"
 note = "MAME's SAM Coupe driver alone, the arcade core's source at the same pin (libretro-simcoupe is a stub). Requires samcoupe.zip holding rom31.z5 (SimCoupe's samcoupe.rom, byte for byte) via PICTURE_DISC_BIOS. The samcoupe system (docs/samcoupe.md)."
+
+[flycast]
+systems = ["dc"]
+repo = "https://github.com/flyinghead/flycast"
+commit = "b515623c6a88a10b76417891119cbe5c02faee23"
+committed = "2026-12-24"
+licence = "GPL-2.0-only"
+licence_file = "LICENSE"
+configure = ["sh", "-c", "git submodule update --init --recursive --depth 1 && cmake -B build -DLIBRETRO=ON -DUSE_VULKAN=OFF -DCMAKE_BUILD_TYPE=Release"]
+make = ["cmake", "--build", "build"]
+output = "build/flycast_libretro.so"
+note = "Draws with OpenGL only: the host gives it llvmpipe with no window (crates/retro/src/gl.rs). Requires dc_boot.bin and dc_flash.bin via PICTURE_DISC_BIOS. The dc system (docs/dreamcast.md)."

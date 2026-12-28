@@ -15,6 +15,7 @@ use crate::controls::{
     DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_AWAY, GUN_TRIGGER, GUN_X, GUN_Y, JOYPAD_MASK, MOUSE_X, MOUSE_Y,
 };
 use crate::ffi::*;
+use crate::gl::{self, HwRenderCallback};
 
 pub const PORTS: usize = 8;
 
@@ -61,6 +62,10 @@ pub struct Host {
     pub disks_out: bool,
     /// Whether to take the core's memory map (Core::keep_maps).
     pub keep_maps: bool,
+    /// Whether the core may draw with OpenGL (Setup::hardware).
+    pub hardware: bool,
+    /// The context it asked for, made once the game is loaded (Core::load).
+    pub asked: Option<HwRenderCallback>,
 }
 
 /// The auxiliary RAM the core's memory map named: its address and length. Apart from the host's
@@ -213,6 +218,17 @@ unsafe fn answer(cmd: c_uint, data: *mut c_void) -> Option<bool> {
             h.disks = table;
             h.disks_out = false;
         }
+        // Only a system that draws with OpenGL is answered: every other core is refused, as before.
+        ENV_GET_PREFERRED_HW_RENDER if host().hardware => *(data as *mut c_uint) = 3, // OpenGL core
+        ENV_SET_HW_RENDER if host().hardware => {
+            let asked = &mut *(data as *mut HwRenderCallback);
+            if !gl::offers(asked.context_type) {
+                return Some(false);
+            }
+            asked.get_current_framebuffer = Some(gl::current_framebuffer);
+            asked.get_proc_address = Some(gl::proc_address);
+            host().asked = Some(*asked);
+        }
         ENV_SET_SERIALIZATION_QUIRKS => host().quirks = *(data as *const u64),
         ENV_SET_MEMORY_MAPS => {
             if !host().keep_maps {
@@ -250,14 +266,24 @@ pub unsafe extern "C" fn video(data: *const c_void, width: c_uint, height: c_uin
         h.stale |= h.told_unread;
         return;
     }
-    let size = pitch * height as usize;
-    let src = std::slice::from_raw_parts(data as *const u8, size);
-    h.frame.clear();
-    h.frame.extend_from_slice(src);
+    // RETRO_HW_FRAME_BUFFER_VALID: the frame is in the framebuffer, not at `data`.
+    let drawn = data as isize == -1;
+    if drawn {
+        if !gl::read(width, height, &mut h.frame) {
+            return;
+        }
+        h.pitch = width as usize * 4;
+        h.frame_format = crate::core::PIXEL_XRGB8888;
+    } else {
+        let size = pitch * height as usize;
+        let src = std::slice::from_raw_parts(data as *const u8, size);
+        h.frame.clear();
+        h.frame.extend_from_slice(src);
+        h.pitch = pitch;
+        h.frame_format = h.format;
+    }
     h.width = width;
     h.height = height;
-    h.pitch = pitch;
-    h.frame_format = h.format;
     h.frame_aspect = h.aspect;
     h.has_frame = true;
     h.stale = false;

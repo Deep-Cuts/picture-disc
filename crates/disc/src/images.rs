@@ -390,6 +390,33 @@ pub fn first_data(cue: &str) -> Option<String> {
     tracks.iter().find(|(_, mode)| mode != "AUDIO").or(tracks.first()).map(|(f, _)| f.clone())
 }
 
+/// A GD-ROM's .gdi (the track count, then a line a track: number, start sector, type (4 is
+/// data), sector size, file, offset) as (start, data, file). A name with spaces is quoted.
+pub fn gdi_tracks(gdi: &str) -> Vec<(u64, bool, String)> {
+    let mut out = Vec::new();
+    for line in py_lines(gdi) {
+        let line = line.trim();
+        let mut head = line.split_whitespace();
+        let (Some(_), Some(start), Some(kind), Some(_)) = (head.next(), head.next(), head.next(), head.next()) else { continue };
+        let Some(rest) = line.splitn(5, char::is_whitespace).nth(4).map(str::trim_start) else { continue };
+        let name = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or(""),
+            None => rest.split_whitespace().next().unwrap_or(""),
+        };
+        if let Ok(start) = start.parse() {
+            out.push((start, kind == "4", name.to_string()));
+        }
+    }
+    out
+}
+
+/// The track a GD-ROM is keyed by: the first data track of its high-density area (sector
+/// 45000 on), which is the game's own; else its first data track.
+pub fn gdi_first_data(tracks: &[(u64, bool, String)]) -> Option<&str> {
+    let data = || tracks.iter().filter(|t| t.1);
+    data().find(|t| t.0 >= 45000).or_else(|| data().next()).map(|t| t.2.as_str())
+}
+
 /// A cue sheet's bytes as text, each byte a character (latin-1).
 pub fn latin1(b: &[u8]) -> String {
     b.iter().map(|&c| c as char).collect()
@@ -455,6 +482,12 @@ mod tests {
         assert_eq!(first_data("REM nothing\n"), None);
         assert_eq!(cue_tracks("TRACK 01 MODE1/2352\n"), vec![]);
         assert_eq!(cue_tracks("FILEx a\nTRACKS 1 x\n"), vec![]);
+    }
+
+    #[test]
+    fn a_gd_rom_is_keyed_by_the_games_own_track() {
+        let gdi = "3\r\n1 0 4 2352 track01.bin 0\r\n2 450 0 2352 track02.raw 0\r\n3 45000 4 2352 \"track 03.bin\" 0\r\n";
+        assert_eq!(gdi_first_data(&gdi_tracks(gdi)), Some("track 03.bin"));
     }
 
     #[test]

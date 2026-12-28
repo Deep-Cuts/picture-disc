@@ -32,6 +32,8 @@ use crate::zip::Zip;
 pub const READ_LIMIT: u64 = 96 * 1024 * 1024;
 /// A disc image (.cue tracks or .chd) over this is not hashed.
 pub const DISC_READ_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+/// A one-file disc image is hashed as it is read and never held, so a DVD's fits too.
+const DISC_HASH_LIMIT: u64 = 9 * 1024 * 1024 * 1024;
 /// Nor a zip member over this.
 pub const ZIP_MEMBER_LIMIT: u64 = 64 * 1024 * 1024;
 /// Images an .m3u may list.
@@ -130,6 +132,9 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     if lower == ".cue" {
         return read_disc(path, want);
     }
+    if lower == ".gdi" {
+        return read_gdi(path, want);
+    }
     if want.is_some_and(|w| w.whole_zip) && lower == ".zip" {
         if size > DISC_READ_LIMIT {
             return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));
@@ -139,9 +144,9 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
         let sha1 = sha1(&data);
         return Ok(Dump { name, data, sha1, system: want, files: None, disks: None });
     }
-    if lower == ".chd" && want.is_some_and(|w| w.disc) {
-        if size > DISC_READ_LIMIT {
-            return dump_error(format!("over {} MB", DISC_READ_LIMIT >> 20));
+    if [".chd", ".cdi", ".iso", ".gcm"].contains(&lower.as_str()) && want.is_some_and(|w| w.disc) {
+        if size > DISC_HASH_LIMIT {
+            return dump_error(format!("over {} MB", DISC_HASH_LIMIT >> 20));
         }
         let cant = |e: std::io::Error| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false };
         let sha1 = sha1_file(path).map_err(cant)?;
@@ -262,6 +267,22 @@ pub fn folder_files(folder: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// A GD-ROM as its .gdi and the track files it names, keyed by the game's own first data
+/// track (images::gdi_first_data). Its data is the .gdi's text.
+fn read_gdi(path: &Path, want: Option<&'static System>) -> Result<Dump, DumpError> {
+    let cant = |e: std::io::Error| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false };
+    let gdi = std::fs::read(path).map_err(cant)?;
+    let tracks = images::gdi_tracks(&images::latin1(&gdi));
+    let Some(first) = images::gdi_first_data(&tracks) else { return dump_error("the gdi names no data track") };
+    if first.contains(['/', '\\']) || first.is_empty() {
+        return dump_error("the gdi's track isn't beside it");
+    }
+    let track = path.parent().unwrap_or(Path::new("")).join(first);
+    let sha1 = sha1_file(&track).map_err(cant)?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok(Dump { name, data: gdi, sha1, system: want, files: None, disks: None })
 }
 
 /// A game on several disks or sides: an .m3u playlist naming their files, one a line (relative

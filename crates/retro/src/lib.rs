@@ -13,6 +13,7 @@ mod clock;
 mod controls;
 mod core;
 mod ffi;
+mod gl;
 mod host;
 pub mod spill;
 pub mod sys;

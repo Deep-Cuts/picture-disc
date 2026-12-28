@@ -557,6 +557,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         },
         clock: moment,
         devices,
+        hardware: system.hardware,
     };
     let mut core = Core::new(&job.core, setup)?;
     if system.memory_maps {

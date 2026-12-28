@@ -95,6 +95,9 @@ pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BT
         };
         let src = std::path::absolute(&src).unwrap_or(src);
         let target = here.join(dir_name);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(Failure::io)?;
+        }
         if target.symlink_metadata().is_err() {
             std::os::unix::fs::symlink(&src, &target).map_err(Failure::io)?;
         }

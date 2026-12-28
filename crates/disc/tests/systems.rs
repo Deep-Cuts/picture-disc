@@ -41,7 +41,7 @@ fn test_each_extension_names_one_system() {
         for e in s.extensions {
             assert!(e.starts_with('.') && *e == e.to_lowercase(), "{e}");
             let before = seen.insert(e, s.id);
-            let shared_disc = s.disc && matches!(*e, ".cue" | ".chd");
+            let shared_disc = s.disc && matches!(*e, ".cue" | ".chd" | ".iso");
             let shared_bin = *e == ".bin" && matches!(s.id, "megaduck" | "channelf" | "videopac" | "intv");
             let shared_pce = *e == ".pce" && s.id == "sgx";
             let shared_msx = matches!(s.id, "msx" | "msx2" | "msx2p" | "msxtr") && matches!(*e, ".rom" | ".dsk");

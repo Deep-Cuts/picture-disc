@@ -39,7 +39,7 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("l", &["k:1"]),
 ];
 
-static ALL: [System; 57] = [
+static ALL: [System; 58] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1528,6 +1528,37 @@ static ALL: [System; 57] = [
         bios: &[("mame/bios/samcoupe.zip", &["samcoupe.zip"])],
         ..BASE
     },
+    System {
+        id: "dc",
+        name: "Dreamcast",
+        core: "flycast",
+        extensions: &[".gdi", ".cdi", ".chd", ".cue"],
+        options: &[
+            ("flycast_threaded_rendering", "disabled"),
+            ("flycast_internal_resolution", "640x480"),
+            ("flycast_hle_bios", "disabled"),
+            ("flycast_auto_skip_frame", "disabled"),
+        ],
+        lists: &["Sega - Dreamcast"],
+        seconds: 90.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        sides: true,
+        disc: true,
+        fullpath: true,
+        hardware: true,
+        confirm_button: "a",
+        alt_buttons: &["b"],
+        no_select: true,
+        aspect: true,
+        // llvmpipe draws every frame on the CPU: a short search, and hours of allowance.
+        search_seconds: 3000.0,
+        search_frames: 12_000,
+        memory_mb: 6144,
+        bios: &[("dc/dc_boot.bin", &["dc_boot.bin"]), ("dc/dc_flash.bin", &["dc_flash.bin"])],
+        ..BASE
+    },
 ];
 
 /// Every system, by id, in their order here.
@@ -1561,7 +1592,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 21] = [
+pub const LINER_NOTES: [(&str, &str); 22] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -1583,6 +1614,7 @@ pub const LINER_NOTES: [(&str, &str); 21] = [
     ("sv", "supervision"),
     ("bsx", "satellaview"),
     ("cdtv", "amigacdtv"),
+    ("dc", "dreamcast"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
