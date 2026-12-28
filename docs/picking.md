@@ -93,6 +93,9 @@ What the code does, and where it differs from the plan in design.md section 7:
   lives, so `verdicts replay` (in `make check`) judges the saved
   facts again. `duplicate` depends on the takes around it and isn't
   replayed.
+- **A screen of one colour inside its border is no title** (2026-12-28): a sixteenth in
+  from each edge is ignored. 64DD's Dezaemon DD ranked two such screens above its title, and
+  17 of 31,005 reports had one as their first title, all of them junk.
 
 What it kept on the test ROMs (2026-12-15, pinned cores, looked at by eye;
 `crates/disc/tests/pick.rs` holds every take and reject with its id):

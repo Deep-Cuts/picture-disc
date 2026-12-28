@@ -500,3 +500,13 @@ fn vector_rules_spare_sparse_lines_and_reject_solid_blank() {
     assert!(raster_mid.reasons.contains(&"fade"));
     assert!(!raster_mid.facts.contains_key("vector"));
 }
+
+#[test]
+fn a_flat_screen_inside_its_border_is_no_title() {
+    // 64DD Dezaemon DD: plain grey between black side bars, 94% one colour, ranked over the title.
+    let mut sig: Vec<u32> = (0..32 * 24).map(|i| u32::from((2..30).contains(&(i % 32)))).collect();
+    assert!(framed_flat(&sig, 32));
+    sig[12 * 32 + 16] = 7;
+    assert!(!framed_flat(&sig, 32));
+    assert_eq!(title(serde_json::json!({"bg": 0.94, "colours": 5, "flat": true})), ["blank"]);
+}

@@ -172,6 +172,20 @@ pub fn empty(bg: f64, colours: usize, limit: f64) -> bool {
     bg >= limit && colours < SPARSE
 }
 
+/// Whether everything inside a margin of a sixteenth is one colour, in a signature `width`
+/// cells across: a blank screen whose border or side bars kept it under BLANK_TITLE, or one
+/// with only a score in its margins (17 first titles in the live folder, 2026-12-28).
+pub fn framed_flat(sig: &[u32], width: usize) -> bool {
+    let height = sig.len().checked_div(width).unwrap_or(0);
+    let (mx, my) = ((width / 16).max(1), (height / 16).max(1));
+    if width <= 2 * mx || height <= 2 * my {
+        return false;
+    }
+    let mut inner = sig.chunks_exact(width).skip(my).take(height - 2 * my).flat_map(|r| &r[mx..width - mx]);
+    let first = inner.next();
+    inner.all(|c| Some(c) == first)
+}
+
 /// Share of signature cells that differ (1.0 when the sizes don't match).
 pub fn differ(a: &[u32], b: &[u32]) -> f64 {
     if a.len() != b.len() || a.is_empty() {
@@ -608,7 +622,10 @@ pub fn judge<F: Fields + ?Sized>(facts: &F, kind: &str, screens: &[(String, Stri
             if bg >= 1.0 || num(facts, "colours").unwrap_or(0.0) < 2.0 {
                 out.push("blank");
             }
-        } else if bg >= BLANK_TITLE_SPARSE || (bg >= BLANK_TITLE && num(facts, "colours").unwrap_or(0.0) < SPARSE_TITLE as f64) {
+        } else if truthy(facts.field("flat"))
+            || bg >= BLANK_TITLE_SPARSE
+            || (bg >= BLANK_TITLE && num(facts, "colours").unwrap_or(0.0) < SPARSE_TITLE as f64)
+        {
             out.push("blank");
         }
     } else {

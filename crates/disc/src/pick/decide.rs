@@ -448,6 +448,9 @@ impl<'a> Walk<'a> {
             facts.insert("detail".into(), float(s.detail));
             facts.insert("colours".into(), s.colours.into());
             facts.insert("diff".into(), float(s.diff));
+            if oracle.sig_width().is_some_and(|w| takes::framed_flat(&s.sig, w)) {
+                facts.insert("flat".into(), true.into());
+            }
             if oracle.vector() {
                 facts.insert("vector".into(), true.into());
             }
