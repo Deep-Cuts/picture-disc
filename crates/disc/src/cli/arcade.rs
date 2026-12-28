@@ -14,6 +14,9 @@ pub(super) enum ArcadeCmd {
         /// folders of sets, one a game
         #[arg(required = true, value_name = "FOLDER")]
         folders: Vec<PathBuf>,
+        /// folders built after the others, which they leave byte for byte as without these
+        #[arg(long, value_name = "DIR")]
+        then: Vec<PathBuf>,
         /// more folders to take ROMs from: BIOS and device sets
         #[arg(long, value_name = "DIR")]
         roms: Vec<PathBuf>,
@@ -30,14 +33,14 @@ pub(super) enum ArcadeCmd {
 }
 
 pub(super) fn arcade(c: ArcadeCmd) -> i32 {
-    let ArcadeCmd::Sets { folders, roms, out, work, only } = c;
-    sets(&folders, &roms, &out, work.as_deref(), &only)
+    let ArcadeCmd::Sets { folders, then, roms, out, work, only } = c;
+    sets(&folders, &then, &roms, &out, work.as_deref(), &only)
 }
 
-fn sets(folders: &[PathBuf], roms: &[PathBuf], out: &Path, work: Option<&Path>, only: &[String]) -> i32 {
+fn sets(folders: &[PathBuf], then: &[PathBuf], roms: &[PathBuf], out: &Path, work: Option<&Path>, only: &[String]) -> i32 {
     let work = work_folder(work);
     let made = crate::arcade::list(&work).and_then(|all| {
-        let plan = crate::arcade::Plan { sets: folders, roms, out, only, skip_neogeo: true };
+        let plan = crate::arcade::Plan { sets: folders, then, roms, out, only, skip_neogeo: true };
         let made = crate::arcade::build(&all, &plan).map_err(|e| format!("error: {e}"))?;
         for driver in crate::arcade::unbuilt_drivers(&all, &made) {
             eprintln!("warning: the pinned core lacks src/mame/{driver}: add it to cores/patches/mame and repin");

@@ -11,10 +11,11 @@ showed.
   (mame2003, mame2003-plus, FinalBurn Neo for the `fba` folder) forbid it, so none is pinned here
   (design section 5).
 - **Built for the drivers in the library only** (`SOURCES=`, the list a patch adds,
-  `cores/patches/mame/`): 650 of MAME's 3,349 driver files, 175 MB instead of a full build. A set
+  `cores/patches/mame/`): 901 of MAME's 3,349 driver files, not a full build. A set
   of a driver outside the list is not found by the core: `arcade sets` warns of one, and its source
   file is added to the list and the core repinned.
-- **The library's sets are MAME 0.78's**, and current MAME asks for its own. `picture-disc arcade
+- **The library's sets are of older MAMEs** (0.78 in `mame-libretro`, 0.270 in `mame`, the MAME
+  Champion Collection), and current MAME asks for its own. `picture-disc arcade
   sets` rebuilds each one from the same ROMs:
   - What a set holds comes from the release's own `-listxml` (`mame0289lx.zip`, pinned by
     sha256), every ROM found by CRC-32 and size in any zip of the folders named, and checked
@@ -29,12 +30,23 @@ showed.
     MAME for the record and never read, and most were dumped after 0.78. A set short only of those
     is built with zeros in their place; `arcade-sets.tsv` counts them. Nothing else is ever made
     up: a PROM, a microcontroller or an EEPROM's factory contents missing means no set.
+  - **Disk images (CHDs)** lie in a folder of the set's name beside its zip, in the old folders
+    and the new. Each is found by the SHA-1 in its header, else by its name in the set's, the
+    machine's or its parent's folder (a version 3 CHD's SHA-1 is of its data alone, and MAME runs a
+    disk dumped again since with a warning). They are too big to copy: the built set gets
+    `<machine>/<disk>.chd` links beside its zip, the capture links that folder beside the zip it
+    loads, and the zip holds `disks.sha1`, so games whose ROMs are all their board's don't build
+    the same zip.
+  - **A later library is added with `--then`**, never as one more folder: its sets, and those the
+    folders before it left short, are built with every folder's ROMs, and what was built before
+    stays byte for byte the same dump. Given together, a sharper set would replace 274 dumps that
+    already had pictures and formulas.
   - The converted sets are never kept: a place builds them into its checkout for a chunk and
     removes them after (`scripts/library-run`).
 - **It also writes** into the work folder: `games/arcade.tsv` (a game is a parent and its
   versions, for `batch --by-game`), `rotate.tsv` for vertical games (the frames stay as the board
   drew them, as the other turned systems do), `reasons.tsv` for each set not built
-  (`missing-roms`, `missing-media` for a CHD the library has not got, `not-a-game` for BIOS sets,
+  (`missing-roms`, `missing-media` for a CHD no folder has, `not-a-game` for BIOS sets,
   mechanical machines and gambling boards) and `arcade-sets.tsv`, a line for every library set.
 - **Neo Geo sets are the neogeo system's** ([neogeo.md](neogeo.md)): skipped here.
 - **A coin before each Start** (`System.coin`): the rules' own Starts press Select, MAME's coin,
@@ -50,7 +62,7 @@ showed.
 
 ```
 picture-disc cores build mame                      # about 25 minutes; python3 too
-picture-disc arcade sets $LIB/mame-libretro $LIB/fba \
+picture-disc arcade sets $LIB/mame-libretro $LIB/fba --then $LIB/mame \
   --roms $BIOS/bios-retrobios --roms $LIB/neogeo --out sets
 picture-disc batch sets --system arcade --by-game
 ```

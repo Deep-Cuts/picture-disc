@@ -607,6 +607,14 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         } else {
             std::fs::write(&p, &dump.data).map_err(Failure::io)?;
         }
+        // An arcade set's disk images lie in a folder of its name beside it (arcade.rs), which
+        // MAME looks for beside the set it loads.
+        let disks = job.rom.with_extension("");
+        if system.whole_zip && disks.is_dir() {
+            let link = p.with_extension("");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(std::fs::canonicalize(&disks).map_err(Failure::io)?, link).map_err(Failure::io)?;
+        }
         fullpath = Some(p);
     } else if let Some(z) = &zipped {
         dump.data = dos::dosz(z).map_err(Failure::io)?;

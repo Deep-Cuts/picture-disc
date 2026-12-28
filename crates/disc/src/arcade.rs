@@ -6,9 +6,13 @@
 //! ROMs each needs. One zip holds everything: the game's ROMs, its BIOS's and its devices',
 //! since MAME looks for a device's ROMs in the game's own zip too. The zips are stored and
 //! sorted, so one library gives one set the same bytes every time.
+//!
+//! A game's disk images (CHDs) lie in a folder of the set's name beside its zip. They are too big
+//! to copy, so the built set gets a folder of links to them, and its zip a list of their SHA-1s:
+//! games whose ROMs are all their board's would otherwise build the same zip.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{self, BufRead, Cursor};
+use std::io::{self, BufRead, Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use sha1::{Digest, Sha1};
@@ -42,6 +46,13 @@ impl Rom {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Disk {
+    pub name: String,
+    /// The SHA-1 a CHD's header carries.
+    pub sha1: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Machine {
     pub name: String,
@@ -55,7 +66,7 @@ pub struct Machine {
     pub description: String,
     pub roms: Vec<Rom>,
     pub default_bios: String,
-    pub disk: bool,
+    pub disks: Vec<Disk>,
     pub devices: Vec<String>,
     /// MAME's own word on the emulation: good, imperfect or preliminary.
     pub emulation: String,
@@ -149,7 +160,9 @@ pub fn parse(list: impl BufRead) -> io::Result<HashMap<String, Machine>> {
                 cur.default_bios = get("name");
             }
         } else if l.starts_with("<disk ") {
-            cur.disk |= get("status") != "nodump" && get("optional") != "yes";
+            if get("status") != "nodump" && get("optional") != "yes" {
+                cur.disks.push(Disk { name: get("name"), sha1: get("sha1") });
+            }
         } else if l.starts_with("<device_ref ") {
             cur.devices.push(get("name"));
         } else if l.starts_with("<driver ") {
@@ -223,8 +236,8 @@ pub fn needed<'a>(all: &'a HashMap<String, Machine>, m: &'a Machine) -> Vec<(&'a
 /// Where a ROM with these bytes is: a zip and its member.
 type Roms = HashMap<(u32, u64), (PathBuf, zip::Member)>;
 
-/// Every zip under the folders, sorted.
-fn zips(folders: &[PathBuf]) -> Vec<PathBuf> {
+/// Every file of an extension under the folders, sorted folder by folder.
+fn files(folders: &[PathBuf], extension: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for f in folders {
         let mut here = Vec::new();
@@ -236,7 +249,7 @@ fn zips(folders: &[PathBuf]) -> Vec<PathBuf> {
                 if e.file_name().to_string_lossy().starts_with('.') {
                 } else if p.is_dir() {
                     dirs.push(p);
-                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) {
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case(extension)) {
                     here.push(p);
                 }
             }
@@ -245,6 +258,76 @@ fn zips(folders: &[PathBuf]) -> Vec<PathBuf> {
         out.extend(here);
     }
     out
+}
+
+/// The SHA-1 of its contents in a CHD's header, where this MAME's list gives it (versions 4 and
+/// 5; a version 3's is of its data alone).
+fn chd_sha1(header: &[u8]) -> Option<String> {
+    if !header.starts_with(b"MComprHD") {
+        return None;
+    }
+    let at = match u32::from_be_bytes(header.get(12..16)?.try_into().ok()?) {
+        4 => 48,
+        5 => 84,
+        _ => return None,
+    };
+    Some(hex(header.get(at..at + 20)?))
+}
+
+/// The disk images under the folders.
+#[derive(Default)]
+struct Chds {
+    by_sha1: HashMap<String, PathBuf>,
+    /// The folder's name and the file's, without `.chd`.
+    by_name: HashMap<(String, String), PathBuf>,
+}
+
+impl Chds {
+    fn add(&mut self, folders: &[PathBuf]) {
+        for path in files(folders, "chd") {
+            let mut header = Vec::new();
+            if let Err(e) = std::fs::File::open(&path).and_then(|f| f.take(124).read_to_end(&mut header)) {
+                eprintln!("warning: {}: {e}", path.display());
+                continue;
+            }
+            if let Some(sha1) = chd_sha1(&header) {
+                self.by_sha1.entry(sha1).or_insert_with(|| path.clone());
+            }
+            let folder = path.parent().and_then(Path::file_name).map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
+            self.by_name.entry((folder, stem(&path))).or_insert(path);
+        }
+    }
+
+    /// Where each of a machine's disks is, and the names of those no folder has. A disk is the one
+    /// with MAME's SHA-1, else the one of its name in the folder of the library's set, the machine
+    /// or its parent: MAME runs a disk dumped again since, with a warning.
+    fn find<'a>(&'a self, m: &'a Machine, set: &str) -> (Vec<(&'a Disk, &'a Path)>, Vec<String>) {
+        let (mut found, mut missing) = (Vec::new(), Vec::new());
+        for d in &m.disks {
+            let named = || {
+                let folders = [set, m.name.as_str(), m.parent()];
+                folders.iter().find_map(|f| self.by_name.get(&(f.to_string(), d.name.to_lowercase())))
+            };
+            match self.by_sha1.get(&d.sha1).or_else(named) {
+                Some(p) => found.push((d, p.as_path())),
+                None => missing.push(format!("{}.chd", d.name)),
+            }
+        }
+        (found, missing)
+    }
+}
+
+/// Link a set's disks into its folder, under the names MAME asks for.
+fn link_disks(folder: &Path, disks: &[(&Disk, &Path)]) -> io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    for (disk, from) in disks {
+        let to = folder.join(format!("{}.chd", disk.name));
+        match std::fs::remove_file(&to) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => std::os::unix::fs::symlink(std::fs::canonicalize(from)?, &to)?,
+        }
+    }
+    Ok(())
 }
 
 fn stem(p: &Path) -> String {
@@ -294,8 +377,8 @@ fn sibling<'a>(
     family: &HashMap<&str, Vec<&'a str>>,
     m: &Machine,
     crcs: &BTreeSet<u32>,
-    index: &Roms,
     done: &HashSet<String>,
+    buildable: impl Fn(&Machine) -> bool,
 ) -> Option<&'a Machine> {
     family
         .get(m.parent())?
@@ -306,13 +389,13 @@ fn sibling<'a>(
             let shared = s.roms.iter().filter(|r| crcs.contains(&r.crc)).count();
             (2 * shared >= s.roms.len() && shared > 0).then_some((shared, s))
         })
-        .filter(|(_, s)| refused(s, &lacking(all, s, index)).is_none())
+        .filter(|(_, s)| buildable(s))
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.name.cmp(&a.1.name)))
         .map(|(_, s)| s)
 }
 
 /// Why a library set gets no set of this MAME: a reason's code and words, or none.
-fn refused(m: &Machine, missing: &[String]) -> Option<(&'static str, String)> {
+fn refused(m: &Machine, missing: &[String], no_disk: &[String]) -> Option<(&'static str, String)> {
     if m.bios_set {
         Some(("not-a-game", "A BIOS set, not a game.".into()))
     } else if m.device || !m.runnable {
@@ -323,8 +406,9 @@ fn refused(m: &Machine, missing: &[String]) -> Option<(&'static str, String)> {
         Some(("not-a-game", "A gambling board.".into()))
     } else if m.screens == 0 {
         Some(("not-a-game", "The machine has no screen.".into()))
-    } else if m.disk {
-        Some(("missing-media", format!("MAME {VERSION} needs its disk image (CHD), which the library has not got.")))
+    } else if !no_disk.is_empty() {
+        let what = no_disk.join(", ");
+        Some(("missing-media", format!("MAME {VERSION} needs its disk image (CHD), which the library has not got: {what}.")))
     } else if !missing.is_empty() {
         let shown: Vec<&str> = missing.iter().take(4).map(String::as_str).collect();
         let more = missing.len() - shown.len();
@@ -377,6 +461,10 @@ fn sha1_of(data: &[u8]) -> String {
 pub struct Plan<'a> {
     /// Folders whose zips are games to build.
     pub sets: &'a [PathBuf],
+    /// More of them, built afterwards with every folder's ROMs, as is a set the first ones left
+    /// short. What the first folders built stays byte for byte what it was without these, and so
+    /// stays the same dump.
+    pub then: &'a [PathBuf],
     /// More folders to take ROMs from: BIOS and device sets.
     pub roms: &'a [PathBuf],
     /// Where the built sets go.
@@ -389,23 +477,9 @@ pub struct Plan<'a> {
 
 /// Build every set the plan names that this MAME can run.
 pub fn build(all: &HashMap<String, Machine>, plan: &Plan) -> io::Result<Vec<Made>> {
-    let games = zips(plan.sets);
     let mut index: Roms = HashMap::new();
     let mut members: HashMap<PathBuf, BTreeSet<u32>> = HashMap::new();
-    for path in games.iter().cloned().chain(zips(plan.roms)) {
-        let z = match Zip::open(&path) {
-            Ok(z) => z,
-            Err(e) => {
-                eprintln!("warning: {}: {e}", path.display());
-                continue;
-            }
-        };
-        let crcs = members.entry(path.clone()).or_default();
-        for m in z.members.iter().filter(|m| !m.is_dir()) {
-            crcs.insert(m.crc);
-            index.entry((m.crc, m.size)).or_insert_with(|| (path.clone(), m.clone()));
-        }
-    }
+    let mut chds = Chds::default();
     let mut by_crc: HashMap<u32, Vec<&str>> = HashMap::new();
     for m in all.values().filter(|m| !m.device) {
         for c in m.roms.iter().map(|r| r.crc).collect::<BTreeSet<_>>() {
@@ -418,97 +492,133 @@ pub fn build(all: &HashMap<String, Machine>, plan: &Plan) -> io::Result<Vec<Made
     }
     std::fs::create_dir_all(plan.out)?;
     let mut done: HashSet<String> = HashSet::new();
-    let mut out = Vec::new();
+    let mut out: Vec<Made> = Vec::new();
     let none = BTreeSet::new();
     let mut open: Option<(PathBuf, Zip)> = None;
-    for path in &games {
-        let set = stem(path);
-        let crcs = members.get(path).unwrap_or(&none);
-        let found = machine_of(all, &by_crc, &set, crcs);
-        if !plan.only.is_empty() && !plan.only.iter().any(|o| *o == set || found.is_some_and(|m| &m.name == o)) {
-            continue;
-        }
-        let mut made = Made { from: path.clone(), ..Made::default() };
-        let Some(m) = found else {
-            made.from_sha1 = sha1_of(&std::fs::read(path)?);
-            made.code = "missing-roms".into();
-            made.why = format!("MAME {VERSION} has no set holding these ROMs.");
-            out.push(made);
-            continue;
-        };
-        if plan.skip_neogeo && m.source == "snk/neogeo.cpp" {
-            continue;
-        }
-        let mut m = m;
-        let mut missing = lacking(all, m, &index);
-        if !missing.is_empty() {
-            if let Some(s) = sibling(all, &family, m, crcs, &index, &done) {
-                (m, missing) = (s, Vec::new());
+    for (stage, folders) in [plan.sets, plan.then].into_iter().enumerate() {
+        let games = files(folders, "zip");
+        let more = if stage == 0 { plan.roms } else { &[] };
+        chds.add(&[folders, more].concat());
+        for path in games.iter().cloned().chain(files(more, "zip")) {
+            let z = match Zip::open(&path) {
+                Ok(z) => z,
+                Err(e) => {
+                    eprintln!("warning: {}: {e}", path.display());
+                    continue;
+                }
+            };
+            let crcs = members.entry(path.clone()).or_default();
+            for m in z.members.iter().filter(|m| !m.is_dir()) {
+                crcs.insert(m.crc);
+                index.entry((m.crc, m.size)).or_insert_with(|| (path.clone(), m.clone()));
             }
         }
-        // The same game may be in two folders, or under an old and a new name.
-        if !done.insert(m.name.clone()) {
-            continue;
+        // What the folders before these left short is tried again, with these folders' ROMs too.
+        let short = |m: &Made| !folders.is_empty() && m.code.starts_with("missing");
+        let mut todo: Vec<PathBuf> = Vec::new();
+        for m in out.iter().filter(|m| short(m)) {
+            done.remove(&m.machine);
+            todo.push(m.from.clone());
         }
-        made.machine = m.name.clone();
-        made.parent = m.parent().to_string();
-        made.description = m.description.clone();
-        made.emulation = m.emulation.clone();
-        made.rotate = m.rotate;
-        if let Some((code, why)) = refused(m, &missing) {
-            made.from_sha1 = sha1_of(&std::fs::read(path)?);
-            made.code = code.into();
-            made.why = why;
-            out.push(made);
-            continue;
-        }
-        let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut short = Vec::new();
-        for (owner, rom) in needed(all, m) {
-            let data = match index.get(&(rom.crc, rom.size)) {
-                Some((zip_path, member)) => {
-                    if open.as_ref().is_none_or(|(p, _)| p != zip_path) {
-                        open = Some((zip_path.clone(), Zip::open(zip_path)?));
-                    }
-                    let data = open.as_mut().expect("just opened").1.read(member)?;
-                    if !rom.sha1.is_empty() && sha1_of(&data) != rom.sha1 {
-                        short.push(rom.name.clone());
-                        continue;
-                    }
-                    data
-                }
-                None => {
-                    made.filled += 1;
-                    vec![0; rom.size as usize]
-                }
+        out.retain(|m| !short(m));
+        todo.extend(games);
+        for path in &todo {
+            let set = stem(path);
+            let crcs = members.get(path).unwrap_or(&none);
+            let found = machine_of(all, &by_crc, &set, crcs);
+            if !plan.only.is_empty() && !plan.only.iter().any(|o| *o == set || found.is_some_and(|m| &m.name == o)) {
+                continue;
+            }
+            let mut made = Made { from: path.clone(), ..Made::default() };
+            let Some(m) = found else {
+                made.from_sha1 = sha1_of(&std::fs::read(path)?);
+                made.code = "missing-roms".into();
+                made.why = format!("MAME {VERSION} has no set holding these ROMs.");
+                out.push(made);
+                continue;
             };
-            // Two chips of a board may share a name; MAME finds each by its CRC.
-            let name = match files.get(&rom.name) {
-                Some(d) if *d != data => format!("{owner}/{}", rom.name),
-                _ => rom.name.clone(),
-            };
-            files.insert(name, data);
-        }
-        if !short.is_empty() {
-            made.from_sha1 = sha1_of(&std::fs::read(path)?);
-            made.code = "missing-roms".into();
-            made.why = format!("The library's copy of {} isn't MAME {VERSION}'s dump.", short.join(", "));
+            if plan.skip_neogeo && m.source == "snk/neogeo.cpp" {
+                continue;
+            }
+            let mut m = m;
+            let mut missing = lacking(all, m, &index);
+            if !missing.is_empty() || !chds.find(m, &set).1.is_empty() {
+                if let Some(s) =
+                    sibling(all, &family, m, crcs, &done, |s| refused(s, &lacking(all, s, &index), &chds.find(s, &set).1).is_none())
+                {
+                    (m, missing) = (s, Vec::new());
+                }
+            }
+            // The same game may be in two folders, or under an old and a new name.
+            if !done.insert(m.name.clone()) {
+                continue;
+            }
+            made.machine = m.name.clone();
+            made.parent = m.parent().to_string();
+            made.description = m.description.clone();
+            made.emulation = m.emulation.clone();
+            made.rotate = m.rotate;
+            let (disks, no_disk) = chds.find(m, &set);
+            if let Some((code, why)) = refused(m, &missing, &no_disk) {
+                made.from_sha1 = sha1_of(&std::fs::read(path)?);
+                made.code = code.into();
+                made.why = why;
+                out.push(made);
+                continue;
+            }
+            let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+            let mut short = Vec::new();
+            for (owner, rom) in needed(all, m) {
+                let data = match index.get(&(rom.crc, rom.size)) {
+                    Some((zip_path, member)) => {
+                        if open.as_ref().is_none_or(|(p, _)| p != zip_path) {
+                            open = Some((zip_path.clone(), Zip::open(zip_path)?));
+                        }
+                        let data = open.as_mut().expect("just opened").1.read(member)?;
+                        if !rom.sha1.is_empty() && sha1_of(&data) != rom.sha1 {
+                            short.push(rom.name.clone());
+                            continue;
+                        }
+                        data
+                    }
+                    None => {
+                        made.filled += 1;
+                        vec![0; rom.size as usize]
+                    }
+                };
+                // Two chips of a board may share a name; MAME finds each by its CRC.
+                let name = match files.get(&rom.name) {
+                    Some(d) if *d != data => format!("{owner}/{}", rom.name),
+                    _ => rom.name.clone(),
+                };
+                files.insert(name, data);
+            }
+            if !short.is_empty() {
+                made.from_sha1 = sha1_of(&std::fs::read(path)?);
+                made.code = "missing-roms".into();
+                made.why = format!("The library's copy of {} isn't MAME {VERSION}'s dump.", short.join(", "));
+                out.push(made);
+                continue;
+            }
+            if !disks.is_empty() {
+                let list: String = m.disks.iter().map(|d| format!("{}  {}/{}.chd\n", d.sha1, m.name, d.name)).collect();
+                files.insert("disks.sha1".into(), list.into_bytes());
+                link_disks(&plan.out.join(&m.name), &disks)?;
+            }
+            let entries = files
+                .iter()
+                .map(|(name, data)| Entry { name, size: data.len() as u64, pieces: Box::new(std::iter::once(Ok(data.clone()))) })
+                .collect();
+            let mut bytes = Cursor::new(Vec::new());
+            zip::write_stored(entries, &mut bytes)?;
+            let bytes = bytes.into_inner();
+            made.sha1 = sha1_of(&bytes);
+            let to = plan.out.join(format!("{}.zip", m.name));
+            if std::fs::metadata(&to).map_or(true, |s| s.len() != bytes.len() as u64) || std::fs::read(&to)? != bytes {
+                std::fs::write(&to, &bytes)?;
+            }
             out.push(made);
-            continue;
         }
-        let entries = files
-            .iter()
-            .map(|(name, data)| Entry { name, size: data.len() as u64, pieces: Box::new(std::iter::once(Ok(data.clone()))) })
-            .collect();
-        let mut bytes = Cursor::new(Vec::new());
-        zip::write_stored(entries, &mut bytes)?;
-        let bytes = bytes.into_inner();
-        made.sha1 = sha1_of(&bytes);
-        let to = plan.out.join(format!("{}.zip", m.name));
-        if std::fs::metadata(&to).map_or(true, |s| s.len() != bytes.len() as u64) || std::fs::read(&to)? != bytes {
-            std::fs::write(&to, &bytes)?;
-        }
-        out.push(made);
     }
     Ok(out)
 }
@@ -611,5 +721,33 @@ mod tests {
         let names: Vec<&str> = needed(&all, game).iter().map(|(_, r)| r.name.as_str()).collect();
         assert_eq!(names, ["p.bin", "d.pld", "new.bin", "c.bin"]);
         assert!(game.roms[1].logic() && !game.roms[0].logic());
+    }
+
+    #[test]
+    fn a_disk_is_found_by_its_header_sha1_and_an_old_one_by_its_name() {
+        let header = |version: u32, at: usize, byte: u8| {
+            let mut h = vec![0; 124];
+            h[..8].copy_from_slice(b"MComprHD");
+            h[12..16].copy_from_slice(&version.to_be_bytes());
+            h[at..at + 20].fill(byte);
+            h
+        };
+        let root = std::env::temp_dir().join(format!("picture-disc-chd-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::write(root.join("game/renamed.chd"), header(5, 84, 0xab)).unwrap();
+        std::fs::write(root.join("game/old.chd"), header(3, 80, 0xcd)).unwrap();
+        let disk = |name: &str, sha1: &str| Disk { name: name.into(), sha1: sha1.repeat(20) };
+        let m = Machine {
+            name: "clone".into(),
+            cloneof: "game".into(),
+            disks: vec![disk("new", "ab"), disk("old", "ee"), disk("gone", "ff")],
+            ..Machine::default()
+        };
+        let mut chds = Chds::default();
+        chds.add(std::slice::from_ref(&root));
+        let (found, missing) = chds.find(&m, "set");
+        let got: Vec<String> = found.iter().map(|(d, p)| format!("{}={}", d.name, stem(p))).collect();
+        assert_eq!((got, missing), (vec!["new=renamed".to_string(), "old=old".to_string()], vec!["gone.chd".to_string()]));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
