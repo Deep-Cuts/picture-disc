@@ -19,4 +19,13 @@ folder, so nothing here is published until one does.
   (King's Quest VI moves about half as far as the others), so read the cursor off a frame.
 - **No music**: a `scummvm.ini` in the system folder sets `music_driver=null`. With music on,
   King's Quest V and VI never leave their title screens (the engine waits on the song).
+- **Sounds end**: the frontend reports audio as switched off, and the port then skipped its
+  mixer, so no sound ever finished and a game waiting on one hung (Space Quest IV's opening,
+  Backyard Baseball's pitch). The patch mixes every frame. This moved frame timing: the stored
+  scripts still reach the same scenes on the other 20 games, though in four of them (Space Quest
+  V, Legend of Kyrandia 3, Winnie the Pooh, King's Quest V) some takes differ from the published
+  ones by an actor or cursor.
+- **Pointing**: `m:x-40+m:y-40` held 18 frames puts the cursor in the top left corner; then
+  `m:x{X/10}+m:y{Y/10}` held 10 frames puts it on output pixel X,Y, and `m:click` clicks. Title
+  and snap frames are multiples of 6.
 - **Data**: `kyra.dat` and `queen.tbl` from ScummVM's `dists/engine-data`.

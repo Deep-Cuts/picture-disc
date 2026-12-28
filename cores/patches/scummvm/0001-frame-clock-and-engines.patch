@@ -36,7 +36,7 @@ index bc681b60..15a7f97a 100644
 -touche
 -tucker
 diff --git a/backends/platform/libretro/src/libretro-core.cpp b/backends/platform/libretro/src/libretro-core.cpp
-index 5cf037d6..4f97c721 100644
+index 5cf037d6..3614a3a1 100644
 --- a/backends/platform/libretro/src/libretro-core.cpp
 +++ b/backends/platform/libretro/src/libretro-core.cpp
 @@ -40,7 +40,7 @@
@@ -85,6 +85,19 @@ index 5cf037d6..4f97c721 100644
  	if (g_system) {
  		/* Switch to ScummVM thread */
  		retro_switch_to_emu_thread();
+@@ -1311,9 +1316,9 @@ void retro_run(void) {
+ 			return;
+ 		}
+ 
+-		/* Retrieve audio */
+-		if (audio_video_enable & 2)
+-			audio_run();
++		/* Retrieve audio. Picture Disc: whether the frontend listens or not, since the mixer is
++		 * what ends a sound, and games wait for theirs to end. */
++		audio_run();
+ 
+ 		/* Retrieve video */
+ 		if (audio_video_enable & 1) {
 diff --git a/backends/platform/libretro/src/libretro-os-base.cpp b/backends/platform/libretro/src/libretro-os-base.cpp
 index 7d86fa93..b6c6014c 100644
 --- a/backends/platform/libretro/src/libretro-os-base.cpp

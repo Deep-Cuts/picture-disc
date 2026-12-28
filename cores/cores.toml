@@ -559,7 +559,7 @@ licence_file = "COPYING"
 make = ["make", "-C", "backends/platform/libretro", "LITE=1"]
 output = "backends/platform/libretro/scummvm_libretro.so"
 patches = [
-  { file = "scummvm/0001-frame-clock-and-engines.patch", sha256 = "6510e3e5413eeec7204ac1826d2e10fb3c8114927e5349dc3dbe9acc09269b03", changes_frames = true },
+  { file = "scummvm/0001-frame-clock-and-engines.patch", sha256 = "ae6bbe140c702c4e998753b73cdcc369aacd53d75e65543fc0433629dac6eb96", changes_frames = true },
 ]
 note = "The patch makes the engines' time the frontend's frames, not the host's clock, and builds only the engines the library's games need (LITE). The build fetches ScummVM's libretro-deps and libretro-common at the commits dependencies.mk names. No save states: games run from scripts. kyra.dat and queen.tbl (ScummVM's dists/engine-data) via PICTURE_DISC_BIOS. The scummvm system (docs/scummvm.md)."
 
