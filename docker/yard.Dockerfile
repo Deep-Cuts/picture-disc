@@ -24,6 +24,8 @@ ENV RUSTFLAGS="-C target-cpu=x86-64-v3" \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 COPY Cargo.toml Cargo.lock rustfmt.toml ./
 COPY cores/cores.toml cores/
+# The binary also reads this patch's list of arcade sources (arcade.rs).
+COPY cores/patches/mame/0001-arcade-sources.patch cores/patches/mame/
 COPY crates crates
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/build/target \
     cargo build --release --locked --bin picture-disc \
