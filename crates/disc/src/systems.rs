@@ -1226,6 +1226,9 @@ static ALL: [System; 61] = [
         core: "cap32",
         extensions: &[".cpr"],
         options: &[("cap32_model", "6128+"), ("cap32_statusbar", "disabled")],
+        // The Trojan light gun (cap32's Amstrad Lightgun): a script also sets
+        // cap32_lightgun_input to trojan_phazer (docs/gx4000.md).
+        plugs: &[("zapper", (1 << 8) | 4)],
         lists: &["Amstrad - GX4000"],
         seconds: 60.0,
         menus: true,

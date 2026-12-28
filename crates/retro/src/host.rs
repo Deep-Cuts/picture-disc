@@ -320,7 +320,8 @@ pub extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id: c
             (0, _) => i.moved.1,
             _ => 0,
         },
-        DEVICE_LIGHTGUN if port == 1 => match (id, i.aim) {
+        // Either port: FCEUmm reads its Zapper on port 2, cap32 its Trojan gun on port 1.
+        DEVICE_LIGHTGUN if port < 2 => match (id, i.aim) {
             (GUN_TRIGGER, _) => i.trigger as i16,
             (GUN_AWAY, at) => at.is_none() as i16,
             (GUN_X, Some((x, _))) => across(x, h.width),
