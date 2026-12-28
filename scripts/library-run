@@ -51,7 +51,7 @@ LOWPRIO_HERE=1 $lowprio ./picture-disc lists update || exit 1   # names each dum
 
 for sys in "$@"; do
   # The library names some systems' folders its own way.
-  case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; a7800) folder=atari7800 ;; ws) folder=wonderswan ;; wsc) folder=wonderswancolor ;; lynx) folder=atarilynx ;; a5200) folder=atari5200 ;; jaguar) folder=atarijaguar ;; gg) folder=gamegear ;; sms) folder=mastersystem ;; a2600) folder=atari2600 ;; md) folder=megadrive ;; 32x) folder=sega32x ;; sg1000) folder=sg-1000 ;; pcecd) folder=pcenginecd ;; sgx) folder=supergrafx ;; vb) folder=virtualboy ;; intv) folder=intellivision ;; msx2p) folder=msx2+ ;; msxtr) folder=msxturbor ;; *) folder=$sys ;; esac
+  case $sys in zx) folder=zxspectrum ;; dos) folder=pc ;; a7800) folder=atari7800 ;; ws) folder=wonderswan ;; wsc) folder=wonderswancolor ;; lynx) folder=atarilynx ;; a5200) folder=atari5200 ;; jaguar) folder=atarijaguar ;; gg) folder=gamegear ;; sms) folder=mastersystem ;; a2600) folder=atari2600 ;; md) folder=megadrive ;; 32x) folder=sega32x ;; sg1000) folder=sg-1000 ;; pcecd) folder=pcenginecd ;; sgx) folder=supergrafx ;; vb) folder=virtualboy ;; intv) folder=intellivision ;; sv) folder=supervision ;; bsx) folder=satellaview ;; cdtv) folder=amigacdtv ;; msx2p) folder=msx2+ ;; msxtr) folder=msxturbor ;; *) folder=$sys ;; esac
   dir="\$YARD_VOLUME_ROMS/library/$folder" convert=
   # Geolith reads .neo, not the library's MAME sets: lithogen makes them first, in a
   # folder of the place's own checkout (docs/neogeo.md; yard refuses paths outside it).

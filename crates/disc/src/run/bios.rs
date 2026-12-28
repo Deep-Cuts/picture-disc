@@ -71,6 +71,9 @@ pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BT
             return Err(Failure::Core(CoreError(format!("missing BIOS {dest}; set PICTURE_DISC_BIOS"))));
         };
         let target = here.join(dest);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(Failure::io)?;
+        }
         std::fs::copy(&src, &target).map_err(Failure::io)?;
         let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
         hashes.insert((*dest).to_string(), digest);

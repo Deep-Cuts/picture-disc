@@ -152,9 +152,11 @@ nightly builds, a distribution's package. They work, with two catches:
 - Another commit can give other frames. Frames meant for publishing, or for
   checking someone else's, come from cores built at the pins.
 
-Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
-never pinned or built here, and no system uses them. If you add one for
-your own captures, bring your own copy.
+A core that forbids commercial use is pinned only where the owner approved
+it, for capture alone (2026-12-28): `neocd`, `cap32`, `potator`,
+`picodrive` and `snes9x`, each marked `LicenseRef-noncommercial` in
+`cores/cores.toml`. Check that your own use allows them before running
+those systems. Genesis Plus GX is never pinned or built here.
 
 ## Does the build matter?
 

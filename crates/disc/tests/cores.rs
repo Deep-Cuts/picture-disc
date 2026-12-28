@@ -30,6 +30,7 @@ fn test_the_pins_parse() {
                 "GPL-2.0-or-later",
                 "GPL-3.0-only",
                 "GPL-3.0-or-later",
+                "LicenseRef-noncommercial",
                 "MIT",
                 "MPL-2.0",
                 "Zlib"
@@ -88,17 +89,27 @@ fn test_every_system_runs_a_pinned_core() {
             "vecx",
             "o2em",
             "freeintv",
-            "bluemsx"
+            "bluemsx",
+            "neocd",
+            "cap32",
+            "potator",
+            "picodrive",
+            "snes9x"
         ]
     );
 }
 
+// A core that forbids commercial use is pinned only where the owner approved it, for capture,
+// and says so in its licence.
 #[test]
-fn test_no_core_that_forbids_commercial_use() {
-    for name in cores::pins().keys() {
-        for nc in ["snes9x", "genesis_plus_gx", "picodrive", "cap32", "potator", "neocd", "fmsx"] {
-            assert!(!name.contains(nc));
+fn test_noncommercial_cores_are_the_approved_ones_and_say_so() {
+    const APPROVED: [&str; 5] = ["neocd", "cap32", "potator", "picodrive", "snes9x"];
+    for (name, pin) in cores::pins() {
+        for never in ["genesis_plus_gx", "fmsx"] {
+            assert!(!name.contains(never), "{name}");
         }
+        let noncommercial = pin.table["licence"].as_str() == Some("LicenseRef-noncommercial");
+        assert_eq!(noncommercial, APPROVED.contains(&name.as_str()), "{name}");
     }
 }
 
@@ -373,9 +384,8 @@ fn test_a_tuned_core_is_trained_and_gives_the_same_frames() {
 
 #[test]
 fn test_the_command_refuses_a_core_with_no_pin() {
-    let out =
-        Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "snes9x", "--out", "/nonexistent"]).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "fmsx", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("no pin for snes9x; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame, mednafen_supergrafx, pokemini, sameduck, mednafen_vb, freechaf, vecx, o2em, freeintv, bluemsx (and cwsdpmi)"));
+        .contains("no pin for fmsx; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame, mednafen_supergrafx, pokemini, sameduck, mednafen_vb, freechaf, vecx, o2em, freeintv, bluemsx, neocd, cap32, potator, picodrive, snes9x (and cwsdpmi)"));
 }

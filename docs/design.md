@@ -360,12 +360,21 @@ The changes:
 | ZX Spectrum | Fuse | GPL-3.0-only | `17dc553` | 1.5 to 2 s CPU (2026-12-15, homebrew) |
 | C64 | vice_x64sc (carries Commodore's ROMs) | GPL-2.0-or-later | `cd72607` | about 6 s CPU a game with a minute of play (2026-12-15) |
 | DOS | DOSBox Pure | GPL-2.0-or-later | `3436241` (Codeberg, where it moved) | about 17 s CPU, 8 to 65 s for a 90 s walk (2026-12-15, freeware) |
-| SNES, Mega Drive | Snes9x, Genesis Plus GX, PicoDrive | non-commercial | never: bring your own | not measured |
+| SNES, Mega Drive | Genesis Plus GX | non-commercial | never: bring your own | not measured |
+| Neo Geo CD | neocd | non-commercial, capture only | `b1e04c7` | 44 s CPU a game (2026-12-28, docs/neogeocd.md) |
+| GX4000 | cap32 | non-commercial, capture only | `53ad3c3` | see docs/gx4000.md |
+| Supervision | potator | non-commercial (its m6502), capture only | `227c5f6` | 15 s CPU a game (2026-12-28, docs/supervision.md) |
+| Pico | PicoDrive | non-commercial, capture only | `dbdec26` | 41 s CPU a game (2026-12-28, docs/pico.md) |
+| Satellaview | Snes9x | non-commercial, capture only | `af870e0` | see docs/satellaview.md |
+| CDTV | PUAE | GPL-2.0-or-later | `cf9ae8b` | see docs/cdtv.md |
 | Neo Geo | Geolith (sets made `.neo` by lithogen) | BSD-3-Clause | `b165a0d` | 12 to 14 s CPU a game, 74 s when play is searched for (2026-12-23, docs/neogeo.md) |
 | Amiga | PUAE (Kickstart 1.3 and 3.1 supplied) | GPL-2.0-or-later | `cf9ae8b` | about 300 s CPU a game with its search (2026-12-23, docs/amiga.md) |
 | Apple II | AppleWin (carries the Apple II's ROMs) | GPL-2.0-or-later | `21727fe` | about 64 s CPU a game (2026-12-23, docs/apple2.md) |
 | Arcade (MAME 0.78 sets) | MAME 2003, FinalBurn Neo | non-commercial | never | not measured |
 | Sega 32X | jgenesis (a patch adds its libretro core) | GPL-3.0-only | `0c8b052` | see docs/32x.md |
+
+The owner approved the cores marked non-commercial for capture alone on 2026-12-28; nothing
+of them ships, and `crates/disc/tests/cores.rs` lists them.
 
 Decided: **Picture Disc publishes no binaries at all.**
 `picture-disc cores build` clones each GPL core at its pinned commit and builds it
@@ -1077,28 +1086,4 @@ dependencies are in.
 
 ## Sources
 
-- [local-capture.md](https://github.com/Deep-Cuts/liner-notes/blob/main/docs/design/local-capture.md)
-  in Deep-Cuts/liner-notes (2026-12-14): the runner, pickers, measures,
-  cores and their licences, costs, the experiment on four homebrew ROMs, and
-  the snapshot of rime's gaps; its own sources (libretro.h, RetroArch,
-  libretro.py, stable-retro, nanoarch, the core licences, Debian's packages,
-  libretro-thumbnails' guidelines).
-- `dump-backed-catalogue.md` in the same repo: the `dumps` table, discs
-  keyed by their first track, No-Intro's Data Usage License, why computers
-  are untrusted there.
-- `corrections.md` in the same repo: the shared list's file format, issues
-  rather than pull requests, the mirror file, the `picture` correction kind.
-- libretro-database `metadat/no-intro`, `metadat/tosec` and
-  `metadat/homebrew` on GitHub, listed and counted 2026-12-15 (`game (`
-  entries with a sha1): No-Intro C64 3,512, No-Intro Amiga 3,142, TOSEC ZX
-  Spectrum 70,447, TOSEC Apple II 9,227.
-- GitHub releases of pinobatch/libbet v0.08, AntonioND/ucity v1.3,
-  pinobatch/thwaite-nes v0.04 and NovaSquirrel/NovaTheSquirrel v1.0.6a: ROM
-  sizes, and the repositories' licence fields (Zlib, none reported, GPL-3.0,
-  GPL-3.0), 2026-12-15.
-- GitHub's DMCA takedown policy and "About releases", read 2026-12-15 in
-  phase 7: a notice against a whole repository disables it, otherwise the
-  owner gets about one business day to change the named content, and forks
-  are disabled only when the notice names them (this note said forks went
-  too); a release holds up to 1,000 assets, each under 2 GiB, with no limit
-  on its total size or bandwidth.
+See [sources.md](sources.md).

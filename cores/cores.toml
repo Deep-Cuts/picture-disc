@@ -30,9 +30,10 @@
 #                 Not for a core with threads of its own: what it counts depends on
 #                 how they fall, and one pin would give more than one .so
 #
-# Cores that forbid commercial use (Snes9x, Genesis Plus GX, PicoDrive) are
-# never pinned or built here. Bring your own copy, as
-# docs/setup.md says.
+# A core that forbids commercial use (licence LicenseRef-noncommercial) is pinned
+# only where the owner has approved it, for capture: neocd, cap32, potator,
+# picodrive and snes9x (2026-12-28). Genesis Plus GX is never pinned or built
+# here. Bring your own copy, as docs/setup.md says.
 
 [gambatte]
 systems = ["gb", "gbc"]
@@ -311,7 +312,7 @@ output = "libretro/geolith_libretro.so"
 note = "Reads TerraOnion's .neo only: lithogen (BSD-3-Clause, pinned in docker/yard.Dockerfile) makes one from a MAME set (docs/neogeo.md). Requires aes.zip, from a recent MAME set, via PICTURE_DISC_BIOS."
 
 [puae]
-systems = ["amiga"]
+systems = ["amiga", "cdtv"]
 repo = "https://github.com/libretro/libretro-uae"
 commit = "cf9ae8b26fdb9a8c81f49cb4cc2345df9e758c53"
 committed = "2026-12-14"
@@ -461,3 +462,59 @@ licence_file = "license.txt"
 make = ["make"]
 output = "bluemsx_libretro.so"
 note = "Deterministic float-free build (DETERMINISM.md); blueMSX core code is GPL-2.0-or-later/Zlib with V9938.c permitting commercial MSX emulators (license.txt). Requires Machines/ and Databases/ directories in system_dir via PICTURE_DISC_BIOS or YARD_VOLUME_ROMS/bios."
+
+[neocd]
+systems = ["neogeocd"]
+repo = "https://github.com/libretro/neocd_libretro"
+commit = "b1e04c738cb48a1dae0574b8877f6a116d270ca1"
+committed = "2026-10-03"
+licence = "LicenseRef-noncommercial"
+licence_file = "LICENSE.md"
+make = ["make"]
+output = "neocd_libretro.so"
+note = "Non-commercial (its z80 and pre-GPL MAME YM2610), capture only. Requires the CDZ BIOS neocd.bin via PICTURE_DISC_BIOS. The neogeocd system (docs/neogeocd.md)."
+
+[cap32]
+systems = ["gx4000"]
+repo = "https://github.com/libretro/libretro-cap32"
+commit = "53ad3c3757fb8a7db1e77188248414be21ae20a0"
+committed = "2026-12-09"
+licence = "LicenseRef-noncommercial"
+licence_file = "libretro/libretro-core.c"
+make = ["make"]
+output = "cap32_libretro.so"
+note = "The libretro glue forbids commercial use (the terms head its sources), Caprice32 inside is GPL-2.0: capture only. The gx4000 system (docs/gx4000.md)."
+
+[potator]
+systems = ["sv"]
+repo = "https://github.com/libretro/potator"
+commit = "227c5f6f3ce74d32e9002ce24c1420288559a860"
+committed = "2026-06-04"
+licence = "LicenseRef-noncommercial"
+licence_file = "LICENSE"
+make = ["make", "-C", "platform/libretro"]
+output = "platform/libretro/potator_libretro.so"
+note = "The repository's LICENSE is the Unlicense, but its common/m6502 forbids commercial distribution: capture only. The sv system (docs/supervision.md)."
+
+[picodrive]
+systems = ["pico"]
+repo = "https://github.com/libretro/picodrive"
+commit = "dbdec263599e9aed2a845899ee7e2c32ee74ef0c"
+committed = "2026-12-16"
+licence = "LicenseRef-noncommercial"
+licence_file = "COPYING"
+configure = ["git", "submodule", "update", "--init", "--depth", "1"]
+make = ["make", "-f", "Makefile.libretro"]
+output = "picodrive_libretro.so"
+note = "Non-commercial, capture only. The pico system (docs/pico.md)."
+
+[snes9x]
+systems = ["bsx"]
+repo = "https://github.com/libretro/snes9x"
+commit = "af870e0e46e02c64818d02db221040cc06d4aafc"
+committed = "2026-12-13"
+licence = "LicenseRef-noncommercial"
+licence_file = "LICENSE"
+make = ["make", "-C", "libretro"]
+output = "libretro/snes9x_libretro.so"
+note = "Non-commercial, capture only, and only for Satellaview: it starts a .bs memory pack without BS-X.bin. The bsx system (docs/satellaview.md)."

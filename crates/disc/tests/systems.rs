@@ -45,8 +45,9 @@ fn test_each_extension_names_one_system() {
             let shared_bin = *e == ".bin" && matches!(s.id, "megaduck" | "channelf" | "videopac" | "intv");
             let shared_pce = *e == ".pce" && s.id == "sgx";
             let shared_msx = matches!(s.id, "msx" | "msx2" | "msx2p" | "msxtr") && matches!(*e, ".rom" | ".dsk");
+            let shared_md = (*e == ".md" && s.id == "pico") || (*e == ".sfc" && s.id == "bsx");
             assert!(
-                before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx,
+                before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx || shared_md,
                 "{e} in {before:?} and {}",
                 s.id
             );
