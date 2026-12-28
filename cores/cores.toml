@@ -611,3 +611,15 @@ configure = ["sh", "-c", "git submodule update --init --recursive --depth 1 && c
 make = ["cmake", "--build", "build", "--target", "dolphin_libretro"]
 output = "build/dolphin_libretro.so"
 note = "Draws with OpenGL on llvmpipe (crates/retro/src/gl.rs). Reads Data/Sys from dolphin-emu/Sys in a BIOS folder. The gc system (docs/gamecube.md)."
+
+[pcsx2]
+systems = ["ps2"]
+repo = "https://github.com/libretro/ps2"
+commit = "a28c11eaa79e4a25cc7d593d1af1c4c96d698007"
+committed = "2026-12-26"
+licence = "GPL-3.0-only"
+licence_file = "COPYING.GPLv3"
+configure = ["sh", "-c", "git submodule update --init --recursive --depth 1 && cmake -B build -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release"]
+make = ["cmake", "--build", "build", "--target", "pcsx2_libretro"]
+output = "build/bin/pcsx2_libretro.so"
+note = "LRPS2, with its software renderer. Requires a PlayStation 2 BIOS in pcsx2/bios of a BIOS folder. The ps2 system (docs/ps2.md)."

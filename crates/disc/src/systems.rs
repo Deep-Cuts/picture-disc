@@ -41,7 +41,7 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("l", &["k:1"]),
 ];
 
-static ALL: [System; 60] = [
+static ALL: [System; 61] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1622,6 +1622,32 @@ static ALL: [System; 60] = [
         search_frames: 8_000,
         memory_mb: 8192,
         bios_dirs: &["dolphin-emu/Sys"],
+        ..BASE
+    },
+    System {
+        id: "ps2",
+        name: "PlayStation 2",
+        core: "pcsx2",
+        extensions: &[".iso", ".chd", ".cue"],
+        options: &[("pcsx2_renderer", "Software (SW)"), ("pcsx2_upscale_multiplier", "1x (Native)")],
+        lists: &["Sony - PlayStation 2"],
+        seconds: 90.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        disc: true,
+        fullpath: true,
+        hardware: true,
+        // The pad's cross is RetroPad B and its circle A.
+        confirm_button: "b",
+        accept_button: Some("a"),
+        alt_buttons: &["a"],
+        no_select: true,
+        aspect: true,
+        search_seconds: 3000.0,
+        search_frames: 8_000,
+        memory_mb: 8192,
+        bios: &[("pcsx2/bios/ps2.bin", &["ps2-0200a-20040614.bin"])],
         ..BASE
     },
 ];

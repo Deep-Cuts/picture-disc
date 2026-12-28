@@ -138,7 +138,7 @@ fn a_game_is_caught() {
 fn the_image_builds_its_own_stages_at_their_pins() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let image = std::fs::read_to_string(root.join("docker/yard.Dockerfile")).unwrap();
-    for name in ["mame", "flycast", "ppsspp", "dolphin"] {
+    for name in ["mame", "flycast", "ppsspp", "dolphin", "pcsx2"] {
         let var = format!("{}_COMMIT", name.to_uppercase());
         let pin = &disc::cores::pins()[name];
         assert!(image.contains(&format!("ARG {var}={}\n", pin.commit)), "docker/yard.Dockerfile's {var} isn't cores.toml's");

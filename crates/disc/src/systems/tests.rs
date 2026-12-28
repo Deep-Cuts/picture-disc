@@ -6,7 +6,16 @@ fn only_the_heavy_systems_search_for_less() {
         systems().iter().filter(|s| s.search_frames != BASE.search_frames).map(|s| (s.id, s.search_frames)).collect();
     assert_eq!(
         short,
-        [("amiga", 60_000), ("arcade", 60_000), ("gx4000", 60_000), ("cdtv", 60_000), ("dc", 12_000), ("psp", 12_000), ("gc", 8_000)]
+        [
+            ("amiga", 60_000),
+            ("arcade", 60_000),
+            ("gx4000", 60_000),
+            ("cdtv", 60_000),
+            ("dc", 12_000),
+            ("psp", 12_000),
+            ("gc", 8_000),
+            ("ps2", 8_000)
+        ]
     );
 }
 
@@ -36,7 +45,7 @@ fn lookups() {
             "psx", "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade", "sg1000", "fds",
             "pcecd", "sgx", "pokemini", "megaduck", "vb", "channelf", "vectrex", "videopac", "intv", "segacd", "msx", "msx2", "msx2p",
             "msxtr", "neogeocd", "gx4000", "sv", "pico", "bsx", "cdtv", "saturn", "pcfx", "sufami", "n64dd", "scummvm", "samcoupe", "dc",
-            "psp", "gc"
+            "psp", "gc", "ps2"
         ]
     );
 }

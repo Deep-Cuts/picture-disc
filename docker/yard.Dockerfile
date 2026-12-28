@@ -77,12 +77,12 @@ RUN mkdir -p /extras /s && cd /s && git init -q . \
  && git show FETCH_HEAD:dists/engine-data/kyra.dat > /extras/kyra.dat \
  && git show FETCH_HEAD:dists/engine-data/queen.tbl > /extras/queen.tbl
 
-# The 3D cores (docs/dreamcast.md, psp.md, gamecube.md), each in a stage of its own
+# The 3D cores (docs/dreamcast.md, psp.md, gamecube.md, ps2.md), each in a stage of its own
 # that copies nothing from the binary, so only its pin builds it again. cores.toml holds the
 # pins: crates/disc/tests/repo.rs checks these commits against it.
 FROM gcc:16.2.0-trixie AS heavy
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake nasm pkg-config libgl-dev libegl-dev libudev-dev \
+ && apt-get install -y --no-install-recommends cmake nasm pkg-config libevdev-dev libgl-dev libegl-dev libudev-dev \
  && rm -rf /var/lib/apt/lists/*
 
 FROM heavy AS flycast
@@ -121,6 +121,17 @@ RUN git init -q /src \
  && mkdir /built && cp build/dolphin_libretro.so /built/ && cp COPYING /built/dolphin.LICENSE \
  && mkdir -p /support/dolphin-emu && cp -r Data/Sys /support/dolphin-emu/ && cd / && rm -rf /src
 
+FROM heavy AS pcsx2
+ARG PCSX2_COMMIT=a28c11eaa79e4a25cc7d593d1af1c4c96d698007
+RUN git init -q /src \
+ && git -C /src fetch -q --depth 1 https://github.com/libretro/ps2 "$PCSX2_COMMIT" \
+ && git -C /src checkout -q FETCH_HEAD \
+ && cd /src && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+ && git submodule update -q --init --recursive --depth 1 \
+ && cmake -B build -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build build --target pcsx2_libretro -j"$(nproc)" \
+ && mkdir /built && cp build/bin/pcsx2_libretro.so /built/ && cp COPYING.GPLv3 /built/pcsx2.LICENSE && cd / && rm -rf /src
+
 # GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
@@ -143,13 +154,15 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe --skip flycast --skip ppsspp --skip dolphin
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe --skip flycast --skip ppsspp --skip dolphin --skip pcsx2
 COPY --from=flycast /built /built-flycast
 RUN picture-disc cores adopt flycast /built-flycast/flycast_libretro.so --licence /built-flycast/flycast.LICENSE --out /cores --patches /patches && rm -rf /built-flycast
 COPY --from=ppsspp /built /built-ppsspp
 RUN picture-disc cores adopt ppsspp /built-ppsspp/ppsspp_libretro.so --licence /built-ppsspp/ppsspp.LICENSE --out /cores --patches /patches && rm -rf /built-ppsspp
 COPY --from=dolphin /built /built-dolphin
 RUN picture-disc cores adopt dolphin /built-dolphin/dolphin_libretro.so --licence /built-dolphin/dolphin.LICENSE --out /cores --patches /patches && rm -rf /built-dolphin
+COPY --from=pcsx2 /built /built-pcsx2
+RUN picture-disc cores adopt pcsx2 /built-pcsx2/pcsx2_libretro.so --licence /built-pcsx2/pcsx2.LICENSE --out /cores --patches /patches && rm -rf /built-pcsx2
 COPY --from=mame /built /built
 COPY --from=mame-sam /built /built-sam
 RUN picture-disc cores adopt mame /built/mame_libretro.so --licence /built/COPYING --out /cores --patches /patches && rm -rf /built
