@@ -133,6 +133,12 @@ pub unsafe fn start(asked: &HwRenderCallback, width: u32, height: u32) -> Result
     ] {
         libc::setenv(key.as_ptr(), value.as_ptr(), 1);
     }
+    // libglvnd takes a GPU's own EGL first, and the variables above mean nothing to it: name
+    // Mesa's, where a list of vendors has it.
+    let mesa = c"/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    if libc::access(mesa.as_ptr(), libc::R_OK) == 0 {
+        libc::setenv(c"__EGL_VENDOR_LIBRARY_FILENAMES".as_ptr(), mesa.as_ptr(), 1);
+    }
     let egl = library(c"libEGL.so.1")?;
     let get_proc: Proc = entry(egl, c"eglGetProcAddress")?;
     let _ = PROC.set(get_proc as usize);
