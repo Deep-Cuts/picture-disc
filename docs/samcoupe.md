@@ -11,8 +11,9 @@ source and pin), library folder `samcoupe`, `.dsk`, `.mgt` and `.sad` disks.
 - **Starting a disk**: the dump is named in a `.cmd` file (System.command) that types a key to
   clear the start screen, then `BOOT`.
 - **`.sad`**: MAME reads no SAD image, so it is given the same disk as `.mgt`.
-- **Controls**: the pad is the joystick's number keys (6 left, 7 right, 8 down, 9 up, 0 fire),
-  Space, Return and 1.
+- **Keys**: MAME's driver gives the pad nothing to do on a SAM, so the system wires the pad to
+  keys (`System.wiring`): the d-pad to the joystick keys 6 to 9, the cursor keys and QAOP, `a`
+  to 0 and Space, `b` to S, and Start to 1, Return and F1.
 
-Known gap (2026-12-28): a compilation that opens on a "1: ... 2: ..." menu in small print reads
-as blank and gets no pictures; it needs a script that types the number (docs/hand.md).
+Compilations that open on a small "1: ... 2: ..." menu gave no pictures while only Return was
+wired to Start (2026-12-28).

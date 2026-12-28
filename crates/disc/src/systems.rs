@@ -1490,7 +1490,7 @@ static ALL: [System; 61] = [
         seconds: 120.0,
         folders: true,
         fullpath: true,
-        // No save states, so nothing is captured yet (docs/scummvm.md).
+        // No save states: a game's pictures come from its script (docs/scummvm.md).
         boot_state: false,
         stateless: true,
         // With music, King's Quest V and VI wait for ever on their title's song.
@@ -1531,16 +1531,18 @@ static ALL: [System; 61] = [
         memory_mb: 2048,
         // A disk in the drive starts nothing: the first key clears the start screen, BOOT runs it.
         command: "samcoupe -flop1 \"{disk}\" -autoboot_delay 3 -autoboot_command \"\\nboot\\n\"",
-        // The SAM's one joystick port reads as the number keys 6 to 0; a compilation's menu
-        // waits for 1.
+        // The SAM's one joystick port reads as the number keys 6 to 0. Games also read the
+        // cursor keys or QAOP, and a compilation's menu waits for a number, S or F1.
         wiring: &[
-            ("left", &["k:6"]),
-            ("right", &["k:7"]),
-            ("down", &["k:8"]),
-            ("up", &["k:9"]),
+            ("left", &["k:6", "k:left", "k:o"]),
+            ("right", &["k:7", "k:right", "k:p"]),
+            ("down", &["k:8", "k:down", "k:a"]),
+            ("up", &["k:9", "k:up", "k:q"]),
             ("a", &["k:0", "k:space"]),
-            ("start", &["k:return"]),
+            ("b", &["k:s"]),
+            ("start", &["k:1", "k:return", "k:f1"]),
         ],
+        alt_buttons: &["b"],
         bios: &[("mame/bios/samcoupe.zip", &["samcoupe.zip"])],
         ..BASE
     },
