@@ -557,10 +557,16 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     // TEMP for a file of its own there, in either case, so Temple.d64 beside it crashed.
     let there = here.join("content");
     let as_file = core.need_fullpath || system.fullpath;
-    if as_file && !system.disc {
+    if as_file && !system.disc && !system.folders {
         std::fs::create_dir_all(&there).map_err(Failure::io)?;
     }
-    if system.disc {
+    if system.folders {
+        // The core finds the game by any file of its folder.
+        let first = crate::library::folder_files(&job.rom).map_err(Failure::io)?.into_iter().next();
+        let file = first.ok_or_else(|| Failure::Other("ValueError: an empty game folder".into()))?;
+        name = file.to_string_lossy().into_owned();
+        fullpath = Some(file);
+    } else if system.disc {
         name = job.rom.to_string_lossy().into_owned();
         fullpath = Some(job.rom.clone());
     } else if let Some(disks) = dump.disks.as_ref().filter(|_| !system.tapes) {

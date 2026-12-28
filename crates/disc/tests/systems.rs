@@ -46,8 +46,10 @@ fn test_each_extension_names_one_system() {
             let shared_pce = *e == ".pce" && s.id == "sgx";
             let shared_msx = matches!(s.id, "msx" | "msx2" | "msx2p" | "msxtr") && matches!(*e, ".rom" | ".dsk");
             let shared_md = (*e == ".md" && s.id == "pico") || (*e == ".sfc" && s.id == "bsx");
+            // The Sufami Turbo's carts are named as the SNES's, and the SAM's disks as others'.
+            let shared_named = matches!((s.id, *e), ("sufami", ".smc" | ".sfc") | ("samcoupe", ".dsk"));
             assert!(
-                before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx || shared_md,
+                before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx || shared_md || shared_named,
                 "{e} in {before:?} and {}",
                 s.id
             );

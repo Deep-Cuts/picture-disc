@@ -155,8 +155,8 @@ nightly builds, a distribution's package. They work, with two catches:
 A core that forbids commercial use is pinned only where the owner approved
 it, for capture alone (2026-12-28): `neocd`, `cap32`, `potator`,
 `picodrive` and `snes9x`, each marked `LicenseRef-noncommercial` in
-`cores/cores.toml`. Check that your own use allows them before running
-those systems. Genesis Plus GX is never pinned or built here.
+`cores/cores.toml`. `snes9x` also runs the Sufami
+Turbo. Check that your own use allows them before running those systems. Genesis Plus GX is never pinned or built here.
 
 ## Does the build matter?
 

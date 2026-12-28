@@ -105,6 +105,9 @@ fn suffix(name: &str) -> String {
 pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
     let want = system.and_then(systems::get);
     if path.is_dir() {
+        if let Some(w) = want.filter(|w| w.folders) {
+            return read_folder(path, w);
+        }
         if let Some(w) = want.filter(|w| w.id != "dos") {
             return no_game(format!("a folder is a DOS game, not a {} one", w.name));
         }
@@ -220,6 +223,45 @@ pub fn read_disc(path: &Path, want: Option<&'static System>) -> Result<Dump, Dum
     let sha1 = sha1_file(track).map_err(cant)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     Ok(Dump { name, data: cue, sha1, system: want, files: None, disks: None })
+}
+
+/// A game that is a folder of files, run where it lies (System.folders), keyed by the sha1 of a
+/// line a file, `<sha1> <path in the folder>`, in path order. No dump list names one.
+fn read_folder(path: &Path, system: &'static System) -> Result<Dump, DumpError> {
+    let cant = |e: std::io::Error| DumpError { detail: format!("can't read: {}", strerror(&e)), no_game: false };
+    let files = folder_files(path).map_err(cant)?;
+    if files.is_empty() {
+        return no_game("an empty folder");
+    }
+    let mut manifest = String::new();
+    for f in &files {
+        let inside = f.strip_prefix(path).unwrap_or(f).to_string_lossy();
+        manifest.push_str(&format!("{} {inside}\n", sha1_file(f).map_err(cant)?));
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok(Dump { name, data: Vec::new(), sha1: sha1(manifest.as_bytes()), system: Some(system), files: None, disks: None })
+}
+
+/// Every file under a folder, in path order; hidden ones and links to folders left out.
+pub fn folder_files(folder: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut out = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir)? {
+            let e = e?;
+            let p = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if p.is_file() {
+                out.push(p);
+            } else if p.is_dir() && !p.is_symlink() {
+                stack.push(p);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// A game on several disks or sides: an .m3u playlist naming their files, one a line (relative
@@ -464,6 +506,13 @@ fn file_names(folder: &Path) -> Vec<String> {
 /// is a CD or disk image on its own and a cue sheet with its tracks; a file a cue sheet in
 /// its folder names is a track of that disc, never given on its own.
 pub fn files(folder: &Path, system: Option<&str>) -> Vec<std::path::PathBuf> {
+    if system.and_then(systems::get).is_some_and(|s| s.folders) {
+        let mut games: Vec<std::path::PathBuf> =
+            std::fs::read_dir(folder).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        games.retain(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.') || n == "images"));
+        games.sort();
+        return games;
+    }
     let mut exts: Vec<String> = match system.and_then(systems::get) {
         Some(s) => s.extensions.iter().map(|e| e.to_string()).collect(),
         None => systems::extensions().into_iter().map(String::from).collect(),

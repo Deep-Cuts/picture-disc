@@ -1,0 +1,174 @@
+diff --git a/backends/platform/libretro/lite_engines.list b/backends/platform/libretro/lite_engines.list
+index bc681b60..15a7f97a 100644
+--- a/backends/platform/libretro/lite_engines.list
++++ b/backends/platform/libretro/lite_engines.list
+@@ -1,32 +1,11 @@
+ agi
+ agos
+ agos2
+-cine
+-cruise
+-draci
+-drascula
+-eob
+-gob
+ groovie
+ he
+-ihnm
+ kyra
+-lol
+-lure
+ made
+-mortevielle
+-parallaction
+ queen
+-saga
+ sci
+-sci32
+ scumm
+ scumm_7_8
+-sherlock
+-sky
+-sword1
+-sword2
+-teenagent
+-tinsel
+-touche
+-tucker
+diff --git a/backends/platform/libretro/src/libretro-core.cpp b/backends/platform/libretro/src/libretro-core.cpp
+index 5cf037d6..4f97c721 100644
+--- a/backends/platform/libretro/src/libretro-core.cpp
++++ b/backends/platform/libretro/src/libretro-core.cpp
+@@ -40,7 +40,7 @@
+ #include <libgen.h>
+ #endif
+ 
+-#include <features/features_cpu.h> // cpu_features_get_time_usec()
++#include <features/features_cpu.h> // pd_time_usec()
+ #include <retro_atomic.h>
+ #include <retro_miscellaneous.h> // PATH_MAX_LENGTH
+ 
+@@ -59,6 +59,8 @@
+ #include "backends/platform/libretro/include/libretro-threads.h"
+ #include "backends/platform/libretro/include/libretro-core-options.h"
+ #include "backends/platform/libretro/include/libretro-os.h"
++uint64 pd_time_usec();
++void pd_frame(uint64 at_us);
+ #include "backends/platform/libretro/include/libretro-fs.h"
+ #include "backends/platform/libretro/include/libretro-mapper.h"
+ 
+@@ -236,7 +238,7 @@ static void log_scummvm_exit_code(void) {
+ 
+ static void audio_buffer_init(uint16 sample_rate, uint16 frame_rate) {
+ 	audio_samples_accumulator = 0.0f;
+-	audio_last_time_usec      = cpu_features_get_time_usec();
++	audio_last_time_usec      = pd_time_usec();
+ 	audio_samples_per_frame   = (float)sample_rate / (float)frame_rate;
+ 	uint32 audio_sample_buffer_size  = ((uint32)retro_setting_get_audio_samples_buffer_size()) * 2 * sizeof(int16);
+ 	audio_sample_buffer       = audio_sample_buffer ? (int16 *)realloc(audio_sample_buffer, audio_sample_buffer_size) : (int16 *)malloc(audio_sample_buffer_size);
+@@ -257,7 +259,7 @@ static void audio_run(void) {
+ 	 * batch, so output stays at sample_rate even when the frontend runs retro_run()
+ 	 * above or below frame_rate (a slow frontend would otherwise underrun the audio
+ 	 * buffer). Video stays frame-locked. */
+-	retro_time_t now_usec = cpu_features_get_time_usec();
++	retro_time_t now_usec = pd_time_usec();
+ 	float samples_target = (float)sample_rate * (float)(now_usec - audio_last_time_usec) / 1000000.0f;
+ 	audio_last_time_usec = now_usec;
+ 
+@@ -1302,6 +1304,9 @@ void retro_run(void) {
+ 		/* If this flag is not supported, the core assumes that the frontend will not skip any steps, as per API contract */
+ 		audio_video_enable = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+ 
++	static uint64 pd_frames = 0;
++	pd_frame((uint64)((double)++pd_frames * 1000000.0 / (frame_rate > 0 ? frame_rate : 60.0)));
++
+ 	if (g_system) {
+ 		/* Switch to ScummVM thread */
+ 		retro_switch_to_emu_thread();
+diff --git a/backends/platform/libretro/src/libretro-os-base.cpp b/backends/platform/libretro/src/libretro-os-base.cpp
+index 7d86fa93..b6c6014c 100644
+--- a/backends/platform/libretro/src/libretro-os-base.cpp
++++ b/backends/platform/libretro/src/libretro-os-base.cpp
+@@ -36,6 +36,8 @@
+ #include "backends/platform/libretro/include/libretro-core.h"
+ #include "backends/platform/libretro/include/libretro-timer.h"
+ #include "backends/platform/libretro/include/libretro-os.h"
++uint64 pd_time_usec();
++void pd_frame(uint64 at_us);
+ #include "backends/platform/libretro/include/libretro-graphics-surface.h"
+ #ifdef USE_OPENGL
+ #include "backends/platform/libretro/include/libretro-graphics-opengl.h"
+@@ -50,7 +52,7 @@ OSystem_libretro::OSystem_libretro() : _mouseX(0), _mouseY(0), _mouseXAcc(0.0),
+ 
+ 	memset(_mouseButtons, 0, sizeof(_mouseButtons));
+ 
+-	_startTime = (uint32)(cpu_features_get_time_usec() / 1000);
++	_startTime = (uint32)(pd_time_usec() / 1000);
+ }
+ 
+ OSystem_libretro::~OSystem_libretro() {
+diff --git a/backends/platform/libretro/src/libretro-os-events.cpp b/backends/platform/libretro/src/libretro-os-events.cpp
+index 11cc9de9..db3e7027 100644
+--- a/backends/platform/libretro/src/libretro-os-events.cpp
++++ b/backends/platform/libretro/src/libretro-os-events.cpp
+@@ -41,8 +41,28 @@ bool OSystem_libretro::pollEvent(Common::Event &event) {
+ 	return false;
+ }
+ 
++/* Picture Disc: the host's clock never decides anything. Time is the frontend's frames
++ * (retro_run calls pd_frame) plus what the engine sleeps, so a run is the same every time.
++ * An engine that only polls the time moves it on a millisecond every 2000 polls. */
++static uint64 pd_now_us = 1000000;
++static uint32 pd_polls = 0;
++
++uint64 pd_time_usec() {
++	return pd_now_us;
++}
++
++void pd_frame(uint64 at_us) {
++	if (pd_now_us < at_us + 1000000)
++		pd_now_us = at_us + 1000000;
++	pd_polls = 0;
++}
++
+ uint32 OSystem_libretro::getMillis(bool skipRecord) {
+-	return (uint32)(cpu_features_get_time_usec() / 1000) - _startTime;
++	if (++pd_polls >= 2000) {
++		pd_polls = 0;
++		pd_now_us += 1000;
++	}
++	return (uint32)(pd_now_us / 1000) - _startTime;
+ }
+ 
+ void OSystem_libretro::delayMillis(uint msecs) {
+@@ -51,7 +71,7 @@ void OSystem_libretro::delayMillis(uint msecs) {
+ 
+ 	while (elapsed_time < msecs) {
+ 		if (!((LibretroTimerManager *)_timerManager)->checkThread(THREAD_SWITCH_DELAY))
+-			usleep(1000);
++			pd_now_us += 1000;
+ 		elapsed_time = getMillis() - start_time;
+ 	}
+ 
+diff --git a/backends/platform/libretro/src/libretro-os-utils.cpp b/backends/platform/libretro/src/libretro-os-utils.cpp
+index bbcc300e..2e0334d6 100644
+--- a/backends/platform/libretro/src/libretro-os-utils.cpp
++++ b/backends/platform/libretro/src/libretro-os-utils.cpp
+@@ -29,6 +29,8 @@
+ #include "backends/platform/libretro/include/libretro-defs.h"
+ #include "backends/platform/libretro/include/libretro-core.h"
+ #include "backends/platform/libretro/include/libretro-os.h"
++uint64 pd_time_usec();
++void pd_frame(uint64 at_us);
+ #include "backends/platform/libretro/include/libretro-options-widget.h"
+ #include "backends/platform/libretro/include/libretro-fs.h"
+ 
+@@ -37,7 +39,7 @@
+ #endif
+ 
+ void OSystem_libretro::getTimeAndDate(TimeDate &t, bool skipRecord) const {
+-	uint32 curTime = (uint32)(cpu_features_get_time_usec() / 1000000);
++	uint32 curTime = (uint32)(pd_time_usec() / 1000000);
+ 
+ #define YEAR0 1900
+ #define EPOCH_YR 1970

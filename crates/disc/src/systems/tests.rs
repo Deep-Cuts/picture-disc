@@ -32,7 +32,7 @@ fn lookups() {
             "gb", "gbc", "nes", "c64", "zx", "dos", "a7800", "ngpc", "ngp", "pcengine", "ws", "wsc", "lynx", "a5200", "jaguar", "gg",
             "psx", "coleco", "sms", "a2600", "md", "32x", "snes", "gba", "n64", "neogeo", "amiga", "apple2", "arcade", "sg1000", "fds",
             "pcecd", "sgx", "pokemini", "megaduck", "vb", "channelf", "vectrex", "videopac", "intv", "segacd", "msx", "msx2", "msx2p",
-            "msxtr", "neogeocd", "gx4000", "sv", "pico", "bsx", "cdtv"
+            "msxtr", "neogeocd", "gx4000", "sv", "pico", "bsx", "cdtv", "saturn", "pcfx", "sufami", "n64dd", "scummvm", "samcoupe"
         ]
     );
 }

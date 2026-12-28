@@ -286,7 +286,7 @@ make = ["cmake", "--build", "build"]
 output = "build/mgba_libretro.so"
 
 [parallel_n64]
-systems = ["n64"]
+systems = ["n64", "n64dd"]
 repo = "https://github.com/libretro/parallel-n64"
 commit = "76a8ef65f389181a9388b6f92cc4459410a8f50c"
 committed = "2026-12-23"
@@ -509,7 +509,7 @@ output = "picodrive_libretro.so"
 note = "Non-commercial, capture only. The pico system (docs/pico.md)."
 
 [snes9x]
-systems = ["bsx"]
+systems = ["bsx", "sufami"]
 repo = "https://github.com/libretro/snes9x"
 commit = "af870e0e46e02c64818d02db221040cc06d4aafc"
 committed = "2026-12-13"
@@ -517,4 +517,51 @@ licence = "LicenseRef-noncommercial"
 licence_file = "LICENSE"
 make = ["make", "-C", "libretro"]
 output = "libretro/snes9x_libretro.so"
-note = "Non-commercial, capture only, and only for Satellaview: it starts a .bs memory pack without BS-X.bin. The bsx system (docs/satellaview.md)."
+note = "Non-commercial, capture only, and only for Satellaview (it starts a .bs memory pack without BS-X.bin, docs/satellaview.md) and the Sufami Turbo (supafaust has none; STBIOS.bin via PICTURE_DISC_BIOS, docs/sufami.md)."
+
+[mednafen_saturn]
+systems = ["saturn"]
+repo = "https://github.com/libretro/beetle-saturn-libretro"
+commit = "863e8760cc0a5017419b693821b18b1279f52272"
+committed = "2026-12-24"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make"]
+output = "mednafen_saturn_libretro.so"
+note = "Requires sega_101.bin (Japan) and mpr-17933.bin (US and Europe), or RetroBIOS's saturn_bios_J.bin and saturn_bios_U.bin, via PICTURE_DISC_BIOS. The saturn system (docs/saturn.md)."
+
+[mednafen_pcfx]
+systems = ["pcfx"]
+repo = "https://github.com/libretro/beetle-pcfx-libretro"
+commit = "c1650bad5fbdcc3c3ccd45e29e3983e1ccf16cff"
+committed = "2026-09-04"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["make"]
+output = "mednafen_pcfx_libretro.so"
+note = "Requires pcfx.rom (RetroBIOS PCFX_bios.bin) via PICTURE_DISC_BIOS. The pcfx system (docs/pcfx.md)."
+
+[scummvm]
+systems = ["scummvm"]
+repo = "https://github.com/libretro/scummvm"
+commit = "9ca99835452ed8a1c2ef22d6e30a4795e5417877"
+committed = "2026-12-09"
+licence = "GPL-3.0-or-later"
+licence_file = "COPYING"
+make = ["make", "-C", "backends/platform/libretro", "LITE=1"]
+output = "backends/platform/libretro/scummvm_libretro.so"
+patches = [
+  { file = "scummvm/0001-frame-clock-and-engines.patch", sha256 = "6510e3e5413eeec7204ac1826d2e10fb3c8114927e5349dc3dbe9acc09269b03", changes_frames = true },
+]
+note = "The patch makes the engines' time the frontend's frames, not the host's clock, and builds only the engines the library's games need (LITE). The build fetches ScummVM's libretro-deps and libretro-common at the commits dependencies.mk names. No save states: games run from scripts. kyra.dat and queen.tbl (ScummVM's dists/engine-data) via PICTURE_DISC_BIOS. The scummvm system (docs/scummvm.md)."
+
+[mame_samcoupe]
+systems = ["samcoupe"]
+repo = "https://github.com/libretro/mame"
+commit = "cc989eb6a2682f4f49ed968cfe24176714c933bf"
+committed = "2026-12-18"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["sh", "-c", "make -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoupe.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\" && cp mame_libretro.so mame_samcoupe_libretro.so", "make"]
+output = "mame_samcoupe_libretro.so"
+note = "MAME's SAM Coupe driver alone, the arcade core's source at the same pin (libretro-simcoupe is a stub). Requires samcoupe.zip holding rom31.z5 (SimCoupe's samcoupe.rom, byte for byte) via PICTURE_DISC_BIOS. The samcoupe system (docs/samcoupe.md)."

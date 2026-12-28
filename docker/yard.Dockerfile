@@ -48,6 +48,32 @@ RUN git init -q /mame \
  && make -s -f Makefile.libretro SOURCES="$(cat picture-disc-sources.txt)" NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
 
+# MAME's SAM Coupe driver alone (docs/samcoupe.md): a stage of its own for the same reason
+# as the arcade's, at the same pin.
+FROM gcc:16.2.0-trixie AS mame-sam
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+ARG MAME_COMMIT=cc989eb6a2682f4f49ed968cfe24176714c933bf
+RUN git init -q /mame \
+ && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
+ && git -C /mame checkout -q FETCH_HEAD \
+ && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+ && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && make -s -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoupe.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
+ && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
+
+# Files the SAM Coupe and ScummVM systems need that rime's BIOS folders lack: the SAM's ROM
+# from SimCoupe (MAME's rom31.z5 byte for byte) and ScummVM's engine data, both at pins.
+FROM gcc:16.2.0-trixie AS extras
+RUN apt-get update && apt-get install -y --no-install-recommends zip && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /extras /s && cd /s && git init -q . \
+ && git fetch -q --depth 1 https://github.com/simonowen/simcoupe 1f966036543991c05022ce4f95cfbfbb0014b187 \
+ && git show FETCH_HEAD:Resource/samcoupe.rom > rom31.z5 \
+ && echo "c86601633fb61a8c517f7657aad9af4e6870f2ee  rom31.z5" | sha1sum -c - \
+ && zip -q -X /extras/samcoupe.zip rom31.z5 \
+ && git fetch -q --depth 1 --filter=blob:none https://github.com/libretro/scummvm 9ca99835452ed8a1c2ef22d6e30a4795e5417877 \
+ && git show FETCH_HEAD:dists/engine-data/kyra.dat > /extras/kyra.dat \
+ && git show FETCH_HEAD:dists/engine-data/queen.tbl > /extras/queen.tbl
+
 # GCC's own image on the same Debian, whose GCC 14 makes a much slower DOSBox Pure
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
@@ -70,9 +96,11 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe
 COPY --from=mame /built /built
+COPY --from=mame-sam /built /built-sam
 RUN picture-disc cores adopt mame /built/mame_libretro.so --licence /built/COPYING --out /cores --patches /patches && rm -rf /built
+RUN picture-disc cores adopt mame_samcoupe /built-sam/mame_libretro.so --licence /built-sam/COPYING --out /cores --patches /patches && rm -rf /built-sam
 
 FROM debian:trixie-slim
 RUN apt-get update \
@@ -84,7 +112,9 @@ RUN ldconfig
 COPY --from=cores /cores /opt/picture-disc/cores
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY --from=cores /usr/local/bin/lithogen /usr/local/bin/lithogen
+COPY --from=extras /extras /opt/picture-disc/bios
 # The cores, and a work folder relative to the job's directory: run from the
 # repo's root, that is the `work` folder .yard.toml syncs back.
 ENV PICTURE_DISC_CORES=/opt/picture-disc/cores \
+    PICTURE_DISC_BIOS=/opt/picture-disc/bios \
     PICTURE_DISC_WORK=work

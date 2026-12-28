@@ -9,7 +9,8 @@ libretro/vice-libretro, which both `vice_x64sc` and `vice_x64` are built from. A
 **Licence.** Each patch changes a core's source, so it carries that core's
 licence, not this repository's MIT licence: everything under `vice/` is
 GPL-2.0-or-later, as VICE is, under `fuse/` too, as Fuse is, and under
-`jgenesis/` GPL-3.0-only, as jgenesis is. Keeping them
+`jgenesis/` GPL-3.0-only, as jgenesis is, and under
+`scummvm/` GPL-3.0-or-later, as ScummVM is. Keeping them
 here, in the open, is what lets a core built with them be handed on with its
 source.
 
