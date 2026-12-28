@@ -274,6 +274,7 @@ pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
 pub fn builtin_screens(system: &str) -> Vec<(String, String)> {
     match system {
         "cdtv" => parse_screens(include_str!("screens/cdtv.tsv")),
+        "neogeocd" => parse_screens(include_str!("screens/neogeocd.tsv")),
         _ => Vec::new(),
     }
 }

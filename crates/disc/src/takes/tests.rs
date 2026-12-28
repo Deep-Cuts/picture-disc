@@ -390,8 +390,9 @@ fn known_screens() {
     let loose = vec![(format!("{a}~5"), "clock".to_string())];
     assert_eq!(known_screen(&json!({"screen": b}), &loose), Some("clock"));
     // A built-in line that isn't a whole signature would match nothing and say nothing.
-    for (sig, name) in crate::verdicts::builtin_screens("cdtv") {
-        assert_eq!(sig.split('~').next().map(str::len), Some(3 * 192), "{name}");
+    for system in ["cdtv", "neogeocd"] {
+        let built = crate::verdicts::builtin_screens(system);
+        assert!(built.iter().all(|(sig, _)| sig.split('~').next().map(str::len) == Some(3 * 192)), "{system}");
     }
     assert_eq!(judge(&with(snap_value(), json!({"screen": a})), "snap", &screens), ["boot"]);
 }
