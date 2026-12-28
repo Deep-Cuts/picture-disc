@@ -82,7 +82,7 @@ RUN mkdir -p /extras /s && cd /s && git init -q . \
 # pins: crates/disc/tests/repo.rs checks these commits against it.
 FROM gcc:16.2.0-trixie AS heavy
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake nasm pkg-config libevdev-dev libgl-dev libegl-dev libudev-dev \
+ && apt-get install -y --no-install-recommends cmake nasm pkg-config libevdev-dev libgl-dev libegl-dev libudev-dev libxi-dev libxrandr-dev \
  && rm -rf /var/lib/apt/lists/*
 
 FROM heavy AS flycast
