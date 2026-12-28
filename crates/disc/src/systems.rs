@@ -1641,6 +1641,9 @@ static ALL: [System; 61] = [
         search_frames: 8_000,
         memory_mb: 8192,
         bios_dirs: &["dolphin-emu/Sys"],
+        // Dolphin seeds its clock, and so games their dice, from the host's (Soul Calibur II
+        // fought another fight on every replay).
+        clock: "2001-11-18",
         ..BASE
     },
     System {
@@ -1667,6 +1670,7 @@ static ALL: [System; 61] = [
         search_frames: 8_000,
         memory_mb: 8192,
         bios: &[("pcsx2/bios/ps2.bin", &["ps2-0200a-20040614.bin"])],
+        clock: "2000-10-26",
         ..BASE
     },
 ];
