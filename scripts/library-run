@@ -62,7 +62,7 @@ for sys in "$@"; do
   clear=
   if [ "$sys" = arcade ]; then
     r="\$YARD_VOLUME_ROMS"
-    dir=arcade-sets convert="picture-disc arcade sets \"$r/library/mame-libretro\" \"$r/library/fba\" --roms \"$r/bios-retrobios\" --roms \"$r/library/neogeo\" --out arcade-sets --work work && " clear="; code=\$?; rm -rf arcade-sets; exit \$code"
+    dir=arcade-sets convert="picture-disc arcade sets \"$r/library/mame-libretro\" \"$r/library/fba\" --then \"$r/library/mame\" --roms \"$r/bios-retrobios\" --roms \"$r/library/neogeo\" --out arcade-sets --work work && " clear="; code=\$?; rm -rf arcade-sets; exit \$code"
   fi
   fails=0
   for i in $(seq 1 "$chunks"); do
