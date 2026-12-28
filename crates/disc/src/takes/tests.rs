@@ -386,6 +386,13 @@ fn known_screens() {
     assert_eq!(known_screen(&json!({"screen": a}), &screens), Some("READY prompt"));
     assert_eq!(known_screen(&json!({"screen": b}), &screens), None);
     assert_eq!(known_screen(&json!({"screen": ""}), &screens), None);
+    // A looser entry: the CDTV's preferences screen, whose clock moves.
+    let loose = vec![(format!("{a}~5"), "clock".to_string())];
+    assert_eq!(known_screen(&json!({"screen": b}), &loose), Some("clock"));
+    // A built-in line that isn't a whole signature would match nothing and say nothing.
+    for (sig, name) in crate::verdicts::builtin_screens("cdtv") {
+        assert_eq!(sig.split('~').next().map(str::len), Some(3 * 192), "{name}");
+    }
     assert_eq!(judge(&with(snap_value(), json!({"screen": a})), "snap", &screens), ["boot"]);
 }
 

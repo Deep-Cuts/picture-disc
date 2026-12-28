@@ -267,7 +267,19 @@ pub fn screens_path(work: &Path, system: &str) -> PathBuf {
 /// tab-separated; # starts a comment.
 pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
     let text = std::fs::read_to_string(path)?;
-    Ok(py_lines(&text)
+    Ok(parse_screens(&text))
+}
+
+/// The screens of a machine itself, in the binary so that every work folder and place has them.
+pub fn builtin_screens(system: &str) -> Vec<(String, String)> {
+    match system {
+        "cdtv" => parse_screens(include_str!("screens/cdtv.tsv")),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_screens(text: &str) -> Vec<(String, String)> {
+    py_lines(text)
         .into_iter()
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .map(|l| {
@@ -275,17 +287,15 @@ pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
             let name = name.trim();
             (sig.trim().to_string(), if name.is_empty() { "known screen".to_string() } else { name.to_string() })
         })
-        .collect())
+        .collect()
 }
 
-/// A system's known bad screens in the work folder, none when it has no file.
+/// A system's known bad screens: the work folder's and the binary's.
 pub fn screens(work: &Path, system: &str) -> Vec<(String, String)> {
     let path = screens_path(work, system);
-    if path.is_file() {
-        read_screens(&path).unwrap_or_default()
-    } else {
-        Vec::new()
-    }
+    let mut out = if path.is_file() { read_screens(&path).unwrap_or_default() } else { Vec::new() };
+    out.extend(builtin_screens(system));
+    out
 }
 
 /// Add a screen a take marked bad as `boot` showed to its system's screens/<system>.tsv,

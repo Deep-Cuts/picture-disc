@@ -11,5 +11,7 @@ Core: `puae`, the Amiga's ([amiga.md](amiga.md)), set to the CDTV model.
 - Two faults of the core's, patched (`cores/patches/puae`): a capture hung or ran out of memory
   after enough state restores, and a machine reset could crash it.
 - A state holds the machine's memory, and the search's kept states need 6,144 MB.
-- Known: the search sometimes keeps the machine's own preferences screen (clock and language)
-  as gameplay. 3 of 3 tried reached a title and, with the search, some play (2026-12-28).
+- The machine's own screens (its logo, boot animation and the preferences screen with the clock
+  and language) are known bad screens built into the binary (`crates/disc/src/screens/cdtv.tsv`):
+  the search had kept the preferences screen as gameplay (2026-12-28). 3 of 3 tried reached a title
+  and, with the search, some play.

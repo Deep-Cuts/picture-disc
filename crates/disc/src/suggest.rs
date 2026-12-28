@@ -233,6 +233,15 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
     out
 }
 
+/// Take out the takes and rejects that show a known bad screen, so none is picked or substituted.
+fn drop_known_screens(report: &mut Value, screens: &[(String, String)]) {
+    for key in ["takes", "rejects"] {
+        if let Some(items) = report[key].as_array_mut() {
+            items.retain(|t| takes::known_screen(&t["facts"], screens).is_none());
+        }
+    }
+}
+
 /// Parse a `--list` file containing plain SHA-1 lines or `<system>\t<sha1>` review list lines.
 pub fn parse_list(text: &str, system: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
@@ -283,6 +292,7 @@ pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
     let mut dumps: BTreeSet<(String, String)> = BTreeSet::new();
     let (mut processed, mut full_count, mut none_count, mut substituted_total) = (0usize, 0usize, 0usize, 0usize);
 
+    let screens = verdicts::screens(&opts.work, &opts.system);
     for path in &reports {
         let sha1 = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let text = match std::fs::read_to_string(path) {
@@ -292,7 +302,7 @@ pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
                 return 2;
             }
         };
-        let report: Value = match serde_json::from_str(&text) {
+        let mut report: Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("dev suggest: {}: {e}", path.display());
@@ -310,6 +320,7 @@ pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
             .filter_map(|t| t["take"].as_str())
             .count()
             .min(opts.want);
+        drop_known_screens(&mut report, &screens);
         let lines = suggest_report(&report, &opts.system, &sha1, opts.want, !opts.raw, &opts.day);
         let snap_lines: Vec<&Verdict> = lines.iter().filter(|v| v.kind == "snap").collect();
         let picked_snaps = snap_lines.iter().filter(|v| v.verdict != "none").count();

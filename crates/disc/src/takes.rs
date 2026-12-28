@@ -577,10 +577,15 @@ pub fn crack_intro<F: Fields + ?Sized>(facts: &F) -> bool {
 }
 
 /// The name of the known bad screen this take matches, if any: `screens` is
-/// [(signature, name)], as read from screens/<system>.tsv.
+/// [(signature, name)], as read from screens/<system>.tsv. A signature written `<signature>~N`
+/// matches with up to N cells apart instead of SCREEN_CELLS: a screen with a clock on it.
 pub fn known_screen<'a, F: Fields + ?Sized>(facts: &F, screens: &'a [(String, String)]) -> Option<&'a str> {
     let sig = facts.field("screen").and_then(Value::as_str).filter(|s| !s.is_empty())?;
-    screens.iter().find(|(known, _)| crate::pixels::screens_apart(sig, known) <= SCREEN_CELLS).map(|(_, name)| name.as_str())
+    let near = |known: &str| {
+        let (known, cells) = known.split_once('~').and_then(|(k, n)| Some((k, n.parse().ok()?))).unwrap_or((known, SCREEN_CELLS));
+        crate::pixels::screens_apart(sig, known) <= cells
+    };
+    screens.iter().find(|(known, _)| near(known)).map(|(_, name)| name.as_str())
 }
 
 /// The reasons a take with these facts is bad, in REASONS order; empty when it passes. Facts a
