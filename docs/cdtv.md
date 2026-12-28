@@ -8,3 +8,8 @@ Core: `puae`, the Amiga's ([amiga.md](amiga.md)), set to the CDTV model.
   `puae_cd_startup_delayed_insert` puts the disc in during the boot animation.
 - Most discs are menus worked by the mouse, so the system clicks, fires and types Return in
   turn (`mash`) as well as running the pad's rules.
+- Two faults of the core's, patched (`cores/patches/puae`): a capture hung or ran out of memory
+  after enough state restores, and a machine reset could crash it.
+- A state holds the machine's memory, and the search's kept states need 6,144 MB.
+- Known: the search sometimes keeps the machine's own preferences screen (clock and language)
+  as gameplay. 3 of 3 tried reached a title and, with the search, some play (2026-12-28).

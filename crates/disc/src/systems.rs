@@ -1350,7 +1350,8 @@ static ALL: [System; 57] = [
             shot: 9.0,
             cycle: &["m:click", "b", "k:return", "down", "m:click", "right", "b", "k:space"],
         }),
-        memory_mb: 3072,
+        // A state holds the machine's memory: 3 GB ran out in the search.
+        memory_mb: 6144,
         bios: &[
             (
                 "kick34005.A500",
@@ -1388,7 +1389,8 @@ static ALL: [System; 57] = [
         alt_buttons: &["a"],
         aspect: true,
         search_seconds: 900.0,
-        memory_mb: 3072,
+        // A state holds the machine's memory: 3 GB ran out in the search.
+        memory_mb: 6144,
         clock: "1996-01-01",
         bios: &[("sega_101.bin", &["sega_101.bin", "saturn_bios_J.bin"]), ("mpr-17933.bin", &["mpr-17933.bin", "saturn_bios_U.bin"])],
         ..BASE

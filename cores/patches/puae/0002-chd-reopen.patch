@@ -1,0 +1,21 @@
+diff --git a/sources/src/blkdev_cdimage.c b/sources/src/blkdev_cdimage.c
+index a34d5cf..d602a89 100644
+--- a/sources/src/blkdev_cdimage.c
++++ b/sources/src/blkdev_cdimage.c
+@@ -1446,11 +1446,14 @@ static int parsechd (struct cdunit *cdu, struct zfile *zcue, const TCHAR *img, c
+ 		cdrom_close(cdu->chd_cdf);
+ 	if (cdu->chd_f)
+ 		chd_close(cdu->chd_f);
++	/* The opening below can fail: leave nothing to close a second time. */
++	cdu->chd_cdf = NULL;
++	cdu->chd_f = NULL;
+ #endif
+ 
+ #ifdef __LIBRETRO__
+-	chd_file *cf;
+-	cf = xmalloc(chd_file, sizeof(chd_file));
++	/* chd_open makes the chd_file: one allocated here was lost on every open. */
++	chd_file *cf = NULL;
+ 	err = chd_open(img, CHD_OPEN_READ, NULL, &cf);
+ #else
+ 	chd_file *cf = new chd_file();

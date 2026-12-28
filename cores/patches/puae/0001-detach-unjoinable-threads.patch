@@ -1,0 +1,18 @@
+diff --git a/retrodep/threaddep/thread.h b/retrodep/threaddep/thread.h
+index a3777bf..6a95055 100644
+--- a/retrodep/threaddep/thread.h
++++ b/retrodep/threaddep/thread.h
+@@ -217,9 +217,10 @@ STATIC_INLINE int uae_start_thread (char *name, void (*f)(void *), void *arg, ua
+ {
+     int result;
+     uae_thread_id new_foo;
+-    if (!foo)
+-       foo = &new_foo;
+-    result = pthread_create (foo, NULL, (void*)f, arg);
++    result = pthread_create (foo ? foo : &new_foo, NULL, (void*)f, arg);
++    /* Nobody can join a thread started without an id: unjoined, each keeps its stack. */
++    if (!result && !foo)
++       pthread_detach (new_foo);
+ 
+     return 0 == result;
+ }

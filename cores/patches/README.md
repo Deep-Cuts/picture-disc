@@ -73,3 +73,11 @@ and what it saves.
   as Snes9x's other ports do ([docs/satellaview.md](../../docs/satellaview.md)).
   It changes frames: without it there are none. The licence is Snes9x's own,
   non-commercial.
+- `puae/0001-detach-unjoinable-threads.patch`: PUAE's threads started without
+  an id were never joined or detached, so each kept its stack. The CD drive
+  starts one on every state restore, so a CDTV capture ran out of address
+  space and then waited for ever for a thread that never started. The same
+  frames.
+- `puae/0002-chd-reopen.patch`: every open of a CHD lost an allocation of 77 MB,
+  and a reopen that failed left the closed image's pointers behind, which the
+  machine's next reset closed again (SIGSEGV or "double free"). The same frames.
