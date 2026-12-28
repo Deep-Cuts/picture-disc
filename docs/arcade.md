@@ -110,3 +110,15 @@ show the board's clock (quizzes) never replay: take the ones around them.
 
 Four sets were refused at first because their drivers were missing from the build list, which is why
 `arcade sets` now warns.
+
+With the MAME Champion Collection added (`--then`, 3,298 sets and 164 CHDs, 2026-12-28), 3,621
+sets build, 3,208 games, and every one of the earlier 1,526 sets comes out byte for byte as before.
+Of the 702 `missing-roms` sets 593 now build and 24 more have another version of their game; of the
+25 `missing-media` sets 14 build. 110 built sets have CHDs. 251 driver files were added. The
+collection's `osman.zip`, `trog.zip` and `nbahangt.zip` are broken (they end in zeros).
+
+- **cv1k's blitter** is in `cv1k_v_blit0.cpp` to `blit8.cpp`, which no header names, so `SOURCES=`
+  lists them. Without them the core built and then didn't load; the image build now stops on an
+  undefined symbol.
+- Of 6 sets with CHDs captured with the new core, 5 got pictures (Killer Instinct, its sequel,
+  CarnEvil, Firefox, a Dance Dance Revolution Kids); `area51mx` aborts.
