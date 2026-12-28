@@ -68,3 +68,8 @@ and what it saves.
   `retro_run`, states of the whole machine, no sound out
   ([docs/32x.md](../../docs/32x.md)). It is a new frontend rather than a
   change, so `changes_frames` and `whole_states` are true of it.
+- `snes9x/0001-pack-without-bios.patch`: the libretro port refused a Satellaview
+  memory pack when `BS-X.bin` wasn't there. It now starts the pack's own program,
+  as Snes9x's other ports do ([docs/satellaview.md](../../docs/satellaview.md)).
+  It changes frames: without it there are none. The licence is Snes9x's own,
+  non-commercial.

@@ -517,6 +517,9 @@ licence = "LicenseRef-noncommercial"
 licence_file = "LICENSE"
 make = ["make", "-C", "libretro"]
 output = "libretro/snes9x_libretro.so"
+patches = [
+  { file = "snes9x/0001-pack-without-bios.patch", sha256 = "ec0c66c26d377c4c0cdbaf321f0a4ef995f311e8c687cf44c09c924d27a5459f", changes_frames = true },
+]
 note = "Non-commercial, capture only, and only for Satellaview (it starts a .bs memory pack without BS-X.bin, docs/satellaview.md) and the Sufami Turbo (supafaust has none; STBIOS.bin via PICTURE_DISC_BIOS, docs/sufami.md)."
 
 [mednafen_saturn]

@@ -1,0 +1,35 @@
+diff --git a/bsx.c b/bsx.c
+index f87f9b9..e11a4d3 100644
+--- a/bsx.c
++++ b/bsx.c
+@@ -1462,6 +1462,13 @@ void S9xResetBSX (void)
+ 	BSX.MMC[0x07] = BSX.MMC[0x08] = 0x80;
+ 	BSX.MMC[0x0E] = 0x80;
+ 
++	/* No BIOS to start from: the pack's own program, mapped as its header says. */
++	if (BSXGetSettingBS() && !BSXGetSettingBSXItself() && !is_BSX_BIOS(BIOSROM, BIOS_SIZE))
++	{
++		BSX.MMC[0x02] = (is_bsx(BSXROMBase + 0x7FC0) == 1) ? 0 : 0x80;
++		BSX.MMC[0x07] = BSX.MMC[0x08] = 0;
++	}
++
+ 	/* default register values */
+ 	BSX.PPU[0x2196 - BSXPPUBASE] = 0x10;
+ 	BSX.PPU[0x2197 - BSXPPUBASE] = 0x80;
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 3d092cf..6a8f879 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -1530,8 +1530,10 @@ bool retro_load_game(const struct retro_game_info *game)
+         else
+         if (is_bsx_at((const uint8 *) game->data, game->size, 0x7fc0) == 1 ||
+             is_bsx_at((const uint8 *) game->data, game->size, 0xffc0) == 1) {
+-            if ((rom_loaded = LoadBIOS(biosrom,"BS-X.bin",0x100000)))
+-            rom_loaded = Memory.LoadMultiCartMem(biosrom, 0x100000, (const uint8_t*)game->data, game->size, 0, 0);
++            if (LoadBIOS(biosrom,"BS-X.bin",0x100000))
++                rom_loaded = Memory.LoadMultiCartMem(biosrom, 0x100000, (const uint8_t*)game->data, game->size, 0, 0);
++            else
++                rom_loaded = Memory.LoadROMMem((const uint8_t*)game->data ,game->size, g_basename);
+         }
+ 
+         else

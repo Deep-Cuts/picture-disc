@@ -7,6 +7,10 @@ The first try ran the broadcasts through the BS-X base cartridge (bsnes), whose 
 name on fresh save RAM and held every game at that grid. Snes9x starts a memory pack's own
 program when there is no `BS-X.bin` beside it, so the town never runs. None is given to it.
 
+- Snes9x's libretro port alone refuses a pack without that file, so
+  `cores/patches/snes9x/0001-pack-without-bios.patch` starts its program instead, mapped where the
+  BIOS would have been (without that second half every pack stayed black). 6 of 7 tried reached
+  their title (2026-12-28).
 - No BIOS. Dumps: `.bs` (No-Intro "Nintendo - Satellaview") and the translated `.sfc`
   releases, which a `.sfc` alone would read as the SNES's: capture with `--system bsx`.
   Library folder `satellaview`.
