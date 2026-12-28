@@ -128,6 +128,8 @@ pub struct Core {
     /// each says whether it was plugged in. Other cores leave the port as it last was.
     pub whole: bool,
     game: Option<(CString, Vec<u8>, GameInfo)>,
+    /// The paths, bytes and infos of a game of several parts (load_special).
+    parts: Vec<(CString, Vec<u8>)>,
 }
 
 unsafe fn symbol<T: Copy>(handle: *mut c_void, name: &str) -> Result<T, CoreError> {
@@ -190,6 +192,7 @@ impl Core {
                 set_controller_port_device: symbol(handle, "retro_set_controller_port_device")?,
                 load_game: symbol(handle, "retro_load_game")?,
                 unload_game: symbol(handle, "retro_unload_game")?,
+                load_game_special: symbol(handle, "retro_load_game_special").ok(),
                 run: symbol(handle, "retro_run")?,
                 reset: symbol(handle, "retro_reset")?,
                 serialize_size: symbol(handle, "retro_serialize_size")?,
@@ -254,6 +257,7 @@ impl Core {
             reload: false,
             whole: false,
             game: None,
+            parts: Vec::new(),
         })
     }
 
@@ -335,6 +339,42 @@ impl Core {
             if !(self.api.load_game)(info) {
                 return err("core refused the game");
             }
+        }
+        self.loaded()
+    }
+
+    /// Load a game of several parts by the core's subsystem `kind` (libretro's
+    /// retro_load_game_special), each part's bytes and the path it was written to: a 64DD
+    /// disk beside its cartridge.
+    pub fn load_special(&mut self, kind: u32, parts: Vec<(Vec<u8>, &Path)>) -> Result<(), CoreError> {
+        let Some(load) = self.api.load_game_special else { return err("core has no subsystem load") };
+        for (rom, at) in parts {
+            let path = CString::new(at.as_os_str().as_encoded_bytes()).map_err(|_| CoreError("a name with a NUL".into()))?;
+            self.parts.push((path, rom));
+        }
+        let infos: Vec<GameInfo> = self
+            .parts
+            .iter()
+            .map(|(path, rom)| GameInfo {
+                path: path.as_ptr(),
+                data: rom.as_ptr() as *const c_void,
+                size: rom.len(),
+                meta: std::ptr::null(),
+            })
+            .collect();
+        // SAFETY: the infos point into self.parts, which lives as long as the core runs.
+        if !unsafe { load(kind, infos.as_ptr(), infos.len()) } {
+            return err("core refused the game");
+        }
+        let Some(first) = infos.into_iter().next() else { return err("a game of no parts") };
+        self.game = Some((CString::default(), Vec::new(), first));
+        self.loaded()
+    }
+
+    /// What follows a load: the screen's shape and the devices plugged in.
+    fn loaded(&mut self) -> Result<(), CoreError> {
+        // SAFETY: libretro calls on the loaded core.
+        unsafe {
             let mut av = SystemAvInfo::default();
             (self.api.get_system_av_info)(&mut av);
             let ar = av.geometry.aspect_ratio;
@@ -854,6 +894,7 @@ pub(crate) mod tests {
                 get_system_av_info: av,
                 set_controller_port_device: port,
                 load_game: load,
+                load_game_special: None,
                 unload_game: nothing,
                 run,
                 reset,
@@ -883,6 +924,7 @@ pub(crate) mod tests {
             reload: false,
             whole: false,
             game: None,
+            parts: Vec::new(),
         }
     }
 

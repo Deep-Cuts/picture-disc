@@ -167,6 +167,10 @@ pub struct System {
     /// The core has no save states: a game's pictures are the frames its script names, kept
     /// from one straight run from power-on and checked by a second (run::boot, parent::again).
     pub stateless: bool,
+    /// Disks that extend a cartridge game, loaded with it: the disk's sha1, the cartridge's
+    /// sha1, its path from the library root, and the drive's boot ROM where the disk is for
+    /// another region than `bios` names (else "").
+    pub carts: &'static [(&'static str, &'static str, &'static str, &'static str)],
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
     /// The zip is the dump: the core reads the set itself and tells the game by its file name
@@ -310,6 +314,7 @@ pub(super) const BASE: System = System {
     disc: false,
     folders: false,
     stateless: false,
+    carts: &[],
     whole_zip: false,
     coin: "",
     vector: false,

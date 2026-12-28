@@ -43,10 +43,12 @@ use crate::zx;
 use retro::{Core, CoreError, Setup};
 
 mod bios;
+mod cart;
 mod parent;
 mod script;
 use bios::bios_value;
-pub use bios::{bios_dirs, resolve_bios};
+pub use bios::{bios_dirs, copy_bios, resolve_bios};
+use cart::{cart_of, missing_path, read_cart, CART_AND_DISK};
 pub use parent::{again, capture, children_run, supervise, twice, Started};
 pub(crate) use parent::{py_g, temp_dir};
 pub use script::{read_script, read_script_file, Cd, Script};
@@ -546,7 +548,8 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     for (name, text) in system.files {
         std::fs::write(here.join(name), text).map_err(Failure::io)?;
     }
-    let bios_hashes = resolve_bios(system, &here, &bios_dirs(&[]))?;
+    let mut bios_hashes = resolve_bios(system, &here, &bios_dirs(&[]))?;
+    cart::boot_rom(system, &dump.sha1, &here, &mut bios_hashes)?;
     let setup = Setup {
         directory: here.clone(),
         options: options.iter().cloned().collect(),
@@ -616,7 +619,16 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     // A tape's loading screens, looked for as it loads when picking takes.
     let tape = if system.tapes && job.at.is_empty() { zx::loading_screens(&dump.name, &dump.data) } else { Vec::new() };
-    core.load(std::mem::take(&mut dump.data), &name, fullpath.as_deref())?;
+    match cart_of(system, &dump.sha1) {
+        Some(cart) => {
+            let rom = read_cart(&job.rom, cart)?;
+            let (beside, disk) = (there.join("cart.z64"), fullpath.clone().ok_or_else(|| missing_path(system))?);
+            std::fs::write(&beside, &rom).map_err(Failure::io)?;
+            let data = std::mem::take(&mut dump.data);
+            core.load_special(CART_AND_DISK, vec![(rom, &beside), (data, &disk)])?;
+        }
+        None => core.load(std::mem::take(&mut dump.data), &name, fullpath.as_deref())?,
+    }
     let size = match (&fullpath, &zipped) {
         (Some(p), Some(_)) => std::fs::metadata(p).map_err(Failure::io)?.len() as usize,
         _ => data_len,
@@ -802,6 +814,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         dump.disks.as_deref(),
         scheme.map(|s| s.name),
     ));
+    recipe.extend(cart_of(system, &dump.sha1).map(|c| ("cart".to_string(), Value::from(c.1))));
     if let Some(w) = &walker {
         recipe.push(("inputs".into(), inputs_value(&w.inputs)));
     } else if let Some(s) = &script {
@@ -988,6 +1001,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
     recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks, ran.controls));
+    recipe.extend(cart_of(ran.system, ran.sha1).map(|c| ("cart".to_string(), Value::from(c.1))));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));
     }

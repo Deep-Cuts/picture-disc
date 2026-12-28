@@ -1468,6 +1468,17 @@ static ALL: [System; 61] = [
         dithered: true,
         memory_mb: 8192,
         bios: &[("64DD_IPL.bin", &["64DD_IPL.bin"])],
+        carts: &[
+            // F-Zero X Expansion Kit (a translation marked for the US drive) needs F-Zero X (USA) and
+            // the US boot ROM, Dezaemon DD needs Dezaemon 3D (Japan).
+            (
+                "fc709237acf73562631dc3e9823551af3f11445b",
+                "5f658e88ffa9de23cba6986a8fd3d3a90d7b4340",
+                "n64/F-Zero X (USA).z64",
+                "64DD_IPL_US.n64",
+            ),
+            ("f0b3e6c0a944118e4a8ee8ea54da1b103b754241", "1c10a85a2b6a782e6302b19c2387e2d58983a8d4", "n64/Dezaemon 3D (Japan).z64", ""),
+        ],
         ..BASE
     },
     System {

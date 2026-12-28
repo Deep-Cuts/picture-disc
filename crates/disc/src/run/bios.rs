@@ -61,22 +61,26 @@ fn find_bios_file(dir: &Path, candidates: &[&str], depth: u8) -> Option<PathBuf>
     None
 }
 
+/// Copy the first of `candidates` found in `dirs` to `here/dest`, returning its sha256.
+pub fn copy_bios(dest: &str, candidates: &[&str], here: &Path, dirs: &[PathBuf]) -> Result<String, Failure> {
+    let found = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3));
+    let Some(src) = found else {
+        return Err(Failure::Core(CoreError(format!("missing BIOS {dest}; set PICTURE_DISC_BIOS"))));
+    };
+    let target = here.join(dest);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(Failure::io)?;
+    }
+    std::fs::copy(&src, &target).map_err(Failure::io)?;
+    crate::cores::sha256(&target).map_err(Failure::io)
+}
+
 /// Copy any BIOS files and symlink any read-only BIOS directories required by `system` into
 /// `here` (the core's system dir), returning destination path -> sha256.
 pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BTreeMap<String, String>, Failure> {
     let mut hashes = BTreeMap::new();
     for (dest, candidates) in system.bios {
-        let found = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3));
-        let Some(src) = found else {
-            return Err(Failure::Core(CoreError(format!("missing BIOS {dest}; set PICTURE_DISC_BIOS"))));
-        };
-        let target = here.join(dest);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(Failure::io)?;
-        }
-        std::fs::copy(&src, &target).map_err(Failure::io)?;
-        let digest = crate::cores::sha256(&target).map_err(Failure::io)?;
-        hashes.insert((*dest).to_string(), digest);
+        hashes.insert((*dest).to_string(), copy_bios(dest, candidates, here, dirs)?);
     }
     for (dest, candidates) in system.optional_bios {
         let Some(src) = dirs.iter().filter(|d| d.is_dir()).find_map(|d| find_bios_file(d, candidates, 3)) else { continue };

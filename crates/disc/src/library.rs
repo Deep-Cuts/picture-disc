@@ -75,7 +75,7 @@ pub struct Dump {
     pub disks: Option<Vec<Dump>>,
 }
 
-fn sha1(data: &[u8]) -> String {
+pub(crate) fn sha1(data: &[u8]) -> String {
     hex(&Sha1::digest(data))
 }
 

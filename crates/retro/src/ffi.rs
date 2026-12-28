@@ -166,6 +166,7 @@ pub struct Api {
     pub set_controller_port_device: unsafe extern "C" fn(c_uint, c_uint),
     pub load_game: unsafe extern "C" fn(*const GameInfo) -> bool,
     pub unload_game: unsafe extern "C" fn(),
+    pub load_game_special: Option<unsafe extern "C" fn(c_uint, *const GameInfo, usize) -> bool>,
     pub run: unsafe extern "C" fn(),
     pub reset: unsafe extern "C" fn(),
     pub serialize_size: unsafe extern "C" fn() -> usize,
