@@ -2,9 +2,12 @@
 //! tests/fixtures. No core is loaded: each fixture holds every sample's measures and
 //! signature and every answer the core gave, as `dev record-fixtures` records them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+
+use retro::CoreError;
 
 use disc::pick::{self, Error};
 use disc::takes::{self, Sample};
@@ -797,4 +800,39 @@ fn test_play_under_a_dither_drawn_afresh_every_frame() {
     // Read pixel for pixel, every sample is a cut and the same play gives nothing.
     let exact = Box::leak(Box::new(disc::systems::System { dithered: false, ..n64.clone() }));
     assert!(pressed_through(exact).is_empty());
+}
+
+/// Dolphin refuses a save state before some GameCube discs have booted, so a sample from
+/// before the first one could never be made again ("no state on boot").
+#[test]
+fn a_core_that_refuses_its_first_states_gives_no_sample_before_one() {
+    struct Booting(fakegame::Game, u32);
+    impl pick::Machine for Booting {
+        fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+            self.1 += frames;
+            self.0.run(frames, pressed)
+        }
+        fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+            if self.1 < 100 {
+                return Err(CoreError("not yet".into()));
+            }
+            self.0.save()
+        }
+        fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+            self.0.restore(state)
+        }
+        fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+            self.0.with_frame(f)
+        }
+        fn ram(&self) -> Option<&[u8]> {
+            None
+        }
+    }
+    let system = disc::systems::get("gc").expect("a system");
+    let core = Booting(fakegame::Game::new(true, false), 0);
+    let mut session = pick::Session::new(core, 60.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let mut line = pick::Line::new("boot");
+    session.extend(&mut line, 300, None, None).expect("run");
+    let first = line.samples.first().expect("samples").frame;
+    session.goto(&line, first).expect("the first sample can be made again");
 }

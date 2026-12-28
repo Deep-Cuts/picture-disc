@@ -578,9 +578,10 @@ impl<M: Machine> Session<M> {
         for f in line.at + 1..=upto {
             line.at = f;
             let watched = watch.as_ref().is_some_and(|w| !w.done(f)) && line.pressed.keys().next().is_none_or(|&first| f < first);
-            // Without a state from power-on (System.boot_state), samples wait for the first
-            // state: a frame before it can't be made again.
-            let sample = f % SAMPLE == 0 && (!line.states.is_empty() || self.system.boot_state);
+            // Samples wait for the first state: a frame before it can't be made again. That is
+            // the one from power-on unless the system has none (System.boot_state) or the core
+            // refused it (some GameCube discs).
+            let sample = f % SAMPLE == 0 && !line.states.is_empty();
             self.run_at(&line.pressed, f, sample || watched)?;
             if let Some(w) = watch.as_deref_mut().filter(|_| watched) {
                 if self.core.with_frame(|fr| w.look(fr)).is_some() {
