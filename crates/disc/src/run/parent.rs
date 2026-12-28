@@ -251,7 +251,8 @@ pub fn twice(report: Value, job: &Job, started: Started) -> Value {
     let of = report["system"].as_str().and_then(crate::systems::get);
     let twice = of.is_some_and(|s| s.twice) && !crate::cores::whole_states(&crate::cores::pins(), &report["recipe"]["core_patches"]);
     let replayed = of.filter(|s| s.replayed);
-    let checked = twice && (job.walk || job.script.is_some());
+    // A run without save states is checked by running it again, as a walk on such a core is.
+    let checked = (twice && (job.walk || job.script.is_some())) || of.is_some_and(|s| s.stateless && job.script.is_some());
     if !job.at.is_empty() || report["ok"] != true || !(checked || replayed.is_some()) {
         return report;
     }

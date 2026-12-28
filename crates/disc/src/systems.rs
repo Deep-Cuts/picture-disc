@@ -1481,6 +1481,9 @@ static ALL: [System; 61] = [
         fullpath: true,
         // No save states, so nothing is captured yet (docs/scummvm.md).
         boot_state: false,
+        stateless: true,
+        // With music, King's Quest V and VI wait for ever on their title's song.
+        files: &[("scummvm.ini", "[scummvm]\nmusic_driver=null\n")],
         start_button: "start",
         confirm_button: "a",
         memory_mb: 2048,

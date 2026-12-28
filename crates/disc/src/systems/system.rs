@@ -164,6 +164,9 @@ pub struct System {
     pub bios_dirs: &'static [&'static str],
     /// A game is a folder of files, run where it lies (library::read).
     pub folders: bool,
+    /// The core has no save states: a game's pictures are the frames its script names, kept
+    /// from one straight run from power-on and checked by a second (run::boot, parent::again).
+    pub stateless: bool,
     /// Disc-based system: pass .cue/.m3u/.chd path directly without copying huge tracks.
     pub disc: bool,
     /// The zip is the dump: the core reads the set itself and tells the game by its file name
@@ -306,6 +309,7 @@ pub(super) const BASE: System = System {
     bios_dirs: &[],
     disc: false,
     folders: false,
+    stateless: false,
     whole_zip: false,
     coin: "",
     vector: false,

@@ -579,8 +579,11 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         std::fs::create_dir_all(&there).map_err(Failure::io)?;
     }
     if system.folders {
-        // The core finds the game by any file of its folder.
-        let first = crate::library::folder_files(&job.rom).map_err(Failure::io)?.into_iter().next();
+        // The core finds the game by a file of its folder, and looks no deeper than it: one in a
+        // folder below opens ScummVM's launcher.
+        let mut files = crate::library::folder_files(&job.rom).map_err(Failure::io)?;
+        files.sort_by_key(|f| f.parent() != Some(job.rom.as_path()));
+        let first = files.into_iter().next();
         let file = first.ok_or_else(|| Failure::Other("ValueError: an empty game folder".into()))?;
         name = file.to_string_lossy().into_owned();
         fullpath = Some(file);
@@ -643,7 +646,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let asked = job.at.iter().copied().max().map_or(0, |f| f.max(0) as u64);
     let named = script.as_ref().and_then(Script::last).unwrap_or(0).max(asked);
     let total = (((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64).max(named);
-    if job.at.is_empty() {
+    // A system without save states runs straight to the frames its script names.
+    let named_pictures = system.stateless && job.at.is_empty();
+    if job.at.is_empty() && !system.stateless {
         let ran = Ran {
             system,
             sha1: &dump.sha1,
@@ -662,7 +667,13 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         return picked(job, core, script.as_ref(), ran, total, walker, watch);
     }
     let mut wanted: BTreeSet<u64> = job.at.iter().filter(|&&f| f >= 1 && f as u64 <= total).map(|&f| f as u64).collect();
-    if wanted.is_empty() {
+    if named_pictures {
+        let script = script.as_ref();
+        wanted = script.iter().flat_map(|s| s.title.iter().chain(&s.snaps)).flatten().copied().collect();
+        if wanted.is_empty() {
+            return Err(Failure::Other(format!("ValueError: a {} game needs a script that names its pictures", system.name)));
+        }
+    } else if wanted.is_empty() {
         wanted.insert(total);
     }
     let check_at = (total / 2).max(1);
@@ -833,7 +844,46 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     report.insert("cpu".into(), json!({"total": float(round(retro::sys::process_cpu() - cpu0, 3)), "emulation": float(round(emu, 3))}));
     report.insert("peak_mb".into(), float(round(retro::sys::peak_kb() as f64 / 1024.0, 1)));
-    Ok(Value::Object(report))
+    let mut report = Value::Object(report);
+    if let Some(s) = script.as_ref().filter(|_| named_pictures) {
+        straight_takes(&mut report, s);
+    }
+    Ok(report)
+}
+
+/// The takes of a straight run, from the frames a script names, in the shape a picking run's
+/// report has them (title first, best first; a picture named twice is kept once).
+fn straight_takes(report: &mut Value, script: &Script) {
+    let rows = report["frames"].as_array().cloned().unwrap_or_default();
+    let samples = report["timeline"]["samples"].as_array().cloned().unwrap_or_default();
+    let (mut takes, mut frames, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
+    for (kind, named) in [("title", &script.title), ("snap", &script.snaps)] {
+        let mut rank = 0;
+        for &frame in named.iter().flatten() {
+            let Some(row) = rows.iter().find(|r| r["frame"].as_u64() == Some(frame)) else { continue };
+            let Some(take) = row["take"].as_str() else { continue };
+            if !seen.insert(take.to_string()) {
+                continue;
+            }
+            rank += 1;
+            let facts = samples
+                .iter()
+                .find(|s| s[0].as_u64() == Some(frame))
+                .map_or(json!({}), |s| json!({"bg": s[1], "detail": s[2], "colours": s[3], "diff": s[4]}));
+            takes.push(json!({"kind": kind, "frame": frame, "line": "script", "take": take, "rank": rank, "how": pick::hand::BY_HAND, "facts": facts}));
+            let mut row = row.clone();
+            row["kind"] = kind.into();
+            row["line"] = "script".into();
+            row["rank"] = rank.into();
+            frames.push(row);
+        }
+    }
+    let best = |kind: &str| takes.iter().find(|t| t["kind"] == kind).cloned().unwrap_or(Value::Null);
+    report["picks"] = json!({"title": best("title"), "snap": best("snap")});
+    report["takes"] = takes.into();
+    report["rejects"] = json!([]);
+    report["lines"] = json!({});
+    report["frames"] = frames.into();
 }
 
 /// What a child loaded and how, for a picking run's report.
