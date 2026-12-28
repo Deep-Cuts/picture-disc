@@ -44,9 +44,9 @@ use retro::{Core, CoreError, Setup};
 
 mod bios;
 mod cart;
-mod town;
 mod parent;
 mod script;
+mod town;
 use bios::bios_value;
 pub use bios::{bios_dirs, copy_bios, resolve_bios};
 use cart::{cart_of, missing_path, read_cart, CART_AND_DISK};
