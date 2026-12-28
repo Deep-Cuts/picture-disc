@@ -41,7 +41,7 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("l", &["k:1"]),
 ];
 
-static ALL: [System; 59] = [
+static ALL: [System; 60] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1592,6 +1592,36 @@ static ALL: [System; 59] = [
         memory_mb: 6144,
         // PPSSPP's own assets (fonts, compat.ini), read only.
         bios_dirs: &["PPSSPP"],
+        ..BASE
+    },
+    System {
+        id: "gc",
+        name: "GameCube",
+        core: "dolphin",
+        extensions: &[".iso", ".gcm", ".rvz"],
+        // One thread and no real time: a frame depends on the disc and the buttons alone.
+        options: &[
+            ("dolphin_renderer", "Hardware"),
+            ("dolphin_osd_enabled", "disabled"),
+            ("dolphin_main_cpu_thread", "disabled"),
+            ("dolphin_dsp_hle", "enabled"),
+        ],
+        lists: &["Nintendo - GameCube"],
+        seconds: 90.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        disc: true,
+        fullpath: true,
+        hardware: true,
+        confirm_button: "a",
+        alt_buttons: &["b"],
+        no_select: true,
+        aspect: true,
+        search_seconds: 3000.0,
+        search_frames: 8_000,
+        memory_mb: 8192,
+        bios_dirs: &["dolphin-emu/Sys"],
         ..BASE
     },
 ];

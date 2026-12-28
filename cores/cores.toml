@@ -599,3 +599,15 @@ patches = [
   { file = "ppsspp/0001-wait-for-boot.patch", sha256 = "41ed5ebcfec9b13cc8276cb283a834ce1bb74a7be0a25073ebcaec7b1e2f9662", changes_frames = true },
 ]
 note = "Runs with its software renderer, so no GL. Reads its assets from the PPSSPP folder of a BIOS dir. The psp system (docs/psp.md)."
+
+[dolphin]
+systems = ["gc"]
+repo = "https://github.com/libretro/dolphin"
+commit = "d53ba41be239378f32b449d3afb28ce0bd1baf8b"
+committed = "2026-12-26"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+configure = ["sh", "-c", "git submodule update --init --recursive --depth 1 && cmake -B build -DLIBRETRO=ON -DCMAKE_BUILD_TYPE=Release"]
+make = ["cmake", "--build", "build", "--target", "dolphin_libretro"]
+output = "build/dolphin_libretro.so"
+note = "Draws with OpenGL on llvmpipe (crates/retro/src/gl.rs). Reads Data/Sys from dolphin-emu/Sys in a BIOS folder. The gc system (docs/gamecube.md)."
