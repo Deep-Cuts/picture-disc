@@ -236,3 +236,81 @@ fn publish_writes_and_removes_masters_adult_and_own_adult() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn publish_expands_arcade_adult_with_mame_machine_sha() {
+    use sha1::{Digest, Sha1};
+
+    let root = tmp("arcade-adult");
+    let (work, repo) = (root.join("work"), root.join("masters"));
+    for d in ["data", "frames", "verdicts", "games"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
+    std::fs::create_dir_all(work.join("games")).unwrap();
+    std::fs::write(repo.join("README.md"), format!("# Masters\n\n{FAIR_USE}")).unwrap();
+    std::fs::write(repo.join("withdrawn.tsv"), WITHDRAWN_HEADER).unwrap();
+
+    let zip_sha = "d".repeat(40);
+    let mame_sha = pixels::hex(&Sha1::digest(b"mame/galpanic"));
+    std::fs::write(work.join("games/arcade.tsv"), format!("game\tgalpanic\t{zip_sha}\tGals Panic\n")).unwrap();
+
+    let core = systems::get("arcade").unwrap().core;
+    let pins = cores::pins();
+    let mut recipe =
+        json!({"runner": run::RUNNER, "core": core, "core_commit": pins[core].commit, "options": {}, "inputs": [], "bios": null});
+    let patches: Vec<Value> =
+        pins[core].patches.iter().filter(|p| p.changes_frames).map(|p| json!({"name": p.name(), "sha256": p.sha256[..12]})).collect();
+    if !patches.is_empty() {
+        recipe["core_patches"] = patches.into();
+    }
+    let (w, h) = (256u32, 240u32);
+    let px: Vec<u32> = (0..w * h).map(|i| ((i % 13) * 0x111111) & 0xFFFFFF).collect();
+    let take = pixels::take_id(w, h, &px);
+    let report = json!({
+        "ok": true,
+        "system": "arcade",
+        "sha1": zip_sha,
+        "name": "galpanic.zip",
+        "recipe": recipe,
+        "recipe_id": run::recipe_id(&recipe).unwrap(),
+        "takes": [{"kind": "title", "frame": 60, "line": "played", "take": take, "rank": 1, "facts": {}}],
+        "rejects": [],
+    });
+    let out = work.join("frames/arcade").join(&zip_sha).join(format!("{take}.png"));
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    std::fs::write(out, pixels::png(w, h, &px, Some(&pixels::credit("arcade", &zip_sha))).unwrap()).unwrap();
+    batch::save_report(&work, &report).unwrap();
+
+    let vpath = repo.join("verdicts/arcade.tsv");
+    let v = Verdict {
+        system: "arcade".into(),
+        sha1: zip_sha.clone(),
+        kind: "title".into(),
+        take,
+        verdict: "ok".into(),
+        reason: String::new(),
+        r#ref: String::new(),
+        day: DAY.into(),
+    };
+    verdicts::write(&vpath, &[v]).unwrap();
+    adult::toggle(&work, "arcade", &zip_sha, true, DAY).unwrap();
+
+    publish::build(&work, Some(&repo), &["arcade".to_string()], false, None, DAY).unwrap();
+    let mut expected = [zip_sha.clone(), mame_sha.clone()];
+    expected.sort();
+    assert_eq!(
+        std::fs::read_to_string(repo.join("adult/arcade.tsv")).unwrap(),
+        format!("{}\narcade\t{}\t{DAY}\narcade\t{}\t{DAY}\n", adult::HEADER, expected[0], expected[1])
+    );
+    assert!(!repo.join("frames/arcade.tsv").exists());
+    assert!(repo.join("formulas/arcade").join(format!("{zip_sha}.json")).is_file());
+
+    let own = root.join("own-arcade");
+    publish::build(&work, Some(&repo), &["arcade".to_string()], true, Some(&own), DAY).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(own.join("adult.tsv")).unwrap(),
+        format!("{}\narcade\t{}\t{DAY}\narcade\t{}\t{DAY}\n", adult::HEADER, expected[0], expected[1])
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

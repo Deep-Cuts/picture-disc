@@ -409,7 +409,8 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     if let Some(first) = adult::check(&adult_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
     }
-    let adult_dumps: std::collections::HashSet<(String, String)> = adult_lines.iter().map(Adult::key).collect();
+    let published_adults = expand_arcade_adults(work, &adult_lines).map_err(Error::Value)?;
+    let adult_dumps: std::collections::HashSet<(String, String)> = published_adults.iter().map(Adult::key).collect();
     let rotate_lines = rotate::read(&work.join("rotate.tsv")).map_err(Error::Value)?;
     if let Some(first) = rotate::check(&rotate_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("rotate.tsv").display())));
@@ -580,7 +581,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     });
     write_refused(work, &pub_.refused).map_err(|e| Error::Value(e.to_string()))?;
     if own {
-        write_own(&mut pub_, &pngs, &adult_lines, &rotate_lines).map_err(|e| Error::Value(e.to_string()))?;
+        write_own(&mut pub_, &pngs, &published_adults, &rotate_lines).map_err(|e| Error::Value(e.to_string()))?;
     } else {
         let systems: Vec<String> = if only.is_empty() {
             let mut all: Vec<String> = systems::systems().iter().map(|s| s.id.to_string()).collect();
@@ -589,9 +590,55 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         } else {
             only.to_vec()
         };
-        write_masters(&mut pub_, &pngs, &lines, &adult_lines, &rotate_lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
+        write_masters(&mut pub_, &pngs, &lines, &published_adults, &rotate_lines, &systems).map_err(|e| Error::Value(e.to_string()))?;
     }
     Ok(pub_)
+}
+
+fn mame_machine_sha(name: &str) -> String {
+    hex(&<sha1::Sha1 as sha1::Digest>::digest(format!("mame/{name}").as_bytes()))
+}
+
+/// Add Liner Notes' `sha1("mame/<parent>")` alongside each adult arcade dump's zip sha1 so
+/// outward pressings can strip adult arcade metadata and flag local zips by machine name.
+fn expand_arcade_adults(work: &Path, adult_lines: &[Adult]) -> Result<Vec<Adult>, String> {
+    let mut unique: BTreeMap<(String, String), String> = BTreeMap::new();
+    for a in adult_lines {
+        unique
+            .entry(a.key())
+            .and_modify(|d| {
+                if a.day < *d {
+                    *d = a.day.clone();
+                }
+            })
+            .or_insert_with(|| a.day.clone());
+    }
+    let games_path = crate::games::list_path(work, "arcade");
+    if games_path.is_file() {
+        let text = std::fs::read_to_string(&games_path).map_err(|e| format!("{}: {e}", games_path.display()))?;
+        let mut parents: HashMap<String, String> = HashMap::new();
+        for play in crate::games::read(&text).map_err(|e| format!("{}: {e}", games_path.display()))? {
+            if play.known {
+                for sha1 in play.sha1s {
+                    parents.insert(sha1, play.game.clone());
+                }
+            }
+        }
+        for a in adult_lines.iter().filter(|a| a.system == "arcade") {
+            if let Some(parent) = parents.get(&a.sha1) {
+                let key = ("arcade".to_string(), mame_machine_sha(parent));
+                unique
+                    .entry(key)
+                    .and_modify(|d| {
+                        if a.day < *d {
+                            *d = a.day.clone();
+                        }
+                    })
+                    .or_insert_with(|| a.day.clone());
+            }
+        }
+    }
+    Ok(unique.into_iter().map(|((system, sha1), day)| Adult { system, sha1, day }).collect())
 }
 
 // -- writing ------------------------------------------------------------------------------
