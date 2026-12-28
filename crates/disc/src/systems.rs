@@ -1311,6 +1311,9 @@ static ALL: [System; 61] = [
         id: "cdtv",
         name: "CDTV",
         core: "puae",
+        // The machine has a battery clock, and games seed their random numbers from it: read from
+        // the host's, no two runs drew the same board (docs/cdtv.md).
+        clock: "1991-01-01",
         extensions: &[".cue", ".chd", ".iso"],
         options: &[
             ("puae_model", "CDTV"),

@@ -1,0 +1,210 @@
+diff --git a/sources/src/cdtv.c b/sources/src/cdtv.c
+index 63db7a2..d6a72fd 100644
+--- a/sources/src/cdtv.c
++++ b/sources/src/cdtv.c
+@@ -652,9 +652,6 @@ static void dma_do_thread (void)
+ 	int didread = 0;
+ 	int cnt;
+ 
+-	while (dma_finished)
+-		sleep_millis (2);
+-
+ 	if (!cdtv_sectorsize)
+ 		return;
+ 	cnt = dmac_wtc;
+@@ -694,72 +691,85 @@ static void dma_do_thread (void)
+ 	cd_finished = 1;
+ }
+ 
+-static void dev_thread (void *p)
++/* The drive's requests are served on the emulated machine's own thread, at the next scanline.
++ * A thread of their own answered whenever the host scheduled it, so two runs from power-on
++ * with the same input drew different frames. */
++static int dma_waiting;
++
++static void cdtv_request (uae_u32 b)
+ {
+-	write_log (_T("CDTV: CD thread started\n"));
+-	thread_alive = 1;
+-	for (;;) {
++	switch (b)
++	{
++	case 0x0100:
++		dma_do_thread ();
++		break;
++	case 0x0101:
++		{
++			int m = ismedia ();
++			if (m < 0) {
++				write_log (_T("CDTV: device %d lost\n"), unitnum);
++				activate_stch = 1;
++				cd_media = 0;
++			} else if (m != cd_media) {
++				cd_media = m;
++				get_toc ();
++				activate_stch = 1;
++				if (cd_playing)
++					cd_error = 1;
++			}
++			if (cd_media)
++				get_qcode ();
++		}
++		break;
++	case 0x0102: // pause
++		sys_command_cd_pause (unitnum, 1);
++		break;
++	case 0x0103: // unpause
++		sys_command_cd_pause (unitnum, 0);
++		break;
++	case 0x0104: // stop
++		cdaudiostop_do ();
++		break;
++	case 0x0105: // pause
++		pause_audio (1);
++		break;
++	case 0x0106: // unpause
++		pause_audio (0);
++		break;
++	case 0x0107: // frontpanel stop
++		cdaudiostopfp ();
++		break;
++	case 0x0110: // do_play!
++		do_play(false);
++		break;
++	case 0x0111: // do_play immediate
++		do_play(true);
++		break;
++	default:
++		cdrom_command_thread (b);
++		break;
++	}
++}
+ 
+-		uae_u32 b = read_comm_pipe_u32_blocking (&requests);
+-		if (b == 0xffff) {
+-			thread_alive = -1;
++static void cdtv_pump (void)
++{
++	if (!thread_alive)
++		return;
++	if (dma_waiting) {
++		if (dma_finished)
+ 			return;
+-		}
++		dma_waiting = 0;
++		dma_do_thread ();
++	}
++	while (comm_pipe_has_data (&requests)) {
++		uae_u32 b = read_comm_pipe_u32_blocking (&requests);
+ 		if (unitnum < 0)
+ 			continue;
+-
+-		switch (b)
+-		{
+-		case 0x0100:
+-			dma_do_thread ();
+-			break;
+-		case 0x0101:
+-			{
+-				int m = ismedia ();
+-				if (m < 0) {
+-					write_log (_T("CDTV: device %d lost\n"), unitnum);
+-					activate_stch = 1;
+-					cd_media = 0;
+-				} else if (m != cd_media) {
+-					cd_media = m;
+-					get_toc ();
+-					activate_stch = 1;
+-					if (cd_playing)
+-						cd_error = 1;
+-				}
+-				if (cd_media)
+-					get_qcode ();
+-			}
+-			break;
+-		case 0x0102: // pause
+-			sys_command_cd_pause (unitnum, 1);
+-			break;
+-		case 0x0103: // unpause
+-			sys_command_cd_pause (unitnum, 0);
+-			break;
+-		case 0x0104: // stop
+-			cdaudiostop_do ();
+-			break;
+-		case 0x0105: // pause
+-			pause_audio (1);
+-			break;
+-		case 0x0106: // unpause
+-			pause_audio (0);
+-			break;
+-		case 0x0107: // frontpanel stop
+-			cdaudiostopfp ();
+-			break;
+-		case 0x0110: // do_play!
+-			do_play(false);
+-			break;
+-		case 0x0111: // do_play immediate
+-			do_play(true);
+-			break;
+-		default:
+-			cdrom_command_thread (b);
+-			break;
++		if (b == 0x0100 && dma_finished) {
++			dma_waiting = 1;
++			return;
+ 		}
+-
++		cdtv_request (b);
+ 	}
+ }
+ 
+@@ -1119,6 +1129,7 @@ static void CDTV_hsync_handler (void)
+ {
+ 	static int subqcnt;
+ 
++	cdtv_pump ();
+ 	if (!currprefs.cs_cdtvcd || configured <= 0 || currprefs.cs_cdtvcr)
+ 		return;
+ 
+@@ -1659,9 +1670,7 @@ static void cdtv_free (void)
+ 		dmac_dma = 0;
+ 		dma_finished = 0;
+ 		cdaudiostop ();
+-		write_comm_pipe_u32 (&requests, 0xffff, 1);
+-		while (thread_alive > 0)
+-			sleep_millis (10);
++		cdtv_pump ();
+ 		uae_sem_destroy(&sub_sem);
+ 		uae_sem_destroy(&cda_sem);
+ 	}
+@@ -1708,9 +1717,8 @@ bool cdtv_init(struct autoconfig_info *aci)
+ 	close_unit ();
+ 	if (!thread_alive) {
+ 		init_comm_pipe (&requests, 100, 1);
+-		uae_start_thread (_T("cdtv"), dev_thread, NULL, NULL);
+-		while (!thread_alive)
+-			sleep_millis (10);
++		thread_alive = 1;
++		dma_waiting = 0;
+ 		uae_sem_init(&sub_sem, 0, 1);
+ 		uae_sem_init(&cda_sem, 0, 0);
+ 	}
+@@ -1927,6 +1935,10 @@ void restore_cdtv_finish (void)
+ {
+ 	if (!currprefs.cs_cdtvcd || currprefs.cs_cdtvcr)
+ 		return;
++	/* Whatever the run being left had asked for is not the restored run's. */
++	while (thread_alive && comm_pipe_has_data (&requests))
++		read_comm_pipe_u32_blocking (&requests);
++	dma_waiting = 0;
+ 	cdtv_init (0);
+ 	get_toc ();
+ 	configured = 0xe90000;
+@@ -1947,6 +1959,7 @@ void restore_cdtv_final(void)
+ 		if (cd_paused) {
+ 			write_comm_pipe_u32(&requests, 0x0105, 1); // paused
+ 		} else {
++			cdtv_pump ();
+ 			uae_sem_wait(&cda_sem);
+ 		}
+ 	}
