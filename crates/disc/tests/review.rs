@@ -1036,6 +1036,10 @@ fn test_masters_check_passes() {
     };
     let done = check();
     assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+    disc::adult::toggle(&w.work, "zx", &e1, true, DAY).unwrap();
+    w.publish().unwrap();
+    let done = check();
+    assert!(done.status.success(), "{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
     w.withdraw("nes", &format!("{A}/{}", s.a["title1"]), "frame");
     let done = check();
     assert!(!done.status.success());

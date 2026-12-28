@@ -175,18 +175,42 @@ fn publish_writes_and_removes_masters_adult_and_own_adult() {
     adult::toggle(&work, "nes", A, true, DAY).unwrap();
     adult::toggle(&work, "zx", Z, true, DAY).unwrap();
     adult::toggle(&work, "gb", C, true, DAY).unwrap();
-    publish::build(&work, Some(&repo), &[], false, None, DAY).unwrap();
+    let pub_ = publish::build(&work, Some(&repo), &[], false, None, DAY).unwrap();
 
     assert_eq!(std::fs::read_to_string(repo.join("adult/nes.tsv")).unwrap(), format!("{}\nnes\t{A}\t{DAY}\n", adult::HEADER));
     assert_eq!(std::fs::read_to_string(repo.join("adult/zxspectrum.tsv")).unwrap(), format!("{}\nzxspectrum\t{Z}\t{DAY}\n", adult::HEADER));
     assert_eq!(std::fs::read_to_string(repo.join("adult/gb.tsv")).unwrap(), format!("{}\ngb\t{C}\t{DAY}\n", adult::HEADER));
     assert!(!repo.join("adult/zx.tsv").exists());
 
+    // Adult PNGs are withheld from masters while formulas and local PNGs remain.
+    for (sys, lid, sha) in [("nes", "nes", A), ("gb", "gb", C), ("zx", "zxspectrum", Z)] {
+        assert!(!repo.join("frames").join(format!("{lid}.tsv")).exists());
+        assert!(!repo.join("frames").join(lid).exists());
+        assert!(repo.join("formulas").join(lid).join(format!("{sha}.json")).is_file());
+        assert!(pub_.refused.iter().any(|r| r[0] == sys && r[1] == sha && r[4] == "adult"));
+        assert!(std::fs::read_dir(work.join("frames").join(sys).join(sha)).unwrap().next().is_some());
+    }
+
+    // Untagging allows PNGs to publish into masters.
     adult::toggle(&work, "gb", C, false, DAY).unwrap();
     publish::build(&work, Some(&repo), &["gb".to_string()], false, None, DAY).unwrap();
     assert!(!repo.join("adult/gb.tsv").exists());
     assert!(repo.join("adult/nes.tsv").is_file());
     assert!(repo.join("adult/zxspectrum.tsv").is_file());
+    assert!(repo.join("frames/gb.tsv").is_file());
+    assert!(repo.join("frames/gb").join(C).is_dir());
+
+    // Re-tagging removes previously published PNGs from masters while keeping the formula and local PNGs.
+    adult::toggle(&work, "gb", C, true, DAY).unwrap();
+    let retagged = publish::build(&work, Some(&repo), &["gb".to_string()], false, None, DAY).unwrap();
+    assert!(retagged.removed.iter().any(|p| p.starts_with(&format!("frames/gb/{C}/"))));
+    assert!(!repo.join("frames/gb.tsv").exists());
+    assert!(!repo.join("frames/gb").join(C).exists());
+    assert!(repo.join("formulas/gb").join(format!("{C}.json")).is_file());
+    assert!(std::fs::read_dir(work.join("frames/gb").join(C)).unwrap().next().is_some());
+
+    // Untag gb again so subsequent --own assertions match the original state.
+    adult::toggle(&work, "gb", C, false, DAY).unwrap();
 
     let own = root.join("own-adult");
     publish::build(&work, Some(&repo), &["zx".to_string(), "nes".to_string()], true, Some(&own), DAY).unwrap();
@@ -194,6 +218,9 @@ fn publish_writes_and_removes_masters_adult_and_own_adult() {
         std::fs::read_to_string(own.join("adult.tsv")).unwrap(),
         format!("{}\nnes\t{A}\t{DAY}\nzxspectrum\t{Z}\t{DAY}\n", adult::HEADER)
     );
+    assert!(own.join("index.tsv").is_file());
+    assert!(std::fs::read_dir(own.join("nes").join(A)).unwrap().next().is_some());
+    assert!(std::fs::read_dir(own.join("zxspectrum").join(Z)).unwrap().next().is_some());
 
     adult::toggle(&work, "nes", A, false, DAY).unwrap();
     adult::toggle(&work, "zx", Z, false, DAY).unwrap();

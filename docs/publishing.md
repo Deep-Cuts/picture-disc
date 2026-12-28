@@ -53,8 +53,8 @@ reporting, teaching), that no rights are claimed, that the pictures are not
 for commercial use and how one is taken down (`publish.framing`). This
 replaced the `CLEARED` switch that held a frames upload back.
 
-Each published take's formula goes into `formulas/<system>/<sha1>.json` and each complete game into
-`complete/<system>.tsv` (docs/formulas.md). Nothing of an excluded game goes in.
+Each published or adult-withheld reviewed take's formula goes into `formulas/<system>/<sha1>.json` and each complete game into
+`complete/<system>.tsv` (docs/formulas.md). Adult-flagged dumps publish their `adult/<system>.tsv` entry, verdicts, and formula without copying PNGs into `masters/frames/` (`--own` keeps them for local Liner Notes). Nothing of an excluded game goes in.
 
 ## What goes in
 
@@ -72,6 +72,7 @@ folder.
 | `no line` | Its recipe can't say how to reach it: a title Start led to, captured before reports kept each line's presses (capture it again) |
 | `no frame` | Its PNG isn't in the work folder |
 | `credit` | Its PNG doesn't carry the credit line for its dump |
+| `adult` | Adult-flagged dump (`adult.tsv`): PNGs stay local and out of masters; its formula and adult flag still publish |
 
 What's left is ranked again from 1 in each kind, `best` first, and a take the
 rules turned down comes back after the kept ones when it was marked ok or best,

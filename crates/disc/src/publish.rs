@@ -20,7 +20,7 @@
 //!                                    sorted by sha1, kind (title first), rank and take
 //! verdicts/<system>.tsv              the verdicts, masters' and the work folder's together
 //! adult/<system>.tsv                 adult-flagged dumps from the work folder's adult.tsv
-//! formulas/<system>/<sha1>.json      how each published take was made again (formula.rs)
+//! formulas/<system>/<sha1>.json      how each published or adult-withheld take was made again (formula.rs)
 //! complete/<system>.tsv              dumps whose every screen is captured (complete.rs)
 //! ```
 //!
@@ -46,6 +46,8 @@
 //!              captured before reports kept each line's presses (run::take_recipe)
 //! no frame     its PNG isn't in the work folder
 //! credit       its PNG doesn't carry the credit line for its dump
+//! adult        adult-flagged dump (adult.tsv): PNGs stay local and out of masters;
+//!              its formula and adult flag still publish
 //! ```
 //!
 //! Pictures reach the public only as fair use (the owner's ruling, Waybill f75caa64; masters.md
@@ -201,7 +203,7 @@ pub struct Published {
     /// Verdict lines written.
     pub verdicts: usize,
     pub read_withdrawn: bool,
-    /// The formula of each dump with a frame published (formula.rs), by its path under the root.
+    /// The formula of each dump with a published or adult-withheld reviewed take (formula.rs), by its path under the root.
     pub formulas: BTreeMap<String, Vec<u8>>,
     /// The complete games (complete.rs), under Liner Notes' system ids.
     pub complete: Vec<Complete>,
@@ -407,6 +409,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     if let Some(first) = adult::check(&adult_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
     }
+    let adult_dumps: std::collections::HashSet<(String, String)> = adult_lines.iter().map(Adult::key).collect();
     let rotate_lines = rotate::read(&work.join("rotate.tsv")).map_err(Error::Value)?;
     if let Some(first) = rotate::check(&rotate_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("rotate.tsv").display())));
@@ -489,8 +492,9 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
                 refuse(&mut pub_.refused, kind, take, "verdict");
             }
         }
+        let is_adult = !own && adult_dumps.contains(&(sid.clone(), sha1.clone()));
         let mut ranks: HashMap<String, usize> = HashMap::new();
-        let mut shown: Vec<(String, String)> = Vec::new();
+        let mut formula_takes: Vec<(String, String)> = Vec::new();
         for t in &ranked {
             let (kind, take) = (s(t, "kind"), s(t, "take"));
             if !own && !good(mark(&sid, &sha1, kind, take)) {
@@ -510,6 +514,15 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             };
             if !own && !pins.get(s(&made, "core")).is_some_and(|p| p.made(&made)) {
                 refuse(&mut pub_.refused, kind, take, "unpinned");
+                continue;
+            }
+            if is_adult {
+                if run::recipe_id(&made).is_err() {
+                    refuse(&mut pub_.refused, kind, take, "no line");
+                    continue;
+                }
+                refuse(&mut pub_.refused, kind, take, "adult");
+                formula_takes.push((kind.to_string(), take.to_string()));
                 continue;
             }
             let read = std::fs::read(work.join("frames").join(&sid).join(&sha1).join(format!("{take}.png"))).map_err(|e| e.to_string());
@@ -552,10 +565,10 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             });
             pngs.insert(format!("{lid}/{sha1}/{take}.png"), data);
             pub_.recipes.insert(rid, made);
-            shown.push((kind.to_string(), take.to_string()));
+            formula_takes.push((kind.to_string(), take.to_string()));
         }
-        if let Some(sys) = systems::get(&sid).filter(|_| !own && !shown.is_empty()) {
-            if let (Some(f), _) = formula::export(sys, &sha1, std::slice::from_ref(&r), &shown, day) {
+        if let Some(sys) = systems::get(&sid).filter(|_| !own && !formula_takes.is_empty()) {
+            if let (Some(f), _) = formula::export(sys, &sha1, std::slice::from_ref(&r), &formula_takes, day) {
                 let value = serde_json::to_value(&f).map_err(|e| Error::Value(e.to_string()))?;
                 pub_.formulas.insert(format!("formulas/{lid}/{sha1}.json"), (crate::json::dumps(&value, Some(1)) + "\n").into_bytes());
             }
