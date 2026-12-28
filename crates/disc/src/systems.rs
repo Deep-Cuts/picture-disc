@@ -39,7 +39,7 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("l", &["k:1"]),
 ];
 
-static ALL: [System; 58] = [
+static ALL: [System; 59] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -1557,6 +1557,39 @@ static ALL: [System; 58] = [
         search_frames: 12_000,
         memory_mb: 6144,
         bios: &[("dc/dc_boot.bin", &["dc_boot.bin"]), ("dc/dc_flash.bin", &["dc_flash.bin"])],
+        ..BASE
+    },
+    System {
+        id: "psp",
+        name: "PSP",
+        core: "ppsspp",
+        extensions: &[".iso", ".cso", ".chd", ".pbp"],
+        // PPSSPP's own software renderer and no context: nothing to stand in for a GPU.
+        options: &[
+            ("ppsspp_backend", "none"),
+            ("ppsspp_software_rendering", "enabled"),
+            ("ppsspp_internal_resolution", "480x272"),
+            ("ppsspp_frameskip", "disabled"),
+        ],
+        lists: &["Sony - PlayStation Portable"],
+        seconds: 90.0,
+        menus: true,
+        title_first: true,
+        search: true,
+        // PPSSPP has no GPU to save until it has run a frame.
+        boot_state: false,
+        disc: true,
+        fullpath: true,
+        // The machine's cross is RetroPad B and its circle A.
+        confirm_button: "b",
+        accept_button: Some("a"),
+        alt_buttons: &["a"],
+        no_select: true,
+        search_seconds: 3000.0,
+        search_frames: 12_000,
+        memory_mb: 6144,
+        // PPSSPP's own assets (fonts, compat.ini), read only.
+        bios_dirs: &["PPSSPP"],
         ..BASE
     },
 ];

@@ -1,0 +1,17 @@
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 0e16d46..767f2b9 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -1855,6 +1855,12 @@ void retro_run(void) {
+ 
+    if (g_pendingBoot) {
+       BootState state = PSP_InitUpdate(&g_bootErrorString);
++      // The game loads on a thread of its own: wait for it, so a frontend that doesn't run at
++      // 60 Hz gets the same game at the same frame.
++      while (state == BootState::Booting) {
++         sleep_ms(1, "libretro-boot");
++         state = PSP_InitUpdate(&g_bootErrorString);
++      }
+       switch (state) {
+       case BootState::Failed:
+          g_pendingBoot = false;

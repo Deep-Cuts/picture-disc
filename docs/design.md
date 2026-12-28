@@ -368,6 +368,8 @@ The changes:
 | Satellaview | Snes9x | non-commercial, capture only | `af870e0` | see docs/satellaview.md |
 | CDTV | PUAE | GPL-2.0-or-later | `cf9ae8b` | see docs/cdtv.md |
 | Dreamcast | flycast (llvmpipe) | GPL-2.0-only | `b515623` | see docs/dreamcast.md |
+| PSP | PPSSPP (software renderer) | GPL-2.0-or-later | `e454d49` | 278 s CPU for one disc (2026-12-28, docs/psp.md) |
+| PSP | PPSSPP (software renderer) | GPL-2.0-or-later | `e454d49` | 278 s CPU for one disc (2026-12-28, docs/psp.md) |
 | Neo Geo | Geolith (sets made `.neo` by lithogen) | BSD-3-Clause | `b165a0d` | 12 to 14 s CPU a game, 74 s when play is searched for (2026-12-23, docs/neogeo.md) |
 | Amiga | PUAE (Kickstart 1.3 and 3.1 supplied) | GPL-2.0-or-later | `cf9ae8b` | about 300 s CPU a game with its search (2026-12-23, docs/amiga.md) |
 | Apple II | AppleWin (carries the Apple II's ROMs) | GPL-2.0-or-later | `21727fe` | about 64 s CPU a game (2026-12-23, docs/apple2.md) |

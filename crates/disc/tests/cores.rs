@@ -99,7 +99,8 @@ fn test_every_system_runs_a_pinned_core() {
             "mednafen_pcfx",
             "scummvm",
             "mame_samcoupe",
-            "flycast"
+            "flycast",
+            "ppsspp"
         ]
     );
 }
@@ -392,5 +393,5 @@ fn test_the_command_refuses_a_core_with_no_pin() {
     let out = Command::new(env!("CARGO_BIN_EXE_picture-disc")).args(["cores", "build", "fmsx", "--out", "/nonexistent"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr)
-        .contains("no pin for fmsx; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame, mednafen_supergrafx, pokemini, sameduck, mednafen_vb, freechaf, vecx, o2em, freeintv, bluemsx, neocd, cap32, potator, picodrive, snes9x, mednafen_saturn, mednafen_pcfx, scummvm, mame_samcoupe, flycast (and cwsdpmi)"));
+        .contains("no pin for fmsx; pinned: gambatte, fceumm, vice_x64sc, vice_x64, fuse, dosbox_pure, prosystem, mednafen_ngp, mednafen_pce_fast, mednafen_wswan, handy, a5200, virtualjaguar, gearsystem, pcsx_rearmed, gearcoleco, stella2014, blastem, mednafen_supafaust, mgba, parallel_n64, geolith, puae, applewin, jgenesis, mame, mednafen_supergrafx, pokemini, sameduck, mednafen_vb, freechaf, vecx, o2em, freeintv, bluemsx, neocd, cap32, potator, picodrive, snes9x, mednafen_saturn, mednafen_pcfx, scummvm, mame_samcoupe, flycast, ppsspp (and cwsdpmi)"));
 }

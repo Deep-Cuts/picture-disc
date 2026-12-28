@@ -81,3 +81,7 @@ and what it saves.
 - `puae/0002-chd-reopen.patch`: every open of a CHD lost an allocation of 77 MB,
   and a reopen that failed left the closed image's pointers behind, which the
   machine's next reset closed again (SIGSEGV or "double free"). The same frames.
+- `ppsspp/0001-wait-for-boot.patch`: PPSSPP loads a game on a thread of its own
+  and gave black frames until it was done, so frames run faster than 60 Hz never
+  saw the game. `retro_run` now waits for the load. It changes frames: without it
+  a capture has none. GPL-2.0-or-later, as PPSSPP is.
