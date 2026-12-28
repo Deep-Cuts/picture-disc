@@ -140,6 +140,9 @@ pub struct System {
     pub accept_button: Option<&'static str>,
     /// Write the dump to disk and pass its path even when the core sets need_fullpath = false.
     pub fullpath: bool,
+    /// The line of a MAME `.cmd` file that starts the dump, `{disk}` its path, for a driver that
+    /// takes a disk only with its machine named and keys typed. Loaded in the dump's place.
+    pub command: &'static str,
     /// Extra seconds of machine time added to child CPU/wall limits for search or explore.
     pub search_seconds: f64,
     /// Frames the search for play runs at most, over all its finds (pick/search.rs).
@@ -290,6 +293,7 @@ pub(super) const BASE: System = System {
     alt_buttons: &[],
     accept_button: None,
     fullpath: false,
+    command: "",
     search_seconds: crate::run::SEARCH_SECONDS,
     search_frames: 150_000,
     mash: None,

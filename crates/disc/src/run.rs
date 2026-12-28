@@ -206,6 +206,17 @@ pub fn wiring(
     out
 }
 
+/// A SAD image (a 22-byte header, then one side after the other) as MGT (the sides of each
+/// track together).
+fn sad_to_mgt(sad: &[u8]) -> Option<Vec<u8>> {
+    let header = sad.get(..22).filter(|h| h.starts_with(b"Aley's disk backup"))?;
+    let (sides, tracks, sectors) = (header[18] as usize, header[19] as usize, header[20] as usize);
+    let track = sectors * header[21] as usize * 64;
+    let body = sad.get(22..22 + sides * tracks * track)?;
+    let order = (0..tracks).flat_map(|t| (0..sides).map(move |s| (s * tracks + t) * track));
+    Some(order.flat_map(|at| &body[at..at + track]).copied().collect())
+}
+
 /// Write a game's disks into the temporary folder, each under the name the core is told it has
 /// (content_name; a second disk of the same name gets its place in front), and an .m3u naming
 /// them in order, the first disk's name with .m3u: the core loads them all from it and swaps
@@ -553,6 +564,12 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     let mut name = content_name(system, &dump.name);
     let mut fullpath: Option<PathBuf> = None;
+    // MAME's SAM driver reads no .sad image: it is given the same disk as .mgt.
+    if system.id == "samcoupe" && name.to_ascii_lowercase().ends_with(".sad") {
+        dump.data = sad_to_mgt(&dump.data).ok_or_else(|| Failure::Other("ValueError: not a SAD disk image".into()))?;
+        name.truncate(name.len() - 3);
+        name.push_str("mgt");
+    }
     // In a folder below the core's own: VICE takes a path beginning with its save folder's
     // TEMP for a file of its own there, in either case, so Temple.d64 beside it crashed.
     let there = here.join("content");
@@ -586,6 +603,13 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         dump.data = dos::dosz(z).map_err(Failure::io)?;
     }
     let data_len = dump.data.len();
+    if let (false, Some(disk)) = (system.command.is_empty(), &fullpath) {
+        let cmd = there.join("start.cmd");
+        let line = system.command.replace("{disk}", &disk.to_string_lossy());
+        std::fs::write(&cmd, line).map_err(Failure::io)?;
+        name = cmd.to_string_lossy().into_owned();
+        fullpath = Some(cmd);
+    }
     // A tape's loading screens, looked for as it loads when picking takes.
     let tape = if system.tapes && job.at.is_empty() { zx::loading_screens(&dump.name, &dump.data) } else { Vec::new() };
     core.load(std::mem::take(&mut dump.data), &name, fullpath.as_deref())?;

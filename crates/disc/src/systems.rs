@@ -1513,7 +1513,19 @@ static ALL: [System; 57] = [
         replayed: true,
         search_seconds: 900.0,
         memory_mb: 2048,
-        bios: &[("samcoupe.zip", &["samcoupe.zip"])],
+        // A disk in the drive starts nothing: the first key clears the start screen, BOOT runs it.
+        command: "samcoupe -flop1 \"{disk}\" -autoboot_delay 3 -autoboot_command \"\\nboot\\n\"",
+        // The SAM's one joystick port reads as the number keys 6 to 0; a compilation's menu
+        // waits for 1.
+        wiring: &[
+            ("left", &["k:6"]),
+            ("right", &["k:7"]),
+            ("down", &["k:8"]),
+            ("up", &["k:9"]),
+            ("a", &["k:0", "k:space"]),
+            ("start", &["k:return"]),
+        ],
+        bios: &[("mame/bios/samcoupe.zip", &["samcoupe.zip"])],
         ..BASE
     },
 ];
