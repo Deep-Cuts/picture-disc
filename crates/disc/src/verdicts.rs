@@ -199,6 +199,29 @@ pub fn check(lines: &[Verdict], system: Option<&str>) -> Vec<String> {
     out
 }
 
+/// The lines whose take is in neither its dump's report (takes and rejects) nor what was
+/// contributed for it: the review pages can't show those.
+pub fn missing_takes(work: &Path, lines: &[Verdict]) -> Vec<String> {
+    let mut reports: HashMap<(&str, &str), BTreeSet<String>> = HashMap::new();
+    let mut out = Vec::new();
+    for v in lines.iter().filter(|v| v.take != "*") {
+        let have = reports.entry((v.system.as_str(), v.sha1.as_str())).or_insert_with(|| {
+            let report = (v.sha1.len() >= 2).then(|| crate::batch::read_report(work, &v.system, &v.sha1)).flatten();
+            let merged = crate::verify::merged(work, report.as_ref(), &v.system, &v.sha1);
+            let merged = merged.unwrap_or_default();
+            ["takes", "rejects", "contributed"]
+                .iter()
+                .flat_map(|k| merged[*k].as_array().into_iter().flatten())
+                .filter_map(|t| t["take"].as_str().map(String::from))
+                .collect()
+        });
+        if !have.contains(&v.take) {
+            out.push(format!("a take not in its report: {} {} {} {}", v.system, v.sha1, v.kind, v.take));
+        }
+    }
+    out
+}
+
 /// Write a verdict list, sorted by system, dump, kind and take, whole or not at all.
 pub fn write(path: &Path, lines: &[Verdict]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {

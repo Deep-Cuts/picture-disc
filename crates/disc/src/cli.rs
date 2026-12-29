@@ -240,6 +240,9 @@ enum VerdictsCmd {
     Check {
         #[arg(required = true, value_name = "FILE")]
         files: Vec<PathBuf>,
+        /// also that every take named is in its dump's report, in the folder each list is in
+        #[arg(long)]
+        takes: bool,
     },
     /// run the rules again over every take with a verdict
     Replay {
@@ -1236,12 +1239,19 @@ fn cmd_verdicts_import(file: &Path, screens: Option<&str>, work: Option<&Path>) 
     0
 }
 
-fn cmd_verdicts_check(files: &[PathBuf]) -> i32 {
+fn cmd_verdicts_check(files: &[PathBuf], takes: bool) -> i32 {
     let mut failed = false;
     for name in files {
         let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let problems = match verdicts::read(name) {
-            Ok(lines) => verdicts::check(&lines, systems::get(&stem).map(|s| s.id)),
+            Ok(lines) => {
+                let mut problems = verdicts::check(&lines, systems::get(&stem).map(|s| s.id));
+                if takes {
+                    let work = name.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                    problems.extend(verdicts::missing_takes(work, &lines));
+                }
+                problems
+            }
             Err(e) => vec![e],
         };
         for p in &problems {
@@ -1639,7 +1649,7 @@ pub fn main() -> i32 {
         Cmd::Sheet(a) => cmd_sheet(a),
         Cmd::Review(a) => cmd_review(a),
         Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
-        Cmd::Verdicts(VerdictsCmd::Check { files }) => cmd_verdicts_check(&files),
+        Cmd::Verdicts(VerdictsCmd::Check { files, takes }) => cmd_verdicts_check(&files, takes),
         Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),
         Cmd::Publish(a) => cmd_publish(a),
         Cmd::Takedown(a) => cmd_takedown(a),
