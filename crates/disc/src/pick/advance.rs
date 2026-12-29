@@ -95,12 +95,28 @@ pub fn advance<M: Machine>(
         line.press(p.frame, &p.buttons, p.hold);
     }
     session.extend(&mut line, upto, None, None)?;
+    played_on(session, line, upto, EARLY * CHECK * session.every, screens)
+}
+
+/// Play on from the screens of a line of presses (already run to `upto`) that answer the pad,
+/// looking from frame `from`. Returns what was picked and the lines: that line first, then each
+/// played on from it.
+pub fn played_on<M: Machine>(
+    session: &mut Session<M>,
+    line: Line,
+    upto: u64,
+    from: u64,
+    screens: &[(String, String)],
+) -> Result<(Picked, Vec<Line>), Error> {
+    let main = line.name.clone();
     let fps = session.fps as u64;
     let step = CHECK * session.every;
     let was = session.phase("search");
     let (mut lines, mut after, mut plays) = (Vec::<Line>::new(), BTreeMap::new(), 0);
     let mut shares = BTreeMap::new();
-    let mut at = EARLY * step;
+    let mut at = from.div_ceil(step) * step;
+    // A way's own line is searched like a search: its lines of play are numbered as one's.
+    let prefix = if main == "advance" { SEARCHED.to_string() } else { format!("{main}-on") };
     while at <= upto && lines.len() < FOLLOWS && plays < 2 {
         let Some(state) = line.states.get(&at) else {
             at += step;
@@ -112,7 +128,7 @@ pub fn advance<M: Machine>(
             at += step;
             continue;
         }
-        let on = session.fork(&line, at, &format!("{SEARCHED}{}", lines.len() + 1))?;
+        let on = session.fork(&line, at, &format!("{prefix}{}", lines.len() + 1))?;
         let found = session.follow_on(on, at)?;
         plays += usize::from(found.share >= PLAYING);
         after.insert(found.line.name.clone(), at);
@@ -131,7 +147,7 @@ pub fn advance<M: Machine>(
     all.append(&mut lines);
     let (kept, rejects) = {
         let fps = session.fps;
-        let mut live = Live { session, lines: all, main: "advance".into(), hunt: None, quest: Quest::default() };
+        let mut live = Live { session, lines: all, main, hunt: None, quest: Quest::default() };
         let mut walk = Walk::new(&samples, fps, screens, false);
         walk.asks = Asks::Play;
         // Room for those turned down below.
@@ -153,6 +169,37 @@ pub fn advance<M: Machine>(
         walk.result()
     };
     Ok((Picked { takes: kept, rejects, ..Picked::default() }, all))
+}
+
+impl Picked {
+    /// Take in `on`, picked later: its gameplay goes ahead of what is here (which is often an
+    /// intro or a menu when the later presses were needed to reach play), up to takes::SNAPS.
+    pub fn put_first(&mut self, on: Picked) {
+        let new: Vec<String> = on.takes.iter().map(|t| t.id().to_string()).collect();
+        if new.is_empty() {
+            self.rejects.extend(on.rejects);
+            return;
+        }
+        let (mut snaps, mut others): (Vec<Take>, Vec<Take>) = std::mem::take(&mut self.takes).into_iter().partition(|t| t.kind == "snap");
+        snaps.retain(|t| !new.iter().any(|id| id == t.id()));
+        snaps.splice(0..0, on.takes);
+        for mut t in snaps.split_off(snaps.len().min(takes::SNAPS)) {
+            t.reasons = vec!["duplicate".into()];
+            self.rejects.push(t);
+        }
+        for (rank, t) in snaps.iter_mut().enumerate() {
+            t.rank = rank + 1;
+        }
+        others.append(&mut snaps);
+        self.takes = others;
+        for t in on.rejects {
+            if !self.takes.iter().chain(&self.rejects).any(|have| have.id() == t.id()) {
+                self.rejects.push(t);
+            }
+        }
+        let kept: Vec<String> = self.takes.iter().map(|t| t.id().to_string()).collect();
+        self.rejects.retain(|t| !kept.iter().any(|k| k == t.id()));
+    }
 }
 
 /// A dump pressed through one way in a child process: its report, as a capture's.
