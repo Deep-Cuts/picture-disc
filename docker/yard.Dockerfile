@@ -74,6 +74,8 @@ RUN mkdir -p /extras /s && cd /s && git init -q . \
  && git show FETCH_HEAD:Resource/samcoupe.rom > rom31.z5 \
  && echo "c86601633fb61a8c517f7657aad9af4e6870f2ee  rom31.z5" | sha1sum -c - \
  && zip -q -X /extras/samcoupe.zip rom31.z5 \
+ && git show FETCH_HEAD:Resource/samdos2.sbt > /extras/samdos2.sbt \
+ && echo "746dcbd74069eb67624de5eea590401eec9a93fe  /extras/samdos2.sbt" | sha1sum -c - \
  && git fetch -q --depth 1 --filter=blob:none https://github.com/libretro/scummvm 9ca99835452ed8a1c2ef22d6e30a4795e5417877 \
  && git show FETCH_HEAD:dists/engine-data/kyra.dat > /extras/kyra.dat \
  && git show FETCH_HEAD:dists/engine-data/queen.tbl > /extras/queen.tbl

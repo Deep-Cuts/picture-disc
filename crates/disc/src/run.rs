@@ -45,7 +45,7 @@ use retro::{Core, CoreError, Setup};
 mod bios;
 mod cart;
 mod parent;
-mod sad;
+mod sam;
 mod script;
 mod town;
 use bios::bios_value;
@@ -560,11 +560,14 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     let mut name = content_name(system, &dump.name);
     let mut fullpath: Option<PathBuf> = None;
-    // MAME's SAM driver reads no .sad image: it is given the same disk as .mgt.
-    if system.id == "samcoupe" && name.to_ascii_lowercase().ends_with(".sad") {
-        dump.data = sad::to_mgt(&dump.data).ok_or_else(|| Failure::Other("ValueError: not a SAD disk image".into()))?;
-        name.truncate(name.len() - 3);
-        name.push_str("mgt");
+    if system.id == "samcoupe" {
+        dump.data = sam::disk(&dump.data, &job.rom).ok_or_else(|| Failure::Other("ValueError: not a SAM disk image".into()))?;
+        if !sam::has_dos(&dump.data) {
+            bios_hashes.insert("samdos2.sbt".into(), copy_bios("samdos2.sbt", &["samdos2.sbt"], &here, &bios_dirs(&[]))?);
+            let dos = std::fs::read(here.join("samdos2.sbt")).map_err(Failure::io)?;
+            dump.data = sam::add_dos(&dump.data, &dos).ok_or_else(|| Failure::Other("ValueError: no room on the disk for a DOS".into()))?;
+        }
+        name = Path::new(&name).with_extension("mgt").to_string_lossy().into_owned();
     }
     // In a folder below the core's own: VICE takes a path beginning with its save folder's
     // TEMP for a file of its own there, in either case, so Temple.d64 beside it crashed.
