@@ -367,6 +367,59 @@ fn verdicts_preserve_custom_ref_accept_stale_bad_and_return_summary() {
 }
 
 #[test]
+fn flags_return_updated_status_for_complete_and_reason() {
+    let dir = TempDir::new("flags-status");
+    seed_work(dir.path(), None, None);
+
+    // Seed a reject-only game (SHA_B): initially `unchecked`, transitions `unchecked <-> blocked` on reason.
+    let take_dir_b = dir.path().join("takes/nes").join(&SHA_B[..2]);
+    std::fs::create_dir_all(&take_dir_b).unwrap();
+    let report_b = json!({
+        "ok": true,
+        "system": "nes",
+        "sha1": SHA_B,
+        "name": "Reject Only (USA).nes",
+        "av": { "width": 256, "height": 240, "fps": 60 },
+        "takes": [],
+        "rejects": [{ "kind": "title", "take": "boot1", "frame": 30, "reason": "boot" }]
+    });
+    std::fs::write(take_dir_b.join(format!("{SHA_B}.json")), report_b.to_string()).unwrap();
+
+    let st = Studio::new(dir.path().to_path_buf(), vec!["127.0.0.1:8450".into()], true, false, Overrides::default()).unwrap();
+
+    // Save 1 title + 1 play take marked "Needs play" (`more: true`) on SHA_A -> `pending` until marked complete.
+    let save_v = json!({
+        "system": "nes",
+        "sha1": SHA_A,
+        "title": [{ "take": "title1" }],
+        "snap": [{ "take": "play1", "more": true }]
+    });
+    let r_v = st.handle_request(&Request::post("/api/verdicts", "127.0.0.1:8450", save_v.to_string().into_bytes()));
+    assert_eq!(r_v.status(), 200);
+    assert_eq!(parse_body(&r_v)["status"], "pending");
+
+    let c_on = json!({ "system": "nes", "sha1": SHA_A, "complete": { "enabled": true, "snaps": 1, "why": "single screen" } });
+    let r_on = st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", c_on.to_string().into_bytes()));
+    assert_eq!(r_on.status(), 200);
+    assert_eq!(parse_body(&r_on)["status"], "finished");
+
+    let c_off = json!({ "system": "nes", "sha1": SHA_A, "complete": { "enabled": false } });
+    let r_off = st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", c_off.to_string().into_bytes()));
+    assert_eq!(r_off.status(), 200);
+    assert_eq!(parse_body(&r_off)["status"], "pending");
+
+    let r_set = json!({ "system": "nes", "sha1": SHA_B, "reason": { "code": "broken", "why": "no video" } });
+    let resp_set = st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", r_set.to_string().into_bytes()));
+    assert_eq!(resp_set.status(), 200);
+    assert_eq!(parse_body(&resp_set)["status"], "blocked");
+
+    let r_clr = json!({ "system": "nes", "sha1": SHA_B, "reason": null });
+    let resp_clr = st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", r_clr.to_string().into_bytes()));
+    assert_eq!(resp_clr.status(), 200);
+    assert_eq!(parse_body(&resp_clr)["status"], "unchecked");
+}
+
+#[test]
 fn path_traversal_and_no_rom_leak() {
     let dir = TempDir::new("sec");
     let roms = dir.path().join("roms");
