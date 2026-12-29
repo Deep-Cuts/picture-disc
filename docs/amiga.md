@@ -113,5 +113,5 @@ which are most of that list. Counting letter shapes at low resolution caught mor
 also turned down tile games (a cave, a maze, Qix), so it wasn't kept.
 
 A text adventure's screens are text too, and a share of them can't tell it from a game stuck in
-a trainer menu, so they are named by dump in `crates/disc/src/parser-games.tsv` (Infocom's):
+a trainer menu, so they are named by dump in `crates/disc/src/parser-games.tsv` (Infocom's and Magnetic Scrolls'):
 their frames of play are never `text`. Add a dump there when a parser game loses its pictures.
