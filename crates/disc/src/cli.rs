@@ -615,6 +615,14 @@ pub fn core_path(cores: &Path, system: &systems::System, core: Option<&str>) -> 
     cores.join(format!("{}_libretro.so", systems::core_for(system, core)))
 }
 
+/// The fallback core's path, when the system's own core refused to load the dump: only when no
+/// core was named, and only when the fallback is built. The recipe records which core ran.
+pub fn fallback_path(cores: &Path, system: &systems::System, core: Option<&str>, report: &Value) -> Option<PathBuf> {
+    let refused = report["error"] == "load";
+    let path = core_path(cores, system, Some(system.fallback().filter(|_| core.is_none() && refused)?));
+    path.is_file().then_some(path)
+}
+
 /// --core checked: a core some system (the one named, when one is) runs as an alternate.
 pub fn alternate(name: Option<&str>, system: Option<&str>) -> Result<Option<String>, String> {
     let Some(name) = name else { return Ok(None) };
@@ -659,6 +667,7 @@ pub fn capture_one(
     };
     let (sid, sha1) = (sys.id, dump.sha1.clone());
     drop(dump);
+    let named_core = core;
     let core = core_path(cores, sys, core);
     let pinned = script.map(run::read_script_file).transpose();
     let rules = crate::walk::walk_of(sid);
@@ -678,6 +687,9 @@ pub fn capture_one(
             let secs = seconds.or(pinned.as_ref().and_then(|s| s.seconds)).unwrap_or(sys.seconds);
             let mut report =
                 run::capture(&core, path, &out, Some(sid), secs, at, pinned.as_ref(), walk, named.as_deref(), screens.as_deref(), None);
+            if let Some(other) = fallback_path(cores, sys, named_core, &report) {
+                report = run::capture(&other, path, &out, Some(sid), secs, at, pinned.as_ref(), walk, None, screens.as_deref(), None);
+            }
             if walk && script.is_none() {
                 // A walk that never got going is walked again (a true 1541 for the C64), and a
                 // game that asked for a joystick walked again with one.

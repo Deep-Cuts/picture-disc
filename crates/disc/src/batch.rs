@@ -706,6 +706,21 @@ impl<'a> Batch<'a> {
                         screens.as_deref(),
                         Some(&started),
                     );
+                    if let Some(other) = crate::cli::fallback_path(&self.cores, system, self.alternate.as_deref(), &report) {
+                        report = (self.capture)(
+                            &other,
+                            path,
+                            &out,
+                            Some(&d.system),
+                            seconds,
+                            &[],
+                            pinned.as_ref(),
+                            walk,
+                            named.as_deref(),
+                            screens.as_deref(),
+                            Some(&started),
+                        );
+                    }
                     // A walk that never got going is walked again (a true 1541 for the C64), and a
                     // game that asked for a joystick walked again with one.
                     let again = |where_: &Path, longer: f64, pin: &Path| match run::read_script_file(pin) {

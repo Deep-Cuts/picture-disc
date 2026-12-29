@@ -321,3 +321,11 @@ pub(super) const BASE: System = System {
     memory_maps: false,
     hardware: false,
 };
+
+impl System {
+    /// The alternate a dump is run again with when `core` refuses to load it: SameBoy
+    /// runs cartridges Gambatte won't.
+    pub fn fallback(&self) -> Option<&'static str> {
+        (self.core == "gambatte").then_some("sameboy")
+    }
+}
