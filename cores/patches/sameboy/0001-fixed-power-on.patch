@@ -1,0 +1,33 @@
+diff --git a/Core/random.c b/Core/random.c
+index cc4d4d3a..51ff2de0 100644
+--- a/Core/random.c
++++ b/Core/random.c
+@@ -1,5 +1,4 @@
+ #include "random.h"
+-#include <time.h>
+ 
+ static uint64_t seed;
+ static bool enabled = true;
+@@ -31,7 +30,8 @@ void GB_random_set_enabled(bool enable)
+ 
+ static void __attribute__((constructor)) init_seed(void)
+ {
+-    seed = time(NULL);
++    // Picture Disc: the same power-on RAM every boot, so a capture replays.
++    seed = 0x5069637475726573ULL;
+     for (unsigned i = 64; i--;) {
+         GB_random();
+     }
+diff --git a/libretro/libretro_core_options.inc b/libretro/libretro_core_options.inc
+index 1c40e945..bebb5877 100644
+--- a/libretro/libretro_core_options.inc
++++ b/libretro/libretro_core_options.inc
+@@ -667,7 +667,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+             { "accurate",             "Accurate"             },
+             { NULL, NULL },
+         },
+-        "sync to system clock"
++        "accurate" // Picture Disc: the clock runs with the game, not the host
+     },
+ 
+     { NULL, NULL, NULL, NULL, NULL, NULL, {{0}}, NULL },

@@ -137,8 +137,16 @@ RUN git init -q /src \
 # (docs/core-flags.md). It has git, make and the libraries the binary needs.
 FROM gcc:16.2.0-trixie AS cores
 RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake xxd nasm mesa-common-dev libgl-dev libegl-dev autoconf automake libtool \
+ && apt-get install -y --no-install-recommends cmake xxd nasm bsdextrautils bison libpng-dev pkg-config mesa-common-dev libgl-dev libegl-dev autoconf automake libtool \
  && rm -rf /var/lib/apt/lists/*
+# rgbds (MIT) assembles SameBoy's boot ROMs from its source; trixie doesn't package it.
+ARG RGBDS_COMMIT=f7b8207322aa9e3714ef0d98d01989f320103026
+RUN git init -q /rgbds \
+ && git -C /rgbds fetch -q --depth 1 https://github.com/gbdev/rgbds "$RGBDS_COMMIT" \
+ && git -C /rgbds checkout -q FETCH_HEAD \
+ && cmake -S /rgbds -B /rgbds/build -DCMAKE_BUILD_TYPE=Release >/dev/null \
+ && cmake --build /rgbds/build -j"$(nproc)" \
+ && cmake --install /rgbds/build >/dev/null && rm -rf /rgbds
 # lithogen (BSD-3-Clause) turns a MAME Neo Geo set into the .neo Geolith reads
 # (docs/neogeo.md). Pinned like a core; built static, so the binary needs no library of
 # its own. scripts/library-run converts rime's neogeo folder with it before a batch.

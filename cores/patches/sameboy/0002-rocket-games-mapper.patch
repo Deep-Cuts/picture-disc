@@ -1,0 +1,63 @@
+diff --git a/Core/mbc.c b/Core/mbc.c
+index 01eec238..485478f5 100644
+--- a/Core/mbc.c
++++ b/Core/mbc.c
+@@ -26,6 +26,11 @@ const GB_cartridge_t GB_cart_defs[256] = {
+     {  GB_MBC3  , false, false, false, false}, // 11h  MBC3
+     {  GB_MBC3  , true , false, false, false}, // 12h  MBC3+RAM
+     {  GB_MBC3  , true , true , false, false}, // 13h  MBC3+RAM+BATTERY
++    // Rocket Games, unlicensed: a 16 KiB bank at 3F00h, the 256 KiB game at 3FC0h
++    [0x97] =
++    {  GB_ROCKET, false, false, false, false}, // 97h  Rocket Games
++    [0x99] =
++    {  GB_ROCKET, false, false, false, false}, // 99h  Rocket Games, multicart
+     [0x19] =
+     {  GB_MBC5  , false, false, false, false}, // 19h  MBC5
+     {  GB_MBC5  , true , false, false, false}, // 1Ah  MBC5+RAM
+@@ -46,6 +51,11 @@ void GB_update_mbc_mappings(GB_gameboy_t *gb)
+ {
+     switch (gb->cartridge_type->mbc_type) {
+         case GB_NO_MBC: return;
++        case GB_ROCKET:
++            // The mapper of hhugboy's MbcUnlRocketGames (NewRisingSun, CC0).
++            gb->mbc_rom0_bank = gb->mbc5.rom_bank_high << 4;
++            gb->mbc_rom_bank = gb->mbc_rom0_bank | (gb->mbc5.rom_bank_low? gb->mbc5.rom_bank_low : 1);
++            break;
+         case GB_MBC1:
+             switch (gb->mbc1_wiring) {
+                 case GB_STANDARD_MBC1_WIRING:
+@@ -199,6 +209,7 @@ void GB_configure_cart(GB_gameboy_t *gb)
+     if (!gb->cartridge_type->has_ram &&
+         gb->cartridge_type->mbc_type != GB_NO_MBC &&
+         gb->cartridge_type->mbc_type != GB_TPP1 &&
++        gb->cartridge_type->mbc_type != GB_ROCKET && // some declare RAM; the next entry is another type
+         gb->rom[0x149]) {
+         GB_attributed_log(gb, GB_LOG_WARNING, "ROM header reports no RAM, but also reports a non-zero RAM size. Assuming cartridge has RAM.\n");
+         gb->cartridge_type++;
+diff --git a/Core/mbc.h b/Core/mbc.h
+index 78dd09df..59c91642 100644
+--- a/Core/mbc.h
++++ b/Core/mbc.h
+@@ -15,6 +15,7 @@ typedef struct {
+         GB_HUC3,
+         GB_TPP1,
+         GB_CAMERA,
++        GB_ROCKET, // Rocket Games, unlicensed (Picture Disc)
+     } mbc_type;
+     bool has_ram;
+     bool has_battery;
+diff --git a/Core/memory.c b/Core/memory.c
+index 876a717d..13c88c1a 100644
+--- a/Core/memory.c
++++ b/Core/memory.c
+@@ -841,6 +841,10 @@ static void write_mbc(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+ {
+     switch (gb->cartridge_type->mbc_type) {
+         case GB_NO_MBC: return;
++        case GB_ROCKET:
++            if (addr == 0x3F00) gb->mbc5.rom_bank_low = value;
++            else if (addr == 0x3FC0) gb->mbc5.rom_bank_high = value;
++            break;
+         case GB_MBC1:
+             switch (addr & 0xF000) {
+                 case 0x0000: case 0x1000: gb->mbc_ram_enable = (value & 0xF) == 0xA; break;

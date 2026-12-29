@@ -213,7 +213,7 @@ pub fn capture(
     let searched = system.and_then(crate::systems::get).filter(|s| s.search || s.explore);
     let beside = script.filter(|s| s.beside).and(system.and_then(crate::systems::get)).map_or(0.0, |s| s.seconds);
     let mut search_seconds = searched.map_or(0.0, |s| s.search_seconds);
-    if searched.is_some() && core.file_stem().and_then(|s| s.to_str()) == Some("mgba_libretro") {
+    if searched.is_some() && matches!(core.file_stem().and_then(|s| s.to_str()), Some("mgba_libretro" | "sameboy_libretro")) {
         search_seconds = search_seconds.max(360.0);
     }
     let long = seconds + beside + search_seconds;

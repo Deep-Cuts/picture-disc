@@ -117,6 +117,9 @@ jobs on a Ryzen 7 9800X3D the five cores a system runs took about two and a
 quarter minutes (measured 2026-12-18); with four jobs and `--untuned`, under
 a minute (2026-12-15).
 
+`sameboy`, the second Game Boy core, assembles its own boot ROMs as it
+builds: it needs `rgbds` and `hexdump` on the machine.
+
 To see what you have:
 
 ```

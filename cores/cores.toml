@@ -285,6 +285,23 @@ configure = ["cmake", "-B", "build", "-DBUILD_LIBRETRO=ON", "-DBUILD_QT=OFF", "-
 make = ["cmake", "--build", "build"]
 output = "build/mgba_libretro.so"
 
+[sameboy]
+systems = ["gb", "gbc"]
+repo = "https://github.com/LIJI32/SameBoy"
+commit = "90e2899574b7b63c59dce8a7276783426d52a068"
+committed = "2026-11-02"
+licence = "MIT"
+licence_file = "LICENSE"
+# Alone first: in parallel, each boot ROM rebuilds the tool they share under the others.
+configure = ["make", "bootroms"]
+make = ["make", "libretro"]
+output = "build/bin/sameboy_libretro.so"
+patches = [
+  { file = "sameboy/0001-fixed-power-on.patch", sha256 = "432e4e7b3c936f74d818c901e758a98fd9522a7a40dbdd14f0e654fe83bc3572", changes_frames = true },
+  { file = "sameboy/0002-rocket-games-mapper.patch", sha256 = "2e5c4af672b263fe4baa5e440d4769363ae7acc2063d6be1e063aec4d267dee9", changes_frames = true },
+]
+note = "The second Game Boy core: runs a cartridge gambatte refuses to load, and `--core sameboy` any other. Its boot ROMs are built from its own source, which needs rgbds and hexdump."
+
 [parallel_n64]
 systems = ["n64", "n64dd"]
 repo = "https://github.com/libretro/parallel-n64"

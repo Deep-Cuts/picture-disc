@@ -10,7 +10,8 @@ libretro/vice-libretro, which both `vice_x64sc` and `vice_x64` are built from. A
 licence, not this repository's MIT licence: everything under `vice/` is
 GPL-2.0-or-later, as VICE is, under `fuse/` too, as Fuse is, and under
 `jgenesis/` GPL-3.0-only, as jgenesis is, and under
-`scummvm/` GPL-3.0-or-later, as ScummVM is. Keeping them
+`scummvm/` GPL-3.0-or-later, as ScummVM is, and under `sameboy/` MIT (Expat),
+as SameBoy is. Keeping them
 here, in the open, is what lets a core built with them be handed on with its
 source.
 
@@ -30,6 +31,13 @@ sha256 is in the recipe: a fix to it is a new patch on top.
 [docs/vice-patches.md](../../docs/vice-patches.md) says how each was checked
 and what it saves.
 
+- `sameboy/0001-fixed-power-on.patch`: SameBoy seeds the RAM it powers on with
+  from the host's clock and keeps a cartridge's clock with the host's; the
+  seed is fixed and the clock defaults to running with the game, so a capture
+  repeats.
+- `sameboy/0002-rocket-games-mapper.patch`: cartridge types `0x97` and `0x99`,
+  the unlicensed Rocket Games mapper (banks at `3F00h` and `3FC0h`), after
+  hhugboy's `MbcUnlRocketGames` (NewRisingSun, CC0).
 - `vice/0001-audio-video-enable.patch`: VICE answers
   `RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE`. Frames the frontend won't read
   aren't rendered, and sound it won't hear isn't made; what a game can read,
