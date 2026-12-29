@@ -1,7 +1,7 @@
 /* Views: Overview (#/), Pipeline Summary (#/summary), and First-Run Welcome Wizard (#/welcome). */
 "use strict";
 
-const STRIPE_PALETTE = ["#b48ead", "#8fc98b", "#7cc4c0", "#e0b25c", "#9d8cc4", "#d9773a", "#e5797b"];
+const STRIPE_PALETTE = ["#b48ead", "#8fc98b", "#e0b25c", "#9d8cc4", "#d9773a", "#e5797b"];
 
 function sysStripe(id) {
   let hash = 0;
@@ -111,7 +111,7 @@ PD.viewers.overview = async function (main) {
             } catch (e) { toast(e.message, true); }
           }
         }, "Batch"),
-        !PD.readOnly && h("a", { class: "pill teal", href: `#/capture?tab=scan&system=${s.id}` }, "Scan"),
+        !PD.readOnly && h("a", { class: "pill", href: `#/capture?tab=scan&system=${s.id}` }, "Scan"),
       ),
     );
   });
@@ -128,7 +128,7 @@ PD.viewers.overview = async function (main) {
       ]
     : [];
 
-  main.replaceChildren(
+  mount(main,
     h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Studio Overview"), h("p", null, "Capture, review, hand play, replay formulas, and sync straight to Liner Notes.")),
       h("div", { class: "tabs", style: "margin:0" },
@@ -177,7 +177,7 @@ PD.viewers.summary = async function (main) {
 
   const drawer = h("div", { class: "dag-drawer" },
     h("div", null, h("b", null, `Finished: ${fmt(t.finished)} games`), h("p", { class: "dim", style: "font-size:12.5px" }, "Click any node in the diagram to inspect pipeline counts.")),
-    h("span", { class: "pill teal" }, `Full 1+4: ${fmt(t.full)}`),
+    h("span", { class: "pill good" }, `Full 1+4: ${fmt(t.full)}`),
   );
 
   const nodeInfo = {
@@ -218,9 +218,9 @@ PD.viewers.summary = async function (main) {
       svg.querySelectorAll(".dag-node").forEach((n) => n.classList.remove("sel"));
       g.classList.add("sel");
       const info = nodeInfo[key];
-      drawer.replaceChildren(
+      mount(drawer,
         h("div", null, h("b", null, info[0]), h("p", { class: "dim", style: "font-size:12.5px" }, info[1])),
-        h("span", { class: "pill teal" }, info[2]),
+        h("span", { class: key === "formulas" ? "pill teal" : "pill good" }, info[2]),
       );
     });
     svg.appendChild(g);
@@ -244,7 +244,7 @@ PD.viewers.summary = async function (main) {
     h("td", { class: "num" }, fmt(s.count.failed)),
   ));
 
-  main.replaceChildren(
+  mount(main,
     h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Pipeline Summary & Flow"), h("p", null, "Live funnel across all captured systems without double-counting review sets.")),
       h("div", { class: "tabs", style: "margin:0" },
@@ -332,12 +332,12 @@ PD.viewers.welcome = async function (main) {
         h("label", { class: "field" }, "Optional masters repo (maintainers only)", h("input", { class: "text mono", value: draft.masters_dir, disabled: c.pinned.masters_dir, placeholder: "~/Sites/masters", oninput: (e) => draft.masters_dir = e.target.value })),
         h("div", { class: "grid-2" },
           h("label", { class: "field" }, "Default workers", h("input", { class: "text mono", type: "number", min: "1", max: "32", value: draft.default_jobs, oninput: (e) => draft.default_jobs = Number(e.target.value) || 4 })),
-          h("label", { class: "field" }, "Default pace (x CPU)", h("input", { class: "text mono", type: "number", step: "0.1", min: "0", max: "10", value: draft.default_pace, oninput: (e) => draft.default_pace = Number(e.target.value) || 1.0 })),
+          h("label", { class: "field" }, "Default pace (x CPU)", h("input", { class: "text mono", type: "number", step: "0.1", min: "0", max: "10", value: draft.default_pace, oninput: (e) => { const n = Number(e.target.value); draft.default_pace = Number.isFinite(n) && e.target.value !== "" ? n : 1.0; } })),
         ),
       );
     }
 
-    main.replaceChildren(
+    mount(main,
       h("div", { class: "wf" },
         h("div", { class: "wf-top" },
           h("a", { class: "brand", href: "#/" }, h("img", { src: "/assets/mark.svg", width: 28, height: 28, alt: "" }), h("div", { class: "brand-copy" }, h("span", { style: "font-size:18px" }, "Picture ", h("em", null, "Disc")))),

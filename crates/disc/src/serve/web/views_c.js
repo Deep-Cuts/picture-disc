@@ -10,24 +10,33 @@ PD.viewers.play = async function (main, initSys, initSha) {
 
   async function sendCmd(cmd) {
     if (!session) return;
+    const prevFrame = frame;
     try {
       const r = await api(`/api/play/${session.id}/cmd`, { method: "POST", json: { cmd } });
-      frame = r.frame || frame;
+      if (r.frame != null) frame = Number(r.frame);
       if (r.inputs) script.inputs = r.inputs;
+      if (cmd.split(";").some((p) => p.trim().startsWith("back:")) || frame < prevFrame) {
+        shots = shots.filter((s) => s.frame <= frame);
+      }
       if (r.pictures) {
         for (const [f, url] of Object.entries(r.pictures)) {
-          if (!shots.some((s) => s.frame === Number(f))) shots.push({ frame: Number(f), url });
+          const fn = Number(f);
+          const existing = shots.find((s) => s.frame === fn);
+          if (existing) existing.url = url;
+          else shots.push({ frame: fn, url });
         }
-        shots.sort((a, b) => a.frame - b.frame);
       }
       if (r.shots) {
         r.shots.forEach((s) => {
           const fr = Array.isArray(s) ? s[0] : s.frame;
           const url = Array.isArray(s) ? s[1] : s.url;
-          if (url && !shots.some((x) => x.frame === fr)) shots.push({ frame: fr, url });
+          if (!url) return;
+          const existing = shots.find((x) => x.frame === fr);
+          if (existing) existing.url = url;
+          else shots.push({ frame: fr, url });
         });
-        shots.sort((a, b) => a.frame - b.frame);
       }
+      shots.sort((a, b) => a.frame - b.frame);
       render();
     } catch (e) { toast(e.message, true); }
   }
@@ -36,7 +45,7 @@ PD.viewers.play = async function (main, initSys, initSha) {
     if (!session) {
       const sysIn = h("select", null, ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === initSys }, `${s.name} (${s.id})`)));
       const shaIn = h("input", { class: "text mono", value: initSha, placeholder: "40-hex dump SHA-1" });
-      main.replaceChildren(
+      mount(main,
         h("div", { class: "page-head" }, h("div", null, h("h1", null, "Hand-Play Studio"), h("p", null, "Drive any captured game headless in the browser and save deterministic scripts."))),
         h("div", { class: "card", style: "max-width:560px" },
           h("div", { class: "wf-fields" },
@@ -72,18 +81,26 @@ PD.viewers.play = async function (main, initSys, initSha) {
       return;
     }
 
-    const latest = shots.length ? shots[shots.length - 1] : null;
+    const curShot = shots.find((s) => s.frame === frame) || [...shots].reverse().find((s) => s.frame <= frame) || (shots.length ? shots[shots.length - 1] : null);
     const cmdIn = h("input", { class: "text mono", placeholder: "cmd (e.g. type:START or g:120,80)" });
-    const vpImg = latest ? h("img", {
-      src: latest.url, class: "px", alt: "live frame", onclick: (e) => {
+    const vpImg = curShot ? h("img", {
+      src: curShot.url, class: "px", alt: "live frame", onclick: (e) => {
         const rect = e.target.getBoundingClientRect();
-        const x = Math.round(((e.clientX - rect.left) / rect.width) * (e.target.naturalWidth || 256));
-        const y = Math.round(((e.clientY - rect.top) / rect.height) * (e.target.naturalHeight || 240));
-        sendCmd(plug === "zapper" ? `g:${x},${y}` : `c:${x},${y}`);
+        const nx = (e.clientX - rect.left) / rect.width;
+        const ny = (e.clientY - rect.top) / rect.height;
+        if (plug === "zapper") {
+          const x = Math.round(nx * (e.target.naturalWidth || 256));
+          const y = Math.round(ny * (e.target.naturalHeight || 240));
+          sendCmd(`g:${x},${y}`);
+        } else {
+          const x = Math.round(nx * 256);
+          const y = Math.round(ny * 192);
+          sendCmd(`c:${x},${y}`);
+        }
       }
     }) : h("div", { class: "empty" }, "Click Shot or +60f");
 
-    main.replaceChildren(
+    mount(main,
       h("div", { class: "page-head" },
         h("div", null, h("h1", null, `Hand Play: ${session.system}`), h("p", { class: "mono" }, `sha1 ${shortSha(session.sha1)} | frame ${frame}`)),
         h("div", { class: "row" },
@@ -164,7 +181,7 @@ PD.viewers.formulas = async function (main, params) {
     const refIn = h("input", { class: "text mono", placeholder: "Issue ref (e.g. #48)" });
     const subIn = h("textarea", { rows: 4, placeholder: "Paste submission JSON or issue body..." });
 
-    main.replaceChildren(
+    mount(main,
       h("div", { class: "page-head" },
         h("div", null, h("h1", null, "Formulas & Verify"), h("p", null, "Deterministic replay recipes (zero images) and contributor submission verification.")),
         !PD.readOnly && h("div", { class: "row" },
@@ -210,8 +227,11 @@ PD.viewers.cores = async function (main) {
   const tosecIn = h("input", { class: "text mono", placeholder: "/path/to/unzipped-tosec-dats" });
   const arcIn = h("input", { class: "text mono", placeholder: "Source romset folders (comma-separated)" });
   const arcOut = h("input", { class: "text mono", placeholder: "Output folder for rebuilt sets" });
+  const adoptName = h("select", null, ...cData.cores.map((c) => h("option", { value: c.name }, c.name)));
+  const adoptFile = h("input", { class: "text mono", placeholder: "/path/to/core_libretro.so" });
+  const adoptLic = h("input", { class: "text mono", placeholder: "/path/to/LICENSE" });
 
-  main.replaceChildren(
+  mount(main,
     h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Cores, BIOS & Dump Lists"), h("p", null, `Cores folder: ${cData.cores_dir}${cData.bios_dir ? ` | BIOS: ${cData.bios_dir}` : ""}`)),
       !PD.readOnly && h("button", { type: "button", class: "btn small", onclick: async () => {
@@ -223,7 +243,7 @@ PD.viewers.cores = async function (main) {
       h("tbody", null, ...cData.cores.map((c) => h("tr", null,
         h("td", { class: "mono" }, h("b", null, c.name)),
         h("td", { class: "mono faint" }, c.systems.join(", ")),
-        h("td", { class: "mono" }, c.commit, c.patches ? h("span", { class: "pill teal", style: "margin-left:5px" }, `${c.patches}p`) : null),
+        h("td", { class: "mono" }, c.commit, c.patches ? h("span", { class: "pill plum", style: "margin-left:5px" }, `${c.patches}p`) : null),
         h("td", null, h("span", { class: "pill " + (c.noncommercial ? "warn" : "good") }, c.noncommercial ? "non-comm" : c.licence)),
         h("td", { class: "mono", style: "font-size:11px" }, c.bios.length ? c.bios.map((b) => h("span", { style: `margin-right:6px;color:${b.present ? "var(--good)" : "var(--bad)"}` }, `${b.name} ${b.present ? "ok" : "miss"}`)) : h("span", { class: "faint" }, "none")),
         h("td", { class: "num" }, !PD.readOnly ? h("button", {
@@ -258,6 +278,23 @@ PD.viewers.cores = async function (main) {
         !PD.readOnly && h("button", { type: "button", class: "btn small primary", onclick: async () => { try { await api("/api/arcade/sets", { method: "POST", json: { folders: arcIn.value.split(",").map((x) => x.trim()).filter(Boolean), out: arcOut.value.trim() } }); toast("Arcade rebuild started."); } catch (e) { toast(e.message, true); } } }, "Rebuild Sets"),
       ),
     ),
+    !PD.readOnly && h("div", { class: "card", style: "margin-top:14px" },
+      h("h2", { style: "font:600 16px var(--serif);margin-bottom:8px" }, "Adopt Prebuilt Core"),
+      h("div", { class: "grid-3" }, adoptName, adoptFile, adoptLic),
+      h("div", { class: "row", style: "margin-top:10px" },
+        h("span", { class: "dim", style: "font-size:12px" }, "Records a core built outside `cores build` at its pinned commit."),
+        h("span", { class: "spacer" }),
+        h("button", {
+          type: "button", class: "btn small", onclick: async () => {
+            try {
+              await api("/api/cores/adopt", { method: "POST", json: { name: adoptName.value, file: adoptFile.value.trim(), licence: adoptLic.value.trim() } });
+              toast(`Adopt queued for ${adoptName.value}.`);
+              location.hash = "#/capture";
+            } catch (e) { toast(e.message, true); }
+          }
+        }, "Adopt Core"),
+      ),
+    ),
   );
 };
 
@@ -270,7 +307,7 @@ PD.viewers.publish = async function (main) {
   const tdRef = h("input", { class: "text mono", placeholder: "ref (#12)" });
   const mergeIn = h("input", { class: "text mono", placeholder: "Other work folders (comma-separated)" });
 
-  main.replaceChildren(
+  mount(main,
     h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Publish & Liner Notes Bridge"), h("p", null, "Drop reviewed frames straight into your own Liner Notes, or publish to masters.")),
       !PD.readOnly && h("button", {
@@ -305,7 +342,7 @@ PD.viewers.publish = async function (main) {
         h("div", { class: "kpi plum" }, h("div", { class: "lbl" }, "New Takes"), h("div", { class: "val" }, `+${fmt(diff.new_takes)}`), h("div", { class: "sub" }, `${fmt(diff.candidate_takes)} total local`)),
         h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Removed"), h("div", { class: "val" }, fmt(diff.removed_takes)), h("div", { class: "sub" }, `${fmt(diff.existing_takes)} in index.tsv`)),
         h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Rotations"), h("div", { class: "val" }, fmt(diff.rotations)), h("div", { class: "sub" }, "rotate.tsv")),
-        h("div", { class: "kpi amber" }, h("div", { class: "lbl" }, "Adult Flags"), h("div", { class: "val" }, fmt(diff.adult_flags)), h("div", { class: "sub" }, "adult.tsv")),
+        h("div", { class: "kpi warn" }, h("div", { class: "lbl" }, "Adult Flags"), h("div", { class: "val" }, fmt(diff.adult_flags)), h("div", { class: "sub" }, "adult.tsv")),
       ),
     ),
     h("div", { class: "grid-2" },

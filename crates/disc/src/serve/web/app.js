@@ -14,6 +14,10 @@ const PD = (window.PD = {
   lbState: null,
 });
 
+function mount(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false));
+}
+
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   if (attrs) {
@@ -78,7 +82,7 @@ async function api(path, opts) {
 
 function openModal(title, bodyEl, footerEls) {
   const modal = document.getElementById("modal");
-  modal.replaceChildren(
+  mount(modal,
     h("div", { class: "box", role: "dialog", "aria-modal": "true" },
       h("div", { class: "row" },
         h("h2", null, title),
@@ -152,11 +156,11 @@ function updateRail() {
   nj.hidden = activeJobs.length === 0;
 
   const rj = document.getElementById("rail-jobs");
-  rj.replaceChildren(
+  mount(rj,
     ...activeJobs.slice(0, 2).map((j) => {
-      const pct = j.total > 0 ? Math.round((j.done / j.total) * 100) : 40;
+      const pct = j.total > 0 ? Math.round((j.done / j.total) * 100) : (j.state === "queued" ? 10 : 40);
       return h("a", { class: "rail-job", href: "#/capture" },
-        h("b", null, h("i", { class: "dot live" }), `${j.label}${j.total ? ` (${pct}%)` : ""}`),
+        h("b", null, h("i", { class: "dot " + (j.state === "running" ? "live" : "amber") }), `${j.label}${j.total ? ` (${pct}%)` : j.state === "queued" ? " (queued)" : ""}`),
         h("div", { class: "mono faint", style: "font-size:10px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" }, j.current || j.state),
         h("div", { class: "bar" }, h("i", { style: `width:${pct}%` })),
       );

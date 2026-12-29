@@ -6,6 +6,8 @@ PD.viewers.capture = async function (main, params) {
   let scanSys = params.get("system") || "";
   let scanState = "all";
   let scanQ = params.get("q") || "";
+  let scanOffset = 0;
+  const scanLimit = 200;
 
   async function render() {
     const header = h("div", { class: "page-head" },
@@ -34,7 +36,8 @@ PD.viewers.capture = async function (main, params) {
           h("button", {
             type: "button", class: "btn primary small", onclick: async () => {
               try {
-                await api("/api/jobs/batch", { method: "POST", json: { system: sysSel.value || undefined, jobs: Number(jobsIn.value) || 4, pace: Number(paceIn.value), by_game: true } });
+                const paceVal = paceIn.value === "" ? 1.0 : Number(paceIn.value);
+                await api("/api/jobs/batch", { method: "POST", json: { system: sysSel.value || undefined, jobs: Number(jobsIn.value) || 4, pace: paceVal, by_game: true } });
                 toast("Batch capture started.");
               } catch (e) { toast(e.message, true); }
             }
@@ -72,55 +75,74 @@ PD.viewers.capture = async function (main, params) {
       const listEl = h("div", { id: "jobs-list", style: "display:flex;flex-direction:column;gap:10px;margin-top:12px" });
       const drawJobs = () => {
         if (!PD.jobs.length) {
-          listEl.replaceChildren(h("div", { class: "card empty" }, h("h2", null, "No jobs yet"), h("p", null, "Launch a scan, batch, search, build, or sync job to watch live output here.")));
+          mount(listEl, h("div", { class: "card empty" }, h("h2", null, "No jobs yet"), h("p", null, "Launch a scan, batch, search, build, or sync job to watch live output here.")));
           return;
         }
-        listEl.replaceChildren(...PD.jobs.map((j) => {
+        mount(listEl, ...PD.jobs.map((j) => {
           const pct = j.total > 0 ? Math.round((j.done / j.total) * 100) : (j.state === "done" ? 100 : 0);
-          const badgeCls = j.state === "done" ? "good" : j.state === "failed" ? "bad" : j.state === "paused" ? "warn" : "plum";
+          const badgeCls = j.state === "done" ? "good" : j.state === "failed" ? "bad" : (j.state === "paused" || j.state === "queued") ? "warn" : "plum";
+          const barW = j.total ? pct : (j.state === "running" ? 45 : j.state === "queued" ? 10 : pct);
+          const hasLogs = Boolean(j.logs && j.logs.length);
           return h("div", { class: "card" },
             h("div", { class: "row" },
               h("b", { style: "font-family:var(--serif);font-size:15px" }, j.label),
               h("span", { class: `pill ${badgeCls}` }, j.state),
-              j.total > 0 && h("span", { class: "mono dim", style: "font-size:11.5px" }, `${j.done} / ${j.total} (${pct}%)`),
+              h("span", { class: "mono dim", id: `cnt-${j.id}`, style: "font-size:11.5px", hidden: !(j.total > 0) }, j.total > 0 ? `${j.done} / ${j.total} (${pct}%)` : ""),
               h("span", { class: "spacer" }),
               !PD.readOnly && j.state === "running" && h("button", { type: "button", class: "btn small", onclick: () => api(`/api/jobs/${j.id}/pause`, { method: "POST" }).catch((e) => toast(e.message, true)) }, "Pause"),
               !PD.readOnly && j.state === "paused" && h("button", { type: "button", class: "btn small", onclick: () => api(`/api/jobs/${j.id}/resume`, { method: "POST" }).catch((e) => toast(e.message, true)) }, "Resume"),
-              !PD.readOnly && (j.state === "running" || j.state === "paused") && h("button", { type: "button", class: "btn small danger", onclick: () => api(`/api/jobs/${j.id}/cancel`, { method: "POST" }).catch((e) => toast(e.message, true)) }, "Cancel"),
+              !PD.readOnly && (j.state === "running" || j.state === "paused" || j.state === "queued") && h("button", { type: "button", class: "btn small danger", onclick: () => api(`/api/jobs/${j.id}/cancel`, { method: "POST" }).catch((e) => toast(e.message, true)) }, "Cancel"),
             ),
-            h("div", { class: "bar " + (j.state === "done" ? "good" : j.state === "paused" ? "warn" : "") }, h("i", { style: `width:${j.total ? pct : (j.state === "running" ? 45 : pct)}%` })),
-            j.current ? h("p", { class: "mono faint", style: "font-size:11.5px;margin-top:6px" }, j.current) : null,
-            (j.logs && j.logs.length) ? h("pre", { class: "log-box", id: `log-${j.id}`, style: "margin-top:8px" }, j.logs.slice(-18).join("\n")) : null,
+            h("div", { class: "bar " + (j.state === "done" ? "good" : (j.state === "paused" || j.state === "queued") ? "warn" : "") }, h("i", { id: `bar-${j.id}`, style: `width:${barW}%` })),
+            h("p", { class: "mono faint", id: `cur-${j.id}`, style: "font-size:11.5px;margin-top:6px", hidden: !j.current }, j.current || ""),
+            h("pre", { class: "log-box", id: `log-${j.id}`, style: "margin-top:8px", hidden: !hasLogs }, hasLogs ? j.logs.slice(-18).join("\n") : ""),
           );
         }));
       };
       drawJobs();
       window.onPDJobs = drawJobs;
       window.onPDJobLog = (d) => {
-        const box = document.getElementById(`log-${d.id}`);
         const job = PD.jobs.find((j) => j.id === d.id);
-        if (box && job) { box.textContent = job.logs.slice(-18).join("\n"); box.scrollTop = box.scrollHeight; }
+        if (!job) return;
+        const box = document.getElementById(`log-${d.id}`);
+        if (box) {
+          box.hidden = false;
+          box.textContent = (job.logs || []).slice(-18).join("\n");
+          box.scrollTop = box.scrollHeight;
+        }
+        const cur = document.getElementById(`cur-${d.id}`);
+        if (cur && d.current) {
+          cur.hidden = false;
+          cur.textContent = d.current;
+        }
+        const cnt = document.getElementById(`cnt-${d.id}`);
+        const bar = document.getElementById(`bar-${d.id}`);
+        if (d.total > 0) {
+          const pct = Math.round((d.done / d.total) * 100);
+          if (cnt) { cnt.hidden = false; cnt.textContent = `${d.done} / ${d.total} (${pct}%)`; }
+          if (bar) { bar.style.width = `${pct}%`; }
+        }
       };
-      main.replaceChildren(header, launcher, listEl);
+      mount(main, header, launcher, listEl);
     } else if (tab === "scan") {
-      const qs = new URLSearchParams({ system: scanSys, state: scanState, q: scanQ, limit: "200" });
+      const qs = new URLSearchParams({ system: scanSys, state: scanState, q: scanQ, limit: String(scanLimit), offset: String(scanOffset) });
       const data = await api(`/api/scan?${qs}`);
       const qIn = h("input", { class: "text", type: "search", placeholder: "Filter filename or SHA-1...", value: scanQ });
       const sysSel = h("select", null,
         h("option", { value: "" }, "All systems"),
         ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === scanSys }, s.name))
       );
-      sysSel.addEventListener("change", () => { scanSys = sysSel.value; render(); });
-      qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { scanQ = qIn.value; render(); } });
+      sysSel.addEventListener("change", () => { scanSys = sysSel.value; scanOffset = 0; render(); });
+      qIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { scanQ = qIn.value; scanOffset = 0; render(); } });
       const chips = ["all", "captured", "missing", "retry", "waiting", "excluded"].map((st) =>
-        h("button", { type: "button", class: "tab" + (scanState === st ? " on" : ""), onclick: () => { scanState = st; render(); } },
+        h("button", { type: "button", class: "tab" + (scanState === st ? " on" : ""), onclick: () => { scanState = st; scanOffset = 0; render(); } },
           st, h("b", null, fmt((data.counts || {})[st] || 0)))
       );
       const rows = (data.rows || []).map((r) => h("tr", null,
         h("td", null, h("b", null, r.name)),
         h("td", { class: "mono" }, r.system),
         h("td", { class: "mono faint" }, shortSha(r.sha1)),
-        h("td", null, h("span", { class: "pill " + (r.list === "unidentified" ? "bad" : r.list === "title-match" ? "amber" : "good") }, r.list)),
+        h("td", null, h("span", { class: "pill " + (r.list === "unidentified" ? "bad" : r.list === "title-match" ? "warn" : "good") }, r.list)),
         h("td", null, h("span", { class: "pill " + (r.state === "captured" ? "good" : r.state === "excluded" ? "bad" : "plum") }, r.state)),
         h("td", { class: "num" }, !PD.readOnly && r.state !== "excluded" ? h("div", { class: "row", style: "justify-content:flex-end" },
           h("button", {
@@ -134,10 +156,19 @@ PD.viewers.capture = async function (main, params) {
           h("a", { class: "btn small", href: `#/play/${r.system}/${r.sha1}` }, "Play"),
         ) : h("span", { class: "faint mono" }, r.state === "excluded" ? "locked" : "-")),
       ));
-      main.replaceChildren(header,
+      const total = data.total || 0;
+      const shownFrom = total ? scanOffset + 1 : 0;
+      const shownTo = Math.min(total, scanOffset + (data.rows || []).length);
+      const pager = total > scanLimit ? h("div", { class: "card row", style: "margin-top:10px;padding:8px 14px" },
+        h("span", { class: "mono dim", style: "font-size:11.5px" }, `Showing ${fmt(shownFrom)}-${fmt(shownTo)} of ${fmt(total)}`),
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", class: "btn small", disabled: scanOffset === 0, onclick: () => { scanOffset = Math.max(0, scanOffset - scanLimit); render(); } }, "Prev Page"),
+        h("button", { type: "button", class: "btn small", disabled: scanOffset + scanLimit >= total, onclick: () => { scanOffset += scanLimit; render(); } }, "Next Page"),
+      ) : null;
+      mount(main, header,
         h("div", { class: "row", style: "margin-bottom:10px" },
           sysSel, qIn,
-          h("button", { type: "button", class: "btn small", onclick: () => { scanQ = qIn.value; render(); } }, "Filter"),
+          h("button", { type: "button", class: "btn small", onclick: () => { scanQ = qIn.value; scanOffset = 0; render(); } }, "Filter"),
           h("span", { class: "spacer" }),
           !PD.readOnly && h("button", {
             type: "button", class: "btn primary small", onclick: async () => {
@@ -154,16 +185,17 @@ PD.viewers.capture = async function (main, params) {
           h("thead", null, h("tr", null, h("th", null, "File"), h("th", null, "Sys"), h("th", null, "SHA-1"), h("th", null, "ID Source"), h("th", null, "State"), h("th", { class: "num" }, "Actions"))),
           h("tbody", null, ...rows),
         )),
+        pager,
       );
     } else {
       const c = await api("/api/cost");
       const maxCpu = Math.max(...(c.systems || []).map((s) => s.avg_cpu_s || 0), 1);
-      main.replaceChildren(header,
+      mount(main, header,
         h("div", { class: "kpis" },
           h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Total CPU"), h("div", { class: "val" }, `${(c.cpu_seconds / 3600).toFixed(1)}h`), h("div", { class: "sub" }, `${fmt(c.total_runs)} attempts`)),
           h("div", { class: "kpi plum" }, h("div", { class: "lbl" }, "Avg / Dump"), h("div", { class: "val" }, `${c.avg_cpu_seconds.toFixed(1)}s`), h("div", { class: "sub" }, "runs.tsv log")),
           h("div", { class: "kpi good" }, h("div", { class: "lbl" }, "Success Rate"), h("div", { class: "val" }, `${c.success_rate.toFixed(1)}%`), h("div", { class: "sub" }, `${fmt(c.failed)} failed`)),
-          h("div", { class: "kpi teal" }, h("div", { class: "lbl" }, "Peak RSS"), h("div", { class: "val" }, `${Math.round(c.peak_mb)} MB`), h("div", { class: "sub" }, "highest worker")),
+          h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Peak RSS"), h("div", { class: "val" }, `${Math.round(c.peak_mb)} MB`), h("div", { class: "sub" }, "highest worker")),
         ),
         h("div", { class: "card" },
           h("h2", { style: "font:600 17px var(--serif);margin-bottom:12px" }, "Average CPU seconds per dump"),
@@ -184,12 +216,15 @@ PD.viewers.review = async function (main, targetArg, params) {
   let list = params.get("list") || "unchecked";
   let set = params.get("set") || "";
   let only = params.get("only") || "";
+  let offset = 0;
+  const pageLimit = 400;
   let gridMode = false;
   let data = null;
   let idx = 0;
   let replayData = null;
   let draft = null;
   let undoStack = [];
+  let saving = false;
 
   function initDraft(g) {
     if (!g) return null;
@@ -210,18 +245,29 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (undoStack.length > 25) undoStack.shift();
   }
 
-  async function load() {
-    const qs = new URLSearchParams({ list, limit: "400" });
+  function goTo(newIdx) {
+    if (!data || !data.games.length) return;
+    idx = Math.max(0, Math.min(data.games.length - 1, newIdx));
+    draft = initDraft(data.games[idx]);
+    undoStack = [];
+    draw();
+  }
+
+  async function load(keepIdx) {
+    const qs = new URLSearchParams({ list, limit: String(pageLimit), offset: String(offset) });
     if (set) qs.set("set", set);
     if (only) qs.set("only", only);
     data = await api(`/api/review/${encodeURIComponent(target)}?${qs}`);
-    if (idx >= data.games.length) idx = Math.max(0, data.games.length - 1);
+    if (!keepIdx || idx >= data.games.length) idx = Math.max(0, Math.min(idx, data.games.length - 1));
     draft = initDraft(data.games[idx]);
     undoStack = [];
     draw();
   }
 
   async function commitVerdicts(g, nextAfter) {
+    if (saving) return;
+    saving = true;
+    draw();
     try {
       await api("/api/verdicts", {
         method: "POST",
@@ -237,18 +283,77 @@ PD.viewers.review = async function (main, targetArg, params) {
       });
       toast(`Saved verdicts for ${g.name}.`);
       if (nextAfter && idx + 1 < data.games.length) {
-        idx++;
-        draft = initDraft(data.games[idx]);
-        undoStack = [];
-        draw();
+        goTo(idx + 1);
+      } else if (nextAfter && offset + pageLimit < (data.total || 0)) {
+        offset += pageLimit;
+        idx = 0;
+        await load(false);
       } else {
-        await load();
+        await load(true);
       }
-    } catch (e) { toast(e.message, true); }
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      saving = false;
+      draw();
+    }
   }
 
   function frameUrl(g, take) {
     return `/frames/${g.system}/${g.sha1}/${take}.png`;
+  }
+
+  function openReasonModal(g) {
+    const sel = h("select", null, ...(data.reason_codes || []).map((rc) => h("option", { value: rc.code, selected: g.reason && g.reason.code === rc.code }, `${rc.code}: ${rc.label}`)));
+    const why = h("input", { class: "text", value: (g.reason && g.reason.why) || "", placeholder: "Short factual reason..." });
+    openModal("Block Reason", h("div", { class: "wf-fields" }, h("label", { class: "field" }, "Code", sel), h("label", { class: "field" }, "Explanation", why)), [
+      g.reason && h("button", {
+        type: "button", class: "btn danger", onclick: async () => {
+          try {
+            await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } });
+            g.reason = null;
+            closeModal();
+            draw();
+          } catch (e) { toast(e.message, true); }
+        }
+      }, "Clear Reason"),
+      h("button", {
+        type: "button", class: "btn primary", onclick: async () => {
+          try {
+            await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } });
+            const lbl = (data.reason_codes || []).find((rc) => rc.code === sel.value);
+            g.reason = { code: sel.value, label: lbl ? lbl.label : sel.value, why: why.value };
+            closeModal();
+            draw();
+          } catch (e) { toast(e.message, true); }
+        }
+      }, "Save Reason"),
+    ]);
+  }
+
+  function toggleRotate(g) {
+    const next = ((g.rotate || 0) + 90) % 360;
+    api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, rotate: next } })
+      .then(() => { g.rotate = next; draw(); })
+      .catch((e) => toast(e.message, true));
+  }
+
+  function toggleAdult(g) {
+    const next = !g.adult;
+    api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, adult: next } })
+      .then(() => {
+        g.adult = next;
+        if (data.counts) data.counts.adult = Math.max(0, (data.counts.adult || 0) + (next ? 1 : -1));
+        draw();
+      })
+      .catch((e) => toast(e.message, true));
+  }
+
+  function toggleComplete(g) {
+    const next = !g.complete;
+    api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, complete: { enabled: next, snaps: draft.snap.length, why: "single screen" } } })
+      .then(() => { g.complete = next; draw(); })
+      .catch((e) => toast(e.message, true));
   }
 
   function draw() {
@@ -257,33 +362,48 @@ PD.viewers.review = async function (main, targetArg, params) {
       ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === target }, `${s.name} (${s.id})`)),
     );
     const listTabs = ["unchecked", "new", "pending", "blocked", "finished", "adult", "all"].map((k) =>
-      h("button", { type: "button", class: "tab" + (list === k ? " on" : ""), onclick: () => { list = k; idx = 0; load(); } },
+      h("button", { type: "button", class: "tab" + (list === k ? " on" : ""), onclick: () => { list = k; idx = 0; offset = 0; load(false); } },
         k === "new" ? "New picks" : k === "blocked" ? "With a reason" : k[0].toUpperCase() + k.slice(1),
         h("b", null, fmt((data.counts || {})[k] || 0)))
     );
 
+    const total = data.total || 0;
+    const globalIdx = total ? offset + idx + 1 : 0;
     const top = h("div", { class: "page-head" },
       h("div", { class: "row" },
         h("h1", null, set ? `Set: ${set}` : target === "adult" ? "Adult Games" : "Review Workbench"),
         sysSel,
       ),
       h("div", { class: "row" },
-        h("button", { type: "button", class: "btn small", onclick: () => { idx = Math.max(0, idx - 1); draft = initDraft(data.games[idx]); draw(); } }, "Prev"),
-        h("span", { class: "mono dim", style: "font-size:12px" }, data.games.length ? `${idx + 1} / ${data.games.length}` : "0 / 0"),
-        h("button", { type: "button", class: "btn small", onclick: () => { idx = Math.min(data.games.length - 1, idx + 1); draft = initDraft(data.games[idx]); draw(); } }, "Next"),
+        h("button", { type: "button", class: "btn small", disabled: idx === 0 && offset === 0, onclick: async () => {
+          if (idx > 0) goTo(idx - 1);
+          else if (offset > 0) { offset = Math.max(0, offset - pageLimit); idx = pageLimit - 1; await load(true); }
+        } }, "Prev"),
+        h("span", { class: "mono dim", style: "font-size:12px" }, total ? `${globalIdx} / ${fmt(total)}` : "0 / 0"),
+        h("button", { type: "button", class: "btn small", disabled: offset + idx + 1 >= total, onclick: async () => {
+          if (idx + 1 < data.games.length) goTo(idx + 1);
+          else if (offset + pageLimit < total) { offset += pageLimit; idx = 0; await load(false); }
+        } }, "Next"),
         h("button", { type: "button", class: "btn small" + (gridMode ? " primary" : ""), onclick: () => { gridMode = !gridMode; draw(); } }, gridMode ? "Bucket View" : "Grid"),
       ),
     );
 
     if (!data.games.length) {
-      main.replaceChildren(top, h("div", { class: "tabs" }, ...listTabs), h("div", { class: "card empty" }, h("h2", null, "Nothing in this list"), h("p", null, "Switch lists above or run a capture batch.")));
+      mount(main, top, h("div", { class: "tabs" }, ...listTabs), h("div", { class: "card empty" }, h("h2", null, "Nothing in this list"), h("p", null, "Switch lists above or run a capture batch.")));
       return;
     }
 
+    const pagerBar = total > pageLimit ? h("div", { class: "card row", style: "margin-top:10px;padding:8px 14px" },
+      h("span", { class: "mono dim", style: "font-size:11.5px" }, `Page ${Math.floor(offset / pageLimit) + 1} of ${Math.ceil(total / pageLimit)} (${fmt(total)} games)`),
+      h("span", { class: "spacer" }),
+      h("button", { type: "button", class: "btn small", disabled: offset === 0, onclick: () => { offset = Math.max(0, offset - pageLimit); idx = 0; load(false); } }, "Prev Page"),
+      h("button", { type: "button", class: "btn small", disabled: offset + pageLimit >= total, onclick: () => { offset += pageLimit; idx = 0; load(false); } }, "Next Page"),
+    ) : null;
+
     if (gridMode) {
-      main.replaceChildren(top, h("div", { class: "tabs" }, ...listTabs),
+      mount(main, top, h("div", { class: "tabs" }, ...listTabs),
         h("div", { class: "sheet-grid" }, ...data.games.map((g, i) =>
-          h("div", { class: "sg-card", onclick: () => { idx = i; gridMode = false; draft = initDraft(g); draw(); } },
+          h("div", { class: "sg-card", onclick: () => { gridMode = false; goTo(i); } },
             h("div", { class: "sg-pair" },
               g.title_picks[0] ? h("img", { src: frameUrl(g, g.title_picks[0]), class: "px", loading: "lazy", alt: "" }) : h("div"),
               g.play_picks[0] ? h("img", { src: frameUrl(g, g.play_picks[0]), class: "px", loading: "lazy", alt: "" }) : h("div"),
@@ -293,7 +413,8 @@ PD.viewers.review = async function (main, targetArg, params) {
               h("span", { class: "pill " + (g.status === "finished" ? "good" : g.status === "pending" ? "warn" : "") }, `${g.title_picks.length}+${g.play_picks.length}`),
             ),
           )
-        ))
+        )),
+        pagerBar,
       );
       return;
     }
@@ -307,16 +428,27 @@ PD.viewers.review = async function (main, targetArg, params) {
     ];
 
     const moveToKind = (fromKind, tid, toKind) => {
+      if (toKind === "snap" && fromKind !== "snap" && !draft.snap.some((x) => x.take === tid) && draft.snap.length >= 4) {
+        toast("Gameplay bucket already has 4 picks; remove one first.", true);
+        return;
+      }
       pushUndo();
-      draft[fromKind] = draft[fromKind].filter((x) => x.take !== tid);
+      if (fromKind === "title" || fromKind === "snap") {
+        draft[fromKind] = draft[fromKind].filter((x) => x.take !== tid);
+      } else {
+        draft.title = draft.title.filter((x) => x.take !== tid);
+        draft.snap = draft.snap.filter((x) => x.take !== tid);
+        draft.bad = draft.bad.filter((b) => b.take !== tid);
+      }
       if (toKind === "title") {
         draft.none_title = false;
+        draft.bad = draft.bad.filter((b) => !(b.kind === "title" && b.take === tid));
         draft.title = [{ take: tid, more: false }];
       } else if (toKind === "snap") {
         draft.none_snap = false;
+        draft.bad = draft.bad.filter((b) => !(b.kind === "snap" && b.take === tid));
         draft.snap = draft.snap.filter((x) => x.take !== tid);
         draft.snap.push({ take: tid, more: false });
-        if (draft.snap.length > 4) draft.snap.length = 4;
       } else {
         draft.bad.push({ kind: fromKind, take: tid, reason: "" });
       }
@@ -355,7 +487,7 @@ PD.viewers.review = async function (main, targetArg, params) {
       if (g.rotate) img.style.transform = `rotate(${g.rotate}deg)`;
       return h("div", {
         class: "frame-tile" + (i === 0 ? " best" : ""),
-        draggable: !PD.readOnly,
+        draggable: PD.readOnly ? "false" : "true",
         ondragstart: (e) => e.dataTransfer.setData("text/plain", JSON.stringify({ kind, take: item.take })),
       },
         h("div", { class: "frame-ctrls" },
@@ -374,24 +506,15 @@ PD.viewers.review = async function (main, targetArg, params) {
 
     const flagBtn = (label, active, fn) => h("button", { type: "button", class: "btn small" + (active ? " primary" : ""), onclick: fn }, label);
 
-    const openReasonModal = () => {
-      const sel = h("select", null, ...(data.reason_codes || []).map((rc) => h("option", { value: rc.code, selected: g.reason && g.reason.code === rc.code }, `${rc.code}: ${rc.label}`)));
-      const why = h("input", { class: "text", value: (g.reason && g.reason.why) || "", placeholder: "Short factual reason..." });
-      openModal("Block Reason", h("div", { class: "wf-fields" }, h("label", { class: "field" }, "Code", sel), h("label", { class: "field" }, "Explanation", why)), [
-        g.reason && h("button", { type: "button", class: "btn danger", onclick: async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } }); closeModal(); load(); } catch (e) { toast(e.message, true); } } }, "Clear Reason"),
-        h("button", { type: "button", class: "btn primary", onclick: async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } }); closeModal(); load(); } catch (e) { toast(e.message, true); } } }, "Save Reason"),
-      ]);
-    };
-
     const acts = !PD.readOnly ? h("div", { class: "card row" },
-      h("button", { type: "button", class: "btn primary small", onclick: () => commitVerdicts(g, true) }, "Done", h("kbd", null, "Enter")),
+      h("button", { type: "button", class: "btn primary small", disabled: saving, onclick: () => commitVerdicts(g, true) }, saving ? "Saving..." : "Done", h("kbd", null, "Enter")),
       h("button", { type: "button", class: "btn small", onclick: () => { pushUndo(); if (draft.snap[0]) draft.snap[0].more = !draft.snap[0].more; else draft.none_snap = true; draw(); } }, "Needs play", h("kbd", null, "N")),
       h("button", { type: "button", class: "btn small", onclick: () => { pushUndo(); if (draft.title[0]) draft.title[0].more = !draft.title[0].more; else draft.none_title = true; draw(); } }, "Needs title", h("kbd", null, "T")),
       h("button", { type: "button", class: "btn small", onclick: () => { pushUndo(); draft.title = []; draft.snap = []; draft.none_title = true; draft.none_snap = true; draw(); } }, "None fit", h("kbd", null, "B")),
-      flagBtn(`Rotate ${g.rotate || 0}d`, g.rotate > 0, async () => { try { const next = ((g.rotate || 0) + 90) % 360; await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, rotate: next } }); load(); } catch (e) { toast(e.message, true); } }),
-      flagBtn("Adult", g.adult, async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, adult: !g.adult } }); load(); } catch (e) { toast(e.message, true); } }),
-      flagBtn("Complete <4", g.complete, async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, complete: { enabled: !g.complete, snaps: draft.snap.length, why: "single screen" } } }); load(); } catch (e) { toast(e.message, true); } }),
-      h("button", { type: "button", class: "btn small", onclick: openReasonModal }, "Reason"),
+      flagBtn(`Rotate ${g.rotate || 0}d`, g.rotate > 0, () => toggleRotate(g)),
+      flagBtn("Adult", g.adult, () => toggleAdult(g)),
+      flagBtn("Complete <4", g.complete, () => toggleComplete(g)),
+      h("button", { type: "button", class: "btn small", onclick: () => openReasonModal(g) }, "Reason"),
       h("button", { type: "button", class: "btn small", disabled: !undoStack.length, onclick: () => { if (undoStack.length) { draft = JSON.parse(undoStack.pop()); draw(); } } }, "Undo"),
       h("span", { class: "spacer" }),
       h("a", { class: "btn small", href: `#/play/${g.system}/${g.sha1}` }, "Hand Play"),
@@ -408,15 +531,15 @@ PD.viewers.review = async function (main, targetArg, params) {
     const headInfo = h("div", { class: "row", style: "margin-bottom:8px" },
       h("h2", { style: "font:600 21px var(--serif)" }, g.name),
       h("span", { class: "pill" }, g.system),
-      h("span", { class: "pill " + (g.id_source === "unidentified" ? "bad" : g.id_source === "title-match" ? "amber" : "good") }, g.id_source),
+      h("span", { class: "pill " + (g.id_source === "unidentified" ? "bad" : g.id_source === "title-match" ? "warn" : "good") }, g.id_source),
       g.new_picks && h("span", { class: "pill plum" }, "New picks"),
       g.adult && h("span", { class: "pill bad" }, "Adult"),
-      g.complete && h("span", { class: "pill teal" }, "Complete <4"),
+      g.complete && h("span", { class: "pill good" }, "Complete <4"),
       g.reason && h("span", { class: "pill warn" }, `${g.reason.code}: ${g.reason.why}`),
       h("span", { class: "mono faint", style: "font-size:11.5px;margin-left:auto" }, `sha1 ${shortSha(g.sha1)}`),
     );
 
-    main.replaceChildren(
+    mount(main,
       top,
       h("div", { class: "tabs" }, ...listTabs),
       headInfo,
@@ -452,16 +575,20 @@ PD.viewers.review = async function (main, targetArg, params) {
       h("div", { class: "rej-box" },
         h("div", { class: "row" }, h("span", { class: "mono faint", style: "font-size:10.5px;text-transform:uppercase" }, `Other & Turned-Down Takes (${turnedDown.length})`), h("span", { class: "spacer" }), h("span", { class: "mono faint", style: "font-size:10.5px" }, "promote to keep or teach boot screen")),
         h("div", { class: "rej-grid" }, ...turnedDown.map((t) =>
-          h("div", { class: "rej-tile" },
+          h("div", {
+            class: "rej-tile",
+            draggable: PD.readOnly ? "false" : "true",
+            ondragstart: (e) => e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "pool", take: t.take })),
+          },
             h("img", { src: frameUrl(g, t.take), class: "px", loading: "lazy", alt: t.take, onclick: () => openLightbox([{ src: frameUrl(g, t.take), label: `${t.reason || t.kind} ${t.take}`, rotate: g.rotate }], 0) }),
             h("div", { class: "ft" },
               h("div", { class: "row", style: "justify-content:space-between" }, h("span", { style: t.reason ? "color:var(--bad)" : "color:var(--dim)" }, t.reason || t.kind), h("span", { class: "faint" }, t.frame != null ? `f:${t.frame}` : "")),
               h("div", { class: "row", style: "gap:4px" },
                 h("button", { type: "button", class: "btn small", style: "padding:3px 5px;font-size:10.5px", title: "Inspect take facts", onclick: () => openTakeInspector(t.take) }, "i"),
-                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => { pushUndo(); draft.bad = draft.bad.filter((b) => b.take !== t.take); draft.title = [{ take: t.take, more: false }]; draft.none_title = false; draw(); } }, "Title"),
-                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => { pushUndo(); draft.bad = draft.bad.filter((b) => b.take !== t.take); draft.snap.push({ take: t.take, more: false }); if (draft.snap.length > 4) draft.snap.length = 4; draft.none_snap = false; draw(); } }, "Play"),
+                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => moveToKind("pool", t.take, "title") }, "Title"),
+                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => moveToKind("pool", t.take, "snap") }, "Play"),
                 !PD.readOnly && t.reason === "boot" && h("button", {
-                  type: "button", class: "btn small amber", style: "padding:3px 4px;font-size:10.5px", onclick: async () => {
+                  type: "button", class: "btn small", style: "padding:3px 4px;font-size:10.5px", onclick: async () => {
                     try { await api("/api/screens/teach", { method: "POST", json: { system: g.system, sha1: g.sha1, take: t.take } }); toast("Added screen to screens/" + g.system + ".tsv"); } catch (e) { toast(e.message, true); }
                   }
                 }, "Teach"),
@@ -470,6 +597,7 @@ PD.viewers.review = async function (main, targetArg, params) {
           )
         )),
       ),
+      pagerBar,
       h("div", { class: "card row", style: "margin-top:12px;padding:9px 14px" },
         h("span", { class: "mono dim", style: "font-size:11.5px" }, replayData
           ? `verdicts replay: ${replayData.caught}/${replayData.bad_total} bad caught (${replayData.catch_rate != null ? replayData.catch_rate.toFixed(1) + "%" : "-"}), ${replayData.wrong} good turned down`
@@ -485,14 +613,15 @@ PD.viewers.review = async function (main, targetArg, params) {
   }
 
   const onKey = (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.target.matches("input,textarea,select") || PD.lbState || !document.getElementById("modal").hidden) return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.matches("input,textarea,select,button,a,[contenteditable]") || PD.lbState || !document.getElementById("modal").hidden) return;
     if (!data || !data.games.length) return;
-    const g = data.games[idx];
     const k = e.key.toLowerCase();
-    if (e.key === "ArrowRight") { idx = Math.min(data.games.length - 1, idx + 1); draft = initDraft(data.games[idx]); undoStack = []; draw(); }
-    else if (e.key === "ArrowLeft") { idx = Math.max(0, idx - 1); draft = initDraft(data.games[idx]); undoStack = []; draw(); }
-    else if (k === "g") { gridMode = !gridMode; draw(); }
+    if (k === "g") { gridMode = !gridMode; draw(); return; }
+    if (gridMode) return;
+    const g = data.games[idx];
+    if (e.key === "ArrowRight") { goTo(idx + 1); }
+    else if (e.key === "ArrowLeft") { goTo(idx - 1); }
     else if (k === "f") {
       const items = [
         ...draft.title.map((x) => ({ src: frameUrl(g, x.take), label: `Title ${x.take}`, rotate: g.rotate })),
@@ -505,20 +634,13 @@ PD.viewers.review = async function (main, targetArg, params) {
     else if (k === "b") { pushUndo(); draft.title = []; draft.snap = []; draft.none_title = true; draft.none_snap = true; draw(); }
     else if (k === "n") { pushUndo(); if (draft.snap[0]) draft.snap[0].more = !draft.snap[0].more; else draft.none_snap = true; draw(); }
     else if (k === "t") { pushUndo(); if (draft.title[0]) draft.title[0].more = !draft.title[0].more; else draft.none_title = true; draw(); }
-    else if (k === "r") {
-      const sel = h("select", null, ...(data.reason_codes || []).map((rc) => h("option", { value: rc.code, selected: g.reason && g.reason.code === rc.code }, `${rc.code}: ${rc.label}`)));
-      const why = h("input", { class: "text", value: (g.reason && g.reason.why) || "", placeholder: "Short factual reason..." });
-      openModal("Block Reason", h("div", { class: "wf-fields" }, h("label", { class: "field" }, "Code", sel), h("label", { class: "field" }, "Explanation", why)), [
-        g.reason && h("button", { type: "button", class: "btn danger", onclick: async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } }); closeModal(); load(); } catch (err) { toast(err.message, true); } } }, "Clear Reason"),
-        h("button", { type: "button", class: "btn primary", onclick: async () => { try { await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } }); closeModal(); load(); } catch (err) { toast(err.message, true); } } }, "Save Reason"),
-      ]);
-    }
-    else if (k === "a") { api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, adult: !g.adult } }).then(() => load()).catch((err) => toast(err.message, true)); }
-    else if (k === "c") { api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, complete: { enabled: !g.complete, snaps: draft.snap.length, why: "single screen" } } }).then(() => load()).catch((err) => toast(err.message, true)); }
-    else if (k === "w") { const next = ((g.rotate || 0) + 90) % 360; api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, rotate: next } }).then(() => load()).catch((err) => toast(err.message, true)); }
+    else if (k === "r") { openReasonModal(g); }
+    else if (k === "a") { toggleAdult(g); }
+    else if (k === "c") { toggleComplete(g); }
+    else if (k === "w") { toggleRotate(g); }
     else if (k === "u" && undoStack.length) { draft = JSON.parse(undoStack.pop()); draw(); }
   };
   document.addEventListener("keydown", onKey);
   PD.curCleanup = () => document.removeEventListener("keydown", onKey);
-  await load();
+  await load(false);
 };
