@@ -648,6 +648,12 @@ During Boot" (or Left Shift) has the key held for the first 600 frames (`run.rs`
 pinned as `picturedisc_boot_hold` so its recipe replays. `search` tries the same as `ctrl-boot` on
 `.dsk` dumps whose names don't say it.
 
+## MSX1 disks that only start on an MSX2 (2026-12-29)
+
+Many disks filed as MSX stop at "Disk BASIC version 1.0" on the MSX1 machine, with no `Ok` and no
+program, and boot on an MSX2 (Aguia de Fogo, Bloody). `search` tries `bluemsx_msxtype=MSX2` as
+`msx2-machine` on an MSX `.dsk`, and the recipe records that machine's BIOS.
+
 ## MSX menus that start on 0 (2026-12-29)
 
 Many MSX games, the Spanish ones above all, open on "1 KEYBOARD, 2 JOYSTICK, 0 PLAY". The pad

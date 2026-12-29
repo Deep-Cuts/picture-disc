@@ -80,8 +80,14 @@ pub fn copy_bios(dest: &str, candidates: &[&str], here: &Path, dirs: &[PathBuf])
 }
 
 /// Copy any BIOS files and symlink any read-only BIOS directories required by `system` into
-/// `here` (the core's system dir), returning destination path -> sha256.
-pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BTreeMap<String, String>, Failure> {
+/// `here` (the core's system dir), returning destination path -> sha256. The machine recorded
+/// is the one `options` asks for, or the system's own.
+pub fn resolve_bios(
+    system: &System,
+    options: &[(String, String)],
+    here: &Path,
+    dirs: &[PathBuf],
+) -> Result<BTreeMap<String, String>, Failure> {
     let mut hashes = BTreeMap::new();
     for (dest, candidates) in system.bios {
         hashes.insert((*dest).to_string(), copy_bios(dest, candidates, here, dirs)?);
@@ -112,7 +118,8 @@ pub fn resolve_bios(system: &System, here: &Path, dirs: &[PathBuf]) -> Result<BT
         // Record the active machine's config/ROMs (and Databases/msxromdb.xml) in the recipe's
         // bios map without hashing all 200+ unused machine folders on every child spawn.
         if *dir_name == "Machines" {
-            if let Some((_, machine)) = system.options.iter().find(|(k, _)| *k == "bluemsx_msxtype") {
+            let asked = options.iter().find(|(k, _)| k == "bluemsx_msxtype").map(|(_, v)| v.as_str());
+            if let Some(machine) = asked.or_else(|| system.options.iter().find(|(k, _)| *k == "bluemsx_msxtype").map(|(_, v)| *v)) {
                 let ini = target.join(machine).join("config.ini");
                 if !ini.is_file() {
                     return Err(Failure::Core(CoreError(format!("missing {dir_name}/{machine}/config.ini in {}", src.display()))));
@@ -166,7 +173,7 @@ mod tests {
         std::fs::create_dir_all(&here).unwrap();
         std::fs::write(search.join("SCPH1001.BIN"), b"psx-bios-bytes").unwrap();
         let psx = systems::get("psx").unwrap();
-        let hashes = resolve_bios(psx, &here, &[dir.join("search")]).unwrap();
+        let hashes = resolve_bios(psx, &[], &here, &[dir.join("search")]).unwrap();
         assert!(here.join("scph1001.bin").is_file());
         assert_eq!(hashes.len(), 1);
         assert_eq!(hashes["scph1001.bin"].len(), 64);
@@ -174,8 +181,8 @@ mod tests {
         assert_eq!(bios_value(&BTreeMap::new()), Value::Null);
         let empty = dir.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        assert!(resolve_bios(psx, &here, &[empty]).is_err());
-        assert!(resolve_bios(systems::get("nes").unwrap(), &here, &[]).unwrap().is_empty());
+        assert!(resolve_bios(psx, &[], &here, &[empty]).is_err());
+        assert!(resolve_bios(systems::get("nes").unwrap(), &[], &here, &[]).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -201,9 +208,9 @@ mod tests {
         std::fs::create_dir_all(&search).unwrap();
         std::fs::create_dir_all(&here).unwrap();
         let zx = systems::get("zx").unwrap();
-        assert!(resolve_bios(zx, &here, &[dir.join("search")]).unwrap().is_empty());
+        assert!(resolve_bios(zx, &[], &here, &[dir.join("search")]).unwrap().is_empty());
         std::fs::write(search.join("128p-0.rom"), b"pentagon").unwrap();
-        let hashes = resolve_bios(zx, &here, &[dir.join("search")]).unwrap();
+        let hashes = resolve_bios(zx, &[], &here, &[dir.join("search")]).unwrap();
         assert!(here.join("fuse/128p-0.rom").is_file());
         assert_eq!(hashes.keys().collect::<Vec<_>>(), ["fuse/128p-0.rom"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -222,16 +229,23 @@ mod tests {
         std::fs::write(search.join("Machines/MSX/config.ini"), "0 0 0 0 0 \"Machines/Shared Roms/MSX.rom\" \"\"\n").unwrap();
         std::fs::write(search.join("Databases/msxromdb.xml"), b"<softwaredb/>").unwrap();
         let msx = systems::get("msx").unwrap();
-        let hashes = resolve_bios(msx, &here, &[search]).unwrap();
+        let hashes = resolve_bios(msx, &[], &here, &[search]).unwrap();
         assert!(here.join("Machines").symlink_metadata().unwrap().file_type().is_symlink());
         assert!(here.join("Databases").symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(
             hashes.keys().collect::<Vec<_>>(),
             ["Databases/msxromdb.xml", "Machines/MSX/config.ini", "Machines/Shared Roms/MSX.rom"]
         );
+        // A search's other machine is the one recorded.
+        let newer = dir.join("search/Machines/MSX2");
+        std::fs::create_dir_all(&newer).unwrap();
+        std::fs::write(newer.join("config.ini"), "").unwrap();
+        let asked = [("bluemsx_msxtype".to_string(), "MSX2".to_string())];
+        let hashes = resolve_bios(msx, &asked, &here, &[dir.join("search")]).unwrap();
+        assert!(hashes.contains_key("Machines/MSX2/config.ini") && !hashes.contains_key("Machines/MSX/config.ini"));
         let empty = dir.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        assert!(resolve_bios(msx, &here, &[empty]).is_err());
+        assert!(resolve_bios(msx, &[], &here, &[empty]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

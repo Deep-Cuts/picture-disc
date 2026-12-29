@@ -532,7 +532,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     for (name, text) in system.files {
         std::fs::write(here.join(name), text).map_err(Failure::io)?;
     }
-    let mut bios_hashes = resolve_bios(system, &here, &bios_dirs(&[]))?;
+    let mut bios_hashes = resolve_bios(system, &options, &here, &bios_dirs(&[]))?;
     cart::boot_rom(system, &dump.sha1, &here, &mut bios_hashes)?;
     town::base_cartridge(system, &options, &here, &mut bios_hashes)?;
     let setup = Setup {

@@ -80,8 +80,17 @@ const ZX: &[Variant] = &[
 
 /// MSX: the pad's ways, and the rules again with CTRL down through boot, for a disk that only
 /// loads with the second drive off (most say so in their name, run.rs's boot_hold, not all).
-const MSX: &[Variant] =
-    &[way("mash"), way("start"), way("confirm"), Variant { only: &["dsk"], ..set("ctrl-boot", &[(retro::BOOT_HOLD, "k:ctrl")]) }];
+const MSX: &[Variant] = &[way("mash"), way("start"), way("confirm"), CTRL_BOOT];
+const CTRL_BOOT: Variant = Variant { only: &["dsk"], ..set("ctrl-boot", &[(retro::BOOT_HOLD, "k:ctrl")]) };
+
+/// An MSX1 disk has one more: many stop at "Disk BASIC" on that machine and start on an MSX2.
+const MSX1: &[Variant] = &[
+    way("mash"),
+    way("start"),
+    way("confirm"),
+    CTRL_BOOT,
+    Variant { only: &["dsk"], ..set("msx2-machine", &[("bluemsx_msxtype", "MSX2")]) },
+];
 
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
 const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm")];
@@ -92,7 +101,8 @@ pub fn variants(system: &str) -> &'static [Variant] {
     match system {
         "c64" => C64,
         "zx" => ZX,
-        "msx" | "msx2" | "msx2p" | "msxtr" => MSX,
+        "msx" => MSX1,
+        "msx2" | "msx2p" | "msxtr" => MSX,
         _ => match systems::get(system) {
             Some(s) if s.search && s.accept_button.is_some() => PAD_ACCEPT,
             Some(s) if s.search => PAD,
