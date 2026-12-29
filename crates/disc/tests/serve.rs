@@ -309,6 +309,64 @@ fn curate_roundtrip_writes_verdicts_flags_and_boot_screen() {
 }
 
 #[test]
+fn verdicts_preserve_custom_ref_accept_stale_bad_and_return_summary() {
+    let dir = TempDir::new("vref");
+    seed_work(dir.path(), None, None);
+    let st = Studio::new(dir.path().to_path_buf(), vec!["127.0.0.1:8450".into()], true, false, Overrides::default()).unwrap();
+
+    // Seed verdicts.tsv with a stale bad mark (dropped by recapture) and a custom ref token (`audit-redo @2`).
+    std::fs::write(
+        dir.path().join("verdicts.tsv"),
+        format!(
+            "# system\tsha1\tkind\ttake\tverdict\treason\tref\tday\n\
+             nes\t{SHA_A}\ttitle\tremoved_take\tbad\tboot\t\t2026-12-20\n\
+             nes\t{SHA_A}\tsnap\tplay1\tok\t\taudit-redo @2\t2026-12-20\n"
+        ),
+    )
+    .unwrap();
+
+    let save_v = json!({
+        "system": "nes",
+        "sha1": SHA_A,
+        "title": [{ "take": "title1" }],
+        "snap": [{ "take": "play1" }, { "take": "play2" }, { "take": "play3" }, { "take": "play4" }],
+        "bad": [{ "kind": "title", "take": "removed_take", "reason": "boot" }]
+    });
+    let resp = st.handle_request(&Request::post("/api/verdicts", "127.0.0.1:8450", save_v.to_string().into_bytes()));
+    assert_eq!(resp.status(), 200, "{}", String::from_utf8_lossy(resp.body_bytes()));
+    let body = parse_body(&resp);
+    assert_eq!(body["title_picks"], json!(["title1"]));
+    assert_eq!(body["play_picks"], json!(["play1", "play2", "play3", "play4"]));
+    assert_eq!(body["need_title"], false);
+    assert_eq!(body["need_play"], false);
+    assert_eq!(body["status"], "finished");
+    assert!(body["marks"].as_array().is_some_and(|m| !m.is_empty()));
+
+    let vtxt = std::fs::read_to_string(dir.path().join("verdicts.tsv")).unwrap();
+    assert!(vtxt.contains("removed_take\tbad\tboot"), "{vtxt}");
+    assert!(vtxt.contains("play1\tbest\t\taudit-redo\t"), "{vtxt}");
+
+    // Saving "none fit" returns empty picks, pending status, and none marks so Done then Back stays consistent.
+    let save_none = json!({
+        "system": "nes",
+        "sha1": SHA_A,
+        "title": [],
+        "snap": [],
+        "none_title": true,
+        "none_snap": true
+    });
+    let resp2 = st.handle_request(&Request::post("/api/verdicts", "127.0.0.1:8450", save_none.to_string().into_bytes()));
+    assert_eq!(resp2.status(), 200, "{}", String::from_utf8_lossy(resp2.body_bytes()));
+    let body2 = parse_body(&resp2);
+    assert_eq!(body2["title_picks"], json!([]));
+    assert_eq!(body2["play_picks"], json!([]));
+    assert_eq!(body2["status"], "pending");
+    let marks2 = body2["marks"].as_array().unwrap();
+    assert!(marks2.iter().any(|m| m["kind"] == "title" && m["verdict"] == "none"));
+    assert!(marks2.iter().any(|m| m["kind"] == "snap" && m["verdict"] == "none"));
+}
+
+#[test]
 fn path_traversal_and_no_rom_leak() {
     let dir = TempDir::new("sec");
     let roms = dir.path().join("roms");
@@ -458,6 +516,13 @@ fn job_runner_executes_and_streams_sse() {
     let pct_trav = send_raw(&format!("GET /frames/nes/{SHA_A}/..%2fsecret.png HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
     assert!(pct_trav.starts_with("HTTP/1.1 404"), "{pct_trav}");
 
+    // Confirm Hand Play propagates the real `no core` error when cores_dir is empty (before scans overwrite hashes.jsonl).
+    let play_payload = format!(r#"{{"system":"nes","sha1":"{SHA_A}"}}"#);
+    let play_resp = send_raw(&format!(
+        "POST /api/play/start HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{play_payload}",
+        play_payload.len()
+    ));
+
     // Trigger a real scan job with Connection: close and assert it finishes with state == "done"
     // (verifies PR_SET_PDEATHSIG does not kill jobs when the HTTP connection thread exits).
     let post_resp = send_raw(&format!(
@@ -478,9 +543,15 @@ fn job_runner_executes_and_streams_sse() {
         }
     }
 
-    // Confirm /api/events sends SSE framing with initial jobs payload.
+    // Confirm HEAD /api/events responds immediately with 200 and closes cleanly (does not hang).
+    let head_sse = send_raw(&format!("HEAD /api/events HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+    assert!(head_sse.starts_with("HTTP/1.1 200 OK"), "{head_sse}");
+    assert!(head_sse.contains("Content-Type: text/event-stream"), "{head_sse}");
+    assert!(head_sse.ends_with("\r\n\r\n"), "{head_sse}");
+
+    // Confirm /api/events sends SSE framing with initial jobs payload, then verify FIFO order across queued scans.
     let mut sse = TcpStream::connect(addr).unwrap();
-    sse.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    sse.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let sse_req = format!("GET /api/events HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
     sse.write_all(sse_req.as_bytes()).unwrap();
     let mut reader = BufReader::new(sse);
@@ -495,10 +566,57 @@ fn job_runner_executes_and_streams_sse() {
             break;
         }
     }
+    let fifo_systems = ["gb", "gbc", "nes", "c64", "zx"];
+    let mut expected_ids = Vec::new();
+    for sys in fifo_systems {
+        let payload = format!(r#"{{"system":"{sys}"}}"#);
+        let resp = send_raw(&format!(
+            "POST /api/scan HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ));
+        assert!(resp.contains("200 OK"), "{resp}");
+        let body = resp.split_once("\r\n\r\n").unwrap().1;
+        let v: Value = serde_json::from_str(body).unwrap();
+        expected_ids.push(v["id"].as_str().unwrap().to_string());
+    }
+    let mut started_ids = Vec::new();
+    let mut done_ids = std::collections::HashSet::new();
+    let mut cur_event = String::new();
+    for _ in 0..400 {
+        if done_ids.len() == expected_ids.len() {
+            break;
+        }
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        if let Some(ev) = line.strip_prefix("event: ") {
+            cur_event = ev.trim().to_string();
+        } else if let Some(data) = line.strip_prefix("data: ") {
+            if cur_event == "job_update" {
+                if let Ok(v) = serde_json::from_str::<Value>(data.trim()) {
+                    let id = v["id"].as_str().unwrap_or("");
+                    if expected_ids.iter().any(|x| x == id) {
+                        if v["state"] == "running" && !started_ids.iter().any(|x| x == id) {
+                            started_ids.push(id.to_string());
+                        }
+                        if v["state"] == "done" {
+                            done_ids.insert(id.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let _ = child.kill();
     let _ = child.wait();
     assert!(job_done, "expected scan job to complete with state == done after Connection: close");
     assert!(saw_event, "expected SSE event: jobs frame");
+    assert_eq!(done_ids.len(), expected_ids.len(), "expected all 5 FIFO scans to finish");
+    assert_eq!(started_ids, expected_ids, "expected scans to start strictly in FIFO order");
+    assert!(play_resp.starts_with("HTTP/1.1 500"), "{play_resp}");
+    assert!(play_resp.contains("no core"), "expected missing core error in {play_resp}");
 }
 
 #[test]

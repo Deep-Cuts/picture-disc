@@ -63,7 +63,9 @@ and `PICTURE_DISC_TESTS` (when absent or missing `roms/`, builds pass
 - **Capture & Library (`#/capture`)**:
   - *Workers & Queue*: Launch `batch`, `search`, `search --apply`, and
     `dev more` jobs with live Server-Sent Events logs, `Pause` (`SIGSTOP`),
-    `Resume` (`SIGCONT`), and `Cancel` (`SIGTERM` then `SIGKILL`).
+    `Resume` (`SIGCONT`), and `Cancel` (`SIGTERM` then `SIGKILL`). Pausing a
+    batch stops scheduling new dumps while in-flight workers finish their
+    current dump.
   - *Library Scanner*: Fast in-process filter over `<work>/hashes.jsonl` with
     one-click single-dump capture or Hand Play.
   - *Cost & Telemetry*: Aggregate CPU time, success rate, peak RSS, and per-system
