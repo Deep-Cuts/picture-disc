@@ -20,6 +20,7 @@ Deterministic headless libretro frame capture in Rust (GB, GBC, NES, C64, ZX Spe
 - Per-system notes: `docs/c64.md`, `docs/zx.md`, `docs/dos.md`, `docs/gb.md`, `docs/nes.md`.
 - `docs/formulas.md`: capture formulas, the automatic search, complete and excluded games.
 - `docs/hand.md`: playing games further by hand.
+- `docs/server.md`: optional `picture-disc serve` Studio server and Liner Notes sibling setup.
 
 ## Switchyard and `lowprio`
 

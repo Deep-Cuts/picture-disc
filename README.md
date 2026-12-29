@@ -59,6 +59,10 @@ with a reason, by key or click; nothing needs a server. `make check` then
 says how many of the takes you marked the rules get right.
 [docs/review.md](docs/review.md) has the keys and the rest.
 
+If you prefer a single web UI covering scanning, batch captures, review, hand
+play, formulas, cores, dump lists, and Liner Notes `--own` sync, run
+`./picture-disc serve` (see [docs/server.md](docs/server.md)).
+
 To publish what you reviewed into masters, the private repository Liner
 Notes' pressings are made from:
 

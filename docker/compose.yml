@@ -1,0 +1,46 @@
+# Example sibling stack pairing Liner Notes (DC-01) and Picture Disc Studio (DC-03).
+# Adjust host volume paths to match your machine before running `docker compose up`.
+#
+# Nothing in this stack ships ROMs, BIOS files, or libretro cores.
+# Set LINER_NOTES_PASSWORD instead of LINER_NOTES_OPEN=1 on any shared network.
+
+services:
+  liner-notes:
+    image: ghcr.io/deep-cuts/liner-notes:latest
+    container_name: liner-notes
+    restart: unless-stopped
+    ports:
+      - "8460:8460"
+    environment:
+      - LINER_NOTES_HOST=0.0.0.0
+      - LINER_NOTES_PORT=8460
+      - LINER_NOTES_HOSTNAMES=liner.local,liner-notes:8460
+      - LINER_NOTES_OPEN=1
+    volumes:
+      - ./data/liner-notes:/data
+      - /path/to/roms:/library:ro
+      - ./data/frames:/data/frames:ro
+
+  picture-disc:
+    build:
+      context: ..
+      dockerfile: docker/server.Dockerfile
+    container_name: picture-disc
+    restart: unless-stopped
+    ports:
+      - "8450:8450"
+    environment:
+      - PICTURE_DISC_LISTEN=0.0.0.0:8450
+      - PICTURE_DISC_HOSTS=disc.local,picture-disc:8450,localhost:8450,127.0.0.1:8450
+      - PICTURE_DISC_WORK=/work
+      - PICTURE_DISC_CORES=/cores
+      - PICTURE_DISC_ROMS=/roms
+      - PICTURE_DISC_BIOS=/bios
+      - PICTURE_DISC_LINER_NOTES=http://liner-notes:8460
+      - PICTURE_DISC_FRAMES_OUT=/frames
+    volumes:
+      - ./data/picture-disc:/work
+      - ./data/cores:/cores
+      - /path/to/bios:/bios:ro
+      - /path/to/roms:/roms:ro
+      - ./data/frames:/frames
