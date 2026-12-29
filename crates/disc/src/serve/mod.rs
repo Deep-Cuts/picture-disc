@@ -1,0 +1,161 @@
+//! Picture Disc Studio server (`picture-disc serve`): full web UI covering every CLI workflow
+//! as an optional sibling server to Liner Notes (`DC-03`, muted plum `#b48ead`).
+
+pub mod api;
+pub mod assets;
+pub mod config;
+pub mod curate;
+pub mod http;
+pub mod jobs;
+pub mod play;
+pub mod sibling;
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::board;
+use crate::cache::{self, ReviewCache};
+
+use self::config::{EffectiveConfig, Overrides, StudioConfig};
+use self::http::{Request, Response};
+use self::jobs::JobManager;
+use self::play::PlayManager;
+
+const MAX_CONNECTIONS: usize = 128;
+
+pub struct Studio {
+    pub work: PathBuf,
+    pub hosts: Vec<String>,
+    pub by_game: bool,
+    pub read_only: bool,
+    pub overrides: Overrides,
+    pub config: Mutex<StudioConfig>,
+    pub cache: Arc<ReviewCache>,
+    pub board_counts: board::Counts,
+    pub write_lock: Mutex<()>,
+    pub jobs: Arc<JobManager>,
+    pub play: Arc<PlayManager>,
+    replay_cache: Mutex<Option<(cache::FileStamp, Value)>>,
+}
+
+impl Studio {
+    pub fn new(work: PathBuf, hosts: Vec<String>, by_game: bool, read_only: bool, overrides: Overrides) -> Result<Studio, String> {
+        let cfg = StudioConfig::load(&work)?;
+        Ok(Studio {
+            work,
+            hosts,
+            by_game,
+            read_only,
+            overrides,
+            config: Mutex::new(cfg),
+            cache: Arc::new(ReviewCache::default()),
+            board_counts: board::Counts::default(),
+            write_lock: Mutex::new(()),
+            jobs: Arc::new(JobManager::default()),
+            play: Arc::new(PlayManager::default()),
+            replay_cache: Mutex::new(None),
+        })
+    }
+
+    pub fn effective(&self) -> EffectiveConfig {
+        let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        cfg.resolve(&self.work, &self.overrides)
+    }
+
+    pub fn cached_replay_summary(&self) -> Option<Value> {
+        let stamp = cache::FileStamp::of(&self.work.join("verdicts.tsv"));
+        let g = self.replay_cache.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().filter(|(st, _)| *st == stamp).map(|(_, v)| v.clone())
+    }
+
+    pub fn store_replay_summary(&self, full: &Value) {
+        let stamp = cache::FileStamp::of(&self.work.join("verdicts.tsv"));
+        let summary = serde_json::json!({
+            "caught": full["caught"],
+            "missed": full["missed"],
+            "wrong": full["wrong"],
+            "passed": full["passed"],
+            "gone": full["gone"],
+            "bad_total": full["bad_total"],
+            "good_total": full["good_total"],
+            "catch_rate": full["catch_rate"],
+        });
+        *self.replay_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, summary));
+    }
+
+    pub fn invalidate_replay(&self) {
+        *self.replay_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn shutdown(&self) {
+        self.jobs.shutdown();
+        self.play.shutdown();
+    }
+
+    /// Answer a single request (also used directly in integration tests).
+    pub fn handle_request(&self, req: &Request) -> Response {
+        if let Some(blocked) = http::check_security(req, &self.hosts, self.read_only) {
+            return blocked;
+        }
+        let parts: Vec<&str> = req.path.split('/').skip(1).collect();
+        match parts.as_slice() {
+            ["api", ..] => api::dispatch(self, req, &parts),
+            ["assets", name] => assets::serve_asset(name).unwrap_or_else(|| Response::err(404, "Asset not found.")),
+            ["fonts", name] => {
+                let eff = self.effective();
+                assets::serve_font(eff.fonts_dir.as_deref(), name)
+            }
+            ["frames", system, sha1, name] => self.serve_frame(system, sha1, name),
+            [""] | ["summary"] | ["adult"] | ["all"] => Response::text(200, "text/html; charset=utf-8", assets::INDEX_HTML, "no-store"),
+            [sys] if curate::known_system(sys) => Response::text(200, "text/html; charset=utf-8", assets::INDEX_HTML, "no-store"),
+            _ => Response::err(404, "Nothing here."),
+        }
+    }
+
+    fn serve_frame(&self, system: &str, sha1: &str, name: &str) -> Response {
+        let take = name.strip_suffix(".png").unwrap_or("");
+        if !curate::known_system(system) || !curate::is_sha1(sha1) || take.is_empty() || !take.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Response::err(404, "No such frame.");
+        }
+        let path = self.work.join("frames").join(system).join(sha1.to_ascii_lowercase()).join(name);
+        match std::fs::read(path) {
+            Ok(png) => Response::text(200, "image/png", png, "private, max-age=31536000, immutable"),
+            Err(_) => Response::err(404, "No such frame."),
+        }
+    }
+}
+
+/// Serve until the listener stops, handling each connection on a bounded thread pool counter.
+pub fn run(studio: Studio, listener: &TcpListener) {
+    let studio = Arc::new(studio);
+    // Background idle reaper for abandoned Hand-Play sessions.
+    let reaper_play = Arc::clone(&studio.play);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        reaper_play.reap_idle();
+    });
+    // Warm verdicts/replay summary asynchronously so first page load stays snappy.
+    let warm = Arc::clone(&studio);
+    std::thread::spawn(move || {
+        let _ = warm.cache.verdicts(&warm.work);
+        if let Ok(rep) = curate::replay_json(&warm.work) {
+            warm.store_replay_summary(&rep);
+        }
+    });
+    let open = Arc::new(());
+    for stream in listener.incoming().flatten() {
+        if Arc::strong_count(&open) > MAX_CONNECTIONS {
+            continue;
+        }
+        let (st, tok) = (Arc::clone(&studio), Arc::clone(&open));
+        std::thread::spawn(move || {
+            let _tok = tok;
+            let _ = http::serve_connection(stream, |req| st.handle_request(req));
+        });
+    }
+    studio.shutdown();
+}
