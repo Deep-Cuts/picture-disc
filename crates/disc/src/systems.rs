@@ -1642,7 +1642,9 @@ static ALL: [System; 61] = [
         aspect: true,
         search_seconds: 3000.0,
         search_frames: 8_000,
-        memory_mb: 8192,
+        // Address space, not memory: a walk ran out of 8 GB (Melee, Mario Kart), and from 16
+        // Dolphin's fastmem arena fits and takes nearly all of it.
+        memory_mb: 12_288,
         bios_dirs: &["dolphin-emu/Sys"],
         // Dolphin seeds its clock, and so games their dice, from the host's (Soul Calibur II
         // fought another fight on every replay).
