@@ -597,8 +597,12 @@ pub fn apply(stage: &Path, work: &Path, system: &str) -> Result<(usize, usize), 
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
         for t in &new {
             let png = format!("{}.png", t["take"].as_str().unwrap_or(""));
-            std::fs::copy(stage.join("frames").join(system).join(sha1).join(&png), folder.join(&png))
-                .map_err(|e| format!("{sha1} {png}: {e}"))?;
+            let from = stage.join("frames").join(system).join(sha1).join(&png);
+            // The report may carry an earlier search's takes, whose frames are already there.
+            if !from.is_file() && folder.join(&png).is_file() {
+                continue;
+            }
+            std::fs::copy(from, folder.join(&png)).map_err(|e| format!("{sha1} {png}: {e}"))?;
         }
         // A dump with no good report of its own takes the staged one whole.
         let (report, n) = match live.filter(|r| r["ok"] == true) {
@@ -622,6 +626,24 @@ pub fn apply(stage: &Path, work: &Path, system: &str) -> Result<(usize, usize), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_an_earlier_search_added_to_applies_again() {
+        let tmp = run::temp_dir("picture-disc-test-").unwrap();
+        let (stage, work) = (tmp.join("stage"), tmp.join("work"));
+        let take = |t: &str| json!({"kind": "snap", "take": t, "how": "search"});
+        let report = json!({"ok": true, "system": "msx", "sha1": "ab", "takes": [take("old"), take("new")], "frames": []});
+        batch::save_report(&stage, &report).unwrap();
+        for (root, name) in [(&work, "old"), (&stage, "new")] {
+            let folder = root.join("frames/msx/ab");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(format!("{name}.png")), name).unwrap();
+        }
+        std::fs::write(list_path(&stage, "msx"), "ab\tkeys\t0\t1\tkeys\tday\n").unwrap();
+        assert_eq!(apply(&stage, &work, "msx").unwrap(), (1, 2));
+        assert!(work.join("frames/msx/ab/new.png").is_file());
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn every_way_names_a_scheme_that_is_there() {
