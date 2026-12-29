@@ -948,7 +948,37 @@ pub fn save_flags(work: &Path, req: FlagsRequest) -> Result<Value, (u16, String)
             None => reasons::set_entry(work, &req.system, &sha1, None, &day).map_err(|e| (400, e))?,
         }
     }
-    Ok(json!({ "ok": true, "system": req.system, "sha1": sha1 }))
+    let (status_opt, new_picks_opt) = match verify::merged(work, batch::read_report(work, &req.system, &sha1).as_ref(), &req.system, &sha1)
+    {
+        Some(merged_report) => {
+            let slim: SlimReport = serde_json::from_value(merged_report).map_err(|e| (500, e.to_string()))?;
+            let vpath = work.join("verdicts.tsv");
+            let mine: Vec<Verdict> = if vpath.is_file() {
+                verdicts::read(&vpath).map_err(|e| (500, e))?.into_iter().filter(|v| v.system == req.system && v.sha1 == sha1).collect()
+            } else {
+                Vec::new()
+            };
+            let sg_path = work.join("suggestions.tsv");
+            let sg: Vec<Verdict> = if sg_path.is_file() {
+                verdicts::read(&sg_path).unwrap_or_default().into_iter().filter(|v| v.system == req.system && v.sha1 == sha1).collect()
+            } else {
+                Vec::new()
+            };
+            let complete_set = complete::set(work);
+            let reasons_map = reasons::by_game(work);
+            let key = (req.system.clone(), sha1.clone());
+            let st = gallery::status(&slim, &mine, complete_set.contains(&key), reasons_map.contains_key(&key));
+            let st_str = match st {
+                gallery::Status::Finished => "finished",
+                gallery::Status::Pending => "pending",
+                gallery::Status::Blocked => "blocked",
+                gallery::Status::Unchecked => "unchecked",
+            };
+            (Some(st_str), Some(has_new_picks(&slim, &mine, &sg)))
+        }
+        None => (None, None),
+    };
+    Ok(json!({ "ok": true, "system": req.system, "sha1": sha1, "status": status_opt, "new_picks": new_picks_opt }))
 }
 
 #[derive(Deserialize)]

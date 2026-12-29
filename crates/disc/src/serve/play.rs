@@ -58,6 +58,27 @@ impl Drop for CleanupDir {
     }
 }
 
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if let Some(parent) = dir.parent() {
+            let mut b = std::fs::DirBuilder::new();
+            b.recursive(true).mode(0o700);
+            b.create(parent)?;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true).mode(0o700);
+        b.create(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
 fn play_sessions_root(work: &Path) -> PathBuf {
     let key = work.canonicalize().unwrap_or_else(|_| work.to_path_buf());
     let mut h = Sha256::new();
@@ -263,7 +284,7 @@ impl PlayManager {
             );
         }
 
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        if let Err(e) = create_private_dir(&dir) {
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             return Err((500, e.to_string()));
         }
