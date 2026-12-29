@@ -42,6 +42,26 @@ fn is_by_hand(item: &Value) -> bool {
     item["how"].as_str() == Some("by hand") || item["source"].as_str() == Some("by hand")
 }
 
+/// An Amiga frame of play that is a page of words (takes::COMPUTER_LETTERS): a capture turns it
+/// down, and a report from before that rule may hold it.
+fn computer_text(item: &Value) -> bool {
+    !is_by_hand(item) && takes::truthy(item["facts"].get("computer")) && takes::is_text(&item["facts"], "snap")
+}
+
+/// Give the takes and rejects of an Amiga report the `computer` fact a capture now records.
+fn mark_computer(report: &mut Value, system: &str) {
+    if system != "amiga" {
+        return;
+    }
+    for key in ["takes", "rejects"] {
+        for item in report[key].as_array_mut().into_iter().flatten() {
+            if let Some(facts) = item["facts"].as_object_mut() {
+                facts.insert("computer".into(), true.into());
+            }
+        }
+    }
+}
+
 fn metric(facts: &Value, key: &str, default: f64) -> f64 {
     facts.get(key).and_then(Value::as_f64).unwrap_or(default)
 }
@@ -82,6 +102,7 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
     let mut snap_items: Vec<(u64, &Value)> = takes_arr
         .iter()
         .filter(|t| t["kind"].as_str() == Some("snap") && (is_by_hand(t) || is_clean_facts(&t["facts"])))
+        .filter(|t| !computer_text(t))
         .map(|t| (t["rank"].as_u64().unwrap_or(u64::MAX), t))
         .collect();
     snap_items.sort_by_key(|(rank, _)| *rank);
@@ -162,7 +183,7 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
                 continue;
             }
             let Some(id) = r["take"].as_str().filter(|s| !s.is_empty()) else { continue };
-            if used.contains(id) {
+            if used.contains(id) || computer_text(r) {
                 continue;
             }
             let reasons = sorted_reasons(r);
@@ -188,7 +209,7 @@ pub fn suggest_report(report: &Value, system: &str, sha1: &str, want: usize, sub
 
         for (_, t) in &title_items {
             let Some(id) = t["take"].as_str().filter(|s| !s.is_empty()) else { continue };
-            if used.contains(id) {
+            if used.contains(id) || computer_text(t) {
                 continue;
             }
             let facts = &t["facts"];
@@ -320,6 +341,7 @@ pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
             .filter_map(|t| t["take"].as_str())
             .count()
             .min(opts.want);
+        mark_computer(&mut report, &opts.system);
         drop_known_screens(&mut report, &screens);
         let lines = suggest_report(&report, &opts.system, &sha1, opts.want, !opts.raw, &opts.day);
         let snap_lines: Vec<&Verdict> = lines.iter().filter(|v| v.kind == "snap").collect();

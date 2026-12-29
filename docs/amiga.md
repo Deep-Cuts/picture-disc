@@ -97,3 +97,18 @@ A restored render is not the frame a straight run draws, so a formula's Amiga ta
 the way a capture picks them (formula.rs), and a take's pixels can depend on which other frames
 the capture was asked for. After a hand play, capture with exactly the frames kept and check them
 with `formulas replay` (the hand pilot's 30 Amiga takes: 30 came out the same).
+
+## Prompts and trainer menus aren't play (2026-12-29)
+
+At least 105 games' gameplay pictures, looked at by eye, were only crack intros, trainer menus,
+AmigaDOS prompts and boot screens. Many passed because they answer the pad, which spared them
+the `text` rule. On the Amiga (a take with the `computer` fact) a take that answered is now
+spared only when under 5% of its filled cells stand in words, or in fewer than 3 rows (20% and 4
+elsewhere). An AmigaDOS prompt is at 8% on 3 rows, the tile games looked at under 4%. 96 takes
+it newly turns down, looked at by eye, were prompts, trainer and credit screens and text
+adventures: no action game. `dev suggest` applies it to reports captured before.
+
+Still passing: intros in large, shaded or drawn letters, scrollers on a few rows, and logos,
+which are most of that list. Counting letter shapes at low resolution caught more of them but
+also turned down tile games (a cave, a maze, Qix), so it wasn't kept. A text adventure's
+screens are text too, so Infocom's games get no gameplay picture.

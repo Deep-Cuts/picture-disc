@@ -117,6 +117,11 @@ known screen and a made-up render. CPU went
 up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
 4.8 s).
 
+## Changed 2026-12-29
+
+On the Amiga only, `text` also turns down AmigaDOS prompts and trainer menus that answer the pad
+([amiga.md](amiga.md)).
+
 ## Changed 2026-12-25
 
 One rule changed, on the Nintendo 64 only ([n64.md](n64.md)): its picture is

@@ -101,6 +101,12 @@ pub const TITLE_TEXT_SHARE: f64 = 0.8;
 /// under the share, and 30 of 34 menus stayed over it (2026-12-18).
 pub const LETTERS: f64 = 0.2;
 pub const LINES: f64 = 4.0;
+/// On a computer whose boot prompt and trainer menus answer the pad (a take with the `computer`
+/// fact: the Amiga), a frame of play that answered is spared only when under this share of its
+/// filled cells stand in words, or in fewer than COMPUTER_LINES rows. An AmigaDOS prompt is at
+/// 8% on 3 rows, the tile games under 4%.
+pub const COMPUTER_LETTERS: f64 = 0.05;
+pub const COMPUTER_LINES: f64 = 3.0;
 /// A known bad screen matches with up to this many of 192 cells different.
 pub const SCREEN_CELLS: usize = 4;
 /// A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
@@ -554,7 +560,8 @@ pub fn is_text<F: Fields + ?Sized>(facts: &F, kind: &str) -> bool {
     // Play on a tiled board reads as glyphs: a frame of play is text only when it has words to
     // read, LETTERS of its cells in LINES rows or more.
     if let ("snap", true, Some(letters)) = (kind, truthy(facts.field("answers")), num(facts, "letters")) {
-        if letters < LETTERS * num(facts, "filled").unwrap_or(0.0) || num(facts, "lines").unwrap_or(0.0) < LINES {
+        let (least, rows) = if truthy(facts.field("computer")) { (COMPUTER_LETTERS, COMPUTER_LINES) } else { (LETTERS, LINES) };
+        if letters < least * num(facts, "filled").unwrap_or(0.0) || num(facts, "lines").unwrap_or(0.0) < rows {
             return false;
         }
     }

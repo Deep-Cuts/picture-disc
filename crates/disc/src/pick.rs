@@ -1154,6 +1154,9 @@ impl<M: Machine> Session<M> {
             facts.insert("lines".into(), lines.into());
         }
         facts.insert("screen".into(), r.screen.clone().into());
+        if self.system.id == "amiga" {
+            facts.insert("computer".into(), true.into());
+        }
         if r.machine {
             facts.insert("machine".into(), true.into());
         }
