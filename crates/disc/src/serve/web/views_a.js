@@ -10,10 +10,13 @@ function sysStripe(id) {
 }
 
 PD.viewers.overview = async function (main) {
+  const seq = PD.routeSeq;
+  const active = () => PD.routeSeq === seq;
   const [ov, sib] = await Promise.all([
     api("/api/overview"),
     api("/api/sibling").catch(() => null),
   ]);
+  if (!active()) return;
   PD.overview = ov;
   PD.sibling = sib;
   updateRail();
@@ -36,7 +39,7 @@ PD.viewers.overview = async function (main) {
             try {
               const r = await api("/api/sibling/pull", { method: "POST", json: {} });
               toast(`Pulled ${r.updated.length} system game lists.`);
-              PD.viewers.overview(main);
+              if (active()) PD.viewers.overview(main);
             } catch (e) { toast(e.message, true); }
           }
         }, "Pull games/*.tsv"),
@@ -154,7 +157,10 @@ PD.viewers.overview = async function (main) {
 };
 
 PD.viewers.summary = async function (main) {
+  const seq = PD.routeSeq;
+  const active = () => PD.routeSeq === seq;
   const ov = await api("/api/overview");
+  if (!active()) return;
   PD.overview = ov;
   updateRail();
   const t = ov.totals || {};
@@ -277,7 +283,10 @@ PD.viewers.summary = async function (main) {
 };
 
 PD.viewers.welcome = async function (main) {
+  const seq = PD.routeSeq;
+  const active = () => PD.routeSeq === seq;
   const cfgRes = await api("/api/config");
+  if (!active()) return;
   const c = cfgRes.config;
   let step = 1;
   const draft = {
@@ -294,6 +303,7 @@ PD.viewers.welcome = async function (main) {
   };
 
   function render() {
+    if (!active()) return;
     const steps = ["Welcome", "Library & Liner Notes", "Cores & BIOS", "Dump Lists"];
     let title = "", lede = "", content = null;
     if (step === 1) {
@@ -381,7 +391,7 @@ PD.viewers.welcome = async function (main) {
                       const res = await api("/api/config", { method: "POST", json: payload });
                       PD.config = res.config;
                       toast("Setup saved.");
-                      location.hash = "#/";
+                      if (active()) location.hash = "#/";
                     } catch (e) { toast(e.message, true); }
                   }
                 }, "Save & Open Studio"),

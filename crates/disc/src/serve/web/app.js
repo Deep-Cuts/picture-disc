@@ -12,6 +12,7 @@ const PD = (window.PD = {
   viewers: {},
   curCleanup: null,
   lbState: null,
+  routeSeq: 0,
 });
 
 function mount(el, ...children) {
@@ -150,7 +151,7 @@ function updateRail() {
   modeChip.textContent = PD.readOnly ? "Read-only" : "Curate";
   modeChip.classList.toggle("ro", PD.readOnly);
 
-  const activeJobs = PD.jobs.filter((j) => j.state === "running" || j.state === "paused");
+  const activeJobs = PD.jobs.filter((j) => j.state === "running" || j.state === "paused" || j.state === "queued");
   const nj = document.getElementById("nav-jobs");
   nj.textContent = String(activeJobs.length);
   nj.hidden = activeJobs.length === 0;
@@ -252,6 +253,7 @@ function setActiveNav(key) {
 }
 
 async function route() {
+  const seq = ++PD.routeSeq;
   if (PD.curCleanup) { try { PD.curCleanup(); } catch (_) {} PD.curCleanup = null; }
   window.onPDJobs = null;
   window.onPDJobLog = null;
@@ -295,8 +297,10 @@ async function route() {
       setActiveNav("home");
       await PD.viewers.overview(main);
     }
+    if (PD.routeSeq !== seq) return;
     main.focus();
   } catch (err) {
+    if (PD.routeSeq !== seq) return;
     main.replaceChildren(h("div", { class: "empty" }, h("h2", null, "Could not load view"), h("p", null, err.message)));
   }
 }

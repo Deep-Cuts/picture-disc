@@ -2,6 +2,12 @@
 "use strict";
 
 PD.viewers.capture = async function (main, params) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  let renderSeq = 0;
+  const active = () => alive && PD.routeSeq === seq;
+  PD.curCleanup = () => { alive = false; };
+
   let tab = params.get("tab") || "queue";
   let scanSys = params.get("system") || "";
   let scanState = "all";
@@ -10,6 +16,7 @@ PD.viewers.capture = async function (main, params) {
   const scanLimit = 200;
 
   async function render() {
+    const myRender = ++renderSeq;
     const header = h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Capture & Library"), h("p", null, "Run paced headless batches, scan ROMs, run search variants, and track CPU cost.")),
       h("div", { class: "tabs", style: "margin:0" },
@@ -21,6 +28,7 @@ PD.viewers.capture = async function (main, params) {
 
     if (tab === "queue") {
       const jobsRes = await api("/api/jobs");
+      if (!active() || myRender !== renderSeq) return;
       PD.jobs = jobsRes.jobs || [];
       updateRail();
       const sysSel = h("select", { id: "b-sys" },
@@ -74,6 +82,7 @@ PD.viewers.capture = async function (main, params) {
 
       const listEl = h("div", { id: "jobs-list", style: "display:flex;flex-direction:column;gap:10px;margin-top:12px" });
       const drawJobs = () => {
+        if (!active()) return;
         if (!PD.jobs.length) {
           mount(listEl, h("div", { class: "card empty" }, h("h2", null, "No jobs yet"), h("p", null, "Launch a scan, batch, search, build, or sync job to watch live output here.")));
           return;
@@ -102,6 +111,7 @@ PD.viewers.capture = async function (main, params) {
       drawJobs();
       window.onPDJobs = drawJobs;
       window.onPDJobLog = (d) => {
+        if (!active()) return;
         const job = PD.jobs.find((j) => j.id === d.id);
         if (!job) return;
         const box = document.getElementById(`log-${d.id}`);
@@ -125,8 +135,11 @@ PD.viewers.capture = async function (main, params) {
       };
       mount(main, header, launcher, listEl);
     } else if (tab === "scan") {
+      window.onPDJobs = null;
+      window.onPDJobLog = null;
       const qs = new URLSearchParams({ system: scanSys, state: scanState, q: scanQ, limit: String(scanLimit), offset: String(scanOffset) });
       const data = await api(`/api/scan?${qs}`);
+      if (!active() || myRender !== renderSeq) return;
       const qIn = h("input", { class: "text", type: "search", placeholder: "Filter filename or SHA-1...", value: scanQ });
       const sysSel = h("select", null,
         h("option", { value: "" }, "All systems"),
@@ -188,7 +201,10 @@ PD.viewers.capture = async function (main, params) {
         pager,
       );
     } else {
+      window.onPDJobs = null;
+      window.onPDJobLog = null;
       const c = await api("/api/cost");
+      if (!active() || myRender !== renderSeq) return;
       const maxCpu = Math.max(...(c.systems || []).map((s) => s.avg_cpu_s || 0), 1);
       mount(main, header,
         h("div", { class: "kpis" },
@@ -212,12 +228,17 @@ PD.viewers.capture = async function (main, params) {
 };
 
 PD.viewers.review = async function (main, targetArg, params) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  const active = () => alive && PD.routeSeq === seq;
+
   const target = targetArg || (PD.overview && PD.overview.systems && PD.overview.systems[0] ? PD.overview.systems[0].id : (PD.systems[0] ? PD.systems[0].id : "nes"));
   let list = params.get("list") || "unchecked";
   let set = params.get("set") || "";
   let only = params.get("only") || "";
   let offset = 0;
   const pageLimit = 400;
+  let removedKeys = new Set();
   let gridMode = false;
   let data = null;
   let idx = 0;
@@ -225,6 +246,37 @@ PD.viewers.review = async function (main, targetArg, params) {
   let draft = null;
   let undoStack = [];
   let saving = false;
+
+  function matchesCurrentList(g) {
+    if (list === "unchecked") return g.status === "unchecked";
+    if (list === "new") return Boolean(g.new_picks);
+    if (list === "pending") return g.status === "pending";
+    if (list === "blocked") return g.status === "blocked";
+    if (list === "finished") return g.status === "finished";
+    if (list === "adult") return Boolean(g.adult);
+    return true;
+  }
+
+  function syncRemoved(g) {
+    const k = `${g.system}:${g.sha1}`;
+    if (matchesCurrentList(g)) removedKeys.delete(k);
+    else removedKeys.add(k);
+  }
+
+  function applyCountDelta(prevStatus, nextStatus, prevNew, nextNew) {
+    if (!data || !data.counts) return;
+    if (prevStatus && prevStatus !== nextStatus) {
+      data.counts[prevStatus] = Math.max(0, (data.counts[prevStatus] || 0) - 1);
+      data.counts[nextStatus] = (data.counts[nextStatus] || 0) + 1;
+    }
+    if (Boolean(prevNew) !== Boolean(nextNew)) {
+      data.counts.new = Math.max(0, (data.counts.new || 0) + (nextNew ? 1 : -1));
+    }
+  }
+
+  function nextPageOffset() {
+    return Math.max(0, offset + ((data && data.games.length) || 0) - removedKeys.size);
+  }
 
   function initDraft(g) {
     if (!g) return null;
@@ -254,10 +306,22 @@ PD.viewers.review = async function (main, targetArg, params) {
   }
 
   async function load(keepIdx) {
-    const qs = new URLSearchParams({ list, limit: String(pageLimit), offset: String(offset) });
-    if (set) qs.set("set", set);
-    if (only) qs.set("only", only);
-    data = await api(`/api/review/${encodeURIComponent(target)}?${qs}`);
+    const fetchPage = async () => {
+      const qs = new URLSearchParams({ list, limit: String(pageLimit), offset: String(offset) });
+      if (set) qs.set("set", set);
+      if (only) qs.set("only", only);
+      return api(`/api/review/${encodeURIComponent(target)}?${qs}`);
+    };
+    const res = await fetchPage();
+    if (!active()) return;
+    data = res;
+    if (!data.games.length && offset > 0 && (data.total || 0) > 0) {
+      offset = Math.max(0, Math.floor((data.total - 1) / pageLimit) * pageLimit);
+      const retry = await fetchPage();
+      if (!active()) return;
+      data = retry;
+    }
+    removedKeys = new Set();
     if (!keepIdx || idx >= data.games.length) idx = Math.max(0, Math.min(idx, data.games.length - 1));
     draft = initDraft(data.games[idx]);
     undoStack = [];
@@ -268,8 +332,10 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (saving) return;
     saving = true;
     draw();
+    const prevStatus = g.status;
+    const prevNew = g.new_picks;
     try {
-      await api("/api/verdicts", {
+      const res = await api("/api/verdicts", {
         method: "POST",
         json: {
           system: g.system,
@@ -281,11 +347,22 @@ PD.viewers.review = async function (main, targetArg, params) {
           none_snap: draft.none_snap,
         },
       });
+      if (res && Array.isArray(res.marks)) g.marks = res.marks;
+      if (res && Array.isArray(res.title_picks)) g.title_picks = res.title_picks;
+      if (res && Array.isArray(res.play_picks)) g.play_picks = res.play_picks;
+      if (res && typeof res.need_title === "boolean") g.need_title = res.need_title;
+      if (res && typeof res.need_play === "boolean") g.need_play = res.need_play;
+      if (res && typeof res.status === "string") g.status = res.status;
+      if (res && typeof res.new_picks === "boolean") g.new_picks = res.new_picks;
+      applyCountDelta(prevStatus, g.status, prevNew, g.new_picks);
+      syncRemoved(g);
       toast(`Saved verdicts for ${g.name}.`);
+      if (!active()) return;
+      const hasMoreAfterPage = offset + data.games.length < (data.total || 0);
       if (nextAfter && idx + 1 < data.games.length) {
         goTo(idx + 1);
-      } else if (nextAfter && offset + pageLimit < (data.total || 0)) {
-        offset += pageLimit;
+      } else if (nextAfter && hasMoreAfterPage) {
+        offset = nextPageOffset();
         idx = 0;
         await load(false);
       } else {
@@ -295,7 +372,7 @@ PD.viewers.review = async function (main, targetArg, params) {
       toast(e.message, true);
     } finally {
       saving = false;
-      draw();
+      if (active()) draw();
     }
   }
 
@@ -312,6 +389,12 @@ PD.viewers.review = async function (main, targetArg, params) {
           try {
             await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } });
             g.reason = null;
+            if (g.status === "blocked") {
+              applyCountDelta("blocked", "pending", g.new_picks, g.new_picks);
+              g.status = "pending";
+            }
+            syncRemoved(g);
+            if (!active()) return;
             closeModal();
             draw();
           } catch (e) { toast(e.message, true); }
@@ -323,6 +406,12 @@ PD.viewers.review = async function (main, targetArg, params) {
             await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } });
             const lbl = (data.reason_codes || []).find((rc) => rc.code === sel.value);
             g.reason = { code: sel.value, label: lbl ? lbl.label : sel.value, why: why.value };
+            if (g.status === "pending") {
+              applyCountDelta("pending", "blocked", g.new_picks, g.new_picks);
+              g.status = "blocked";
+            }
+            syncRemoved(g);
+            if (!active()) return;
             closeModal();
             draw();
           } catch (e) { toast(e.message, true); }
@@ -334,7 +423,7 @@ PD.viewers.review = async function (main, targetArg, params) {
   function toggleRotate(g) {
     const next = ((g.rotate || 0) + 90) % 360;
     api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, rotate: next } })
-      .then(() => { g.rotate = next; draw(); })
+      .then(() => { g.rotate = next; if (active()) draw(); })
       .catch((e) => toast(e.message, true));
   }
 
@@ -344,7 +433,8 @@ PD.viewers.review = async function (main, targetArg, params) {
       .then(() => {
         g.adult = next;
         if (data.counts) data.counts.adult = Math.max(0, (data.counts.adult || 0) + (next ? 1 : -1));
-        draw();
+        syncRemoved(g);
+        if (active()) draw();
       })
       .catch((e) => toast(e.message, true));
   }
@@ -352,11 +442,12 @@ PD.viewers.review = async function (main, targetArg, params) {
   function toggleComplete(g) {
     const next = !g.complete;
     api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, complete: { enabled: next, snaps: draft.snap.length, why: "single screen" } } })
-      .then(() => { g.complete = next; draw(); })
+      .then(() => { g.complete = next; if (active()) draw(); })
       .catch((e) => toast(e.message, true));
   }
 
   function draw() {
+    if (!active() || !data) return;
     const sysSel = h("select", { onchange: (e) => { location.hash = `#/review/${e.target.value}`; } },
       h("option", { value: "adult", selected: target === "adult" }, "Adult-tagged"),
       ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === target }, `${s.name} (${s.id})`)),
@@ -375,14 +466,14 @@ PD.viewers.review = async function (main, targetArg, params) {
         sysSel,
       ),
       h("div", { class: "row" },
-        h("button", { type: "button", class: "btn small", disabled: idx === 0 && offset === 0, onclick: async () => {
+        h("button", { type: "button", class: "btn small", disabled: saving || (idx === 0 && offset === 0), onclick: async () => {
           if (idx > 0) goTo(idx - 1);
           else if (offset > 0) { offset = Math.max(0, offset - pageLimit); idx = pageLimit - 1; await load(true); }
         } }, "Prev"),
         h("span", { class: "mono dim", style: "font-size:12px" }, total ? `${globalIdx} / ${fmt(total)}` : "0 / 0"),
-        h("button", { type: "button", class: "btn small", disabled: offset + idx + 1 >= total, onclick: async () => {
+        h("button", { type: "button", class: "btn small", disabled: saving || offset + idx + 1 >= total, onclick: async () => {
           if (idx + 1 < data.games.length) goTo(idx + 1);
-          else if (offset + pageLimit < total) { offset += pageLimit; idx = 0; await load(false); }
+          else if (offset + data.games.length < total) { offset = nextPageOffset(); idx = 0; await load(false); }
         } }, "Next"),
         h("button", { type: "button", class: "btn small" + (gridMode ? " primary" : ""), onclick: () => { gridMode = !gridMode; draw(); } }, gridMode ? "Bucket View" : "Grid"),
       ),
@@ -396,8 +487,8 @@ PD.viewers.review = async function (main, targetArg, params) {
     const pagerBar = total > pageLimit ? h("div", { class: "card row", style: "margin-top:10px;padding:8px 14px" },
       h("span", { class: "mono dim", style: "font-size:11.5px" }, `Page ${Math.floor(offset / pageLimit) + 1} of ${Math.ceil(total / pageLimit)} (${fmt(total)} games)`),
       h("span", { class: "spacer" }),
-      h("button", { type: "button", class: "btn small", disabled: offset === 0, onclick: () => { offset = Math.max(0, offset - pageLimit); idx = 0; load(false); } }, "Prev Page"),
-      h("button", { type: "button", class: "btn small", disabled: offset + pageLimit >= total, onclick: () => { offset += pageLimit; idx = 0; load(false); } }, "Next Page"),
+      h("button", { type: "button", class: "btn small", disabled: saving || offset === 0, onclick: () => { offset = Math.max(0, offset - pageLimit); idx = 0; load(false); } }, "Prev Page"),
+      h("button", { type: "button", class: "btn small", disabled: saving || offset + data.games.length >= total, onclick: () => { offset = nextPageOffset(); idx = 0; load(false); } }, "Next Page"),
     ) : null;
 
     if (gridMode) {
@@ -458,6 +549,7 @@ PD.viewers.review = async function (main, targetArg, params) {
     const openTakeInspector = async (tid) => {
       try {
         const detail = await api(`/api/review/${encodeURIComponent(g.system)}/${encodeURIComponent(g.sha1)}`);
+        if (!active()) return;
         const rep = detail.report || {};
         const match = [...(rep.takes || []), ...(rep.rejects || []), ...(rep.contributed || [])].find((t) => t.take === tid);
         const body = h("div", { class: "wf-fields" },
@@ -605,7 +697,12 @@ PD.viewers.review = async function (main, targetArg, params) {
         h("span", { class: "spacer" }),
         h("button", {
           type: "button", class: "btn small", onclick: async () => {
-            try { replayData = await api("/api/verdicts/replay"); draw(); } catch (e) { toast(e.message, true); }
+            try {
+              const r = await api("/api/verdicts/replay");
+              if (!active()) return;
+              replayData = r;
+              draw();
+            } catch (e) { toast(e.message, true); }
           }
         }, "Run Replay"),
       ),
@@ -620,8 +717,8 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (k === "g") { gridMode = !gridMode; draw(); return; }
     if (gridMode) return;
     const g = data.games[idx];
-    if (e.key === "ArrowRight") { goTo(idx + 1); }
-    else if (e.key === "ArrowLeft") { goTo(idx - 1); }
+    if (e.key === "ArrowRight") { if (!saving) goTo(idx + 1); }
+    else if (e.key === "ArrowLeft") { if (!saving) goTo(idx - 1); }
     else if (k === "f") {
       const items = [
         ...draft.title.map((x) => ({ src: frameUrl(g, x.take), label: `Title ${x.take}`, rotate: g.rotate })),
@@ -641,6 +738,6 @@ PD.viewers.review = async function (main, targetArg, params) {
     else if (k === "u" && undoStack.length) { draft = JSON.parse(undoStack.pop()); draw(); }
   };
   document.addEventListener("keydown", onKey);
-  PD.curCleanup = () => document.removeEventListener("keydown", onKey);
+  PD.curCleanup = () => { alive = false; document.removeEventListener("keydown", onKey); };
   await load(false);
 };

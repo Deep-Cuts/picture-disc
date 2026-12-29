@@ -2,6 +2,10 @@
 "use strict";
 
 PD.viewers.play = async function (main, initSys, initSha) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  const active = () => alive && PD.routeSeq === seq;
+
   let session = null;
   let script = { inputs: [], snaps: [], beside: true };
   let shots = [];
@@ -13,6 +17,8 @@ PD.viewers.play = async function (main, initSys, initSha) {
     const prevFrame = frame;
     try {
       const r = await api(`/api/play/${session.id}/cmd`, { method: "POST", json: { cmd } });
+      if (r.error) toast(r.error, true);
+      if (!active()) return;
       if (r.frame != null) frame = Number(r.frame);
       if (r.inputs) script.inputs = r.inputs;
       if (cmd.split(";").some((p) => p.trim().startsWith("back:")) || frame < prevFrame) {
@@ -42,6 +48,7 @@ PD.viewers.play = async function (main, initSys, initSha) {
   }
 
   function render() {
+    if (!active()) return;
     if (!session) {
       const sysIn = h("select", null, ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === initSys }, `${s.name} (${s.id})`)));
       const shaIn = h("input", { class: "text mono", value: initSha, placeholder: "40-hex dump SHA-1" });
@@ -55,6 +62,10 @@ PD.viewers.play = async function (main, initSys, initSha) {
               type: "button", class: "btn primary", disabled: PD.readOnly, onclick: async () => {
                 try {
                   const res = await api("/api/play/start", { method: "POST", json: { system: sysIn.value, sha1: shaIn.value.trim() } });
+                  if (!active()) {
+                    api(`/api/play/${res.id}/close`, { method: "POST" }).catch(() => {});
+                    return;
+                  }
                   session = res;
                   if (res.script) script = res.script;
                   if (res.script && res.script.plug) plug = res.script.plug;
@@ -108,15 +119,16 @@ PD.viewers.play = async function (main, initSys, initSha) {
             type: "button", class: "btn small", onclick: async () => {
               try {
                 const v = await api(`/api/play/${session.id}/verify`, { method: "POST", json: { script } });
-                toast(`Power-on verify: ${v.kept} kept, ${v.unstable} unstable.`);
+                if (active()) toast(`Power-on verify: ${v.kept} kept, ${v.unstable} unstable.`);
               } catch (e) { toast(e.message, true); }
             }
           }, "Verify Power-On"),
           h("button", {
             type: "button", class: "btn primary small", onclick: async () => {
               try {
-                await api(`/api/play/${session.id}/save`, { method: "POST", json: { system: session.system, sha1: session.sha1, script, recapture: true } });
-                toast("Script saved and recapture queued.");
+                const res = await api(`/api/play/${session.id}/save`, { method: "POST", json: { system: session.system, sha1: session.sha1, script, recapture: true } });
+                if (res && res.job) toast(`Script saved and recapture ${res.job.state}.`);
+                else toast(`Script saved, but recapture did not start${res && res.job_error ? ": " + res.job_error : "."}`, true);
               } catch (e) { toast(e.message, true); }
             }
           }, "Save & Recapture"),
@@ -167,16 +179,25 @@ PD.viewers.play = async function (main, initSys, initSha) {
       ),
     );
   }
-  PD.curCleanup = () => { if (session) api(`/api/play/${session.id}/close`, { method: "POST" }).catch(() => {}); };
+  PD.curCleanup = () => {
+    alive = false;
+    if (session) api(`/api/play/${session.id}/close`, { method: "POST" }).catch(() => {});
+  };
   render();
 };
 
 PD.viewers.formulas = async function (main, params) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  const active = () => alive && PD.routeSeq === seq;
+  PD.curCleanup = () => { alive = false; };
+
   let selSys = params.get("system") || "";
   let selectedFormula = null;
 
   async function render() {
     const data = await api(`/api/formulas${selSys ? `?system=${encodeURIComponent(selSys)}` : ""}`);
+    if (!active()) return;
     const loginIn = h("input", { class: "text mono", placeholder: "GitHub login (e.g. contributor)" });
     const refIn = h("input", { class: "text mono", placeholder: "Issue ref (e.g. #48)" });
     const subIn = h("textarea", { rows: 4, placeholder: "Paste submission JSON or issue body..." });
@@ -197,7 +218,12 @@ PD.viewers.formulas = async function (main, params) {
           h("h2", { style: "font:600 16px var(--serif);margin-bottom:8px" }, selSys ? `${selSys} formulas` : "Select a system"),
           selectedFormula ? h("pre", { class: "code" }, JSON.stringify(selectedFormula, null, 2))
             : h("div", { style: "max-height:280px;overflow-y:auto;display:flex;flex-direction:column;gap:4px" },
-                ...(data.sha1s || []).map((sha) => h("button", { type: "button", class: "btn small mono", style: "justify-content:flex-start", onclick: async () => { selectedFormula = await api(`/api/formulas/${selSys}/${sha}`); render(); } }, sha)),
+                ...(data.sha1s || []).map((sha) => h("button", { type: "button", class: "btn small mono", style: "justify-content:flex-start", onclick: async () => {
+                  const f = await api(`/api/formulas/${selSys}/${sha}`);
+                  if (!active()) return;
+                  selectedFormula = f;
+                  render();
+                } }, sha)),
               ),
         ),
         !PD.readOnly ? h("div", { class: "card" },
@@ -223,7 +249,13 @@ PD.viewers.formulas = async function (main, params) {
 };
 
 PD.viewers.cores = async function (main) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  const active = () => alive && PD.routeSeq === seq;
+  PD.curCleanup = () => { alive = false; };
+
   const [cData, lData] = await Promise.all([api("/api/cores"), api("/api/lists")]);
+  if (!active()) return;
   const tosecIn = h("input", { class: "text mono", placeholder: "/path/to/unzipped-tosec-dats" });
   const arcIn = h("input", { class: "text mono", placeholder: "Source romset folders (comma-separated)" });
   const arcOut = h("input", { class: "text mono", placeholder: "Output folder for rebuilt sets" });
@@ -235,7 +267,7 @@ PD.viewers.cores = async function (main) {
     h("div", { class: "page-head" },
       h("div", null, h("h1", null, "Cores, BIOS & Dump Lists"), h("p", null, `Cores folder: ${cData.cores_dir}${cData.bios_dir ? ` | BIOS: ${cData.bios_dir}` : ""}`)),
       !PD.readOnly && h("button", { type: "button", class: "btn small", onclick: async () => {
-        try { await api("/api/config", { method: "POST", json: { allow_noncommercial: !cData.allow_noncommercial } }); toast("Updated non-commercial opt-in."); PD.viewers.cores(main); } catch (e) { toast(e.message, true); }
+        try { await api("/api/config", { method: "POST", json: { allow_noncommercial: !cData.allow_noncommercial } }); toast("Updated non-commercial opt-in."); if (active()) PD.viewers.cores(main); } catch (e) { toast(e.message, true); }
       } }, `Non-commercial opt-in: ${cData.allow_noncommercial ? "ON" : "OFF"}`),
     ),
     h("div", { class: "tbl-wrap" }, h("table", null,
@@ -299,7 +331,13 @@ PD.viewers.cores = async function (main) {
 };
 
 PD.viewers.publish = async function (main) {
+  const seq = PD.routeSeq;
+  let alive = true;
+  const active = () => alive && PD.routeSeq === seq;
+  PD.curCleanup = () => { alive = false; };
+
   const [sib, diff] = await Promise.all([api("/api/sibling"), api("/api/publish/diff")]);
+  if (!active()) return;
   PD.sibling = sib;
   updateRail();
   const tdSys = h("input", { class: "text mono", placeholder: "system (e.g. nes)" });
@@ -362,6 +400,7 @@ PD.viewers.publish = async function (main) {
             type: "button", class: "btn small", onclick: async () => {
               try {
                 const r = await api("/api/takedown/preview", { method: "POST", json: { system: tdSys.value, game: tdGame.value, ref: tdRef.value } });
+                if (!active()) return;
                 openModal("Takedown Lines Preview", h("pre", { class: "code" }, (r.lines || []).join("\n") || "No matching dumps."));
               } catch (e) { toast(e.message, true); }
             }
