@@ -58,6 +58,11 @@ showed.
   the same presses played straight, and its formula would not give it. After a capture each line is
   run again from power-on and those pictures are the ones kept, for about a quarter more CPU.
 
+A set may take 8 GB of address space (`System.memory_mb`). At 3 GB, 2026-12-28, about 20 late 2D,
+3D and disk boards died on a failed allocation (pop'n music, Street Fighter III, NBA ShowTime among
+them), which shows as `child ended by SIGABRT` with `memory allocation of N bytes failed` in the
+report's `stderr`.
+
 ## Running it
 
 ```
