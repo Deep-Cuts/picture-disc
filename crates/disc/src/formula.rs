@@ -283,7 +283,8 @@ pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, 
     report
 }
 
-/// What runs a formula: the cores folder's core and the file for each dump it names.
+/// What runs a formula: each run with the core it names, from the folder `core` is in, and the
+/// file for each dump it names.
 pub struct Replay<'a> {
     pub core: PathBuf,
     /// The file of a sha1: the dump's own, or another disk or tape side.
@@ -327,19 +328,9 @@ impl Replay<'_> {
         let at: Vec<i64> = if picked { Vec::new() } else { r.takes.iter().map(|t| t.frame as i64).collect() };
         let last = r.takes.iter().map(|t| t.frame).max().unwrap_or(0);
         let seconds = script.seconds.unwrap_or(if walk { system.seconds } else { (last + SAMPLE) as f64 / 49.0 + 1.0 });
-        Ok(run::capture(
-            &self.core,
-            &rom,
-            out,
-            Some(system.id),
-            seconds,
-            &at,
-            Some(&script),
-            walk,
-            None,
-            self.screens.as_deref(),
-            self.started,
-        ))
+        // The core the run was made with, whatever this batch was told to use.
+        let core = self.core.with_file_name(format!("{}_libretro.so", systems::core_for(system, Some(&r.core))));
+        Ok(run::capture(&core, &rom, out, Some(system.id), seconds, &at, Some(&script), walk, None, self.screens.as_deref(), self.started))
     }
 
     /// Every run of a formula made into one dump's report, as `batch` saves it. A take whose id
