@@ -91,6 +91,10 @@ pub struct Patch {
     /// Whether the core's states hold everything with it, so that each repeats the run it was
     /// saved in (`dev repeats`) and a capture needs no second run (System::twice).
     pub whole_states: bool,
+    /// Prior sha256 hashes accepted for historical recipes when `changes_frames` is false.
+    pub also_sha256: Vec<String>,
+    /// Systems that require this patch when `changes_frames` is true; empty means every system on the core.
+    pub systems: Vec<String>,
 }
 
 impl Patch {
@@ -115,26 +119,45 @@ pub struct Pin {
 impl Pin {
     /// Whether a core built from `commit` with `patches` (a build record's, or a recipe's
     /// `core_patches`) gives the pin's frames: the pinned commit, every patch one the pin
-    /// lists, and none missing that changes frames. A patch that keeps frames may be there
-    /// or not, so takes made before it stay publishable and verifiable, and the reverse.
-    pub fn at(&self, commit: Option<&str>, patches: Option<&Value>) -> bool {
+    /// lists, and none missing that changes frames (for `system`, when scoped). A patch that
+    /// keeps frames may be there or not, so takes made before it stay publishable and verifiable,
+    /// and the reverse. `accept_also` lets historical recipes match `also_sha256` on pure patches.
+    pub fn at_for(&self, commit: Option<&str>, patches: Option<&Value>, system: Option<&str>, accept_also: bool) -> bool {
         if commit != Some(&self.commit) {
             return false;
         }
         let Some(built) = applied(patches) else { return false };
         let mut found = vec![false; self.patches.len()];
         for (name, sha) in built {
-            match self.patches.iter().position(|p| p.name() == name && sha.len() >= SHORT && p.sha256.starts_with(sha)) {
+            let matches_patch = |p: &Patch| {
+                p.name() == name
+                    && sha.len() >= SHORT
+                    && (p.sha256.starts_with(sha) || (accept_also && p.also_sha256.iter().any(|s| s.starts_with(sha))))
+            };
+            match self.patches.iter().position(matches_patch) {
                 Some(k) => found[k] = true,
                 None => return false,
             }
         }
-        self.patches.iter().zip(found).all(|(p, f)| f || !p.changes_frames)
+        self.patches
+            .iter()
+            .zip(found)
+            .all(|(p, f)| f || !p.changes_frames || (!p.systems.is_empty() && system.is_some_and(|s| !p.systems.iter().any(|x| x == s))))
     }
 
-    /// `at` for a recipe's core_commit and core_patches.
+    /// `at_for` strictly against the pin's current patch hashes across all systems on the core.
+    pub fn at(&self, commit: Option<&str>, patches: Option<&Value>) -> bool {
+        self.at_for(commit, patches, None, false)
+    }
+
+    /// `at_for` for a recipe's core_commit and core_patches across all systems on the core.
     pub fn made(&self, recipe: &Value) -> bool {
-        self.at(recipe.get("core_commit").and_then(Value::as_str), recipe.get("core_patches"))
+        self.at_for(recipe.get("core_commit").and_then(Value::as_str), recipe.get("core_patches"), None, true)
+    }
+
+    /// `at_for` for a recipe's core_commit and core_patches on `system`.
+    pub fn made_for(&self, recipe: &Value, system: &str) -> bool {
+        self.at_for(recipe.get("core_commit").and_then(Value::as_str), recipe.get("core_patches"), Some(system), true)
     }
 
     /// Leave the compiler to the makefile's own flags (`cores build --untuned`).
@@ -153,7 +176,7 @@ impl Pin {
 
     /// `at` for a build record.
     pub fn built(&self, record: &Value) -> bool {
-        self.at(record.get("commit").and_then(Value::as_str), record.get("patches"))
+        self.at_for(record.get("commit").and_then(Value::as_str), record.get("patches"), None, false)
     }
 }
 
@@ -190,15 +213,44 @@ pub fn whole_states(pins: &std::collections::BTreeMap<String, Pin>, core_patches
 
 /// cores.toml's `patches`: None when they aren't well formed, each under a name of its own.
 fn patches_of(pin: &toml::Table) -> Option<Vec<Patch>> {
+    const ALLOWED: [&str; 6] = ["file", "sha256", "changes_frames", "whole_states", "also_sha256", "systems"];
     let Some(list) = pin.get("patches") else { return Some(Vec::new()) };
+    let core_systems: Vec<&str> = pin.get("systems")?.as_array()?.iter().map(|v| v.as_str()).collect::<Option<_>>()?;
     let mut out: Vec<Patch> = Vec::new();
     for p in list.as_array()? {
-        let p = p.as_table().filter(|t| t.len() == 3 + usize::from(t.contains_key("whole_states")))?;
+        let p = p.as_table().filter(|t| t.keys().all(|k| ALLOWED.contains(&k.as_str())))?;
+        let changes_frames = p.get("changes_frames")?.as_bool()?;
+        let also_sha256: Vec<String> = match p.get("also_sha256") {
+            None => Vec::new(),
+            Some(_) if changes_frames => return None,
+            Some(v) => v
+                .as_array()?
+                .iter()
+                .map(|s| s.as_str().filter(|h| crate::verify::is_hex(h, 64)).map(String::from))
+                .collect::<Option<_>>()?,
+        };
+        let systems: Vec<String> = match p.get("systems") {
+            None => Vec::new(),
+            Some(_) if !changes_frames => return None,
+            Some(v) => {
+                let items: Vec<String> = v
+                    .as_array()?
+                    .iter()
+                    .map(|s| s.as_str().filter(|id| core_systems.contains(id)).map(String::from))
+                    .collect::<Option<_>>()?;
+                if items.is_empty() {
+                    return None;
+                }
+                items
+            }
+        };
         let patch = Patch {
             file: p.get("file")?.as_str().filter(|f| f.ends_with(".patch"))?.to_string(),
             sha256: p.get("sha256")?.as_str().filter(|s| crate::verify::is_hex(s, 64))?.to_string(),
-            changes_frames: p.get("changes_frames")?.as_bool()?,
+            changes_frames,
             whole_states: p.get("whole_states").map_or(Some(false), toml::Value::as_bool)?,
+            also_sha256,
+            systems,
         };
         if out.iter().any(|q| q.name() == patch.name()) {
             return None;

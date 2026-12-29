@@ -479,7 +479,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         }
         if let Some(recipe) = r.get("recipe").filter(|v| !v.is_null()) {
             let id_ok = r.get("recipe_id").and_then(Value::as_str).is_some_and(|id| run::recipe_id(recipe).is_ok_and(|mine| mine == id));
-            let pinned = pins.get(s(recipe, "core")).is_some_and(|p| p.made(recipe));
+            let pinned = pins.get(s(recipe, "core")).is_some_and(|p| p.made_for(recipe, &sid));
             if !id_ok || (!own && !pinned) {
                 refuse(&mut pub_.refused, "*", "*", "unpinned");
                 continue;
@@ -513,7 +513,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
                 refuse(&mut pub_.refused, kind, take, "no line");
                 continue;
             };
-            if !own && !pins.get(s(&made, "core")).is_some_and(|p| p.made(&made)) {
+            if !own && !pins.get(s(&made, "core")).is_some_and(|p| p.made_for(&made, &sid)) {
                 refuse(&mut pub_.refused, kind, take, "unpinned");
                 continue;
             }

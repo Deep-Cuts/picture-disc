@@ -259,7 +259,7 @@ pub fn problems(sub: &Value, pins: &BTreeMap<String, Pin>) -> Vec<String> {
             continue;
         }
         let pin = pins.get(system.core);
-        if !pin.is_some_and(|p| p.made(recipe)) {
+        if !pin.is_some_and(|p| p.made_for(recipe, system.id)) {
             let short: String = pin.map_or("none", |p| p.commit.as_str()).chars().take(12).collect();
             out.push(format!("recipe {rid}: its core wasn't built at the pin ({short}); picture-disc cores build builds it there"));
         }

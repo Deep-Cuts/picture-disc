@@ -85,8 +85,14 @@ pub const HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every 
 pub const PACK: &str = "tosec-pack";
 pub const PACK_HEADER: &str = "# Picture Disc dump list, format 1: the sha1 of every dump in TOSEC's own DATs: {path}\n";
 /// The name every TOSEC DAT of a system starts with. "Apple II - " leaves out the IIGS's.
-pub const TOSEC_NAMES: [(&str, &str); 4] =
-    [("c64", "Commodore C64 - "), ("amiga", "Commodore Amiga - "), ("zx", "Sinclair ZX Spectrum - "), ("apple2", "Apple II - ")];
+pub const TOSEC_NAMES: [(&str, &str); 6] = [
+    ("c64", "Commodore C64 - "),
+    ("amiga", "Commodore Amiga - "),
+    ("zx", "Sinclair ZX Spectrum - "),
+    ("apple2", "Apple II - "),
+    ("msx", "MSX MSX - "),
+    ("samcoupe", "MGT Sam Coupe - "),
+];
 /// The list of a system that names its programs (System.programs_dat).
 pub const PROGRAMS: &str = "libretro-dos";
 pub const PROGRAM_HEADER: &str = "# Picture Disc dump list, format 1: the crc32:size of every program in libretro-database's dat/{path}\n";

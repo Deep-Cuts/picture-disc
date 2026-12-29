@@ -340,7 +340,7 @@ output = "puae_libretro.so"
 patches = [
   { file = "puae/0001-detach-unjoinable-threads.patch", sha256 = "4558a8adf9a4e96367c5633b586f2fcb57f1634ebb60607f4fabf7c11ca71b5b", changes_frames = false },
   { file = "puae/0002-chd-reopen.patch", sha256 = "8c7434ee73f22dd68f9332ee0f1defd494c312c9a284563be79631e5dd968ac8", changes_frames = false },
-  { file = "puae/0003-cdtv-drive-on-the-emulated-clock.patch", sha256 = "4767d02fab1ffeb85d68f82e2d0cb03e50313724857615654c869c78b9e17d64", changes_frames = true },
+  { file = "puae/0003-cdtv-drive-on-the-emulated-clock.patch", sha256 = "4767d02fab1ffeb85d68f82e2d0cb03e50313724857615654c869c78b9e17d64", changes_frames = true, systems = ["cdtv"] },
 ]
 note = "Its makefile links no libm on Linux (RetroArch carries one); LDFLAGS adds it. Requires the Kickstarts kick34005.A500 (1.3) and kick40068.A1200 (3.1), or their RetroBIOS names, via PICTURE_DISC_BIOS. The amiga system (docs/amiga.md)."
 
@@ -384,7 +384,7 @@ licence_file = "COPYING"
 make = ["sh", "-c", "exec make -f Makefile.libretro SOURCES=\"$(cat picture-disc-sources.txt)\" NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\"", "make"]
 output = "mame_libretro.so"
 patches = [
-  { file = "mame/0001-arcade-sources.patch", sha256 = "de1e15e10ef8c312d3e08a22dff2197745f3d45062c163d7f4169f77989badca", changes_frames = false },
+  { file = "mame/0001-arcade-sources.patch", sha256 = "de1e15e10ef8c312d3e08a22dff2197745f3d45062c163d7f4169f77989badca", changes_frames = false, also_sha256 = ["fdbdbea4393c8b8878f2890f50fadb6de4583ab4a3b5436525623c87c26c4eab", "858908878bd3a7ebf5a2f4c6be03e0264a472ea41f1d3e055ffbb2392249ce18"] },
 ]
 note = "Current MAME (0.289), GPL-2.0+ as a whole. Built with SOURCES= for the drivers of the arcade sets only (the patch adds the list); `picture-disc arcade sets` rebuilds the sets it loads from older romsets. Needs python3 to build, and about 2 GB of RAM a job. The arcade system (docs/arcade.md)."
 

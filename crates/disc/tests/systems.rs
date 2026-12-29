@@ -321,4 +321,7 @@ fn test_added_consoles_and_handhelds() {
     assert_eq!(systems::from_liner_notes("msxturbor"), Some("msxtr"));
     assert_eq!(systems::from_liner_notes("msx2p"), None);
     assert_eq!(systems::from_liner_notes("msxtr"), None);
+    assert_eq!(systems::liner_notes_id("gc"), "gamecube");
+    assert_eq!(systems::from_liner_notes("gamecube"), Some("gc"));
+    assert_eq!(systems::from_liner_notes("gc"), None);
 }

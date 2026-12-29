@@ -209,6 +209,54 @@ fn test_only_patches_that_change_frames_make_another_pin() {
 }
 
 #[test]
+fn test_patch_also_sha256_and_systems_scoping() {
+    let (pure_now, pure_old, cdtv_only) = ("b".repeat(64), "e".repeat(64), "c".repeat(64));
+    let commit = "a".repeat(40);
+    let one = |name: &str, sha: &str| serde_json::json!({"name": name, "sha256": sha});
+    let base = GOOD.replace("systems = [\"gb\"]", "systems = [\"amiga\", \"cdtv\"]");
+    let toml = format!(
+        "{base}patches = [\
+         {{ file = \"s/1-pure.patch\", sha256 = \"{pure_now}\", changes_frames = false, also_sha256 = [\"{pure_old}\"] }}, \
+         {{ file = \"s/2-cdtv.patch\", sha256 = \"{cdtv_only}\", changes_frames = true, systems = [\"cdtv\"] }}\
+         ]\n"
+    );
+    let pin = &cores::pins_from(&toml).unwrap()["x"];
+    let old_pure = one("1-pure.patch", &pure_old[..12]);
+    let now_pure = one("1-pure.patch", &pure_now[..12]);
+    let cdtv = one("2-cdtv.patch", &cdtv_only[..12]);
+
+    // also_sha256 is accepted for historical recipes, rejected for built cores.
+    let rec_old = serde_json::json!({"core_commit": commit, "core_patches": [old_pure, cdtv]});
+    let built_old = serde_json::json!({"commit": commit, "patches": [{"name": "1-pure.patch", "sha256": pure_old}, {"name": "2-cdtv.patch", "sha256": cdtv_only}]});
+    assert!(pin.made_for(&rec_old, "cdtv"));
+    assert!(pin.made_for(&rec_old, "amiga"));
+    assert!(!pin.built(&built_old));
+
+    // systems = ["cdtv"] is required for built cores and cdtv recipes, optional for amiga recipes.
+    let rec_amiga = serde_json::json!({"core_commit": commit, "core_patches": [now_pure]});
+    let built_no_cdtv = serde_json::json!({"commit": commit, "patches": [{"name": "1-pure.patch", "sha256": pure_now}]});
+    assert!(pin.made_for(&rec_amiga, "amiga"));
+    assert!(!pin.made_for(&rec_amiga, "cdtv"));
+    assert!(!pin.built(&built_no_cdtv));
+
+    // Invalid configs are rejected by pins_from.
+    let bad_also_cf = format!(
+        "{base}patches = [{{ file = \"s/a.patch\", sha256 = \"{pure_now}\", changes_frames = true, also_sha256 = [\"{pure_old}\"] }}]\n"
+    );
+    let bad_also_hex =
+        format!("{base}patches = [{{ file = \"s/a.patch\", sha256 = \"{pure_now}\", changes_frames = false, also_sha256 = [\"abc\"] }}]\n");
+    let bad_sys_pure =
+        format!("{base}patches = [{{ file = \"s/a.patch\", sha256 = \"{pure_now}\", changes_frames = false, systems = [\"cdtv\"] }}]\n");
+    let bad_sys_empty =
+        format!("{base}patches = [{{ file = \"s/a.patch\", sha256 = \"{pure_now}\", changes_frames = true, systems = [] }}]\n");
+    let bad_sys_unknown =
+        format!("{base}patches = [{{ file = \"s/a.patch\", sha256 = \"{pure_now}\", changes_frames = true, systems = [\"nes\"] }}]\n");
+    for bad in [bad_also_cf, bad_also_hex, bad_sys_pure, bad_sys_empty, bad_sys_unknown] {
+        assert!(cores::pins_from(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn test_a_core_with_whole_states_is_known_by_its_patches() {
     let (pure, whole) = ("b".repeat(64), "c".repeat(64));
     let says = listed("s/2-whole.patch", &whole, true).replace(" }", ", whole_states = true }");
@@ -369,7 +417,14 @@ fn test_a_tuned_core_is_trained_and_gives_the_same_frames() {
     let patch = dir.join("patches/0001-added.patch");
     std::fs::write(&patch, "--- /dev/null\n+++ b/added.h\n@@ -0,0 +1 @@\n+/* added */\n").unwrap();
     let sha256 = cores::sha256(&patch).unwrap();
-    pin.patches = vec![cores::Patch { file: "0001-added.patch".into(), sha256, changes_frames: false, whole_states: false }];
+    pin.patches = vec![cores::Patch {
+        file: "0001-added.patch".into(),
+        sha256,
+        changes_frames: false,
+        whole_states: false,
+        also_sha256: vec![],
+        systems: vec![],
+    }];
     let rec = cores::build("x", &pin, &paths("cores")).unwrap();
     assert_eq!(rec["flags"], serde_json::json!(["-O2", "-ffp-contract=off"]));
     assert_eq!(rec["train"], serde_json::json!([{"game": "libbet", "frames": 120}]));

@@ -23,7 +23,7 @@ pub const EXCLUDED: [(&str, &str); 12] = [
 /// Liner Notes names one system otherwise: Picture Disc's id -> Liner Notes'. Masters (its
 /// frames, verdicts and takedown log, publish.rs) and the folders publish writes use Liner
 /// Notes' ids; the work folder, reports, recipes and each PNG's credit line keep Picture Disc's.
-pub const LINER_NOTES: [(&str, &str); 22] = [
+pub const LINER_NOTES: [(&str, &str); 23] = [
     ("zx", "zxspectrum"),
     ("a5200", "atari5200"),
     ("a7800", "atari7800"),
@@ -46,6 +46,7 @@ pub const LINER_NOTES: [(&str, &str); 22] = [
     ("bsx", "satellaview"),
     ("cdtv", "amigacdtv"),
     ("dc", "dreamcast"),
+    ("gc", "gamecube"),
 ];
 
 /// The id Liner Notes and masters give one of these systems.
