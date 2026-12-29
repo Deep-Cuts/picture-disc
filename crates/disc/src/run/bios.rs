@@ -35,6 +35,10 @@ pub fn bios_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 fn find_bios_file(dir: &Path, candidates: &[&str], depth: u8) -> Option<PathBuf> {
+    // A candidate with a folder in it is that path below a search folder, and nothing else.
+    if let Some(p) = candidates.iter().filter(|c| c.contains('/')).map(|c| dir.join(c)).find(|p| p.is_file()) {
+        return Some(p);
+    }
     let rd = std::fs::read_dir(dir).ok()?;
     let mut subdirs = Vec::new();
     let mut found: Vec<(usize, PathBuf)> = Vec::new();
@@ -172,6 +176,20 @@ mod tests {
         std::fs::create_dir_all(&empty).unwrap();
         assert!(resolve_bios(psx, &here, &[empty]).is_err());
         assert!(resolve_bios(systems::get("nes").unwrap(), &here, &[]).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // rime holds web pages saved under SegaBoot's name, in a folder searched first.
+    #[test]
+    fn a_bios_named_by_its_path_passes_over_the_same_name_elsewhere() {
+        let dir = temp_dir("pd-bios-path-").unwrap();
+        for (folder, text) in [("first/junk", "<html>"), ("second/Sega/Triforce", "SegaBoot")] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+            std::fs::write(dir.join(folder).join("segaboot.gcm"), text).unwrap();
+        }
+        let here = dir.join("here");
+        copy_bios("segaboot.gcm", &["Sega/Triforce/segaboot.gcm"], &here, &[dir.join("first"), dir.join("second")]).unwrap();
+        assert_eq!(std::fs::read(here.join("segaboot.gcm")).unwrap(), b"SegaBoot");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
