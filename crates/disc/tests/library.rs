@@ -62,6 +62,14 @@ fn test_limits() {
     assert_eq!(fails(&dir.put("Big.zip", &z)), "zip member over 64 MB");
 }
 
+// Triforce discs, over the cap of a file read into memory, came out unreadable.
+#[test]
+fn test_a_compressed_disc_over_the_read_cap_is_hashed() {
+    let dir = Tmp::new("rvz");
+    let disc = dir.sparse("big.rvz", b"RVZ", 100 << 20);
+    assert_eq!(library::read(&disc, Some("triforce")).unwrap().sha1.len(), 40);
+}
+
 #[test]
 fn test_missing_and_bad_zip() {
     let dir = Tmp::new("bad");

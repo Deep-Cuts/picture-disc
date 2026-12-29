@@ -144,7 +144,7 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
         let sha1 = sha1(&data);
         return Ok(Dump { name, data, sha1, system: want, files: None, disks: None });
     }
-    if [".chd", ".cdi", ".iso", ".gcm"].contains(&lower.as_str()) && want.is_some_and(|w| w.disc) {
+    if [".chd", ".cdi", ".iso", ".gcm", ".rvz"].contains(&lower.as_str()) && want.is_some_and(|w| w.disc) {
         if size > DISC_HASH_LIMIT {
             return dump_error(format!("over {} MB", DISC_HASH_LIMIT >> 20));
         }
