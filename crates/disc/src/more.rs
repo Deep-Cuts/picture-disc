@@ -1097,6 +1097,9 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             all_items.iter().filter_map(|t| t["take"].as_str().map(String::from)).collect();
                         existing
                             .extend(report["frames"].as_array().into_iter().flatten().filter_map(|f| f["take"].as_str().map(String::from)));
+                        // The core the report was captured with: another may not load the dump.
+                        let core =
+                            core.with_file_name(format!("{}_libretro.so", systems::core_for(sys, report["recipe"]["core"].as_str())));
                         let prefix = choose_prefix(&report["lines"]);
                         let rom = match disk_list(&seed_recipe, &sha1, &paths, under, &tmp)? {
                             Some(list) => list,
