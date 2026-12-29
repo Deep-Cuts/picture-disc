@@ -38,7 +38,7 @@ shows on the next load.
 | `/adult` | every adult-tagged game in `adult.tsv`, every system's, by name |
 | `/frames/<system>/<sha1>/<take>.png` | a frame; nothing else in the work folder is served |
 
-Add `&list=finished`, `pending`, `blocked`, `unchecked`, `adult` or `all` to
+Add `&list=finished`, `pending`, `blocked`, `unchecked`, `new`, `adult` or `all` to
 open a gallery on that list.
 
 A game with no more to give has its reason in `<work>/reasons.tsv` (`system,
@@ -101,6 +101,10 @@ Each game is in one list, by its own marks:
 - **Not marked** (`unchecked`): a kept take has no mark yet, or the game
   got new pictures since it was marked. It shows the agent's suggestions
   (`suggestions.tsv`), or the rules' own picks.
+
+**New picks** holds the marked games with a kept take still unmarked and suggestions newer than
+their marks, for takes nobody judged. A kind with a new pick shows what is suggested now, less what was turned down, as the
+quick view does; the marks still decide which list the game is in.
 
 **Adult** holds the adult-tagged games of the gallery, and **All** every game.
 Each list keeps its own place: switching lists and back returns to the game

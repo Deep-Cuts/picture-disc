@@ -8,7 +8,7 @@
 //! - `/` is the front page (board.rs), or without a board file the system named at the start.
 //! - `/<system>` is a system's games, `?set=<name>` only those in `<work>/review/<name>.txt` and
 //!   `?only=<sha1>,...` only those; `/all?set=<name>` a set across systems. `&list=` picks the list
-//!   it opens on (finished, pending, unchecked, adult or all).
+//!   it opens on (finished, pending, unchecked, new, adult or all).
 //! - `/adult` is every adult-tagged game (adult.tsv), every system's.
 //! - `/frames/<system>/<sha1>/<take>.png` is a frame. Nothing else in the work folder is served.
 //!
@@ -172,7 +172,7 @@ fn parse_query(query: &str) -> HashMap<&str, &str> {
 /// The list a page opens on, from `?list=`.
 fn list_of(query: &str) -> &str {
     match parse_query(query).get("list") {
-        Some(&l) if matches!(l, "finished" | "pending" | "blocked" | "unchecked" | "adult" | "all") => l,
+        Some(&l) if matches!(l, "finished" | "pending" | "blocked" | "unchecked" | "new" | "adult" | "all") => l,
         _ => "all",
     }
 }

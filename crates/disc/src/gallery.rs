@@ -3,7 +3,8 @@
 //!
 //! A game's pictures are its title and gameplay takes after the marks in verdicts.tsv, ranked as
 //! publishing ranks them (verdicts::ranked): best first, places kept, bad ones out, a `none` empties
-//! its kind. A game nobody marked shows the agent's suggestions, or the rules' own picks.
+//! its kind. A game nobody marked shows the agent's suggestions, or the rules' own picks. A marked one
+//! with suggestions newer than its marks shows those, and is listed **New picks**.
 //!
 //! Each game is in one list: **finished** (marked, with a title and gameplay, and neither kind
 //! waiting for more), **pending** (marked, but a kind is empty, `none` or still needs a better one,
@@ -95,6 +96,25 @@ pub fn picks(r: &SlimReport, marks: &[Verdict]) -> Picks {
     out
 }
 
+/// What a returned game shows when picks were suggested since: for each kind with a good take nobody
+/// judged, what is suggested now (less what was turned down) in place of the marks, as the sheet's
+/// quick view does. None when nothing is new.
+fn with_new(mine: &[Verdict], suggested: &[Verdict]) -> Option<Vec<Verdict>> {
+    let newest = mine.iter().map(|v| v.day.as_str()).max()?;
+    let kinds: BTreeSet<&str> = suggested
+        .iter()
+        .filter(|s| good(s) && s.day.as_str() > newest && !mine.iter().any(|v| v.take == s.take))
+        .map(|s| s.kind.as_str())
+        .collect();
+    if kinds.is_empty() {
+        return None;
+    }
+    let bad = |s: &Verdict| mine.iter().any(|v| v.kind == s.kind && v.take == s.take && v.verdict == "bad");
+    let mut out: Vec<Verdict> = mine.iter().filter(|v| v.verdict == "bad" || !kinds.contains(v.kind.as_str())).cloned().collect();
+    out.extend(suggested.iter().filter(|s| kinds.contains(s.kind.as_str()) && !bad(s)).cloned());
+    Some(out)
+}
+
 /// Whether every take the game keeps has a mark (board.rs counts a game reviewed by this). None fit
 /// doesn't cover a picture found afterwards, by hand or by a search.
 pub fn all_marked(r: &SlimReport, marks: &[Verdict]) -> bool {
@@ -139,6 +159,8 @@ fn done(p: &Picks, complete: bool) -> bool {
 
 #[derive(Serialize)]
 struct GameOut<'a> {
+    /// marked, and shown with suggestions made since (with_new)
+    nw: bool,
     /// system, sha1, name
     s: &'a str,
     h: &'a str,
@@ -202,7 +224,11 @@ pub fn html(s: &Shown) -> String {
         .filter(|(r, _)| !exclude::built_in(&r.sha1))
         .map(|&(r, name)| {
             let mine = of(s.marks, r);
-            let shown = if mine.is_empty() { of(s.suggestions, r) } else { mine.clone() };
+            let suggested = of(s.suggestions, r);
+            // A returned game, as in the sheet's quick view: marked, with a kept take still unmarked.
+            let new = with_new(&mine, &suggested).filter(|_| !all_marked(r, &mine));
+            let nw = new.is_some();
+            let shown = if mine.is_empty() { suggested } else { new.unwrap_or_else(|| mine.clone()) };
             let p = picks(r, &shown);
             let complete = s.complete.contains(&(r.system.clone(), r.sha1.clone()));
             let done = done(&p, complete);
@@ -213,6 +239,7 @@ pub fn html(s: &Shown) -> String {
             let raw_file = matched.filter(|_| !r.name.is_empty() && r.name != shown_name).map(|_| r.name.as_str());
             let st = status(r, &mine, complete, reason.is_some());
             GameOut {
+                nw,
                 s: &r.system,
                 h: &r.sha1,
                 n: shown_name,
@@ -297,5 +324,21 @@ mod tests {
         assert_eq!(status(&r, &none, false, false), Status::Pending);
         // A kept take left without a mark leaves the game unchecked.
         assert_eq!(status(&r, &[v("title", "t1", "best", "")], false, false), Status::Unchecked);
+    }
+
+    #[test]
+    fn a_marked_game_shows_the_picks_suggested_since() {
+        let r = SlimReport {
+            system: "gb".into(),
+            sha1: "a".into(),
+            takes: vec![t("title", "t1", Some(1))],
+            rejects: vec![t("snap", "new", None), t("snap", "seen", None)],
+            ..SlimReport::default()
+        };
+        let since = |day: &str, take: &str| Verdict { day: day.into(), ..v("snap", take, "best", "") };
+        let marks = [v("title", "t1", "best", ""), v("snap", "*", "none", ""), v("snap", "seen", "bad", "")];
+        assert_eq!(with_new(&marks, &[since("2026-12-23", "new"), since("2026-12-28", "seen")]), None);
+        let shown = with_new(&marks, &[since("2026-12-28", "new")]).expect("a newer pick");
+        assert_eq!(picks(&r, &shown).play, ["new"]);
     }
 }
