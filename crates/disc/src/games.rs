@@ -26,6 +26,90 @@ use crate::library::{self, File, DISKS_MOST};
 use crate::systems;
 use crate::verdicts::{self, Verdict};
 
+/// The title and disc number a file name marks: "Game (USA) (Disc 2).cue", "Game (NA - Disc B -
+/// Bonus).chd", "game cd2.iso". The title is what comes before the bracket that holds the mark,
+/// else before the mark, so what each disc says of itself ("(Claire Disc)") doesn't part them.
+pub fn disc_of(name: &str) -> Option<(String, u32)> {
+    let stem = Path::new(name).file_stem()?.to_string_lossy().to_lowercase();
+    let s = stem.as_bytes();
+    let word = |i: usize| s.get(i).is_some_and(u8::is_ascii_alphanumeric);
+    for at in 0..s.len() {
+        let Some(len) = ["disc", "disk", "cd"].iter().find(|k| s[at..].starts_with(k.as_bytes())).map(|k| k.len()) else {
+            continue;
+        };
+        if at > 0 && word(at - 1) {
+            continue;
+        }
+        let mut i = at + len;
+        while s.get(i).is_some_and(|c| *c == b' ' || *c == b'_') {
+            i += 1;
+        }
+        let digits = s[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let number = match s.get(i) {
+            Some(_) if (1..=2).contains(&digits) && !word(i + digits) => stem[i..i + digits].parse().ok()?,
+            // "Disc B", never "CD-i" or "Disc-F"
+            Some(c @ b'a'..=b'h') if len == 4 && i > at + len && !word(i + 1) => u32::from(c - b'a') + 1,
+            _ => continue,
+        };
+        let before = &stem[..at];
+        let end = before.rfind(['(', '[']).filter(|&open| !before[open..].contains([')', ']'])).unwrap_or(at);
+        let title = stem[..end].trim_end_matches([' ', '-', '_']);
+        return (!title.is_empty()).then(|| (title.to_string(), number));
+    }
+    None
+}
+
+/// The later discs among these files, each (key, folder, name): those whose title in that folder
+/// is also there with a lower disc number. A game on several discs is one game, its first disc's;
+/// the others are never captured, picked or shown.
+pub fn later_discs<'a, K>(files: impl IntoIterator<Item = (K, &'a str, &'a str)>) -> Vec<K> {
+    let marked: Vec<(K, (&str, String), u32)> =
+        files.into_iter().filter_map(|(k, folder, name)| disc_of(name).map(|(title, n)| (k, (folder, title), n))).collect();
+    let mut first: HashMap<&(&str, String), u32> = HashMap::new();
+    for (_, set, n) in &marked {
+        let low = first.entry(set).or_insert(*n);
+        *low = (*low).min(*n);
+    }
+    let later: Vec<bool> = marked.iter().map(|(_, set, n)| *n > first[set]).collect();
+    marked.into_iter().zip(later).filter(|(_, later)| *later).map(|((k, _, _), _)| k).collect()
+}
+
+/// Whether a system's games come on discs, so that later_discs applies to it.
+pub fn on_discs(system: &str) -> bool {
+    systems::get(system).is_some_and(|s| s.disc)
+}
+
+/// The folder a disc's game is in: its own, or the one above when each disc has a folder.
+pub fn disc_folder(path: &str) -> &str {
+    let parent = |p: &str| p.rfind('/').unwrap_or(0);
+    let own = &path[..parent(path)];
+    let name = &own[own.rfind('/').map_or(0, |i| i + 1)..];
+    // (a folder has no extension for disc_of to take off)
+    if disc_of(&format!("{name}.cue")).is_some() {
+        &own[..parent(own)]
+    } else {
+        own
+    }
+}
+
+/// The later discs among a system's reports in the work folder, by sha1, for the passes that
+/// play or pick over reports.
+pub fn later_reports(work: &Path, system: &str) -> HashSet<String> {
+    if !on_discs(system) {
+        return HashSet::new();
+    }
+    let mut names: Vec<(String, String)> = Vec::new();
+    for folder in std::fs::read_dir(work.join("takes").join(system)).into_iter().flatten().flatten() {
+        for f in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            let Some(sha1) = f.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(String::from) else { continue };
+            if let Some(name) = batch::read_report(work, system, &sha1).and_then(|r| r["name"].as_str().map(String::from)) {
+                names.push((sha1, name));
+            }
+        }
+    }
+    later_discs(names.iter().map(|(sha1, name)| (sha1.clone(), "", name.as_str()))).into_iter().collect()
+}
+
 /// One file to play, in its place in the order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Play {
@@ -184,14 +268,19 @@ pub fn one_a_game_indices(
     plays: Option<&[Play]>,
     marks: Option<&HashMap<String, Vec<Verdict>>>,
 ) -> Vec<(usize, Option<String>)> {
+    let later: HashSet<usize> = if reports.first().is_some_and(|r| on_discs(&r.system)) {
+        later_discs(reports.iter().enumerate().map(|(i, r)| (i, "", r.name.as_str()))).into_iter().collect()
+    } else {
+        HashSet::new()
+    };
     let Some(plays) = plays else {
-        return (0..reports.len()).map(|i| (i, None)).collect();
+        return (0..reports.len()).filter(|i| !later.contains(i)).map(|i| (i, None)).collect();
     };
     let by: HashMap<&str, usize> = reports.iter().enumerate().map(|(i, r)| (r.sha1.as_str(), i)).collect();
     let mut games: Vec<(&Play, Vec<usize>)> = Vec::new();
     let mut place: HashMap<&str, usize> = HashMap::new();
     for p in plays {
-        let Some(&idx) = by.get(p.sha1s[0].as_str()) else { continue };
+        let Some(&idx) = by.get(p.sha1s[0].as_str()).filter(|i| !later.contains(i)) else { continue };
         match place.get(p.game.as_str()).filter(|_| p.known) {
             Some(&g) => games[g].1.push(idx),
             None => {
@@ -218,6 +307,17 @@ pub fn one_a_game_indices(
     out
 }
 
+/// A system's reports without its later discs.
+fn first_discs(reports: Vec<Value>, system: &str) -> Vec<Value> {
+    if !on_discs(system) {
+        return reports;
+    }
+    let name = |r: &Value| r["name"].as_str().unwrap_or("").to_string();
+    let names: Vec<String> = reports.iter().map(name).collect();
+    let later: HashSet<usize> = later_discs(names.iter().enumerate().map(|(i, n)| (i, "", n.as_str()))).into_iter().collect();
+    reports.into_iter().enumerate().filter(|(i, _)| !later.contains(i)).map(|(_, r)| r).collect()
+}
+
 /// The reports to look at for each game, in its list's order and by its name there: the copy that
 /// gave a title and gameplay both; else the first with a title and the first with gameplay; else
 /// the first that was captured. A report of a system with no list is kept as it is, and one its
@@ -230,6 +330,7 @@ pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String
     for system in systems {
         let (mine, rest): (Vec<Value>, Vec<Value>) = left.into_iter().partition(|r| r["system"] == system.as_str());
         left = rest;
+        let mine = first_discs(mine, &system);
         let list = list_path(work, &system);
         if !list.is_file() {
             out.extend(mine);
@@ -441,6 +542,38 @@ fn listed(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_games_later_discs_are_not_games() {
+        // Names from the live library that showed, and were played, as games of their own.
+        let files = [
+            "Final Fantasy VII (USA) (Disc 1).cue",
+            "Final Fantasy VII (USA) (Disc 2).cue",
+            "Resident Evil 2 (USA) (Disc 1) (Leon Disc).cue",
+            "Resident Evil 2 (USA) (Disc 2) (Claire Disc).cue",
+            "Fahrenheit (Sega CD 32X) (Key - NA - Disc 1).chd",
+            "Fahrenheit (Sega CD 32X) (32X - NA - Disc 2).chd",
+            "resident evil 0 cd1.gcm",
+            "resident evil 0 cd2.gcm",
+            "Sherlock Holmes (NA - Disc A).chd",
+            "Sherlock Holmes (NA - Disc B).chd",
+            // no disc 1 beside it, and marks that aren't discs
+            "Eve (JP - Disc 4 - Premium Disc).chd",
+            "Xploder CD9000 (EU).chd",
+            "South_Park_Rally_USA_DC-ECHELON.cdi",
+        ];
+        let later = later_discs(files.iter().enumerate().map(|(i, n)| (i, "", *n)));
+        assert_eq!(later, [1, 3, 5, 7, 9]);
+        assert_eq!(disc_folder("/l/FF VII/FF VII (Disc 2)/FF VII (Disc 2).cue"), "/l/FF VII");
+        assert_eq!(disc_folder("/l/FF VII/FF VII (Disc 2).chd"), "/l/FF VII");
+
+        // The review's counts, with no games list.
+        let report = |c: char, name: &str| -> crate::sheet::SlimReport {
+            serde_json::from_value(json!({"ok": true, "system": "psx", "sha1": c.to_string().repeat(40), "name": name})).unwrap()
+        };
+        let reports = [report('a', files[0]), report('b', files[1])];
+        assert_eq!(one_a_game_indices(&reports, None, None), [(0, None)]);
+    }
 
     #[test]
     fn has_ranked_slim_and_one_a_game_indices_match_value_path() {

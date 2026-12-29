@@ -471,7 +471,12 @@ pub fn run(o: &Options, out: &mut (dyn Write + Send)) -> Result<Summary, String>
     let excluded = exclude::set(&o.work);
     let complete = complete::set(&o.work);
     let marks = formula::marked(&o.work, Some(&o.system))?;
-    let only = if o.only.is_empty() { captured(&o.work, &o.system) } else { o.only.iter().cloned().collect() };
+    let only = if o.only.is_empty() {
+        let later = games::later_reports(&o.work, &o.system);
+        captured(&o.work, &o.system).into_iter().filter(|s| !later.contains(s)).collect::<Vec<String>>()
+    } else {
+        o.only.iter().cloned().collect()
+    };
     let todo: Vec<String> = only
         .into_iter()
         .filter(|s| !done.contains(s) && !o.skip.contains(s) && !excluded.contains(s))

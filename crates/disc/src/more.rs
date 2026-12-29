@@ -916,6 +916,10 @@ fn report_paths_for(work: &Path, system: &str, only: &BTreeSet<String>) -> Vec<P
         }
     }
     out.sort();
+    if only.is_empty() {
+        let later = crate::games::later_reports(work, system);
+        out.retain(|p| !p.file_stem().is_some_and(|s| later.contains(&*s.to_string_lossy())));
+    }
     out
 }
 

@@ -92,6 +92,13 @@ instead (`disc::games`):
 - **Files of the kind `other`** (a collection's disk, a file nothing names) are
   played after every game. A file the list leaves out isn't played.
 
+**A game on several discs is one game**, its first disc's (2026-12-29), on every
+disc system, list or not. A later disc ("(Disc 2)", "Disc B", "cd2") beside an
+earlier one of the same title is never captured, and `dev more`, `dev suggest`,
+`dev search` and the review pages pass over the reports it already has; its frames
+stay on disk, and `--only` still names it. The title is what comes before the
+bracket holding the disc mark, in the game's folder.
+
 A report by older rules counts as done, so a library captured before needs a work
 folder of its own to be played again. Copy `hashes.jsonl` into it and no file is
 read twice.

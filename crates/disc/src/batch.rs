@@ -272,6 +272,16 @@ pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io:
             out[index[&key(f)]].state = "side";
         }
     }
+    // A disc game is its first disc: the later ones are sides too, wherever they lie.
+    let discs = by_path.iter().filter_map(|f| {
+        let system = f.system.as_deref().filter(|s| crate::games::on_discs(s))?;
+        let at = *index.get(&(system.to_string(), f.sha1.clone()?))?;
+        let name = f.path.rsplit('/').next().unwrap_or(&f.path);
+        Some((at, crate::games::disc_folder(&f.path), name))
+    });
+    for i in crate::games::later_discs(discs) {
+        out[i].state = "side";
+    }
     Ok(out)
 }
 
