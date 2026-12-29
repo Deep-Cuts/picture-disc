@@ -6,11 +6,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::adult;
+use crate::cache::ReviewCache;
 use crate::publish;
-use crate::rotate;
 use crate::takedowns;
-use crate::verdicts;
 
 #[allow(deprecated)]
 fn http_agent(timeout: Duration) -> ureq::Agent {
@@ -59,12 +57,12 @@ pub fn sibling_status(liner_notes_url: Option<&str>, frames_out: Option<&Path>) 
         Some(raw) => {
             let base = raw.trim_end_matches('/');
             let agent = http_agent(Duration::from_secs(2));
-            let reachable = agent.get(&format!("{base}/api/settings")).header("User-Agent", "picture-disc").call().is_ok()
-                || agent.get(&format!("{base}/")).header("User-Agent", "picture-disc").call().is_ok();
             let mut missing_count: Option<u64> = None;
             let mut missing_by_system: BTreeMap<String, u64> = BTreeMap::new();
-            if reachable {
-                if let Ok(mut resp) = agent.get(&format!("{base}/api/missing?limit=1")).header("User-Agent", "picture-disc").call() {
+            // Probe /api/missing first: one call gives both reachability and missing_count without
+            // hitting Liner Notes' slower /api/settings endpoint.
+            let reachable = match agent.get(&format!("{base}/api/missing?limit=1")).header("User-Agent", "picture-disc").call() {
+                Ok(mut resp) => {
                     if let Ok(text) = resp.body_mut().with_config().limit(2 << 20).read_to_string() {
                         if let Ok(v) = serde_json::from_str::<Value>(&text) {
                             missing_count = v.get("total").and_then(Value::as_u64);
@@ -80,8 +78,10 @@ pub fn sibling_status(liner_notes_url: Option<&str>, frames_out: Option<&Path>) 
                             }
                         }
                     }
+                    true
                 }
-            }
+                Err(_) => agent.get(&format!("{base}/")).header("User-Agent", "picture-disc").call().is_ok(),
+            };
             json!({
                 "configured": true,
                 "url": base,
@@ -98,46 +98,63 @@ pub fn sibling_status(liner_notes_url: Option<&str>, frames_out: Option<&Path>) 
     })
 }
 
-/// Compute live `--own` publish diff, `refused.tsv` summary, and optional `masters` gate status.
-pub fn publish_diff(work: &Path, frames_out: Option<&Path>, masters: Option<&Path>) -> Value {
+/// Compute live `--own` publish diff, `refused.tsv` summary, and optional `masters` gate status
+/// using the shared `ReviewCache` instead of re-reading every JSON report from disk.
+pub fn publish_diff(work: &Path, frames_out: Option<&Path>, masters: Option<&Path>, cache: &ReviewCache) -> Value {
     let existing = frames_out.map(read_index_takes).unwrap_or_default();
-    let marks_path = work.join("verdicts.tsv");
-    let marks = if marks_path.is_file() { verdicts::read(&marks_path).unwrap_or_default() } else { Vec::new() };
-    let adult_count = adult::read(&work.join("adult.tsv")).map_or(0, |v| v.len());
-    let rotate_count = rotate::read(&work.join("rotate.tsv")).map_or(0, |v| v.len());
+    let verdicts_snap = cache.verdicts(work).ok();
+    let adult_count = cache.adult(work).map_or(0, |(_, v)| v.len());
+    let rotate_count = cache.rotate(work).map_or(0, |(_, v)| v.len());
 
-    // Estimate publishable takes from reports + verdicts (without rewriting files).
-    let mut bad_keys: HashSet<(String, String, String, String)> = HashSet::new();
-    let mut none_kinds: HashSet<(String, String, String)> = HashSet::new();
-    for v in &marks {
-        if v.verdict == "bad" {
-            bad_keys.insert(v.key());
-        } else if v.verdict == "none" {
-            none_kinds.insert((v.system.clone(), v.sha1.clone(), v.kind.clone()));
-        }
-    }
-    let mut candidate_takes = HashSet::new();
-    for r in publish::reports(work, None) {
-        let (Some(sys), Some(sha)) = (r.get("system").and_then(Value::as_str), r.get("sha1").and_then(Value::as_str)) else {
-            continue;
-        };
-        if crate::exclude::built_in(sha) {
-            continue;
-        }
-        for t in r.get("takes").and_then(Value::as_array).into_iter().flatten() {
-            let (Some(kind), Some(take)) = (t.get("kind").and_then(Value::as_str), t.get("take").and_then(Value::as_str)) else {
-                continue;
-            };
-            if none_kinds.contains(&(sys.into(), sha.into(), kind.into()))
-                || bad_keys.contains(&(sys.into(), sha.into(), kind.into(), take.into()))
-            {
+    let mut sys_ids: Vec<String> = std::fs::read_dir(work.join("takes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter(|id| crate::systems::get(id).is_some())
+        .collect();
+    sys_ids.sort();
+
+    let mut candidate_set: HashSet<(String, String, String)> = HashSet::new();
+    let mut candidate_count = 0usize;
+    let track_set = !existing.is_empty();
+
+    for sys_id in &sys_ids {
+        let (reps, _) = cache.reports(work, sys_id);
+        let sys_marks = verdicts_snap.as_ref().and_then(|vs| vs.by_sys.get(sys_id));
+        let mut seen_dump: HashSet<&str> = HashSet::new();
+        for r in reps.iter() {
+            if crate::exclude::built_in(&r.sha1) {
                 continue;
             }
-            candidate_takes.insert((sys.to_string(), sha.to_string(), take.to_string()));
+            let dump_marks = sys_marks.and_then(|m| m.get(&r.sha1)).map(Vec::as_slice).unwrap_or(&[]);
+            seen_dump.clear();
+            for t in &r.takes {
+                let (Some(kind), Some(take)) = (t.kind.as_deref(), t.take.as_deref()) else {
+                    continue;
+                };
+                let rejected =
+                    dump_marks.iter().any(|v| v.kind == kind && ((v.verdict == "none") || (v.verdict == "bad" && v.take == take)));
+                if rejected {
+                    continue;
+                }
+                if track_set {
+                    candidate_set.insert((r.system.clone(), r.sha1.clone(), take.to_string()));
+                } else if seen_dump.insert(take) {
+                    candidate_count += 1;
+                }
+            }
         }
     }
-    let new_takes = candidate_takes.difference(&existing).count();
-    let removed_takes = existing.difference(&candidate_takes).count();
+    let (candidate_takes, new_takes, removed_takes) = if track_set {
+        let c = candidate_set.len();
+        let n = candidate_set.difference(&existing).count();
+        let rm = existing.difference(&candidate_set).count();
+        (c, n, rm)
+    } else {
+        (candidate_count, candidate_count, 0)
+    };
 
     // Refused.tsv breakdown.
     let mut refused_by: BTreeMap<String, u64> = BTreeMap::new();
@@ -176,7 +193,7 @@ pub fn publish_diff(work: &Path, frames_out: Option<&Path>, masters: Option<&Pat
         "frames_out_configured": frames_out.is_some(),
         "has_not_for_upload": frames_out.is_some_and(|d| d.join(publish::OWN).is_file()),
         "existing_takes": existing.len(),
-        "candidate_takes": candidate_takes.len(),
+        "candidate_takes": candidate_takes,
         "new_takes": new_takes,
         "removed_takes": removed_takes,
         "rotations": rotate_count,

@@ -12,21 +12,23 @@ function sysStripe(id) {
 PD.viewers.overview = async function (main) {
   const seq = PD.routeSeq;
   const active = () => PD.routeSeq === seq;
-  const [ov, sib] = await Promise.all([
-    api("/api/overview"),
-    api("/api/sibling").catch(() => null),
-  ]);
+  const ov = await api("/api/overview");
   if (!active()) return;
   PD.overview = ov;
-  PD.sibling = sib;
   updateRail();
 
   const t = ov.totals || {};
   const pct = t.games > 0 ? ((t.finished / t.games) * 100).toFixed(1) : "0.0";
-  const missing = sib && sib.liner_notes && sib.liner_notes.missing_count;
 
-  const callout = (sib && sib.liner_notes && sib.liner_notes.configured)
-    ? h("div", { class: "callout" },
+  const calloutSlot = h("div");
+  const lnKpiVal = h("div", { class: "val" }, "-");
+  const lnKpiSub = h("div", { class: "sub" }, "checking sibling...");
+
+  const applySibling = (sib) => {
+    if (!active()) return;
+    const missing = sib && sib.liner_notes && sib.liner_notes.missing_count;
+    if (sib && sib.liner_notes && sib.liner_notes.configured) {
+      mount(calloutSlot, h("div", { class: "callout" },
         h("img", { src: "/assets/liner-mark.svg", alt: "", width: 32, height: 32 }),
         h("div", { class: "grow" },
           h("b", null, sib.liner_notes.reachable
@@ -52,8 +54,15 @@ PD.viewers.overview = async function (main) {
             } catch (e) { toast(e.message, true); }
           }
         }, `Capture ${fmt(missing)} missing`),
-      )
-    : null;
+      ));
+    } else {
+      mount(calloutSlot);
+    }
+    lnKpiVal.textContent = sib && sib.frames_out && sib.frames_out.configured ? fmt(sib.frames_out.index_takes) : "-";
+    lnKpiSub.textContent = sib && sib.frames_out && sib.frames_out.configured
+      ? (sib.frames_out.has_not_for_upload ? "NOT-FOR-UPLOAD set" : "ready to sync")
+      : sib ? "configure frames_out_dir" : "checking sibling...";
+  };
 
   const kpis = h("div", { class: "kpis" },
     h("div", { class: "kpi plum" },
@@ -68,8 +77,8 @@ PD.viewers.overview = async function (main) {
     ),
     h("div", { class: "kpi amber" },
       h("div", { class: "lbl" }, "Synced to LN"),
-      h("div", { class: "val" }, sib && sib.frames_out && sib.frames_out.configured ? fmt(sib.frames_out.index_takes) : "-"),
-      h("div", { class: "sub" }, sib && sib.frames_out && sib.frames_out.configured ? (sib.frames_out.has_not_for_upload ? "NOT-FOR-UPLOAD set" : "ready to sync") : "configure frames_out_dir"),
+      lnKpiVal,
+      lnKpiSub,
     ),
     h("div", { class: "kpi teal" },
       h("div", { class: "lbl" }, "Formulas"),
@@ -140,7 +149,7 @@ PD.viewers.overview = async function (main) {
         ov.adult > 0 && h("a", { class: "tab", href: "#/review/adult?list=adult" }, `Adult (${fmt(ov.adult)})`),
       ),
     ),
-    callout,
+    calloutSlot,
     kpis,
     h("div", { class: "sec-head" }, h("h2", null, "Systems"), h("span", null, `${ov.systems.length} captured systems`)),
     cards.length
@@ -154,6 +163,18 @@ PD.viewers.overview = async function (main) {
         ),
     ...setsSection,
   );
+  window.onPDSibling = applySibling;
+  applySibling(PD.sibling);
+  if (!PD.sibling && !PD.siblingLoading) {
+    PD.siblingLoading = true;
+    api("/api/sibling").then((s) => {
+      PD.sibling = s;
+      updateRail();
+      if (window.onPDSibling) window.onPDSibling(s);
+    }).catch(() => null).finally(() => {
+      PD.siblingLoading = false;
+    });
+  }
 };
 
 PD.viewers.summary = async function (main) {

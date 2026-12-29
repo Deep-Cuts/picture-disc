@@ -148,7 +148,7 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
                 Err(e) => Response::err(500, e),
             }
         }
-        ("GET", ["api", "scan"]) => Response::json(200, &jobs::scan_view(&s.work, &params)),
+        ("GET", ["api", "scan"]) => Response::json(200, &jobs::scan_view(&s.work, &s.cache, &params)),
         ("POST", ["api", "scan"]) => handle_job_scan(s, req),
         ("GET", ["api", "cost"]) => {
             let sys = params.get("system").map(String::as_str).filter(|x| !x.is_empty());
@@ -173,14 +173,11 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
         ("POST", ["api", "lists", "update"]) => handle_lists_update(s, req),
         ("POST", ["api", "lists", "tosec"]) => handle_lists_tosec(s, req),
         ("POST", ["api", "arcade", "sets"]) => handle_arcade_sets(s, req),
-        ("GET", ["api", "sibling"]) => {
-            let eff = s.effective();
-            Response::json(200, &sibling::sibling_status(eff.liner_notes_url.as_deref(), eff.frames_out_dir.as_deref()))
-        }
+        ("GET", ["api", "sibling"]) => Response::json(200, &s.sibling_status_cached()),
         ("POST", ["api", "sibling", "pull"]) => handle_sibling_pull(s),
         ("GET", ["api", "publish", "diff"]) => {
             let eff = s.effective();
-            Response::json(200, &sibling::publish_diff(&s.work, eff.frames_out_dir.as_deref(), eff.masters_dir.as_deref()))
+            Response::json(200, &sibling::publish_diff(&s.work, eff.frames_out_dir.as_deref(), eff.masters_dir.as_deref(), &s.cache))
         }
         ("POST", ["api", "publish", "own"]) => handle_publish_own(s, req),
         ("POST", ["api", "publish", "repo"]) => handle_publish_repo(s, req),
@@ -300,6 +297,7 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
         return Response::err(400, e);
     }
     *s.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+    s.invalidate_sibling();
     handle_get_config(s)
 }
 
@@ -777,7 +775,10 @@ fn handle_sibling_pull(s: &Studio) -> Response {
         return Response::err(400, "liner_notes_url is not configured.");
     };
     match sibling::pull_games_from_liner_notes(&s.work, &url, &s.write_lock) {
-        Ok(v) => Response::json(200, &v),
+        Ok(v) => {
+            s.invalidate_sibling();
+            Response::json(200, &v)
+        }
         Err(e) => Response::err(502, e),
     }
 }

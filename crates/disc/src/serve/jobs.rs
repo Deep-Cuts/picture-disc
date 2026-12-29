@@ -592,8 +592,27 @@ pub fn contained_in(base: &Path, target: &Path) -> Result<PathBuf, String> {
     Ok(tgt_c)
 }
 
-/// Fast in-process scan view from `<work>/hashes.jsonl`, lists, reports, and `excluded.tsv`.
-pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
+fn report_sha1s_on_disk(work: &Path, system: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let root = work.join("takes").join(system);
+    let Ok(shards) = std::fs::read_dir(root) else { return out };
+    for shard in shards.flatten() {
+        let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
+        for f in files.flatten() {
+            let name = f.file_name();
+            if let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) {
+                if stem.len() == 40 {
+                    out.insert(stem.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fast in-process scan view from `<work>/hashes.jsonl`, `ReviewCache`, lists, and `excluded.tsv`.
+/// Uses cached reports for state classification and resolves DAT list labels only for the returned page.
+pub fn scan_view(work: &Path, cache: &crate::cache::ReviewCache, params: &HashMap<String, String>) -> Value {
     let sys_filter = params.get("system").map(String::as_str).filter(|s| !s.is_empty());
     let state_filter = params.get("state").map(String::as_str).filter(|s| !s.is_empty() && *s != "all");
     let q = params.get("q").map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
@@ -601,53 +620,96 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
     let offset = params.get("offset").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
 
     let excluded = exclude::set(work);
-    let mut kept_lists = lists::Lists::new(work);
     let now = batch::now();
     let hashes = library::Hashes::new(work);
     let mut seen_keys: HashSet<(String, String)> = HashSet::new();
-    let mut rows_map: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut sys_sets: HashMap<String, (HashSet<String>, HashSet<String>)> = HashMap::new();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
 
+    struct MatchedRow<'a> {
+        sys: &'a str,
+        sha1: String,
+        file_name: String,
+        path: &'a str,
+        state: &'static str,
+        tries: u64,
+        headerless: Option<&'a str>,
+        programs: &'a [String],
+    }
+
+    let mut rows_map: BTreeMap<(String, String), MatchedRow<'_>> = BTreeMap::new();
+
     for e in hashes.files() {
-        let Some(sha1) = e.sha1.as_deref().filter(|s| s.len() == 40) else { continue };
+        let Some(sha1_raw) = e.sha1.as_deref().filter(|s| s.len() == 40) else { continue };
         let Some(sys) = e.system.as_deref().filter(|s| !s.is_empty()) else { continue };
         if sys_filter.is_some_and(|f| f != sys) {
             continue;
         }
-        let key = (sys.to_string(), sha1.to_ascii_lowercase());
+        let sha1 = sha1_raw.to_ascii_lowercase();
+        let key = (sys.to_string(), sha1.clone());
         if !seen_keys.insert(key.clone()) {
             continue;
         }
-        let (st_raw, tries, _) = batch::state(work, sys, &key.1, now);
-        let st = if excluded.contains(&key.1) { "excluded" } else { st_raw };
-        let progs = e.programs.as_deref().unwrap_or(&[]);
-        let list_name = kept_lists.lookup(sys, &key.1, e.headerless.as_deref(), progs).unwrap_or("unidentified");
+        let (captured, report_files) = sys_sets.entry(sys.to_string()).or_insert_with(|| {
+            let (reps, _) = cache.reports(work, sys);
+            let cap: HashSet<String> = reps.iter().map(|r| r.sha1.to_ascii_lowercase()).collect();
+            let files = report_sha1s_on_disk(work, sys);
+            (cap, files)
+        });
+        let (st, tries) = if excluded.contains(&sha1) {
+            ("excluded", 0)
+        } else if captured.contains(&sha1) {
+            ("captured", 0)
+        } else if report_files.contains(&sha1) {
+            let (s, t, _) = batch::state(work, sys, &sha1, now);
+            (s, t)
+        } else {
+            ("missing", 0)
+        };
         *counts.entry(st.to_string()).or_insert(0) += 1;
         *counts.entry("all".to_string()).or_insert(0) += 1;
 
-        let path = e.path.as_str();
-        let file_name = Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
         if state_filter.is_some_and(|f| f != st) {
             continue;
         }
-        if !q.is_empty() && !file_name.to_ascii_lowercase().contains(&q) && !key.1.contains(&q) {
+        let path = e.path.as_str();
+        let file_name = Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !q.is_empty() && !file_name.to_ascii_lowercase().contains(&q) && !sha1.contains(&q) {
             continue;
         }
         rows_map.insert(
-            key.clone(),
-            json!({
-                "system": sys,
-                "sha1": key.1,
-                "name": file_name,
-                "path": path,
-                "list": list_name,
-                "state": st,
-                "tries": tries,
-            }),
+            key,
+            MatchedRow {
+                sys,
+                sha1,
+                file_name,
+                path,
+                state: st,
+                tries,
+                headerless: e.headerless.as_deref(),
+                programs: e.programs.as_deref().unwrap_or(&[]),
+            },
         );
     }
     let total = rows_map.len();
-    let rows: Vec<Value> = rows_map.into_values().skip(offset).take(limit).collect();
+    let mut kept_lists = lists::Lists::new(work);
+    let rows: Vec<Value> = rows_map
+        .into_values()
+        .skip(offset)
+        .take(limit)
+        .map(|r| {
+            let list_name = kept_lists.lookup(r.sys, &r.sha1, r.headerless, r.programs).unwrap_or("unidentified");
+            json!({
+                "system": r.sys,
+                "sha1": r.sha1,
+                "name": r.file_name,
+                "path": r.path,
+                "list": list_name,
+                "state": r.state,
+                "tries": r.tries,
+            })
+        })
+        .collect();
     json!({
         "counts": counts,
         "total": total,

@@ -257,6 +257,7 @@ async function route() {
   if (PD.curCleanup) { try { PD.curCleanup(); } catch (_) {} PD.curCleanup = null; }
   window.onPDJobs = null;
   window.onPDJobLog = null;
+  window.onPDSibling = null;
   document.body.classList.remove("nav-open");
   document.getElementById("rail-backdrop").hidden = true;
 
@@ -264,6 +265,12 @@ async function route() {
   const main = document.getElementById("main");
   const head = r.parts[0] || "";
   document.body.classList.toggle("welcome-mode", head === "welcome");
+
+  const loadTimer = setTimeout(() => {
+    if (PD.routeSeq === seq) {
+      main.replaceChildren(h("div", { class: "card empty" }, h("h2", null, "Loading..."), h("p", null, "Reading workspace data.")));
+    }
+  }, 150);
 
   try {
     if (head === "") {
@@ -297,9 +304,11 @@ async function route() {
       setActiveNav("home");
       await PD.viewers.overview(main);
     }
+    clearTimeout(loadTimer);
     if (PD.routeSeq !== seq) return;
     main.focus();
   } catch (err) {
+    clearTimeout(loadTimer);
     if (PD.routeSeq !== seq) return;
     main.replaceChildren(h("div", { class: "empty" }, h("h2", null, "Could not load view"), h("p", null, err.message)));
   }
@@ -409,24 +418,37 @@ async function boot() {
     PD.config = cfgRes.config;
     PD.readOnly = Boolean(cfgRes.read_only);
     PD.systems = cfgRes.systems || [];
-    const [ov, sib, diff] = await Promise.all([
-      api("/api/overview"),
-      api("/api/sibling").catch(() => null),
-      api("/api/publish/diff").catch(() => null),
-    ]);
-    PD.overview = ov;
-    PD.sibling = sib;
-    if (diff && diff.new_takes > 0) {
-      const np = document.getElementById("nav-publish");
-      np.textContent = `+${fmt(diff.new_takes)}`;
-      np.hidden = false;
-    }
   } catch (e) {
     toast("Startup load failed: " + e.message, true);
   }
   updateRail();
   connectSSE();
   window.addEventListener("hashchange", route);
+
+  // Kick off sibling probe, publish diff, and (for non-home routes) overview in the background
+  // so first paint never blocks on external Liner Notes calls or full-corpus diff scans.
+  PD.siblingLoading = true;
+  api("/api/sibling").then((sib) => {
+    PD.sibling = sib;
+    updateRail();
+    if (window.onPDSibling) window.onPDSibling(sib);
+  }).catch(() => null).finally(() => {
+    PD.siblingLoading = false;
+  });
+  api("/api/publish/diff").then((diff) => {
+    if (diff && diff.new_takes > 0) {
+      const np = document.getElementById("nav-publish");
+      np.textContent = `+${fmt(diff.new_takes)}`;
+      np.hidden = false;
+    }
+  }).catch(() => null);
+  const initHead = parseHash().parts[0] || "";
+  if (initHead !== "" && initHead !== "summary") {
+    api("/api/overview").then((ov) => {
+      PD.overview = ov;
+      updateRail();
+    }).catch(() => null);
+  }
   await route();
 }
 

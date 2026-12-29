@@ -26,6 +26,7 @@ use self::jobs::JobManager;
 use self::play::PlayManager;
 
 const MAX_CONNECTIONS: usize = 128;
+const SIBLING_CACHE_TTL: Duration = Duration::from_secs(30);
 
 pub struct Studio {
     pub work: PathBuf,
@@ -39,15 +40,19 @@ pub struct Studio {
     pub jobs: Arc<JobManager>,
     pub play: Arc<PlayManager>,
     replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>>,
+    sibling_cache: Arc<Mutex<Option<(std::time::Instant, String, Value)>>>,
 }
 
 impl Studio {
     pub fn new(work: PathBuf, hosts: Vec<String>, by_game: bool, read_only: bool, overrides: Overrides) -> Result<Studio, String> {
         let cfg = StudioConfig::load(&work)?;
         let replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>> = Arc::new(Mutex::new(None));
+        let sibling_cache: Arc<Mutex<Option<(std::time::Instant, String, Value)>>> = Arc::new(Mutex::new(None));
         let rc_clear = Arc::clone(&replay_cache);
+        let sc_clear = Arc::clone(&sibling_cache);
         let jobs = Arc::new(JobManager::new(Some(Arc::new(move || {
             *rc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *sc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }))));
         Ok(Studio {
             work,
@@ -61,6 +66,7 @@ impl Studio {
             jobs,
             play: Arc::new(PlayManager::default()),
             replay_cache,
+            sibling_cache,
         })
     }
 
@@ -107,6 +113,30 @@ impl Studio {
 
     pub fn invalidate_replay(&self) {
         *self.replay_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn invalidate_sibling(&self) {
+        *self.sibling_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn sibling_status_cached(&self) -> Value {
+        let eff = self.effective();
+        let key = format!(
+            "{}|{}",
+            eff.liner_notes_url.as_deref().unwrap_or(""),
+            eff.frames_out_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        );
+        {
+            let g = self.sibling_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, k, v)) = g.as_ref() {
+                if *k == key && at.elapsed() < SIBLING_CACHE_TTL {
+                    return v.clone();
+                }
+            }
+        }
+        let fresh = sibling::sibling_status(eff.liner_notes_url.as_deref(), eff.frames_out_dir.as_deref());
+        *self.sibling_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), key, fresh.clone()));
+        fresh
     }
 
     pub fn shutdown(&self) {
