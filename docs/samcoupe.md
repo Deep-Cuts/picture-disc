@@ -10,8 +10,16 @@ source and pin), library folder `samcoupe`, `.dsk`, `.mgt` and `.sad` disks.
   pin; on the desktop it is in `/scratch/picture-disc/bios`.
 - **Starting a disk**: the dump is named in a `.cmd` file (System.command) that types a key to
   clear the start screen, then `BOOT`.
-- **`.sad`**: MAME reads no SAD image, so it is given the same disk as `.mgt`. Some files
-  named `.sad` are raw 819,200-byte MGT images already, and go in as they are.
+- **Disk formats**: MAME is given an MGT image. A SAD image and an Extended CPC DSK
+  (SamDisk's) are converted to one, and either may lie in a zip. Some files named `.sad` are raw
+  819,200-byte MGT images already, and go in as they are.
+- **Disks without a DOS**: `BOOT` answered `53 No DOS` to 15 dumps (programs, no SAMDOS). Such a
+  disk gets SimCoupe's `samdos2.sbt` (sha1 `746dcbd74069eb67624de5eea590401eec9a93fe`, from
+  the image; on the desktop `/scratch/picture-disc/bios`) where the ROM loads a DOS from, and
+  the files that lay there move to free sectors.
+- **Mouse**: the mouse interface is plugged in (`-mouseport mouse`); Daton's card games and
+  Domino Box are worked by it. A script moves it with `m:x.. m:y..` and clicks with `m:click`.
+  Right is positive x. The pointer starts near the middle left of the picture.
 - **Keys**: MAME's driver gives the pad nothing to do on a SAM, so the system wires the pad to
   keys (`System.wiring`): the d-pad to the joystick keys 6 to 9, the cursor keys and QAOP, `a`
   to 0 and Space, `b` to S, and Start to 1, Return and F1.

@@ -1538,7 +1538,7 @@ static ALL: [System; 61] = [
         search_seconds: 900.0,
         memory_mb: 2048,
         // A disk in the drive starts nothing: the first key clears the start screen, BOOT runs it.
-        command: "samcoupe -flop1 \"{disk}\" -autoboot_delay 3 -autoboot_command \"\\nboot\\n\"",
+        command: "samcoupe -mouseport mouse -flop1 \"{disk}\" -autoboot_delay 3 -autoboot_command \"\\nboot\\n\"",
         // The SAM's one joystick port reads as the number keys 6 to 0. Games also read the
         // cursor keys or QAOP, and a compilation's menu waits for a number, S or F1.
         wiring: &[
