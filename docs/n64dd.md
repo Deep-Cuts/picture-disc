@@ -17,5 +17,9 @@
 Measured 2026-12-28: Japan Pro Golf Tour 64, SimCity 64 and Super Mario 64 (disk version) reach
 their title screens and play.
 
+SimCity 64's city view draws no ground with the default RSP plugin: buildings and roads float on
+a flat colour. A script with `"options": {"parallel-n64-rspplugin": "cxd4"}` draws it, and the
+disk's hand script sets that.
+
 F-Zero X Expansion Kit's automatic search runs out of CPU, so it has a script in the work folder
 (`scripts/n64dd/<sha1>.json`: no inputs, title at frame 600, six frames of the attract races).
