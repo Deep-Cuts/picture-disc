@@ -43,7 +43,7 @@ pub const BUTTONS: [(&str, u32); 16] = [
 /// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
 /// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
 /// Caps Shift and Symbol Shift in Fuse.
-pub const KEYS: [(&str, u32); 38] = [
+pub const KEYS: [(&str, u32); 48] = [
     ("return", 13),
     ("space", 32),
     ("comma", 44),
@@ -82,6 +82,17 @@ pub const KEYS: [(&str, u32); 38] = [
     ("end", 279),
     ("pageup", 280),
     ("pagedown", 281),
+    // The number pad, where MAME keeps a SAM's F0 to F9.
+    ("kp0", 256),
+    ("kp1", 257),
+    ("kp2", 258),
+    ("kp3", 259),
+    ("kp4", 260),
+    ("kp5", 261),
+    ("kp6", 262),
+    ("kp7", 263),
+    ("kp8", 264),
+    ("kp9", 265),
 ];
 const SHIFTS: [(&str, u32); 4] = [("shift", 304), ("rshift", 303), ("ctrl", 306), ("alt", 308)];
 

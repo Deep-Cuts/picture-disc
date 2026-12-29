@@ -28,5 +28,8 @@ source and pin), library folder `samcoupe`, `.dsk`, `.mgt` and `.sad` disks.
   keys (`System.wiring`): the d-pad to the joystick keys 6 to 9, the cursor keys and QAOP, `a`
   to 0 and Space, `b` to S, and Start to 1, Return and F1.
 
+A script types the SAM's function keys as the number pad, `k:kp1` for F1: the core has them
+there, and `k:f1` does nothing.
+
 Compilations that open on a small "1: ... 2: ..." menu gave no pictures while only Return was
 wired to Start (2026-12-28).
