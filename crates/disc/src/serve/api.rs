@@ -124,8 +124,12 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
         ("GET", ["api", "config"]) => handle_get_config(s),
         ("POST", ["api", "config"]) => handle_set_config(s, req),
         ("GET", ["api", "events"]) => {
-            let (rx, initial) = s.jobs.subscribe();
-            Response::Sse { rx, initial }
+            if req.method == "HEAD" {
+                Response::text(200, "text/event-stream", Vec::new(), "no-cache")
+            } else {
+                let (rx, initial) = s.jobs.subscribe();
+                Response::Sse { rx, initial }
+            }
         }
         ("GET", ["api", "overview"]) | ("GET", ["api", "summary"]) => handle_overview(s),
         ("GET", ["api", "search"]) => handle_search(s, &params),
@@ -772,8 +776,7 @@ fn handle_sibling_pull(s: &Studio) -> Response {
     let Some(url) = eff.liner_notes_url else {
         return Response::err(400, "liner_notes_url is not configured.");
     };
-    let _guard = s.write_lock.lock().unwrap_or_else(|e| e.into_inner());
-    match sibling::pull_games_from_liner_notes(&s.work, &url) {
+    match sibling::pull_games_from_liner_notes(&s.work, &url, &s.write_lock) {
         Ok(v) => Response::json(200, &v),
         Err(e) => Response::err(502, e),
     }
@@ -1022,6 +1025,7 @@ fn handle_play_save(s: &Studio, id: &str, req: &Request) -> Response {
         Err((code, msg)) => return Response::err(code, msg),
     };
     let mut job_val = Value::Null;
+    let mut job_error = Value::Null;
     if recapture {
         let eff = s.effective();
         if let Some(rom) =
@@ -1046,10 +1050,13 @@ fn handle_play_save(s: &Studio, id: &str, req: &Request) -> Response {
                 env_vars: s.env_for_child(),
                 temp_cleanup: Vec::new(),
             };
-            if let Ok(j) = s.jobs.enqueue(spec) {
-                job_val = json!(j);
+            match s.jobs.enqueue_coalesced(spec) {
+                Ok(j) => job_val = json!(j),
+                Err((_, msg)) => job_error = json!(msg),
             }
+        } else {
+            job_error = json!("No local ROM path found for that SHA-1 in hashes.jsonl.");
         }
     }
-    Response::json(200, &json!({ "ok": true, "path": path.display().to_string(), "job": job_val }))
+    Response::json(200, &json!({ "ok": true, "path": path.display().to_string(), "job": job_val, "job_error": job_error }))
 }

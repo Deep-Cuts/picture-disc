@@ -187,11 +187,11 @@ pub fn publish_diff(work: &Path, frames_out: Option<&Path>, masters: Option<&Pat
 }
 
 /// Pull updated `games/<system>.tsv` files from a configured Liner Notes server when supported.
-pub fn pull_games_from_liner_notes(work: &Path, liner_notes_url: &str) -> Result<Value, String> {
+/// Network requests run outside `write_lock` so a slow sibling never blocks curation saves.
+pub fn pull_games_from_liner_notes(work: &Path, liner_notes_url: &str, write_lock: &std::sync::Mutex<()>) -> Result<Value, String> {
     let base = liner_notes_url.trim_end_matches('/');
     let agent = http_agent(Duration::from_secs(10));
     let games_dir = work.join("games");
-    std::fs::create_dir_all(&games_dir).map_err(|e| e.to_string())?;
     let mut updated = Vec::new();
     let mut errors = Vec::new();
     let mut not_found = 0usize;
@@ -203,11 +203,20 @@ pub fn pull_games_from_liner_notes(work: &Path, liner_notes_url: &str) -> Result
         match agent.get(&url).header("User-Agent", "picture-disc").call() {
             Ok(mut resp) => match resp.body_mut().with_config().limit(16 << 20).read_to_string() {
                 Ok(text) if text.starts_with("# Picture Disc games") => {
-                    let dest = games_dir.join(format!("{}.tsv", sys.id));
-                    let tmp = games_dir.join(format!("{}.{}.tmp", sys.id, std::process::id()));
-                    if std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &dest)).is_ok() {
-                        let lines = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).count();
-                        updated.push(json!({ "system": sys.id, "rows": lines }));
+                    let wrote = {
+                        let _guard = write_lock.lock().unwrap_or_else(|e| e.into_inner());
+                        std::fs::create_dir_all(&games_dir).and_then(|()| {
+                            let dest = games_dir.join(format!("{}.tsv", sys.id));
+                            let tmp = games_dir.join(format!("{}.{}.tmp", sys.id, std::process::id()));
+                            std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &dest))
+                        })
+                    };
+                    match wrote {
+                        Ok(()) => {
+                            let lines = text.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+                            updated.push(json!({ "system": sys.id, "rows": lines }));
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", sys.id)),
                     }
                 }
                 Ok(_) => {}

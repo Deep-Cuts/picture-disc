@@ -68,7 +68,7 @@ struct JobEntry {
 struct Inner {
     order: VecDeque<String>,
     jobs: HashMap<String, JobEntry>,
-    active_queues: HashSet<String>,
+    queues: HashMap<String, VecDeque<String>>,
     subs: Vec<Sender<String>>,
 }
 
@@ -225,6 +225,15 @@ impl JobManager {
         g.subs.retain(|tx| tx.send(msg.clone()).is_ok());
     }
 
+    fn remove_from_queue(g: &mut Inner, qkey: &str, jid: &str) {
+        if let Some(q) = g.queues.get_mut(qkey) {
+            q.retain(|x| x != jid);
+            if q.is_empty() {
+                g.queues.remove(qkey);
+            }
+        }
+    }
+
     fn prune_history(g: &mut Inner) {
         while g.order.len() > MAX_JOBS_HISTORY {
             if let Some(old_id) = g.order.front().cloned() {
@@ -244,16 +253,21 @@ impl JobManager {
         self.enqueue_inner(spec, false)
     }
 
-    /// Coalesced enqueue (used for `auto_sync_own`): at most one running plus one queued.
+    /// Coalesced enqueue (used for `auto_sync_own` and recapture): at most one running plus one
+    /// queued job with the exact same `(queue_key, kind, args)`.
     pub fn enqueue_coalesced(self: &Arc<Self>, spec: JobSpec) -> Result<JobSnapshot, (u16, String)> {
         self.enqueue_inner(spec, true)
+    }
+
+    fn can_coalesce(entry: &JobEntry, spec: &JobSpec) -> bool {
+        entry.snap.state == "queued" && entry.snap.queue_key == spec.queue_key && entry.snap.kind == spec.kind && entry.args == spec.args
     }
 
     fn enqueue_inner(self: &Arc<Self>, spec: JobSpec, coalesce: bool) -> Result<JobSnapshot, (u16, String)> {
         let (id, snap, cancel_requested, exited) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if coalesce {
-                if let Some(existing) = g.jobs.values().find(|e| e.snap.queue_key == spec.queue_key && e.snap.state == "queued") {
+                if let Some(existing) = g.jobs.values().find(|e| Self::can_coalesce(e, &spec)) {
                     cleanup_files(spec.temp_cleanup);
                     return Ok(existing.snap.clone());
                 }
@@ -264,7 +278,9 @@ impl JobManager {
             let id = format!("j-{}-{}", unix_secs(), self.seq.fetch_add(1, Ordering::Relaxed));
             let cancel_requested = Arc::new(AtomicBool::new(false));
             let exited = Arc::new((Mutex::new(false), Condvar::new()));
-            let busy = g.active_queues.contains(&spec.queue_key);
+            let q = g.queues.entry(spec.queue_key.clone()).or_default();
+            let busy = !q.is_empty();
+            q.push_back(id.clone());
             let snap = JobSnapshot {
                 id: id.clone(),
                 queue_key: spec.queue_key.clone(),
@@ -280,9 +296,6 @@ impl JobManager {
                 logs: Vec::new(),
                 error: None,
             };
-            if !busy {
-                g.active_queues.insert(spec.queue_key.clone());
-            }
             g.order.push_back(id.clone());
             g.jobs.insert(
                 id.clone(),
@@ -311,13 +324,19 @@ impl JobManager {
         std::thread::spawn(move || {
             if initially_queued {
                 let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
-                while g.active_queues.contains(&qkey) && !cancel_requested.load(Ordering::SeqCst) {
+                while g.queues.get(&qkey).and_then(VecDeque::front).map(String::as_str) != Some(jid.as_str())
+                    && !cancel_requested.load(Ordering::SeqCst)
+                {
                     g = mgr.queue_cv.wait(g).unwrap_or_else(|e| e.into_inner());
                 }
                 if cancel_requested.load(Ordering::SeqCst) {
+                    Self::remove_from_queue(&mut g, &qkey, &jid);
+                    mgr.queue_cv.notify_all();
                     let cleanup = if let Some(entry) = g.jobs.get_mut(&jid) {
                         entry.snap.state = "cancelled".into();
-                        entry.snap.finished_at = Some(unix_secs());
+                        if entry.snap.finished_at.is_none() {
+                            entry.snap.finished_at = Some(unix_secs());
+                        }
                         entry.snap.current = "cancelled".into();
                         std::mem::take(&mut entry.temp_cleanup)
                     } else {
@@ -327,7 +346,6 @@ impl JobManager {
                     cleanup_files(cleanup);
                     return;
                 }
-                g.active_queues.insert(qkey.clone());
                 let started_snap = g.jobs.get_mut(&jid).map(|entry| {
                     entry.snap.state = "running".into();
                     entry.snap.current = "starting...".into();
@@ -336,6 +354,27 @@ impl JobManager {
                 drop(g);
                 if let Some(s) = started_snap {
                     mgr.broadcast("job_update", &json!(s));
+                }
+            }
+
+            {
+                let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if cancel_requested.load(Ordering::SeqCst) {
+                    Self::remove_from_queue(&mut g, &qkey, &jid);
+                    mgr.queue_cv.notify_all();
+                    let cleanup = if let Some(entry) = g.jobs.get_mut(&jid) {
+                        entry.snap.state = "cancelled".into();
+                        if entry.snap.finished_at.is_none() {
+                            entry.snap.finished_at = Some(unix_secs());
+                        }
+                        entry.snap.current = "cancelled".into();
+                        std::mem::take(&mut entry.temp_cleanup)
+                    } else {
+                        Vec::new()
+                    };
+                    drop(g);
+                    cleanup_files(cleanup);
+                    return;
                 }
             }
 
@@ -355,7 +394,7 @@ impl JobManager {
                 Err(err) => {
                     let (final_snap, cleanup) = {
                         let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        g.active_queues.remove(&qkey);
+                        Self::remove_from_queue(&mut g, &qkey, &jid);
                         mgr.queue_cv.notify_all();
                         let Some(entry) = g.jobs.get_mut(&jid) else { return };
                         entry.snap.state = "failed".into();
@@ -401,7 +440,7 @@ impl JobManager {
             }
             let (final_snap, cleanup) = {
                 let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
-                g.active_queues.remove(&qkey);
+                Self::remove_from_queue(&mut g, &qkey, &jid);
                 mgr.queue_cv.notify_all();
                 let Some(entry) = g.jobs.get_mut(&jid) else { return };
                 entry.pid = None;
@@ -483,13 +522,18 @@ impl JobManager {
             let was_queued = entry.snap.state == "queued";
             entry.snap.state = "cancelled".into();
             entry.snap.current = "cancelled".into();
-            let cleanup = if was_queued || entry.pid.is_none() {
+            let remove_qkey = if was_queued || entry.pid.is_none() {
                 entry.snap.finished_at = Some(unix_secs());
-                std::mem::take(&mut entry.temp_cleanup)
+                Some(entry.snap.queue_key.clone())
             } else {
-                Vec::new()
+                None
             };
-            (entry.pid, was_paused, Arc::clone(&entry.exited), entry.snap.clone(), cleanup)
+            let cleanup = if remove_qkey.is_some() { std::mem::take(&mut entry.temp_cleanup) } else { Vec::new() };
+            let out = (entry.pid, was_paused, Arc::clone(&entry.exited), entry.snap.clone(), cleanup);
+            if let Some(qkey) = remove_qkey {
+                Self::remove_from_queue(&mut g, &qkey, id);
+            }
+            out
         };
         self.queue_cv.notify_all();
         cleanup_files(cleanup);
@@ -521,6 +565,7 @@ impl JobManager {
                     out.push(pid);
                 }
             }
+            g.queues.clear();
             out
         };
         self.queue_cv.notify_all();
@@ -788,4 +833,77 @@ pub fn lists_json(work: &Path) -> Value {
         "arcade_present": arcade_list,
         "sources": items,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_entry(state: &str, queue_key: &str, kind: &str, args: &[&str]) -> JobEntry {
+        JobEntry {
+            snap: JobSnapshot {
+                id: "j-1".into(),
+                queue_key: queue_key.into(),
+                kind: kind.into(),
+                label: "t".into(),
+                state: state.into(),
+                started_at: 0,
+                finished_at: None,
+                exit_code: None,
+                done: 0,
+                total: 0,
+                current: String::new(),
+                logs: Vec::new(),
+                error: None,
+            },
+            args: args.iter().map(|s| s.to_string()).collect(),
+            pid: None,
+            cancel_requested: Arc::new(AtomicBool::new(false)),
+            exited: Arc::new((Mutex::new(false), Condvar::new())),
+            temp_cleanup: Vec::new(),
+        }
+    }
+
+    fn mk_spec(queue_key: &str, kind: &str, args: &[&str]) -> JobSpec {
+        JobSpec {
+            queue_key: queue_key.into(),
+            kind: kind.into(),
+            label: "t".into(),
+            args: args.iter().map(|s| s.to_string()).collect(),
+            env_vars: Vec::new(),
+            temp_cleanup: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn coalesce_matches_exact_queue_kind_and_args() {
+        let queued_c64 = mk_entry("queued", "publish_own", "publish_own", &["publish", "--own", "--system", "c64"]);
+        let full_spec = mk_spec("publish_own", "publish_own", &["publish", "--own"]);
+        let c64_spec = mk_spec("publish_own", "publish_own", &["publish", "--own", "--system", "c64"]);
+        assert!(!JobManager::can_coalesce(&queued_c64, &full_spec));
+        assert!(JobManager::can_coalesce(&queued_c64, &c64_spec));
+
+        let running_full = mk_entry("running", "publish_own", "publish_own", &["publish", "--own"]);
+        assert!(!JobManager::can_coalesce(&running_full, &full_spec));
+
+        let queued_recap = mk_entry("queued", "work", "capture", &["capture", "rom.nes"]);
+        let other_kind = mk_spec("work", "scan", &["capture", "rom.nes"]);
+        let same_recap = mk_spec("work", "capture", &["capture", "rom.nes"]);
+        assert!(!JobManager::can_coalesce(&queued_recap, &other_kind));
+        assert!(JobManager::can_coalesce(&queued_recap, &same_recap));
+    }
+
+    #[test]
+    fn remove_from_queue_preserves_fifo_order() {
+        let mut inner = Inner::default();
+        let q = inner.queues.entry("work".into()).or_default();
+        q.extend(["j1", "j2", "j3", "j4"].into_iter().map(String::from));
+        JobManager::remove_from_queue(&mut inner, "work", "j2");
+        assert_eq!(inner.queues["work"].iter().map(String::as_str).collect::<Vec<_>>(), vec!["j1", "j3", "j4"]);
+        JobManager::remove_from_queue(&mut inner, "work", "j1");
+        assert_eq!(inner.queues["work"].front().map(String::as_str), Some("j3"));
+        JobManager::remove_from_queue(&mut inner, "work", "j3");
+        JobManager::remove_from_queue(&mut inner, "work", "j4");
+        assert!(!inner.queues.contains_key("work"));
+    }
 }

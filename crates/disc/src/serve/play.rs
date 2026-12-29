@@ -58,10 +58,39 @@ impl Drop for CleanupDir {
     }
 }
 
+fn play_sessions_root(work: &Path) -> PathBuf {
+    let key = work.canonicalize().unwrap_or_else(|_| work.to_path_buf());
+    let mut h = Sha256::new();
+    h.update(key.to_string_lossy().as_bytes());
+    let tag = &pixels::hex(&h.finalize())[..8];
+    let candidate = std::env::temp_dir().join(format!("pd-play-{tag}"));
+    // Unix domain socket sun_path limit is ~108 bytes; leave room for "/<32-hex>/sock\0".
+    if candidate.as_os_str().len() + 39 >= 104 {
+        PathBuf::from("/tmp").join(format!("pd-play-{tag}"))
+    } else {
+        candidate
+    }
+}
+
+fn format_failed_text(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(err) = v.get("error").and_then(Value::as_str) {
+            let detail = v.get("detail").and_then(Value::as_str).unwrap_or("").trim();
+            return if detail.is_empty() { err.to_string() } else { format!("{err}: {detail}") };
+        }
+    }
+    if trimmed.chars().count() <= 500 {
+        trimmed.to_string()
+    } else {
+        trimmed.chars().take(500).collect()
+    }
+}
+
 /// Remove orphaned session and verify temp folders left behind by an unclean exit.
 pub fn sweep_stale_dirs(work: &Path) {
-    for sub in ["play-sessions", "play-verify"] {
-        let dir = work.join(sub);
+    let targets = [work.join("play-sessions"), work.join("play-verify"), play_sessions_root(work)];
+    for dir in targets {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for e in rd.flatten() {
                 let p = e.path();
@@ -93,10 +122,10 @@ fn make_session_id(seq: u64) -> String {
     pixels::hex(&h.finalize())[..32].to_string()
 }
 
-fn send_sock(sock: &Path, line: &str) -> Result<Value, String> {
+fn send_sock_timeout(sock: &Path, line: &str, timeout: Duration) -> Result<Value, String> {
     let mut stream = UnixStream::connect(sock).map_err(|e| format!("play socket unavailable: {e}"))?;
-    let _ = stream.set_read_timeout(Some(CMD_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(CMD_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
     stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
     stream.flush().map_err(|e| e.to_string())?;
     let mut reader = BufReader::new(stream);
@@ -106,6 +135,10 @@ fn send_sock(sock: &Path, line: &str) -> Result<Value, String> {
         return Err("play session closed unexpectedly.".into());
     }
     serde_json::from_str(&resp).map_err(|e| format!("invalid play reply: {e}"))
+}
+
+fn send_sock(sock: &Path, line: &str) -> Result<Value, String> {
+    send_sock_timeout(sock, line, CMD_TIMEOUT)
 }
 
 fn rewrite_shots(session_id: &str, mut reply: Value) -> Value {
@@ -202,8 +235,9 @@ impl PlayManager {
             .ok_or_else(|| (404, "No local ROM path found for that SHA-1 in hashes.jsonl. Run Scan first.".to_string()))?;
         let rom = PathBuf::from(rom_str);
         let id = make_session_id(self.seq.fetch_add(1, Ordering::Relaxed));
-        let dir = work.join("play-sessions").join(&id);
+        let dir = play_sessions_root(work).join(&id);
         let cancel = Arc::new(AtomicBool::new(false));
+        let boot_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         // Reserve slot under the lock BEFORE spawning so concurrent starts cannot exceed MAX_SESSIONS
         // and shutdown() sees booting sessions.
@@ -246,6 +280,7 @@ impl PlayManager {
         let sup_script = existing_script.clone();
         let sup_env = env_vars.to_vec();
         let sup_cancel = Arc::clone(&cancel);
+        let sup_err = Arc::clone(&boot_error);
 
         // Dedicated supervisor thread spawns and waits for `dev play` so PR_SET_PDEATHSIG
         // stays tied to a thread that outlives the HTTP request.
@@ -255,6 +290,9 @@ impl PlayManager {
                 Err(e) => {
                     let _ = tx.send(Err(e.to_string()));
                     let _ = std::fs::remove_dir_all(&sup_dir);
+                    if let Some(p) = sup_dir.parent() {
+                        let _ = std::fs::remove_dir(p);
+                    }
                     return;
                 }
             };
@@ -273,13 +311,17 @@ impl PlayManager {
             for (k, v) in &sup_env {
                 cmd.env(k, v);
             }
-            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            let stderr_cfg = std::fs::File::create(sup_dir.join("stderr.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
+            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr_cfg);
             retro::sys::own_session(&mut cmd);
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = tx.send(Err(format!("failed to launch dev play: {e}")));
                     let _ = std::fs::remove_dir_all(&sup_dir);
+                    if let Some(p) = sup_dir.parent() {
+                        let _ = std::fs::remove_dir(p);
+                    }
                     return;
                 }
             };
@@ -295,7 +337,18 @@ impl PlayManager {
             }
             let _ = tx.send(Ok(pid));
             let _ = child.wait();
+            // Capture failure text before deleting sup_dir and before removing sup_id from sessions.
+            let raw_err = std::fs::read_to_string(sup_dir.join("failed"))
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| std::fs::read_to_string(sup_dir.join("stderr.log")).ok().filter(|s| !s.trim().is_empty()));
+            if let Some(msg) = raw_err {
+                *sup_err.lock().unwrap_or_else(|e| e.into_inner()) = Some(format_failed_text(&msg));
+            }
             let _ = std::fs::remove_dir_all(&sup_dir);
+            if let Some(p) = sup_dir.parent() {
+                let _ = std::fs::remove_dir(p);
+            }
             mgr.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&sup_id);
         });
 
@@ -322,12 +375,18 @@ impl PlayManager {
                 break;
             }
             if dir.join("failed").is_file() {
-                let why = std::fs::read_to_string(dir.join("failed")).unwrap_or_else(|_| "failed to start".into());
+                let msg = std::fs::read_to_string(dir.join("failed"))
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| format_failed_text(&s))
+                    .or_else(|| boot_error.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                    .unwrap_or_else(|| "failed to start".into());
                 self.remove_and_kill(&id);
-                return Err((500, why.trim().to_string()));
+                return Err((500, msg));
             }
             if !self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id) {
-                return Err((500, "dev play exited early.".into()));
+                let msg = boot_error.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| "dev play exited early.".into());
+                return Err((500, msg));
             }
             if Instant::now() >= deadline {
                 self.remove_and_kill(&id);
@@ -523,12 +582,17 @@ impl Drop for PlayManager {
 
 fn terminate_session(dir: PathBuf, pid_opt: Option<i32>, cancel: Arc<AtomicBool>) {
     cancel.store(true, Ordering::SeqCst);
-    let _ = send_sock(&dir.join("sock"), "quit");
+    let quit_ok = send_sock_timeout(&dir.join("sock"), "quit", Duration::from_millis(200)).is_ok();
     if let Some(pid) = pid_opt {
-        std::thread::sleep(Duration::from_millis(120));
+        if quit_ok {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         retro::sys::kill(-pid, SIGKILL);
     }
     let _ = std::fs::remove_dir_all(&dir);
+    if let Some(p) = dir.parent() {
+        let _ = std::fs::remove_dir(p);
+    }
 }
 
 /// Atomically save a hand-play script JSON into `<work>/scripts/<system>/<sha1>.json`.

@@ -637,6 +637,17 @@ pub struct VerdictsRequest {
     pub clear: bool,
 }
 
+fn preserve_ref(old_raw: Option<&str>, extra: &[String]) -> String {
+    let mut parts: Vec<String> = old_raw
+        .unwrap_or("")
+        .split_whitespace()
+        .filter(|tok| *tok != "more" && !tok.strip_prefix('@').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+        .map(String::from)
+        .collect();
+    parts.extend(extra.iter().cloned());
+    parts.join(" ")
+}
+
 pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, String)> {
     if !known_system(&req.system) || !is_sha1(&req.sha1) {
         return Err((400, "Invalid system or sha1.".into()));
@@ -658,6 +669,11 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
         .filter(|v| v.system == req.system && v.sha1 == sha1 && v.verdict == "bad")
         .map(|v| ((v.kind.clone(), v.take.clone()), v.reason.clone()))
         .collect();
+    let old_ref: HashMap<(String, String), String> = old
+        .iter()
+        .filter(|v| v.system == req.system && v.sha1 == sha1 && !v.r#ref.is_empty())
+        .map(|v| ((v.kind.clone(), v.take.clone()), v.r#ref.clone()))
+        .collect();
     let req_bad_reason: HashMap<(String, String), String> =
         req.bad.iter().map(|b| ((b.kind.clone(), b.take.clone()), b.reason.clone())).collect();
 
@@ -669,7 +685,8 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
             if !verdicts::KINDS.contains(&b.kind.as_str()) {
                 return Err((400, format!("Invalid kind: {}", b.kind)));
             }
-            if !valid_takes.contains(&b.take) {
+            // Accept bad marks on takes already recorded as bad in verdicts.tsv even after a recapture drops them.
+            if !valid_takes.contains(&b.take) && !old_bad_reason.contains_key(&(b.kind.clone(), b.take.clone())) {
                 return Err((400, format!("Unknown take id: {}", b.take)));
             }
             if !b.reason.is_empty() && !takes::REASONS.contains(&b.reason.as_str()) {
@@ -693,6 +710,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
         let mut push_kind = |kind: &str, picks: &[VerdictPick], none_flag: bool| -> Result<(), (u16, String)> {
             let empty = none_flag || picks.is_empty();
             if empty {
+                let none_key = (kind.to_string(), "*".to_string());
                 new_lines.push(Verdict {
                     system: req.system.clone(),
                     sha1: sha1.clone(),
@@ -700,7 +718,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     take: "*".to_string(),
                     verdict: "none".to_string(),
                     reason: String::new(),
-                    r#ref: String::new(),
+                    r#ref: preserve_ref(old_ref.get(&none_key).map(String::as_str), &[]),
                     day: day.clone(),
                 });
                 // `*` does not cover `by hand` or `search` takes in gallery::all_marked; mark them bad explicitly.
@@ -715,7 +733,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                             take,
                             verdict: "bad".to_string(),
                             reason,
-                            r#ref: String::new(),
+                            r#ref: preserve_ref(old_ref.get(&key).map(String::as_str), &[]),
                             day: day.clone(),
                         });
                     }
@@ -726,7 +744,8 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                 if !valid_takes.contains(&p.take) {
                     return Err((400, format!("Unknown take id: {}", p.take)));
                 }
-                if !used_takes.insert((kind.to_string(), p.take.clone())) {
+                let key = (kind.to_string(), p.take.clone());
+                if !used_takes.insert(key.clone()) {
                     return Err((400, format!("Duplicate take in {kind}: {}", p.take)));
                 }
                 if !p.reason.is_empty() && !takes::REASONS.contains(&p.reason.as_str()) {
@@ -747,7 +766,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     take: p.take.clone(),
                     verdict: vword.to_string(),
                     reason: String::new(),
-                    r#ref: refs.join(" "),
+                    r#ref: preserve_ref(old_ref.get(&key).map(String::as_str), &refs),
                     day: day.clone(),
                 });
             }
@@ -763,7 +782,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                         take,
                         verdict: "bad".to_string(),
                         reason,
-                        r#ref: String::new(),
+                        r#ref: preserve_ref(old_ref.get(&key).map(String::as_str), &[]),
                         day: day.clone(),
                     });
                 }
@@ -775,7 +794,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
 
         for b in &req.bad {
             let key = (b.kind.clone(), b.take.clone());
-            if used_takes.insert(key) {
+            if used_takes.insert(key.clone()) {
                 new_lines.push(Verdict {
                     system: req.system.clone(),
                     sha1: sha1.clone(),
@@ -783,14 +802,15 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     take: b.take.clone(),
                     verdict: "bad".to_string(),
                     reason: b.reason.clone(),
-                    r#ref: String::new(),
+                    r#ref: preserve_ref(old_ref.get(&key).map(String::as_str), &[]),
                     day: day.clone(),
                 });
             }
         }
-        // Preserve existing bad rows (with reasons) on takes not moved into title/snap.
+        // Preserve existing bad rows (with reasons and custom refs) on takes not moved into title/snap.
         for ((kind, take), reason) in old_bad_reason {
-            if used_takes.insert((kind.clone(), take.clone())) {
+            let key = (kind.clone(), take.clone());
+            if used_takes.insert(key.clone()) {
                 new_lines.push(Verdict {
                     system: req.system.clone(),
                     sha1: sha1.clone(),
@@ -798,7 +818,7 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     take,
                     verdict: "bad".to_string(),
                     reason,
-                    r#ref: String::new(),
+                    r#ref: preserve_ref(old_ref.get(&key).map(String::as_str), &[]),
                     day: day.clone(),
                 });
             }
@@ -814,12 +834,39 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
     let merged = verdicts::merge(&old, &new_lines, &dumps);
     verdicts::write(&path, &merged).map_err(|e| (500, e.to_string()))?;
 
+    let slim: SlimReport = serde_json::from_value(merged_report).map_err(|e| (500, e.to_string()))?;
+    let complete_set = complete::set(work);
+    let reasons_map = reasons::by_game(work);
+    let dump_key = (req.system.clone(), sha1.clone());
+    let sg_path = work.join("suggestions.tsv");
+    let sg_lines: Vec<Verdict> = if sg_path.is_file() {
+        verdicts::read(&sg_path).unwrap_or_default().into_iter().filter(|v| v.system == req.system && v.sha1 == sha1).collect()
+    } else {
+        Vec::new()
+    };
+    let picks = gallery::picks(&slim, &new_lines);
+    let st = gallery::status(&slim, &new_lines, complete_set.contains(&dump_key), reasons_map.contains_key(&dump_key));
+    let st_str = match st {
+        gallery::Status::Finished => "finished",
+        gallery::Status::Pending => "pending",
+        gallery::Status::Blocked => "blocked",
+        gallery::Status::Unchecked => "unchecked",
+    };
+    let nw = has_new_picks(&slim, &new_lines, &sg_lines);
+
     Ok(json!({
         "ok": true,
         "system": req.system,
         "sha1": sha1,
         "written": new_lines.len(),
         "total_verdicts": merged.len(),
+        "marks": new_lines.iter().map(verdict_json).collect::<Vec<_>>(),
+        "title_picks": picks.title,
+        "play_picks": picks.play,
+        "need_title": picks.need_title,
+        "need_play": picks.need_play,
+        "status": st_str,
+        "new_picks": nw,
     }))
 }
 
