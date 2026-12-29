@@ -246,6 +246,7 @@ PD.viewers.review = async function (main, targetArg, params) {
   let draft = null;
   let undoStack = [];
   let saving = false;
+  let loadSeq = 0;
 
   function matchesCurrentList(g) {
     if (list === "unchecked") return g.status === "unchecked";
@@ -278,6 +279,20 @@ PD.viewers.review = async function (main, targetArg, params) {
     return Math.max(0, offset + ((data && data.games.length) || 0) - removedKeys.size);
   }
 
+  function applyServerState(g, res) {
+    const prevStatus = g.status;
+    const prevNew = g.new_picks;
+    if (res && Array.isArray(res.marks)) g.marks = res.marks;
+    if (res && Array.isArray(res.title_picks)) g.title_picks = res.title_picks;
+    if (res && Array.isArray(res.play_picks)) g.play_picks = res.play_picks;
+    if (res && typeof res.need_title === "boolean") g.need_title = res.need_title;
+    if (res && typeof res.need_play === "boolean") g.need_play = res.need_play;
+    if (res && typeof res.status === "string") g.status = res.status;
+    if (res && typeof res.new_picks === "boolean") g.new_picks = res.new_picks;
+    applyCountDelta(prevStatus, g.status, prevNew, g.new_picks);
+    syncRemoved(g);
+  }
+
   function initDraft(g) {
     if (!g) return null;
     const tList = (g.title_picks || []).map((t) => ({ take: t, more: Boolean(g.need_title && g.title_picks[0] === t) }));
@@ -306,6 +321,7 @@ PD.viewers.review = async function (main, targetArg, params) {
   }
 
   async function load(keepIdx) {
+    const myLoad = ++loadSeq;
     const fetchPage = async () => {
       const qs = new URLSearchParams({ list, limit: String(pageLimit), offset: String(offset) });
       if (set) qs.set("set", set);
@@ -313,12 +329,12 @@ PD.viewers.review = async function (main, targetArg, params) {
       return api(`/api/review/${encodeURIComponent(target)}?${qs}`);
     };
     const res = await fetchPage();
-    if (!active()) return;
+    if (!active() || myLoad !== loadSeq) return;
     data = res;
     if (!data.games.length && offset > 0 && (data.total || 0) > 0) {
       offset = Math.max(0, Math.floor((data.total - 1) / pageLimit) * pageLimit);
       const retry = await fetchPage();
-      if (!active()) return;
+      if (!active() || myLoad !== loadSeq) return;
       data = retry;
     }
     removedKeys = new Set();
@@ -332,8 +348,6 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (saving) return;
     saving = true;
     draw();
-    const prevStatus = g.status;
-    const prevNew = g.new_picks;
     try {
       const res = await api("/api/verdicts", {
         method: "POST",
@@ -347,15 +361,7 @@ PD.viewers.review = async function (main, targetArg, params) {
           none_snap: draft.none_snap,
         },
       });
-      if (res && Array.isArray(res.marks)) g.marks = res.marks;
-      if (res && Array.isArray(res.title_picks)) g.title_picks = res.title_picks;
-      if (res && Array.isArray(res.play_picks)) g.play_picks = res.play_picks;
-      if (res && typeof res.need_title === "boolean") g.need_title = res.need_title;
-      if (res && typeof res.need_play === "boolean") g.need_play = res.need_play;
-      if (res && typeof res.status === "string") g.status = res.status;
-      if (res && typeof res.new_picks === "boolean") g.new_picks = res.new_picks;
-      applyCountDelta(prevStatus, g.status, prevNew, g.new_picks);
-      syncRemoved(g);
+      applyServerState(g, res);
       toast(`Saved verdicts for ${g.name}.`);
       if (!active()) return;
       const hasMoreAfterPage = offset + data.games.length < (data.total || 0);
@@ -387,13 +393,9 @@ PD.viewers.review = async function (main, targetArg, params) {
       g.reason && h("button", {
         type: "button", class: "btn danger", onclick: async () => {
           try {
-            await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } });
+            const res = await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: null } });
             g.reason = null;
-            if (g.status === "blocked") {
-              applyCountDelta("blocked", "pending", g.new_picks, g.new_picks);
-              g.status = "pending";
-            }
-            syncRemoved(g);
+            applyServerState(g, res);
             if (!active()) return;
             closeModal();
             draw();
@@ -403,14 +405,10 @@ PD.viewers.review = async function (main, targetArg, params) {
       h("button", {
         type: "button", class: "btn primary", onclick: async () => {
           try {
-            await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } });
+            const res = await api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, reason: { code: sel.value, why: why.value } } });
             const lbl = (data.reason_codes || []).find((rc) => rc.code === sel.value);
             g.reason = { code: sel.value, label: lbl ? lbl.label : sel.value, why: why.value };
-            if (g.status === "pending") {
-              applyCountDelta("pending", "blocked", g.new_picks, g.new_picks);
-              g.status = "blocked";
-            }
-            syncRemoved(g);
+            applyServerState(g, res);
             if (!active()) return;
             closeModal();
             draw();
@@ -430,10 +428,10 @@ PD.viewers.review = async function (main, targetArg, params) {
   function toggleAdult(g) {
     const next = !g.adult;
     api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, adult: next } })
-      .then(() => {
+      .then((res) => {
         g.adult = next;
         if (data.counts) data.counts.adult = Math.max(0, (data.counts.adult || 0) + (next ? 1 : -1));
-        syncRemoved(g);
+        applyServerState(g, res);
         if (active()) draw();
       })
       .catch((e) => toast(e.message, true));
@@ -442,7 +440,11 @@ PD.viewers.review = async function (main, targetArg, params) {
   function toggleComplete(g) {
     const next = !g.complete;
     api("/api/flags", { method: "POST", json: { system: g.system, sha1: g.sha1, complete: { enabled: next, snaps: draft.snap.length, why: "single screen" } } })
-      .then(() => { g.complete = next; if (active()) draw(); })
+      .then((res) => {
+        g.complete = next;
+        applyServerState(g, res);
+        if (active()) draw();
+      })
       .catch((e) => toast(e.message, true));
   }
 
@@ -468,7 +470,12 @@ PD.viewers.review = async function (main, targetArg, params) {
       h("div", { class: "row" },
         h("button", { type: "button", class: "btn small", disabled: saving || (idx === 0 && offset === 0), onclick: async () => {
           if (idx > 0) goTo(idx - 1);
-          else if (offset > 0) { offset = Math.max(0, offset - pageLimit); idx = pageLimit - 1; await load(true); }
+          else if (offset > 0) {
+            const prev = Math.max(0, offset - pageLimit);
+            idx = offset - prev - 1;
+            offset = prev;
+            await load(true);
+          }
         } }, "Prev"),
         h("span", { class: "mono dim", style: "font-size:12px" }, total ? `${globalIdx} / ${fmt(total)}` : "0 / 0"),
         h("button", { type: "button", class: "btn small", disabled: saving || offset + idx + 1 >= total, onclick: async () => {
@@ -485,7 +492,7 @@ PD.viewers.review = async function (main, targetArg, params) {
     }
 
     const pagerBar = total > pageLimit ? h("div", { class: "card row", style: "margin-top:10px;padding:8px 14px" },
-      h("span", { class: "mono dim", style: "font-size:11.5px" }, `Page ${Math.floor(offset / pageLimit) + 1} of ${Math.ceil(total / pageLimit)} (${fmt(total)} games)`),
+      h("span", { class: "mono dim", style: "font-size:11.5px" }, `Showing ${fmt(offset + 1)}-${fmt(offset + data.games.length)} of ${fmt(total)} games`),
       h("span", { class: "spacer" }),
       h("button", { type: "button", class: "btn small", disabled: saving || offset === 0, onclick: () => { offset = Math.max(0, offset - pageLimit); idx = 0; load(false); } }, "Prev Page"),
       h("button", { type: "button", class: "btn small", disabled: saving || offset + data.games.length >= total, onclick: () => { offset = nextPageOffset(); idx = 0; load(false); } }, "Next Page"),
@@ -614,6 +621,7 @@ PD.viewers.review = async function (main, targetArg, params) {
         type: "button", class: "btn small teal", onclick: async () => {
           try {
             const s = await api(`/api/share/${g.system}/${g.sha1}`, { method: "POST" });
+            if (!active()) return;
             openModal("Share Submission (--share)", h("pre", { class: "code" }, s.text), [h("button", { type: "button", class: "btn primary", onclick: () => { navigator.clipboard.writeText(s.text); toast("Copied to clipboard."); } }, "Copy")]);
           } catch (e) { toast(e.message, true); }
         }

@@ -7,6 +7,9 @@ PD.viewers.play = async function (main, initSys, initSha) {
   const active = () => alive && PD.routeSeq === seq;
 
   let session = null;
+  let booting = false;
+  let curSys = initSys;
+  let curSha = initSha;
   let script = { inputs: [], snaps: [], beside: true };
   let shots = [];
   let frame = 0;
@@ -50,8 +53,8 @@ PD.viewers.play = async function (main, initSys, initSha) {
   function render() {
     if (!active()) return;
     if (!session) {
-      const sysIn = h("select", null, ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === initSys }, `${s.name} (${s.id})`)));
-      const shaIn = h("input", { class: "text mono", value: initSha, placeholder: "40-hex dump SHA-1" });
+      const sysIn = h("select", { onchange: (e) => { curSys = e.target.value; } }, ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === curSys }, `${s.name} (${s.id})`)));
+      const shaIn = h("input", { class: "text mono", value: curSha, placeholder: "40-hex dump SHA-1", oninput: (e) => { curSha = e.target.value; } });
       mount(main,
         h("div", { class: "page-head" }, h("div", null, h("h1", null, "Hand-Play Studio"), h("p", null, "Drive any captured game headless in the browser and save deterministic scripts."))),
         h("div", { class: "card", style: "max-width:560px" },
@@ -59,7 +62,10 @@ PD.viewers.play = async function (main, initSys, initSha) {
             h("label", { class: "field" }, "System", sysIn),
             h("label", { class: "field" }, "Dump SHA-1", shaIn),
             h("button", {
-              type: "button", class: "btn primary", disabled: PD.readOnly, onclick: async () => {
+              type: "button", class: "btn primary", disabled: PD.readOnly || booting, onclick: async () => {
+                if (booting) return;
+                booting = true;
+                render();
                 try {
                   const res = await api("/api/play/start", { method: "POST", json: { system: sysIn.value, sha1: shaIn.value.trim() } });
                   if (!active()) {
@@ -83,9 +89,14 @@ PD.viewers.play = async function (main, initSys, initSha) {
                     shots.sort((a, b) => a.frame - b.frame);
                   }
                   render();
-                } catch (e) { toast(e.message, true); }
+                } catch (e) {
+                  toast(e.message, true);
+                } finally {
+                  booting = false;
+                  if (active() && !session) render();
+                }
               }
-            }, "Boot Game Session"),
+            }, booting ? "Booting..." : "Boot Game Session"),
           ),
         ),
       );
