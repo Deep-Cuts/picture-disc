@@ -27,6 +27,22 @@ impl Mash {
     }
 }
 
+/// MSX games read either Joystick 1 or the keyboard (cursor keys + Space/Return/F1/1/GRAPH),
+/// while blueMSX's RetroPad Start is unused on MSX and Select toggles its on-screen keyboard.
+pub(super) const MSX_WIRING: &[(&str, &[&str])] = &[
+    ("right", &["k:right"]),
+    ("left", &["k:left"]),
+    ("up", &["k:up"]),
+    ("down", &["k:down"]),
+    ("start", &["k:space", "k:return"]),
+    ("a", &["k:space"]),
+    ("b", &["k:alt"]),
+    ("x", &["k:return"]),
+    ("y", &["k:f1"]),
+    ("l", &["k:1"]),
+    ("r", &["k:0"]),
+];
+
 /// The Famicom Disk System's presses past "SET SIDE B": fceumm ejects and inserts on R and
 /// changes the side on L, between presses of what starts and plays a game.
 pub(super) const FDS_MASH: Mash = Mash {

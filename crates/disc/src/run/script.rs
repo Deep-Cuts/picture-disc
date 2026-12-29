@@ -268,6 +268,17 @@ impl Script {
     }
 }
 
+/// Frame number -> the buttons held on it.
+pub fn held(inputs: &[(u64, String, u64)]) -> BTreeMap<u64, BTreeSet<String>> {
+    let mut down: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+    for (frame, buttons, hold) in inputs {
+        for f in *frame..frame + hold {
+            down.entry(f).or_default().extend(buttons.split('+').map(String::from));
+        }
+    }
+    down
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

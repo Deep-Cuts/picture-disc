@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 pub use names::*;
 pub use system::*;
-use system::{AMIGA_MASH, BASE, FDS_MASH, INTV_MASH};
+use system::{AMIGA_MASH, BASE, FDS_MASH, INTV_MASH, MSX_WIRING};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -26,22 +26,6 @@ const GAMBATTE: &[(&str, &str)] =
 /// are no core options for them. x64sc reads its section, x64 (the fast C64, an alternate core)
 /// the other.
 pub const VICERC: &str = "[C64SC]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n\n[C64]\nRAMInitRandomChance=0\nRAMInitStartRandom=0\nRAMInitRepeatRandom=0\nAutostartDelayRandom=0\nDrive8WobbleFrequency=0\nDrive8WobbleAmplitude=0\n";
-
-/// MSX games read either Joystick 1 or the keyboard (cursor keys + Space/Return/F1/1/GRAPH),
-/// while blueMSX's RetroPad Start is unused on MSX and Select toggles its on-screen keyboard.
-const MSX_WIRING: &[(&str, &[&str])] = &[
-    ("right", &["k:right"]),
-    ("left", &["k:left"]),
-    ("up", &["k:up"]),
-    ("down", &["k:down"]),
-    ("start", &["k:space", "k:return"]),
-    ("a", &["k:space"]),
-    ("b", &["k:alt"]),
-    ("x", &["k:return"]),
-    ("y", &["k:f1"]),
-    ("l", &["k:1"]),
-    ("r", &["k:0"]),
-];
 
 const ARCADE: System = System {
     id: "arcade",
