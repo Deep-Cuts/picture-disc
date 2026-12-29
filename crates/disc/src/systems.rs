@@ -600,7 +600,7 @@ static ALL: [System; 69] = [
         accept_button: Some("a"),
         alt_buttons: &["a", "y"],
         no_select: true,
-        search_seconds: 420.0,
+        search_seconds: 1800.0,
         ..BASE
     },
     System {
@@ -684,7 +684,7 @@ static ALL: [System; 69] = [
         alt_buttons: &["y"],
         aspect: true,
         // Only the CPU limit: a game takes about 620 s on the desktop, 2 to 3 times that on a place.
-        search_seconds: 1800.0,
+        search_seconds: 5400.0,
         // retro_serialize refuses while the core is still initializing, before its first frame:
         // samples before the first state can't be made again (Banjo-Kazooie, 2026-12-23).
         boot_state: false,
@@ -930,6 +930,7 @@ static ALL: [System; 69] = [
         title_first: true,
         search: true,
         fullpath: true,
+        search_seconds: 900.0,
         ..BASE
     },
     System {
@@ -950,6 +951,7 @@ static ALL: [System; 69] = [
         start_button: "start",
         confirm_button: "a",
         alt_buttons: &["b"],
+        search_seconds: 900.0,
         ..BASE
     },
     System {
@@ -1055,7 +1057,7 @@ static ALL: [System; 69] = [
         accept_button: Some("a"),
         alt_buttons: &["a", "y"],
         no_select: true,
-        search_seconds: 900.0,
+        search_seconds: 3000.0,
         memory_mb: 2048,
         bios: &[("bios_CD_U.bin", &["bios_CD_U.bin", "us_scd2_9306.bin", "us_scd1_9210.bin"])],
         optional_bios: &[
