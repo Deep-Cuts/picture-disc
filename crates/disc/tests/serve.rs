@@ -514,6 +514,8 @@ fn job_runner_executes_and_streams_sse() {
         .arg(dir.path())
         .arg("--roms")
         .arg(&roms)
+        // The Hand Play check below needs a server with no cores.
+        .env_remove("PICTURE_DISC_CORES")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
