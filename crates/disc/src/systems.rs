@@ -828,8 +828,8 @@ static ALL: [System; 61] = [
         search_seconds: 1800.0,
         // A coin and Start reach play without much searching; a board that needs more is a hand's.
         search_frames: 60_000,
-        // docs/arcade.md: some boards pass 3 GB.
-        memory_mb: 8192,
+        // docs/arcade.md: some boards pass 8 GB.
+        memory_mb: 32768,
         ..BASE
     },
     System {
