@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 
 mod arcade;
 mod formulas;
+mod serve;
 use serde_json::{json, Value};
 
 use crate::{batch, cores, dev, games, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
@@ -32,8 +33,10 @@ enum Cmd {
     Batch(BatchArgs),
     /// write a contact sheet of takes to review (static HTML)
     Sheet(SheetArgs),
+    /// serve the full Picture Disc Studio web app (optional sibling to Liner Notes)
+    Serve(serve::ServeArgs),
     /// serve the view-only review gallery, so a phone on your network can look over the pictures
-    Review(ReviewArgs),
+    Review(serve::ReviewArgs),
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
     #[command(subcommand)]
     Verdicts(VerdictsCmd),
@@ -196,28 +199,6 @@ struct SheetArgs {
     /// where to write it (default sheet-<system>.html in the work folder)
     #[arg(long, value_name = "FILE")]
     out: Option<PathBuf>,
-    /// work folder (or PICTURE_DISC_WORK)
-    #[arg(long)]
-    work: Option<PathBuf>,
-}
-
-#[derive(clap::Args)]
-struct ReviewArgs {
-    /// the system / opens on without --board; the others are at /<system>
-    #[arg(long, value_parser = system_names())]
-    system: String,
-    /// the address to serve on: this machine's own on your network, or nothing but this machine can reach it
-    #[arg(long, value_name = "IP:PORT", default_value = "127.0.0.1:8450")]
-    listen: std::net::SocketAddr,
-    /// a name it is also opened by, such as a proxy's (repeatable)
-    #[arg(long, value_name = "HOST")]
-    host: Vec<String>,
-    /// one card a game, its best copy's, by the games lists in <work>/games
-    #[arg(long)]
-    by_game: bool,
-    /// the front page at /: each system's stage, from this TOML file (docs/review.md)
-    #[arg(long, value_name = "FILE")]
-    board: Option<PathBuf>,
     /// work folder (or PICTURE_DISC_WORK)
     #[arg(long)]
     work: Option<PathBuf>,
@@ -622,7 +603,7 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-fn expand(p: &Path) -> PathBuf {
+pub(super) fn expand(p: &Path) -> PathBuf {
     match p.strip_prefix("~") {
         Ok(rest) => home().join(rest),
         Err(_) => p.to_path_buf(),
@@ -1110,21 +1091,6 @@ fn cmd_sheet(a: SheetArgs) -> i32 {
     }
     println!("sheet: {} dump{} at {}", commas(n as u64), plural(n), as_uri(&sheet::resolve(&path)));
     0
-}
-
-fn cmd_review(a: ReviewArgs) -> i32 {
-    let work = work_folder(a.work.as_deref());
-    let listener = match std::net::TcpListener::bind(a.listen) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("review: {}: {e}", a.listen);
-            return 1;
-        }
-    };
-    println!("review: http://{}/ (view only, from {})", a.listen, work.display());
-    let hosts = [&[a.listen.to_string()], a.host.as_slice()].concat();
-    crate::review::serve(crate::review::Site::new(&work, &a.system, &hosts, a.by_game).with_board(a.board), &listener);
-    1
 }
 
 fn ask(question: &str) -> bool {
@@ -1647,7 +1613,8 @@ pub fn main() -> i32 {
         Cmd::Cost(a) => cmd_cost(a),
         Cmd::Merge(a) => cmd_merge(a),
         Cmd::Sheet(a) => cmd_sheet(a),
-        Cmd::Review(a) => cmd_review(a),
+        Cmd::Serve(a) => serve::cmd_serve(a),
+        Cmd::Review(a) => serve::cmd_review(a),
         Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
         Cmd::Verdicts(VerdictsCmd::Check { files, takes }) => cmd_verdicts_check(&files, takes),
         Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),

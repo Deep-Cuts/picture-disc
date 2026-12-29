@@ -35,6 +35,7 @@ pub mod review;
 pub mod rotate;
 pub mod run;
 pub mod search;
+pub mod serve;
 pub mod share;
 pub mod sheet;
 pub mod suggest;
