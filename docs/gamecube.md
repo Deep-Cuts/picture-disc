@@ -33,4 +33,9 @@ Measured on the 23 dumps (2026-12-28):
 - Pokemon Box needs a linked Game Boy Advance, so its pictures are its title and the screens up
   to that request. With 8 GB of address space the rules' capture of it
   ended in SIGABRT (not tried since); its script's capture and replay are fine.
-
+- A pad's R and Z buttons are `r2` and `r`, Y is `y`. In the player `r` alone is a right click,
+  so hold it instead (`r*6`). Resident Evil 2 and 0 open the status screen with `y`.
+- Resident Evil 0's second disc can't start a game by itself: New Game asks for disc 1. Give the
+  player and `capture --script` an `.m3u` naming disc 2 and then disc 1, and press `d:2` (held
+  120) at that screen. The take is filed under disc 2, its recipe naming both discs, and what it
+  shows is the game as disc 1 plays it (2026-12-28).
