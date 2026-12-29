@@ -77,10 +77,10 @@ shows as `child ended by SIGABRT` with `memory allocation of N bytes failed` in 
 A script redoes each of these from power-on, so nothing saved from one run is needed. The core
 keeps flash and battery RAM across `k:f3` (reset), and the test switch is `k:f2`.
 
-- **CPS3** (Street Fighter III, 2nd Impact, Red Earth) writes its CD into flash for about 13
+- **CPS3** (Street Fighter III, 2nd Impact, Red Earth) writes its CD into flash for 13 to 20
   minutes of play before the game starts. It runs about 12 times faster than real time.
 - **Konami System 573** (Dance Dance Revolution, Dancing Stage, Salaryman Champ, GuitarFreaks):
-  `k:f2` starts the install, `k:f2` again once it says it is complete (about 12 minutes), then
+  `k:f2` starts the install, `k:f2` again once it says it is complete (3 to 7 minutes), then
   `k:f3`. GuitarFreaks needs only the first `k:f2` and the reset. Dark Horse Legend and pop'n
   music 6 and 8 need no press, only time.
 - **Fisherman's Bait Marlin Challenge**: `k:f2` twice, then `k:f3` after the install.
