@@ -887,18 +887,16 @@ fn made_by(report: &Value, take: &Value, formula: Option<&Formula>) -> Option<Va
     }
 }
 
+/// The seed take's recipe as the script that replays it: a report's recipe says what a DOS game
+/// started as an object (verify::script reads it), a formula's run as a script's own string.
 fn find_script(recipe: &Value) -> Result<Script, String> {
-    let options: Map<String, Value> =
-        recipe["options"].as_object().into_iter().flatten().filter(|(_, v)| v.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect();
-    let mut raw = json!({"inputs": recipe["inputs"], "options": options});
-    if let Some(p) = recipe.get("plug").and_then(Value::as_str).filter(|p| !p.is_empty()) {
-        raw["plug"] = p.into();
-    }
-    if recipe.get("joystick") == Some(&Value::Bool(true)) {
-        raw["joystick"] = true.into();
-    }
-    if let Some(c) = recipe.get("controls") {
-        raw["controls"] = c.clone();
+    let mut raw = crate::verify::script(recipe)?;
+    if recipe["start"].is_string() {
+        for k in ["start", "first", "cd"] {
+            if let Some(v) = recipe.get(k) {
+                raw[k] = v.clone();
+            }
+        }
     }
     run::read_script(&raw)
 }
@@ -1275,6 +1273,15 @@ mod tests {
             reason: String::new(),
             r#ref: r#ref.into(),
             day: "2026-12-20".into(),
+        }
+    }
+
+    #[test]
+    fn a_dos_seed_keeps_what_it_started() {
+        let report = json!({"options": {}, "inputs": [], "start": {"how": "script", "path": "LOST.EXE", "args": ""}});
+        let formula = json!({"options": {}, "inputs": [], "start": "LOST.EXE"});
+        for recipe in [report, formula] {
+            assert_eq!(find_script(&recipe).expect("a script").start.as_deref(), Some("LOST.EXE"));
         }
     }
 
