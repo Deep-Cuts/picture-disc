@@ -13,3 +13,15 @@ Core: `dolphin` (libretro/dolphin, pinned in `cores/cores.toml`), GPL-2.0-or-lat
   Calibur II's opponent fought another way on every replay (2026-12-28).
 - Some discs (both of Resident Evil 1's, Resident Evil 2, Pokemon Box) have no save state
   until they have booted, so samples wait for the first one.
+
+## Playing by hand
+
+Measured on the 23 dumps (2026-12-28):
+
+- Games read the control stick, not the d-pad: press `ls:up` and the like ([hand.md](hand.md)).
+- In Rogue Leader and Super Mario Strikers most frames of play don't draw the same after a
+  restore (`unstable`), so name many, about every 54 frames, and keep those that hold.
+- Pokemon Box needs a linked Game Boy Advance, so its pictures are its title and the screens up
+  to that request. The rules' capture of it ends in SIGABRT after about 19 minutes of CPU since
+  the clock was pinned; its script's capture and replay are fine.
+
