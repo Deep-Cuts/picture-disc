@@ -36,6 +36,8 @@ pub const DISC_READ_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const DISC_HASH_LIMIT: u64 = 9 * 1024 * 1024 * 1024;
 /// Nor a zip member over this.
 pub const ZIP_MEMBER_LIMIT: u64 = 64 * 1024 * 1024;
+/// The largest zip member looked into for being text (read).
+const TEXT_LIMIT: u64 = 64 << 10;
 /// Images an .m3u may list.
 pub const DISKS_MOST: usize = 9;
 
@@ -161,14 +163,20 @@ pub fn read(path: &Path, system: Option<&str>) -> Result<Dump, DumpError> {
             Some(w) => w.extensions.to_vec(),
             None => systems::extensions(),
         };
-        let members: Vec<_> = z
+        let mut members: Vec<_> = z
             .members
             .iter()
             .filter(|m| !m.is_dir() && exts.iter().any(|e| *e != ".dosz" && suffix(&m.name).to_lowercase() == *e))
             .cloned()
             .collect();
+        let program = want.is_none() && z.members.iter().any(|m| dos::PROGRAMS.iter().any(|p| m.name.to_uppercase().ends_with(p)));
+        if program {
+            // Beside a program, text under another system's extension is no game: FreeDOS's
+            // APPINFO/NAME.SV (its Swedish description) is not a Supervision cartridge.
+            members.retain(|m| m.size > TEXT_LIMIT || z.read(m).map_or(true, |d| d.contains(&0)));
+        }
         if members.is_empty() {
-            if want.is_none() && z.members.iter().any(|m| dos::PROGRAMS.iter().any(|p| m.name.to_uppercase().ends_with(p))) {
+            if program {
                 return read_dos(path, true); // no other system's game, and a program: a DOS game
             }
             return no_game("no game file in the zip");

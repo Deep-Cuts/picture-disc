@@ -35,6 +35,14 @@ fn test_zip_is_hashed_by_its_game() {
     assert_eq!(d.sha1, sha(b"game bytes"));
 }
 
+// FreeDOS packages' APPINFO/NAME.SV made their games Supervision cartridges.
+#[test]
+fn test_a_dos_package_with_a_swedish_description_is_dos() {
+    let dir = Tmp::new("appinfo");
+    let p = dir.put("senet.zip", &deflated(&[("APPINFO/SENET.SV", b"Title: Senet\r\n"), ("GAMES/SENET/SENET.EXE", &support::exe())]));
+    assert_eq!(library::read(&p, None).unwrap().system.unwrap().id, "dos");
+}
+
 #[test]
 fn test_zip_with_two_games() {
     let dir = Tmp::new("two");
