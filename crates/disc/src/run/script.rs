@@ -3,7 +3,7 @@
 use super::*;
 
 /// The longest a script may run a game, in seconds.
-const LONGEST: f64 = 900.0;
+const LONGEST: f64 = 1800.0;
 /// The longest line DOS takes from a batch file, less room.
 const LINE: usize = 120;
 

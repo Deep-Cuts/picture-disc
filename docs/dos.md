@@ -169,7 +169,7 @@ inputs, `start` and `joystick` (`run/script.rs`), a DOS script may hold:
 - **`cd`**: `{"folder": "CD", "label": "GAME"}` makes a CD of the dump's own
   files ("" for all of them) and puts it in drive D (`dos/iso.rs`, plain ISO
   9660 with 8.3 names, read from where the files lie). The start may be on it.
-- **`seconds`**: how long to run, up to 900, in place of 90.
+- **`seconds`**: how long to run, up to 1800, in place of 90.
 - **`title`** and **`snaps`**: the frames to keep as the title and the
   gameplay, chosen by eye, each a multiple of 6 from 78 on. An empty list says
   there is none to take. They are rendered twice and checked as any take, and
