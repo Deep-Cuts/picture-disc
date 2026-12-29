@@ -59,7 +59,12 @@ fn seed_work(work: &Path, roms: Option<&Path>, frames_out: Option<&Path>) {
         "av": { "width": 256, "height": 240, "fps": 60 },
         "takes": [
             { "kind": "title", "take": "title1", "frame": 120, "rank": 1, "line": "walk", "score": 0.9 },
-            { "kind": "snap", "take": "play1", "frame": 600, "rank": 1, "line": "play", "score": 0.8 }
+            { "kind": "snap", "take": "play1", "frame": 600, "rank": 1, "line": "play", "score": 0.8 },
+            { "kind": "snap", "take": "play2", "frame": 700, "rank": 2, "line": "play", "score": 0.7 },
+            { "kind": "snap", "take": "play3", "frame": 800, "rank": 3, "line": "play", "score": 0.6 },
+            { "kind": "snap", "take": "play4", "frame": 900, "rank": 4, "line": "play", "score": 0.5 },
+            { "kind": "snap", "take": "play5", "frame": 1000, "rank": 5, "line": "play", "score": 0.4 },
+            { "kind": "snap", "take": "play6", "frame": 1100, "rank": 6, "line": "play", "score": 0.3 }
         ],
         "rejects": [
             { "kind": "title", "take": "boot1", "frame": 30, "reason": "boot", "facts": { "screen": "012".repeat(16 * 12) } }
@@ -129,20 +134,27 @@ fn read_only_mode_refuses_all_writes_with_405() {
     assert_eq!(st.handle_request(&Request::get("/api/health", "127.0.0.1:8450")).status(), 200);
     assert_eq!(st.handle_request(&Request::get("/api/overview", "127.0.0.1:8450")).status(), 200);
 
-    for ep in [
-        "/api/config",
-        "/api/verdicts",
-        "/api/flags",
-        "/api/screens/teach",
-        "/api/scan",
-        "/api/jobs/batch",
-        "/api/jobs/capture",
-        "/api/publish/own",
-        "/api/play/start",
-    ] {
-        let r = st.handle_request(&Request::post(ep, "127.0.0.1:8450", b"{}".to_vec()));
-        assert_eq!(r.status(), 405, "expected 405 on {ep}");
+    for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
+        for ep in [
+            "/api/config",
+            "/api/verdicts",
+            "/api/flags",
+            "/api/screens/teach",
+            "/api/scan",
+            "/api/jobs/batch",
+            "/api/jobs/capture",
+            "/api/publish/own",
+            "/api/play/start",
+        ] {
+            let mut req = Request::post(ep, "127.0.0.1:8450", b"{}".to_vec());
+            req.method = method.into();
+            let r = st.handle_request(&req);
+            assert_eq!(r.status(), 405, "expected 405 on {method} {ep}");
+        }
     }
+    let mut head = Request::get("/api/health", "127.0.0.1:8450");
+    head.method = "HEAD".into();
+    assert_eq!(st.handle_request(&head).status(), 200);
 }
 
 #[test]
@@ -176,6 +188,20 @@ fn host_origin_and_csrf_guards() {
     // Valid same-origin write passes CSRF checks.
     let r = Request::post("/api/config", "127.0.0.1:8450", br#"{"default_jobs":6}"#.to_vec());
     assert_eq!(st.handle_request(&r).status(), 200);
+
+    // Control characters rejected so studio.toml stays valid TOML.
+    let bad_cfg = Request::post("/api/config", "127.0.0.1:8450", br#"{"bios_dir":"/a\u0001b"}"#.to_vec());
+    assert_eq!(st.handle_request(&bad_cfg).status(), 400);
+    // Wrong JSON type rejected with 400.
+    let bad_type = Request::post("/api/config", "127.0.0.1:8450", br#"{"default_jobs":"six"}"#.to_vec());
+    assert_eq!(st.handle_request(&bad_type).status(), 400);
+    assert!(disc::serve::config::StudioConfig::load(dir.path()).is_ok());
+
+    // Attempting to modify a pinned field returns 403.
+    let ov = Overrides { roms_dir: Some(dir.path().to_path_buf()), ..Overrides::default() };
+    let st_pin = Studio::new(dir.path().to_path_buf(), vec!["127.0.0.1:8450".into()], true, false, ov).unwrap();
+    let pin_write = Request::post("/api/config", "127.0.0.1:8450", br#"{"roms_dir":"/tmp"}"#.to_vec());
+    assert_eq!(st_pin.handle_request(&pin_write).status(), 403);
 }
 
 #[test]
@@ -194,12 +220,36 @@ fn curate_roundtrip_writes_verdicts_flags_and_boot_screen() {
         "system": "nes",
         "sha1": SHA_A,
         "title": [{ "take": "title1" }],
-        "snap": [{ "take": "play1", "more": true }],
+        "snap": [
+            { "take": "play1", "more": true },
+            { "take": "play2" },
+            { "take": "play3" },
+            { "take": "play4" }
+        ],
         "bad": [{ "kind": "title", "take": "boot1", "reason": "boot" }]
     });
     let r = st.handle_request(&Request::post("/api/verdicts", "127.0.0.1:8450", save_v.to_string().into_bytes()));
     assert_eq!(r.status(), 200, "{}", String::from_utf8_lossy(r.body_bytes()));
-    assert!(dir.path().join("verdicts.tsv").is_file());
+    let vtxt = std::fs::read_to_string(dir.path().join("verdicts.tsv")).unwrap();
+    // Unselected kept gameplay takes (play5, play6) must be marked bad so Done finishes the game.
+    assert!(vtxt.contains("play5\tbad"), "{vtxt}");
+    assert!(vtxt.contains("play6\tbad"), "{vtxt}");
+    let after_pending = parse_body(&st.handle_request(&Request::get("/api/review/nes?list=pending", "127.0.0.1:8450")));
+    assert_eq!(after_pending["counts"]["unchecked"], 0);
+    assert_eq!(after_pending["counts"]["pending"], 1);
+
+    // Re-saving without boot1 in bad preserves prior bad reason.
+    let save_v2 = json!({
+        "system": "nes",
+        "sha1": SHA_A,
+        "title": [{ "take": "title1" }],
+        "snap": [{ "take": "play1" }, { "take": "play2" }, { "take": "play3" }, { "take": "play4" }]
+    });
+    assert_eq!(st.handle_request(&Request::post("/api/verdicts", "127.0.0.1:8450", save_v2.to_string().into_bytes())).status(), 200);
+    let vtxt2 = std::fs::read_to_string(dir.path().join("verdicts.tsv")).unwrap();
+    assert!(vtxt2.contains("boot1\tbad\tboot"), "{vtxt2}");
+    let after_fin = parse_body(&st.handle_request(&Request::get("/api/review/nes?list=finished", "127.0.0.1:8450")));
+    assert_eq!(after_fin["counts"]["finished"], 1);
 
     let flags = json!({
         "system": "nes",
@@ -229,6 +279,18 @@ fn curate_roundtrip_writes_verdicts_flags_and_boot_screen() {
     assert!(comp_txt.contains(SHA_A) && comp_txt.contains(SHA_B), "{comp_txt}");
     let reas_txt = std::fs::read_to_string(dir.path().join("reasons.tsv")).unwrap();
     assert!(reas_txt.contains(SHA_A) && reas_txt.contains(SHA_B), "{reas_txt}");
+
+    // Partial flag validation failure must not mutate adult.tsv.
+    let bad_flags = json!({ "system": "nes", "sha1": SHA_B, "adult": true, "rotate": 45 });
+    assert_eq!(st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", bad_flags.to_string().into_bytes())).status(), 400);
+    let adult_txt = std::fs::read_to_string(dir.path().join("adult.tsv")).unwrap();
+    assert!(!adult_txt.contains(SHA_B), "{adult_txt}");
+
+    // Explicit `"reason": null` must remove the row from reasons.tsv.
+    let clear_r = json!({ "system": "nes", "sha1": SHA_A, "reason": null });
+    assert_eq!(st.handle_request(&Request::post("/api/flags", "127.0.0.1:8450", clear_r.to_string().into_bytes())).status(), 200);
+    let reas_after = std::fs::read_to_string(dir.path().join("reasons.tsv")).unwrap();
+    assert!(!reas_after.contains(SHA_A) && reas_after.contains(SHA_B), "{reas_after}");
 
     let teach = json!({ "system": "nes", "sha1": SHA_A, "take": "boot1" });
     let tr = st.handle_request(&Request::post("/api/screens/teach", "127.0.0.1:8450", teach.to_string().into_bytes()));
@@ -319,7 +381,7 @@ fn overview_summary_scan_cost_cores_formulas_publish_diff() {
     let diff = parse_body(&st.handle_request(&Request::get("/api/publish/diff", "127.0.0.1:8450")));
     assert_eq!(diff["has_not_for_upload"], true);
     assert_eq!(diff["existing_takes"], 1);
-    assert_eq!(diff["new_takes"], 2);
+    assert_eq!(diff["new_takes"], 7);
     assert_ne!(SHA_A, SHA_B);
 }
 
@@ -363,18 +425,58 @@ fn job_runner_executes_and_streams_sse() {
     }
     assert!(ready, "serve binary did not become ready");
 
-    // Trigger a real scan job over HTTP.
-    let mut post = TcpStream::connect(addr).unwrap();
-    post.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-    let body = "{}";
-    let req = format!(
-        "POST /api/scan HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    post.write_all(req.as_bytes()).unwrap();
-    let mut post_resp = String::new();
-    post.read_to_string(&mut post_resp).unwrap();
+    // Verify security headers on HTTP responses and raw-socket parser rejects ambiguous headers and %2f traversal.
+    let send_raw = |raw: &str| -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    };
+    let health = send_raw(&format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+    assert!(health.contains("X-Frame-Options: DENY"), "{health}");
+    assert!(health.contains("Content-Security-Policy:"), "{health}");
+    let head_resp = send_raw(&format!("HEAD /api/health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+    assert!(head_resp.contains("200 OK"), "{head_resp}");
+    assert!(head_resp.ends_with("\r\n\r\n"), "{head_resp}");
+
+    let dup_cl = send_raw(&format!(
+        "POST /api/config HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Length: 2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n{{}}"
+    ));
+    assert!(dup_cl.starts_with("HTTP/1.1 400"), "{dup_cl}");
+    let dup_host = send_raw(&format!("GET /api/health HTTP/1.1\r\nHost: {addr}\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+    assert!(dup_host.starts_with("HTTP/1.1 400"), "{dup_host}");
+    let space_hdr = send_raw(&format!(
+        "POST /api/config HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Length : 2\r\nConnection: close\r\n\r\n{{}}"
+    ));
+    assert!(space_hdr.starts_with("HTTP/1.1 400"), "{space_hdr}");
+    let plus_cl = send_raw(&format!(
+        "POST /api/config HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Length: +2\r\nConnection: close\r\n\r\n{{}}"
+    ));
+    assert!(plus_cl.starts_with("HTTP/1.1 400"), "{plus_cl}");
+    let pct_trav = send_raw(&format!("GET /frames/nes/{SHA_A}/..%2fsecret.png HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+    assert!(pct_trav.starts_with("HTTP/1.1 404"), "{pct_trav}");
+
+    // Trigger a real scan job with Connection: close and assert it finishes with state == "done"
+    // (verifies PR_SET_PDEATHSIG does not kill jobs when the HTTP connection thread exits).
+    let post_resp = send_raw(&format!(
+        "POST /api/scan HTTP/1.1\r\nHost: {addr}\r\nX-Picture-Disc: 1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    ));
     assert!(post_resp.contains("200 OK"), "{post_resp}");
+    let mut job_done = false;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(100));
+        let jobs_resp = send_raw(&format!("GET /api/jobs HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"));
+        if let Some(body) = jobs_resp.split_once("\r\n\r\n").map(|x| x.1) {
+            if let Ok(v) = serde_json::from_str::<Value>(body) {
+                if v["jobs"].as_array().is_some_and(|a| a.iter().any(|j| j["kind"] == "scan" && j["state"] == "done")) {
+                    job_done = true;
+                    break;
+                }
+            }
+        }
+    }
 
     // Confirm /api/events sends SSE framing with initial jobs payload.
     let mut sse = TcpStream::connect(addr).unwrap();
@@ -383,7 +485,7 @@ fn job_runner_executes_and_streams_sse() {
     sse.write_all(sse_req.as_bytes()).unwrap();
     let mut reader = BufReader::new(sse);
     let mut saw_event = false;
-    for _ in 0..12 {
+    for _ in 0..15 {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
             break;
@@ -395,6 +497,7 @@ fn job_runner_executes_and_streams_sse() {
     }
     let _ = child.kill();
     let _ = child.wait();
+    assert!(job_done, "expected scan job to complete with state == done after Connection: close");
     assert!(saw_event, "expected SSE event: jobs frame");
 }
 

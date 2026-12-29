@@ -40,10 +40,14 @@ All flags also have environment variables:
 | `--masters DIR` | `PICTURE_DISC_MASTERS` | Optional `Deep-Cuts/masters` checkout for maintainer gates. |
 | `--fonts DIR` | `PICTURE_DISC_FONTS` | Optional folder of self-hosted woff2 fonts (allowlisted names). |
 | `--all-dumps` | | Show every captured dump separately instead of `--by-game`. |
+| `--open` | `PICTURE_DISC_OPEN=1` | Allow writable mode on non-loopback binds or with extra `--host` values. |
 | `--read-only` | | Refuse every non-GET/HEAD request with HTTP `405` and hide write controls. |
 
 Flags and environment variables override `<work>/studio.toml` and appear locked
-in the setup wizard.
+in the setup wizard. Core builds also honor `PICTURE_DISC_PATCHES` (defaults to
+`/opt/picture-disc/cores/patches` if present, then the repo's `cores/patches`)
+and `PICTURE_DISC_TESTS` (when absent or missing `roms/`, builds pass
+`--untuned`).
 
 ## Views
 
@@ -102,15 +106,22 @@ deployment does not expose `GET /api/captures` over HTTP, export
 
 ## Security model
 
+- **No built-in login.** Studio refuses to start in writable mode on a
+  non-loopback bind or with extra `--host` / `PICTURE_DISC_HOSTS` entries unless
+  `--open` (`PICTURE_DISC_OPEN=1`) is explicitly set. Use `--read-only` or an
+  authenticating reverse proxy on any shared network.
 - Every request must match an allowed `Host` header (default `:80`/`:443`
   normalized); mismatches return `403`.
 - In `--read-only` mode, every non-`GET`/`HEAD` request returns `405`.
 - Every mutating request requires `X-Picture-Disc: 1`, rejects cross-origin
   `Origin` headers, and rejects cross-site `Sec-Fetch-Site` headers (`403`).
-- Responses include `X-Content-Type-Options: nosniff` and
-  `Referrer-Policy: no-referrer`, with no wildcard CORS.
-- HTTP parser enforces a 32 KB header cap, 4 MiB body cap, and refuses
-  `Transfer-Encoding` with `411`.
+- Responses include `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and a strict
+  `Content-Security-Policy` (`frame-ancestors 'none'; script-src 'self'`), with
+  no wildcard CORS.
+- HTTP parser enforces a 32 KB header cap, 4 MiB body cap, rejects duplicate
+  `Content-Length`/`Host` headers, non-token header names, non-digit lengths,
+  and `Transfer-Encoding` (`411`).
 - Paths for single-dump captures are canonicalized inside `roms_dir` to block
   `..` and symlink escapes; frames only serve `[a-zA-Z0-9]+.png` under valid
   `<system>/<40-hex sha1>/`; fonts are restricted to a fixed filename allowlist.

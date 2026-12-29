@@ -3,6 +3,10 @@
 # Builds the Rust binary only. No ROMs, BIOS files, or libretro cores are
 # shipped in the image: mount your own read-only ROM library and writable
 # work/cores directories at runtime.
+#
+# Because the container binds 0.0.0.0:8450 and Studio has no built-in login,
+# pass either `--read-only` or `-e PICTURE_DISC_OPEN=1` (on a trusted LAN or
+# behind an authenticating reverse proxy) when starting the container.
 
 FROM rust:1.100.1-slim-trixie AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -43,8 +47,10 @@ USER pd
 WORKDIR /work
 
 ENV PICTURE_DISC_LISTEN=0.0.0.0:8450 \
+    PICTURE_DISC_HOSTS=localhost:8450,127.0.0.1:8450 \
     PICTURE_DISC_WORK=/work \
-    PICTURE_DISC_CORES=/cores
+    PICTURE_DISC_CORES=/cores \
+    PICTURE_DISC_PATCHES=/opt/picture-disc/cores/patches
 
 EXPOSE 8450
 
