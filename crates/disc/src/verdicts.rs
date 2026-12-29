@@ -298,6 +298,7 @@ pub fn builtin_screens(system: &str) -> Vec<(String, String)> {
     match system {
         "cdtv" => parse_screens(include_str!("screens/cdtv.tsv")),
         "neogeocd" => parse_screens(include_str!("screens/neogeocd.tsv")),
+        "msx" | "msx2" | "msx2p" | "msxtr" => parse_screens(include_str!("screens/msx.tsv")),
         _ => Vec::new(),
     }
 }

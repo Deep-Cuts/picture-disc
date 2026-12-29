@@ -545,7 +545,9 @@ signature is the frame shrunk to a 16 by 12 grid of mean colours, three bits
 a channel, hashed (estimate: coarse enough to ignore a blinking cursor,
 fine enough to tell screens apart; phase 4 checks it on the fixtures). When
 the owner marks a take `boot`, importing the mark offers to add its signature, and
-from then on the rule catches that screen on every dump.
+from then on the rule catches that screen on every dump. A machine's own screens
+that every work folder needs are in the binary instead (`crates/disc/src/screens/`):
+the MSX's sliding boot logo and BASIC banners, among others.
 
 **A take's id** is the first 16 hex digits of the sha256 of its width,
 height and RGB pixels. It doesn't depend on the PNG encoder, the recipe or

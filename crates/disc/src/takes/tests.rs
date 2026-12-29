@@ -373,6 +373,19 @@ fn judges_from_the_facts() {
     assert_eq!(judge(&with(title.clone(), json!({"words": ["PRESENTS"], "bars": 6})), "title", &[]), ["wrong"]);
 }
 
+/// The MSX2's boot logo was offered as a title and as gameplay (2026-12-29): it slides into
+/// place, so its frames are far apart from one another, and a game on the same blue isn't it.
+#[test]
+fn msx_boot_logo_frames_are_boot_screens() {
+    use serde_json::json;
+    let frames: Vec<&str> = include_str!("msx-boot.txt").lines().collect();
+    let [logo, sliding, game] = frames[..] else { panic!("three frames") };
+    let built = crate::verdicts::builtin_screens("msx2");
+    assert!(known_screen(&json!({"screen": logo}), &built).is_some());
+    assert!(known_screen(&json!({"screen": sliding}), &built).is_some());
+    assert!(known_screen(&json!({"screen": game}), &built).is_none());
+}
+
 #[test]
 fn known_screens() {
     use crate::pixels::screens_apart;
@@ -390,7 +403,7 @@ fn known_screens() {
     let loose = vec![(format!("{a}~5"), "clock".to_string())];
     assert_eq!(known_screen(&json!({"screen": b}), &loose), Some("clock"));
     // A built-in line that isn't a whole signature would match nothing and say nothing.
-    for system in ["cdtv", "neogeocd"] {
+    for system in ["cdtv", "neogeocd", "msx2"] {
         let built = crate::verdicts::builtin_screens(system);
         assert!(built.iter().all(|(sig, _)| sig.split('~').next().map(str::len) == Some(3 * 192)), "{system}");
     }
