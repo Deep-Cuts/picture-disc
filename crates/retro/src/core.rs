@@ -82,6 +82,12 @@ pub struct Setup {
     pub hardware: bool,
 }
 
+/// A pinned option of ours, not a core's: keys held from power-on, for an MSX disk that only
+/// boots with CTRL down. Cores pass over options they don't list.
+pub const BOOT_HOLD: &str = "picturedisc_boot_hold";
+/// How long they stay down: past the BIOS's boot, where the disk ROM reads them.
+const BOOT_HOLD_FRAMES: u64 = 600;
+
 static LOADED: AtomicBool = AtomicBool::new(false);
 
 /// One libretro core with one game loaded.
@@ -109,6 +115,7 @@ pub struct Core {
     second: bool,
     /// Whether the last frame run held anything.
     held: bool,
+    boot_hold: Option<String>,
     down: BTreeSet<u32>,
     last_buttons: BTreeSet<Control>,
     moved: (i16, i16),
@@ -241,6 +248,7 @@ impl Core {
             need_fullpath: info.need_fullpath,
             valid_extensions: text(info.valid_extensions),
             api,
+            boot_hold: setup.options.get(BOOT_HOLD).cloned(),
             pads: if setup.pads.is_empty() { vec![0] } else { setup.pads },
             wiring: setup.wiring,
             devices: setup.devices,
@@ -432,6 +440,9 @@ impl Core {
             if let Some(w) = self.wiring.get(b) {
                 names.extend(w.iter().map(String::as_str));
             }
+        }
+        if host().frames < BOOT_HOLD_FRAMES {
+            names.extend(self.boot_hold.as_deref());
         }
         let mut held = BTreeSet::new();
         for n in &names {

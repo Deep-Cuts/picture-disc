@@ -85,6 +85,23 @@ pub const STATE_CHECK: u64 = 60;
 /// What a report's `host` says.
 pub const HOST: &str = concat!("rust ", env!("CARGO_PKG_VERSION"));
 
+/// The key an MSX disk's name says to hold while it boots (TOSEC's "Hold Control During
+/// Boot": with the second drive off, the game has the memory it needs).
+fn boot_hold(system: &System, name: &str) -> Option<&'static str> {
+    if !system.id.starts_with("msx") {
+        return None;
+    }
+    let name = name.to_ascii_lowercase();
+    [("hold control during boot", "k:ctrl"), ("hold left shift during boot", "k:shift")]
+        .into_iter()
+        .find(|(said, _)| name.contains(said))
+        .map(|(_, key)| key)
+}
+
+fn only_holds_boot(s: &Script) -> bool {
+    s.options.contains_key(retro::BOOT_HOLD) && s.inputs.is_empty() && s.title.is_none() && s.snaps.is_none() && !s.beside
+}
+
 /// Frame number -> the buttons held on it.
 pub fn held(inputs: &[(u64, String, u64)]) -> BTreeMap<u64, BTreeSet<String>> {
     let mut down: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
@@ -511,6 +528,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     }
     for (k, v) in &boot_pins {
         pin(k, v);
+    }
+    if let Some(key) = boot_hold(system, &dump.name) {
+        pin(&retro::BOOT_HOLD.to_string(), &key.to_string());
     }
     if let Some(s) = &script {
         for (k, v) in &s.options {
@@ -1086,6 +1106,8 @@ pub fn picked(
         let pressed = held(script.map_or(&[][..], |s| &s.inputs));
         return crate::more::child(&mut session, job, &ran, pressed, ask, &screens);
     }
+    // A script that only holds a key through boot (a search's "ctrl-boot") has the rules play.
+    let script = script.filter(|s| !only_holds_boot(s));
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "dos"].contains(&system.id);
     let (result, lines, width, policy, inputs) = match (walker.as_mut(), script) {
@@ -1322,6 +1344,15 @@ pub fn state_repeats<M: pick::Machine>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_msx_name_says_which_key_boots_it() {
+        let hold = |id, name| super::boot_hold(crate::systems::get(id).expect("system"), name);
+        assert_eq!(hold("msx", "Enemy (EU - Hold Control During Boot).dsk"), Some("k:ctrl"));
+        assert_eq!(hold("msx2", "Game (NL - Hold Left Shift During Boot).rom"), Some("k:shift"));
+        assert_eq!(hold("msx", "Enemy (EU).dsk"), None);
+        assert_eq!(hold("zx", "Enemy (Hold Control During Boot).dsk"), None);
+    }
+
     use super::*;
     use crate::systems;
 

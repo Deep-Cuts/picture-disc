@@ -22,7 +22,7 @@ pub use crate::clock::got_slots;
 pub use crate::controls::{
     aim, control, moves, Control, BUTTONS, DEVICE_ANALOG, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_MOUSE, KEYS,
 };
-pub use crate::core::{AvInfo, Core, CoreError, Frame, Setup, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
+pub use crate::core::{AvInfo, Core, CoreError, Frame, Setup, BOOT_HOLD, PIXEL_0RGB1555, PIXEL_RGB565, PIXEL_XRGB8888};
 pub use crate::spill::{Spill, State};
 
 /// libretro's name for a pixel format, as reports give it.

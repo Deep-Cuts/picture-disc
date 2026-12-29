@@ -639,3 +639,11 @@ instead of 2.3.
 
 Capturing the Spectrum and the C64 again is the real cost. From the last run's pace the
 C64's 10,620 older dumps alone were put at about 3 hours on hoarfrost (7cd9ce5e).
+
+## MSX disks that only load with CTRL held (2026-12-29)
+
+With CTRL down at boot the BIOS leaves the second drive off, which frees memory. Without it such a
+disk stops at BASIC, at a syntax error or at "hold CTRL". A dump whose name says "Hold Control
+During Boot" (or Left Shift) has the key held for the first 600 frames (`run.rs`, `boot_hold`),
+pinned as `picturedisc_boot_hold` so its recipe replays. `search` tries the same as `ctrl-boot` on
+`.dsk` dumps whose names don't say it.
