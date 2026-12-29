@@ -55,9 +55,10 @@ fn from_sad(sad: &[u8]) -> Option<Vec<u8>> {
     Some(order.flat_map(|at| &body[at..at + track]).copied().collect())
 }
 
-/// An Extended CPC DSK of the SAM's 80 tracks, two sides, ten 512-byte sectors.
+/// An Extended CPC DSK of the SAM's two sides of ten 512-byte sectors. Its first 80 tracks are
+/// read: some are written with 82.
 fn from_edsk(dsk: &[u8]) -> Option<Vec<u8>> {
-    if (*dsk.get(0x30)?, *dsk.get(0x31)?) != (80, 2) {
+    if *dsk.get(0x30)? < 80 || *dsk.get(0x31)? != 2 {
         return None;
     }
     let mut out = vec![0; DISK];
@@ -188,6 +189,15 @@ mod tests {
         let raw = vec![7u8; DISK];
         assert_eq!(image(&raw), Some(raw.clone()));
         assert_eq!(image(&raw[..1000]), None);
+    }
+
+    /// CMS's Games Collection is an Extended CPC DSK of 82 tracks (2026-12-29).
+    #[test]
+    fn an_extended_dsk_of_more_than_80_tracks_is_read() {
+        let mut dsk = vec![0u8; 256];
+        dsk[..16].copy_from_slice(b"EXTENDED CPC DSK");
+        (dsk[0x30], dsk[0x31]) = (82, 2);
+        assert_eq!(image(&dsk), Some(vec![0; DISK]));
     }
 
     /// Navy Seals and its like have a program and no DOS, so BOOT said "53 No DOS" and 15 dumps
