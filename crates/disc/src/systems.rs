@@ -952,6 +952,7 @@ static ALL: [System; 69] = [
         confirm_button: "a",
         alt_buttons: &["b"],
         search_seconds: 900.0,
+        memory_mb: 2048,
         ..BASE
     },
     System {
