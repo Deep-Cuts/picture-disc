@@ -78,19 +78,34 @@ const ZX: &[Variant] = &[
     Variant { sides: true, ..way("sides") },
 ];
 
-/// MSX: the pad's ways, and the rules again with CTRL down through boot, for a disk that only
-/// loads with the second drive off (most say so in their name, run.rs's boot_hold, not all).
-const MSX: &[Variant] = &[way("mash"), way("start"), way("confirm"), CTRL_BOOT];
-const CTRL_BOOT: Variant = Variant { only: &["dsk"], ..set("ctrl-boot", &[(retro::BOOT_HOLD, "k:ctrl")]) };
+/// MSX: the pad's ways and the keys its text menus ask for; then CTRL down through boot, for a
+/// disk that only loads with the second drive off (most say so in their name, run.rs's
+/// boot_hold, not all), by the rules and by the keys.
+const MSX: &[Variant] = &[way("mash"), way("keys"), way("start"), way("confirm"), CTRL_BOOT, CTRL_KEYS];
+const HOLD_CTRL: &[(&str, &str)] = &[(retro::BOOT_HOLD, "k:ctrl")];
+const CTRL_BOOT: Variant = Variant { only: &["dsk"], ..set("ctrl-boot", HOLD_CTRL) };
+const CTRL_KEYS: Variant = Variant { only: &["dsk"], ..set("ctrl-keys", HOLD_CTRL) };
 
-/// An MSX1 disk has one more: many stop at "Disk BASIC" on that machine and start on an MSX2.
+/// An MSX1 disk has more: many stop at "Disk BASIC" on that machine and start on an MSX2, some
+/// only there with CTRL down too.
+const MSX2_CTRL: &[(&str, &str)] = &[("bluemsx_msxtype", "MSX2"), (retro::BOOT_HOLD, "k:ctrl")];
 const MSX1: &[Variant] = &[
     way("mash"),
+    way("keys"),
     way("start"),
     way("confirm"),
     CTRL_BOOT,
+    CTRL_KEYS,
     Variant { only: &["dsk"], ..set("msx2-machine", &[("bluemsx_msxtype", "MSX2")]) },
+    Variant { only: &["dsk"], ..set("msx2-ctrl", MSX2_CTRL) },
+    Variant { only: &["dsk"], ..set("msx2-keys", MSX2_CTRL) },
 ];
+
+/// The way of pressing through a variant runs, by its name's last word ("ctrl-keys"); none for
+/// one the rules play.
+fn way_of(name: &str) -> Option<&'static pick::Way> {
+    pick::way(name.rsplit('-').next().unwrap_or(name))
+}
 
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
 const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm")];
@@ -348,7 +363,7 @@ impl Search<'_> {
             let _ = std::fs::remove_dir_all(&out);
             // A way of pressing through looks only for play, and a menu over a moving background
             // passes for it: one way's pictures aren't enough, a second is asked for too.
-            let pad = pick::way(v.name).is_some();
+            let pad = way_of(v.name).is_some();
             if found.enough(have, !pad) && (!pad || found.variants.len() > 1) {
                 break;
             }
@@ -357,15 +372,16 @@ impl Search<'_> {
     }
 
     fn walk(&self, v: &Variant, rom: &Path, out: &Path) -> Result<Value, String> {
-        if let Some(way) = pick::way(v.name) {
-            return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, self.screens.as_deref()));
-        }
         let options: serde_json::Map<String, Value> = v.options.iter().map(|&(k, x)| (k.to_string(), x.into())).collect();
         let mut script = json!({"options": options});
         if let Some(c) = v.controls {
             script["controls"] = c.into();
         }
         let script = run::read_script(&script)?;
+        if let Some(way) = way_of(v.name) {
+            let pins = (!v.options.is_empty()).then_some(script);
+            return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, pins, self.screens.as_deref()));
+        }
         let seconds = if v.name == "slow-tape" { SLOW_TAPE } else { self.system.seconds };
         Ok(run::capture(
             &self.core,
@@ -615,6 +631,18 @@ mod tests {
             }
         }
         assert!(variants("dos").is_empty());
+    }
+
+    // MSX games stop at menus that only take keys: each variant named for them must press them.
+    #[test]
+    fn a_variant_named_for_keys_presses_them() {
+        for system in ["msx", "msx2"] {
+            let keyed: Vec<&str> =
+                variants(system).iter().filter(|v| way_of(v.name).is_some_and(|w| w.name == "keys")).map(|v| v.name).collect();
+            assert!(keyed.contains(&"keys") && keyed.contains(&"ctrl-keys"), "{system} {keyed:?}");
+        }
+        let presses = pick::presses(way_of("ctrl-keys").expect("way"), systems::get("msx").expect("system"), 600);
+        assert_eq!(presses[0].buttons, "k:1");
     }
 
     #[test]

@@ -20,6 +20,8 @@ pub enum Beat {
     Confirm,
     /// Another that accepts, where the pad has one (System.accept_button).
     Accept,
+    /// A key by name, for a computer whose menus ask for one.
+    Key(&'static str),
 }
 
 /// One rhythm of presses.
@@ -34,7 +36,7 @@ pub struct Way {
     pub seconds: f64,
 }
 
-pub const WAYS: [Way; 4] = [
+pub const WAYS: [Way; 5] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way { name: "mash", beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0 },
@@ -44,6 +46,18 @@ pub const WAYS: [Way; 4] = [
     Way { name: "start", beats: &[Beat::Start], apart: 90, seconds: 180.0 },
     // Where Start opens the options, or quits what A began.
     Way { name: "confirm", beats: &[Beat::Confirm], apart: 30, seconds: 180.0 },
+    // A computer's text menus: a numbered choice, a level, "press space", "instructions (Y/N)?".
+    Way { name: "keys", beats: &KEYS, apart: 60, seconds: 180.0 },
+];
+
+const KEYS: [Beat; 7] = [
+    Beat::Key("k:1"),
+    Beat::Key("k:0"),
+    Beat::Key("k:return"),
+    Beat::Key("k:space"),
+    Beat::Key("k:n"),
+    Beat::Key("k:return"),
+    Beat::Key("k:space"),
 ];
 
 /// The frame of the first press: the machine has started.
@@ -69,6 +83,7 @@ fn button(system: &System, beat: Beat) -> &'static str {
         Beat::Start => system.start_button,
         Beat::Confirm => system.confirm_button,
         Beat::Accept => system.accept_button.unwrap_or(system.confirm_button),
+        Beat::Key(key) => key,
     }
 }
 
@@ -202,8 +217,17 @@ impl Picked {
     }
 }
 
-/// A dump pressed through one way in a child process: its report, as a capture's.
-pub fn capture(core: &Path, rom: &Path, out: &Path, system: &'static System, way: &Way, screens: Option<&Path>) -> Value {
+/// A dump pressed through one way in a child process: its report, as a capture's. A `script` only
+/// pins core options (another machine, a key held through boot).
+pub fn capture(
+    core: &Path,
+    rom: &Path,
+    out: &Path,
+    system: &'static System,
+    way: &Way,
+    script: Option<crate::run::Script>,
+    screens: Option<&Path>,
+) -> Value {
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()));
     let (cpu_seconds, wall) = crate::run::limits(way.seconds + system.search_seconds);
     let job = crate::run::Job {
@@ -213,7 +237,7 @@ pub fn capture(core: &Path, rom: &Path, out: &Path, system: &'static System, way
         system: Some(system.id.into()),
         seconds: way.seconds,
         at: Vec::new(),
-        script: None,
+        script,
         memory_mb: system.memory_mb,
         cpu_seconds,
         programs: None,
@@ -245,7 +269,7 @@ mod tests {
     fn a_way_presses_no_direction_no_b_and_no_select() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in &WAYS {
+            for w in WAYS.iter().filter(|w| w.name != "keys") {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
                     assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);

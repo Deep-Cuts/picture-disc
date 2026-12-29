@@ -667,3 +667,14 @@ Most Intellivision games hold their title or a menu until the keypad answers (ho
 the course, then ENTER), and the pad rules never pressed a digit, so a game stopped there with
 no gameplay. L is now wired to the keypad's 1 (ENTER is R2 already), and a second line from power
 on presses through with both (`INTV_MASH`).
+
+## MSX: menus that want a key, and CTRL at boot (2026-12-29)
+
+Of 44 MSX and MSX2 dumps with no gameplay, looked at on screen, most stopped at
+one of three things. A text menu or prompt wanting a number, Space, Return or
+N, which no pad button types: the search now has a `keys` way (1, 0, Return,
+Space, N in turn). A disk that only starts with CTRL down ("RESET COMPUTER AND
+PUSH CTRL"): `ctrl-keys` presses the same keys with CTRL held through boot. An
+MSX1 disk that needs both CTRL and an MSX2 machine: `msx2-ctrl` and
+`msx2-keys`. The rest were user (save) disks with nothing on them, later disks
+of a set ("Insert game disk"), and programs that stop in a BASIC error.

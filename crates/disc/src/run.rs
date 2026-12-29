@@ -1080,7 +1080,8 @@ pub fn picked(
         return crate::more::child(&mut session, job, &ran, pressed, ask, &screens);
     }
     // A script that only holds a key through boot (a search's "ctrl-boot") has the rules play.
-    let script = script.filter(|s| !boot::only_holds_boot(s));
+    // So does one beside a way of pressing through, which only pins options.
+    let script = script.filter(|s| job.advance.is_none() && !boot::only_holds_boot(s));
     // A computer's dump may open on a crack intro (probe.rs).
     let first = !["c64", "dos"].contains(&system.id);
     let (result, lines, width, policy, inputs) = match (walker.as_mut(), script) {
