@@ -813,6 +813,45 @@ fn side_mark_at(s: &[char], i: usize) -> Option<(usize, u32)> {
     None
 }
 
+/// The disk an Amiga name ends on without saying "disk": "Bcrypt2", "Carthage01",
+/// "moonstone (3)", "Oscar 1of2", "BAT - 2-2", "Utopia-b". Where it starts and ends, and which.
+fn trailing_disk(stem: &[char]) -> Option<(usize, usize, u32)> {
+    let mut end = stem.len();
+    while end > 0 && images::py_space(stem[end - 1]) {
+        end -= 1;
+    }
+    let digit = |i: usize| stem.get(i).and_then(|c| c.to_digit(10));
+    let joiner = |i: usize| i > 0 && (images::py_space(stem[i - 1]) || stem[i - 1] == '-');
+    if end > 0 && stem[end - 1] == ')' {
+        let n = digit(end.checked_sub(2)?)?;
+        return (end >= 3 && stem[end - 3] == '(' && n > 0).then(|| (end - 3, stem.len(), n));
+    }
+    if end > 1 && joiner(end - 1) {
+        if let c @ 'a'..='d' = stem[end - 1].to_ascii_lowercase() {
+            return (stem[end - 2] == '-').then(|| (end - 2, stem.len(), c as u32 - 'a' as u32 + 1));
+        }
+    }
+    let last = digit(end.checked_sub(1)?)?;
+    let mut start = end - 1;
+    if start >= 2 && stem[start - 1].eq_ignore_ascii_case(&'f') && stem[start - 2].eq_ignore_ascii_case(&'o') {
+        // "1of2": the disk is the number before it.
+        start -= 3.min(start);
+        return digit(start).filter(|&n| n > 0 && n <= last).map(|n| (start, stem.len(), n));
+    }
+    if start >= 3 && stem[start - 1] == '-' && digit(start - 2).is_some_and(|n| n > 0 && n <= last) && joiner(start - 2) {
+        // "BAT - 2-2".
+        start -= 2;
+        return Some((start, stem.len(), digit(start)?));
+    }
+    if start > 0 && stem[start - 1] == '0' {
+        start -= 1;
+    } else if last == 0 || (start > 0 && digit(start - 1).is_some_and(|d| d > 3)) {
+        // A year or a version ("Kickoff 90", "f1 94"), not a disk.
+        return None;
+    }
+    (last > 0).then_some((start, stem.len(), last))
+}
+
 /// A file name's game and which of its disks or sides it is, from its mark: "(Side 2)", "(Disk 1
 /// of 2)", "(Side B)", "Side2", "-side2 ", "Side II". Words that only contain one (Darkside,
 /// Inside Out, Disk97a, a compilation's "Disk 847") aren't marks. "Street Rod (Side 2).d64" is
@@ -842,10 +881,12 @@ pub fn side_of(name: &str) -> Option<(String, u32)> {
             None => i += 1,
         }
     }
-    if marks.len() != 1 {
-        return None;
-    }
-    let (start, end, side) = marks[0];
+    let (start, end, side) = match marks[..] {
+        [one] => one,
+        // An Amiga's disks are mostly numbered with no word: "hrtchi-1", "Apidya2", "Zool (1)".
+        [] if ext.eq_ignore_ascii_case(".adf") || ext.eq_ignore_ascii_case(".adz") => trailing_disk(&stem)?,
+        _ => return None,
+    };
     let joined: String = stem[..start].iter().chain([' '].iter()).chain(stem[end..].iter()).collect::<String>().to_lowercase();
     let cleaned: String = joined.chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { ' ' }).collect();
     let title = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -923,6 +964,17 @@ mod tests {
             ("Altered Destiny_Disk1.adf", Some(("altered destiny", 1))),
             ("Some_Game_Disk3.ADZ", Some(("some game", 3))),
             ("Game_Disk_1.adf", Some(("game", 1))),
+            ("hrtchi-2.adf", Some(("hrtchi", 2))),
+            ("Apidya1.adf", Some(("apidya", 1))),
+            ("carthage02.adf", Some(("carthage", 2))),
+            ("moonstone (3).adz", Some(("moonstone", 3))),
+            ("Oscar_2of2.Adf", Some(("oscar", 2))),
+            ("BAT - 1-2.adf", Some(("bat", 1))),
+            ("ELVIR2-4.ADF", Some(("elvir2", 4))),
+            ("Utopia-b.adf", Some(("utopia", 2))),
+            ("Kickoff 90.adf", None),
+            ("Utopia.adf", None),
+            ("1.adf", None),
         ];
         for (name, want) in cases {
             assert_eq!(side_of(name), want.map(|(t, n)| (t.to_string(), n)), "{name}");
