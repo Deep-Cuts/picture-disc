@@ -25,13 +25,13 @@
 //!
 //! Takes marked `boot` add their screens to the known bad ones (screens/<system>.tsv).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::json::py_repr;
-use crate::takes;
+use crate::{batch, complete, exclude, gallery, publish, reasons, sheet, systems, takes};
 
 pub const KINDS: [&str; 2] = ["title", "snap"];
 pub const VERDICTS: [&str; 4] = ["ok", "best", "bad", "none"];
@@ -478,6 +478,259 @@ pub fn add_screens(work: &Path, found: &[(Verdict, String)]) -> std::io::Result<
     Ok(wrote)
 }
 
+/// Blend newer suggestion picks onto existing marks (shared by Studio review and `verdicts promote`).
+/// For each kind where `suggested` has an `ok`/`best` row newer than the latest `mine` day for a
+/// take not already in `mine`, replace `mine`'s non-`bad` rows for that kind with the suggested
+/// ones (keeping any `bad` rows from `mine`). Returns `None` when nothing is newer.
+pub fn blend_new_picks(mine: &[Verdict], suggested: &[Verdict]) -> Option<Vec<Verdict>> {
+    let newest = mine.iter().map(|v| v.day.as_str()).max()?;
+    let kinds: BTreeSet<&str> = suggested
+        .iter()
+        .filter(|s| matches!(s.verdict.as_str(), "ok" | "best") && s.day.as_str() > newest && !mine.iter().any(|v| v.take == s.take))
+        .map(|s| s.kind.as_str())
+        .collect();
+    if kinds.is_empty() {
+        return None;
+    }
+    let bad = |s: &Verdict| mine.iter().any(|v| v.kind == s.kind && v.take == s.take && v.verdict == "bad");
+    let mut out: Vec<Verdict> = mine.iter().filter(|v| v.verdict == "bad" || !kinds.contains(v.kind.as_str())).cloned().collect();
+    out.extend(suggested.iter().filter(|s| kinds.contains(s.kind.as_str()) && !bad(s)).cloned());
+    Some(out)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PromoteOpts {
+    pub systems: Vec<String>,
+    pub include_short: bool,
+    pub dry_run: bool,
+    pub day: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromoteReport {
+    pub promoted_ready: usize,
+    pub promoted_newer: usize,
+    pub closed_unmarked: usize,
+    pub promoted_blocked: usize,
+    pub promoted_short: usize,
+    pub skipped_short: usize,
+    pub skipped_settled: usize,
+    pub changed_dumps: usize,
+    pub total_verdicts: usize,
+}
+
+fn dedup_and_filter(lines: &[Verdict], valid_takes: &HashSet<&str>) -> Vec<Verdict> {
+    let mut out: Vec<Verdict> = Vec::with_capacity(lines.len());
+    let mut at: HashMap<(String, String, String, String), usize> = HashMap::with_capacity(lines.len());
+    for v in lines {
+        if v.take != "*" && !valid_takes.contains(v.take.as_str()) {
+            continue;
+        }
+        let key = v.key();
+        if let Some(&idx) = at.get(&key) {
+            let mut next = v.clone();
+            if out[idx].verdict == "bad" && next.verdict == "bad" {
+                if next.reason.is_empty() && !out[idx].reason.is_empty() {
+                    next.reason = out[idx].reason.clone();
+                }
+                if next.r#ref.is_empty() && !out[idx].r#ref.is_empty() {
+                    next.r#ref = out[idx].r#ref.clone();
+                }
+            }
+            out[idx] = next;
+        } else {
+            at.insert(key, out.len());
+            out.push(v.clone());
+        }
+    }
+    out
+}
+
+fn fill_unmarked_kept(r: &sheet::SlimReport, lines: &mut Vec<Verdict>, day: &str) {
+    let mut covered: HashSet<(String, String)> = lines.iter().map(|v| (v.kind.clone(), v.take.clone())).collect();
+    let none_kinds: HashSet<String> = lines.iter().filter(|v| v.take == "*" && v.verdict == "none").map(|v| v.kind.clone()).collect();
+    for t in r.takes.iter().chain(&r.contributed) {
+        let (Some(kind), Some(take)) = (t.kind.as_deref(), t.take.as_deref()) else { continue };
+        let hand = matches!(t.how.as_deref(), Some("by hand" | "search"));
+        if !hand && none_kinds.contains(kind) {
+            continue;
+        }
+        if covered.insert((kind.to_string(), take.to_string())) {
+            lines.push(Verdict {
+                system: r.system.clone(),
+                sha1: r.sha1.clone(),
+                kind: kind.to_string(),
+                take: take.to_string(),
+                verdict: "bad".to_string(),
+                reason: String::new(),
+                r#ref: String::new(),
+                day: day.to_string(),
+            });
+        }
+    }
+}
+
+fn max_day(lines: &[Verdict], fallback: &str) -> String {
+    lines.iter().map(|v| v.day.as_str()).filter(|d| !d.is_empty()).max().unwrap_or(fallback).to_string()
+}
+
+/// Promote ready, newer, closed, and reasoned suggestion picks into `<work>/verdicts.tsv`.
+pub fn promote(work: &Path, opts: &PromoteOpts) -> Result<PromoteReport, String> {
+    let fallback_day = if opts.day.is_empty() { publish::today() } else { opts.day.clone() };
+    let vpath = work.join("verdicts.tsv");
+    let spath = work.join("suggestions.tsv");
+    let old = if vpath.is_file() { read(&vpath)? } else { Vec::new() };
+    let sugg_all = if spath.is_file() { read(&spath)? } else { Vec::new() };
+    let complete_set = complete::set(work);
+    let reasons_map = reasons::by_game(work);
+    let excluded = exclude::set(work);
+
+    let mut mine_by: HashMap<(String, String), Vec<Verdict>> = HashMap::new();
+    for v in &old {
+        mine_by.entry((v.system.clone(), v.sha1.clone())).or_default().push(v.clone());
+    }
+    let mut sugg_by: HashMap<(String, String), Vec<Verdict>> = HashMap::new();
+    for v in sugg_all {
+        sugg_by.entry((v.system.clone(), v.sha1.clone())).or_default().push(v);
+    }
+
+    let filter: BTreeSet<&str> = opts.systems.iter().map(String::as_str).collect();
+    let mut sys_ids: Vec<String> = std::fs::read_dir(work.join("takes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter(|id| systems::get(id).is_some() && (filter.is_empty() || filter.contains(id.as_str())))
+        .collect();
+    sys_ids.sort();
+
+    let mut rep = PromoteReport { total_verdicts: old.len(), ..PromoteReport::default() };
+    let mut new_lines: Vec<Verdict> = Vec::new();
+    let mut changed_dumps: BTreeSet<(String, String)> = BTreeSet::new();
+
+    for sys in sys_ids {
+        let mut report_paths: Vec<(String, PathBuf)> = Vec::new();
+        if let Ok(shards) = std::fs::read_dir(work.join("takes").join(&sys)) {
+            for shard in shards.flatten() {
+                if !shard.path().is_dir() {
+                    continue;
+                }
+                if let Ok(files) = std::fs::read_dir(shard.path()) {
+                    for f in files.flatten() {
+                        let name = f.file_name();
+                        if let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) {
+                            if crate::verify::is_hex(stem, 40) {
+                                report_paths.push((stem.to_ascii_lowercase(), f.path()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        report_paths.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (sha1, _) in report_paths {
+            if excluded.contains(&sha1) {
+                continue;
+            }
+            let Some(merged_val) = crate::verify::merged(work, batch::read_report(work, &sys, &sha1).as_ref(), &sys, &sha1) else {
+                continue;
+            };
+            let Ok(r) = serde_json::from_value::<sheet::SlimReport>(merged_val) else { continue };
+            if !r.ok {
+                continue;
+            }
+            let key = (sys.clone(), sha1.clone());
+            let mine = mine_by.get(&key).map_or(&[][..], Vec::as_slice);
+            if !mine.is_empty() && gallery::all_marked(&r, mine) {
+                rep.skipped_settled += 1;
+                continue;
+            }
+            let valid_takes: HashSet<&str> =
+                r.takes.iter().chain(&r.rejects).chain(&r.contributed).filter_map(|t| t.take.as_deref()).collect();
+            let sg_raw = sugg_by.get(&key).map_or(&[][..], Vec::as_slice);
+            let sg = dedup_and_filter(sg_raw, &valid_takes);
+            let is_complete = complete_set.contains(&key);
+            let has_reason = reasons_map.contains_key(&key);
+
+            let is_ready =
+                |p: &gallery::Picks| (!p.need_title && !p.need_play) || (is_complete && !p.title.is_empty() && !p.play.is_empty());
+
+            if mine.is_empty() {
+                if sg.is_empty() {
+                    continue;
+                }
+                let mut cand = sg;
+                let p = gallery::picks(&r, &cand);
+                let ready = is_ready(&p);
+                if ready {
+                    let day = max_day(&cand, &fallback_day);
+                    fill_unmarked_kept(&r, &mut cand, &day);
+                    rep.promoted_ready += 1;
+                    changed_dumps.insert(key);
+                    new_lines.extend(cand);
+                } else if has_reason {
+                    let day = max_day(&cand, &fallback_day);
+                    fill_unmarked_kept(&r, &mut cand, &day);
+                    rep.promoted_blocked += 1;
+                    changed_dumps.insert(key);
+                    new_lines.extend(cand);
+                } else if opts.include_short {
+                    let day = max_day(&cand, &fallback_day);
+                    fill_unmarked_kept(&r, &mut cand, &day);
+                    rep.promoted_short += 1;
+                    changed_dumps.insert(key);
+                    new_lines.extend(cand);
+                } else {
+                    rep.skipped_short += 1;
+                }
+            } else if let Some(blended) = blend_new_picks(mine, &sg) {
+                let mut cand = dedup_and_filter(&blended, &valid_takes);
+                let p = gallery::picks(&r, &cand);
+                if is_ready(&p) || has_reason || opts.include_short {
+                    let day = max_day(&cand, &fallback_day);
+                    fill_unmarked_kept(&r, &mut cand, &day);
+                    rep.promoted_newer += 1;
+                    changed_dumps.insert(key);
+                    new_lines.extend(cand);
+                } else {
+                    rep.skipped_short += 1;
+                }
+            } else {
+                let has_title = mine.iter().any(|v| v.kind == "title" && matches!(v.verdict.as_str(), "ok" | "best"));
+                let has_snap = mine.iter().any(|v| v.kind == "snap" && matches!(v.verdict.as_str(), "ok" | "best"));
+                let has_none_or_more = mine.iter().any(|v| v.verdict == "none" || v.more());
+                let explicit_ready = has_title && has_snap && !has_none_or_more;
+                if explicit_ready || has_reason {
+                    let mut cand = mine.to_vec();
+                    let day = max_day(&cand, &fallback_day);
+                    fill_unmarked_kept(&r, &mut cand, &day);
+                    rep.closed_unmarked += 1;
+                    changed_dumps.insert(key);
+                    new_lines.extend(cand);
+                } else {
+                    rep.skipped_short += 1;
+                }
+            }
+        }
+    }
+
+    let problems = check(&new_lines, None);
+    if !problems.is_empty() {
+        return Err(format!("promote produced invalid verdicts: {}", problems.iter().take(10).cloned().collect::<Vec<_>>().join("; ")));
+    }
+    rep.changed_dumps = changed_dumps.len();
+    if !changed_dumps.is_empty() {
+        let merged = merge(&old, &new_lines, &changed_dumps);
+        rep.total_verdicts = merged.len();
+        if !opts.dry_run {
+            write(&vpath, &merged).map_err(|e| format!("{}: {e}", vpath.display()))?;
+        }
+    }
+    Ok(rep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +810,100 @@ mod tests {
         assert_eq!(text, format!("{SCREENS_HEADER}0123\tmarked boot on aaaaaaaaaaaa take 1, 2026-12-17\n4567\tmarked boot on aaaaaaaaaaaa take 1, 2026-12-17\n"));
         assert_eq!(screens(&dir, "nes")[1], ("4567".to_string(), "marked boot on aaaaaaaaaaaa take 1, 2026-12-17".to_string()));
         assert!(read_screens(Path::new("/nonexistent")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn promote_handles_ready_newer_closed_blocked_short_and_orphans() {
+        let dir = std::env::temp_dir().join(format!("pd-promote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write_rep = |sha: &str, takes: Vec<serde_json::Value>, rejects: Vec<serde_json::Value>| {
+            let p = dir.join("takes/nes").join(&sha[..2]);
+            std::fs::create_dir_all(&p).unwrap();
+            let rep = serde_json::json!({
+                "ok": true,
+                "system": "nes",
+                "sha1": sha,
+                "name": format!("{sha}.nes"),
+                "takes": takes,
+                "rejects": rejects,
+            });
+            std::fs::write(p.join(format!("{sha}.json")), rep.to_string()).unwrap();
+        };
+        let tk = |kind: &str, take: &str, rank: i64| serde_json::json!({ "kind": kind, "take": take, "rank": rank, "frame": rank * 10 });
+        let s_a = "1".repeat(40); // Case A: ready suggestions + unpicked kept + orphan
+        let s_b = "2".repeat(40); // Case B: newer suggestion blended onto older verdict preserving bad reason/ref
+        let s_c = "3".repeat(40); // Case C: already picked, one stray unmarked kept take
+        let s_d = "4".repeat(40); // Short with block reason -> blocked
+        let s_e = "5".repeat(40); // Short without block reason -> skipped unless include_short
+        write_rep(&s_a, vec![tk("title", "t1", 1), tk("snap", "p1", 1), tk("snap", "p2", 2)], vec![]);
+        write_rep(&s_b, vec![tk("title", "t1", 1), tk("snap", "old1", 1), tk("snap", "new1", 2), tk("snap", "bad1", 3)], vec![]);
+        write_rep(&s_c, vec![tk("title", "t1", 1), tk("snap", "p1", 1), tk("snap", "stray", 2)], vec![]);
+        write_rep(&s_d, vec![tk("title", "t1", 1)], vec![]);
+        write_rep(&s_e, vec![tk("title", "t1", 1)], vec![]);
+
+        let mk = |sha: &str, kind: &str, take: &str, verdict: &str, reason: &str, rf: &str, day: &str| Verdict {
+            system: "nes".into(),
+            sha1: sha.into(),
+            kind: kind.into(),
+            take: take.into(),
+            verdict: verdict.into(),
+            reason: reason.into(),
+            r#ref: rf.into(),
+            day: day.into(),
+        };
+        write(
+            &dir.join("verdicts.tsv"),
+            &[
+                mk(&s_b, "title", "t1", "best", "", "", "2026-12-20"),
+                mk(&s_b, "snap", "old1", "best", "", "custom", "2026-12-20"),
+                mk(&s_b, "snap", "bad1", "bad", "boot", "keepref", "2026-12-20"),
+                mk(&s_c, "title", "t1", "best", "", "", "2026-12-20"),
+                mk(&s_c, "snap", "p1", "best", "", "", "2026-12-20"),
+            ],
+        )
+        .unwrap();
+        write(
+            &dir.join("suggestions.tsv"),
+            &[
+                mk(&s_a, "title", "t1", "best", "", "", "2026-12-25"),
+                mk(&s_a, "snap", "p1", "best", "", "", "2026-12-25"),
+                mk(&s_a, "snap", "orphan", "ok", "", "@2", "2026-12-25"),
+                mk(&s_b, "snap", "new1", "best", "", "", "2026-12-28"),
+                mk(&s_b, "snap", "bad1", "ok", "", "@2", "2026-12-28"),
+                mk(&s_d, "title", "t1", "best", "", "", "2026-12-25"),
+                mk(&s_d, "snap", "*", "none", "", "", "2026-12-25"),
+                mk(&s_e, "title", "t1", "best", "", "", "2026-12-25"),
+                mk(&s_e, "snap", "*", "none", "", "", "2026-12-25"),
+            ],
+        )
+        .unwrap();
+        std::fs::write(dir.join("reasons.tsv"), format!("{}\nnes\t{s_d}\tbroken\tno play\t2026-12-25\n", reasons::HEADER)).unwrap();
+
+        let opts = PromoteOpts { day: "2026-12-29".into(), dry_run: true, ..PromoteOpts::default() };
+        let dry = promote(&dir, &opts).unwrap();
+        assert_eq!((dry.promoted_ready, dry.promoted_newer, dry.closed_unmarked, dry.promoted_blocked, dry.skipped_short), (1, 1, 1, 1, 1));
+        assert_eq!(read(&dir.join("verdicts.tsv")).unwrap().len(), 5, "dry-run must not write");
+
+        let live = promote(&dir, &PromoteOpts { day: "2026-12-29".into(), ..PromoteOpts::default() }).unwrap();
+        assert_eq!(live, dry);
+        let got = read(&dir.join("verdicts.tsv")).unwrap();
+        assert!(check(&got, None).is_empty());
+        assert!(missing_takes(&dir, &got).is_empty());
+        let find = |sha: &str, kind: &str, take: &str| got.iter().find(|v| v.sha1 == sha && v.kind == kind && v.take == take);
+        assert_eq!(find(&s_a, "snap", "p2").map(|v| v.verdict.as_str()), Some("bad"));
+        assert!(find(&s_a, "snap", "orphan").is_none());
+        assert_eq!(find(&s_b, "snap", "new1").map(|v| v.verdict.as_str()), Some("best"));
+        assert_eq!(
+            find(&s_b, "snap", "bad1").map(|v| (v.verdict.as_str(), v.reason.as_str(), v.r#ref.as_str())),
+            Some(("bad", "boot", "keepref"))
+        );
+        assert_eq!(find(&s_c, "snap", "stray").map(|v| v.verdict.as_str()), Some("bad"));
+        assert!(got.iter().all(|v| v.sha1 != s_e));
+
+        // Second run with include_short picks up only s_e.
+        let second = promote(&dir, &PromoteOpts { include_short: true, day: "2026-12-29".into(), ..PromoteOpts::default() }).unwrap();
+        assert_eq!((second.skipped_settled, second.promoted_short), (4, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

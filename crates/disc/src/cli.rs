@@ -7,9 +7,10 @@ use clap::{Parser, Subcommand};
 mod arcade;
 mod formulas;
 mod serve;
+mod verdicts_cmd;
 use serde_json::{json, Value};
 
-use crate::{batch, cores, dev, games, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verdicts, verify};
+use crate::{batch, cores, dev, games, library, lists, publish, purity, repeats, run, sheet, systems, takedowns, verify};
 
 #[derive(Parser)]
 #[command(name = "picture-disc", about = "Picture Disc: the suite's command line")]
@@ -39,7 +40,7 @@ enum Cmd {
     Review(serve::ReviewArgs),
     /// the verdict list: import a contact sheet's, check one, replay the rules over it
     #[command(subcommand)]
-    Verdicts(VerdictsCmd),
+    Verdicts(verdicts_cmd::VerdictsCmd),
     /// capture formulas: write them from the marks, or make their takes again
     #[command(subcommand)]
     Formulas(formulas::FormulasCmd),
@@ -202,35 +203,6 @@ struct SheetArgs {
     /// work folder (or PICTURE_DISC_WORK)
     #[arg(long)]
     work: Option<PathBuf>,
-}
-
-#[derive(Subcommand)]
-enum VerdictsCmd {
-    /// read the verdicts a contact sheet saved into the work folder
-    Import {
-        #[arg(value_name = "FILE")]
-        file: PathBuf,
-        /// add the screens of takes marked boot to screens/<system>.tsv, or don't (default: ask)
-        #[arg(long, value_parser = ["add", "skip"])]
-        screens: Option<String>,
-        /// work folder (or PICTURE_DISC_WORK)
-        #[arg(long)]
-        work: Option<PathBuf>,
-    },
-    /// check verdict lists: they parse, one line a take, a file's own system
-    Check {
-        #[arg(required = true, value_name = "FILE")]
-        files: Vec<PathBuf>,
-        /// also that every take named is in its dump's report, in the folder each list is in
-        #[arg(long)]
-        takes: bool,
-    },
-    /// run the rules again over every take with a verdict
-    Replay {
-        /// work folder (or PICTURE_DISC_WORK)
-        #[arg(long)]
-        work: Option<PathBuf>,
-    },
 }
 
 #[derive(clap::Args)]
@@ -571,7 +543,7 @@ struct CaptureArgs {
     share: bool,
 }
 
-fn system_names() -> clap::builder::PossibleValuesParser {
+pub(super) fn system_names() -> clap::builder::PossibleValuesParser {
     let mut ids: Vec<&str> = systems::systems().iter().map(|s| s.id).collect();
     ids.sort();
     clap::builder::PossibleValuesParser::new(ids)
@@ -1065,7 +1037,7 @@ pub fn commas(n: u64) -> String {
     out
 }
 
-fn plural(n: usize) -> &'static str {
+pub(super) fn plural(n: usize) -> &'static str {
     if n == 1 {
         ""
     } else {
@@ -1102,183 +1074,6 @@ fn cmd_sheet(a: SheetArgs) -> i32 {
         return 1;
     }
     println!("sheet: {} dump{} at {}", commas(n as u64), plural(n), as_uri(&sheet::resolve(&path)));
-    0
-}
-
-fn ask(question: &str) -> bool {
-    use std::io::Write;
-    print!("{question} [y/N] ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(0) | Err(_) => false,
-        Ok(_) => matches!(line.trim().to_lowercase().as_str(), "y" | "yes"),
-    }
-}
-
-fn cmd_verdicts_import(file: &Path, screens: Option<&str>, work: Option<&Path>) -> i32 {
-    use std::io::IsTerminal;
-    let work = work_folder(work);
-    let new = match verdicts::read(file) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("verdicts: {e}");
-            return 1;
-        }
-    };
-    let problems = verdicts::check(&new, None);
-    if !problems.is_empty() {
-        let mut lines = vec![format!("{} has lines that don't go together:", file.display())];
-        lines.extend(problems);
-        eprintln!("verdicts: {}", lines.join("\n  "));
-        return 1;
-    }
-    let path = work.join("verdicts.tsv");
-    let old = if path.is_file() {
-        match verdicts::read(&path) {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("verdicts: {e}");
-                return 1;
-            }
-        }
-    } else {
-        Vec::new()
-    };
-    let shown = verdicts::sheet_dumps(&std::fs::read_to_string(file).unwrap_or_default());
-    let merged = verdicts::merge(&old, &new, &shown);
-    let before: std::collections::HashMap<_, _> = old.iter().map(|v| (v.key(), v)).collect();
-    let changed = new.iter().filter(|v| before.get(&v.key()) != Some(v)).count();
-    let new_keys: std::collections::HashSet<_> = new.iter().map(|v| v.key()).collect();
-    let cleared = old.iter().filter(|v| shown.contains(&(v.system.clone(), v.sha1.clone())) && !new_keys.contains(&v.key())).count();
-    if let Err(e) = verdicts::write(&path, &merged) {
-        eprintln!("verdicts: {e}");
-        return 1;
-    }
-    let dumps = new.iter().map(|v| (&v.system, &v.sha1)).collect::<std::collections::HashSet<_>>().len();
-    let words = [("ok", "good"), ("best", "to keep"), ("bad", "bad"), ("none", "none fit")];
-    let counts: Vec<String> = words
-        .iter()
-        .filter_map(|(k, w)| {
-            let n = new.iter().filter(|v| v.verdict == *k).count();
-            (n > 0).then(|| format!("{n} {w}"))
-        })
-        .collect();
-    println!(
-        "verdicts: {} read for {} dump{} ({}); {} new or changed{}; {} has {}",
-        commas(new.len() as u64),
-        commas(dumps as u64),
-        plural(dumps),
-        counts.join(", "),
-        commas(changed as u64),
-        if cleared > 0 { format!(", {} cleared", commas(cleared as u64)) } else { String::new() },
-        path.display(),
-        commas(merged.len() as u64)
-    );
-    let (title, snap) = (verdicts::needing(&merged, "title").len(), verdicts::needing(&merged, "snap").len());
-    if title + snap > 0 {
-        println!("verdicts: still needed in all: gameplay for {}, a title for {}", commas(snap as u64), commas(title as u64));
-    }
-    let boots = verdicts::boot_screens(&work, &merged);
-    if !boots.is_empty() {
-        let names: std::collections::BTreeSet<&str> = boots.iter().map(|(v, _)| v.system.as_str()).collect();
-        let n = boots.len();
-        let found = format!(
-            "{n} take{} marked boot show {} screens/{}.tsv doesn't know",
-            plural(n),
-            if n == 1 { "a screen" } else { "screens" },
-            names.into_iter().collect::<Vec<_>>().join(".tsv, screens/")
-        );
-        let question = format!("{found}. Add {}, so captures turn it down from now on?", if n > 1 { "them" } else { "it" });
-        if screens == Some("add") || (screens.is_none() && std::io::stdin().is_terminal() && ask(&question)) {
-            match verdicts::add_screens(&work, &boots) {
-                Ok(files) => {
-                    for f in files {
-                        println!("verdicts: added to {}", f.display());
-                    }
-                }
-                Err(e) => {
-                    eprintln!("verdicts: {e}");
-                    return 1;
-                }
-            }
-        } else if screens.is_none() {
-            println!("verdicts: {found}; run again with --screens add to add them");
-        }
-    }
-    let r = verdicts::replay(&work, &merged);
-    println!(
-        "verdicts: the rules catch {} of {} bad takes and turn down {} of {} good ones",
-        r.caught.len(),
-        r.caught.len() + r.missed.len(),
-        r.wrong.len(),
-        r.wrong.len() + r.passed.len()
-    );
-    0
-}
-
-fn cmd_verdicts_check(files: &[PathBuf], takes: bool) -> i32 {
-    let mut failed = false;
-    for name in files {
-        let stem = name.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        let problems = match verdicts::read(name) {
-            Ok(lines) => {
-                let mut problems = verdicts::check(&lines, systems::get(&stem).map(|s| s.id));
-                if takes {
-                    let work = name.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-                    problems.extend(verdicts::missing_takes(work, &lines));
-                }
-                problems
-            }
-            Err(e) => vec![e],
-        };
-        for p in &problems {
-            eprintln!("{}: {p}", name.display());
-        }
-        failed |= !problems.is_empty();
-    }
-    i32::from(failed)
-}
-
-/// `verdicts replay`: the rules run again over the work folder's verdicts. Fails only
-/// on a list it can't read or whose lines don't go together.
-fn cmd_verdicts_replay(work: Option<&Path>) -> i32 {
-    let work = work_folder(work);
-    let path = work.join("verdicts.tsv");
-    if !path.is_file() {
-        println!("verdicts: none in {}, nothing to replay", work.display());
-        return 0;
-    }
-    let lines = match verdicts::read(&path) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("verdicts: {e}");
-            return 1;
-        }
-    };
-    let problems = verdicts::check(&lines, None);
-    if !problems.is_empty() {
-        for p in problems {
-            eprintln!("verdicts: {}: {p}", path.display());
-        }
-        return 1;
-    }
-    let r = verdicts::replay(&work, &lines);
-    let gone = if r.gone.is_empty() { String::new() } else { format!("; {} takes have no report", r.gone.len()) };
-    println!(
-        "verdicts: the rules catch {} of {} bad takes and turn down {} of {} good ones{gone}",
-        r.caught.len(),
-        r.caught.len() + r.missed.len(),
-        r.wrong.len(),
-        r.wrong.len() + r.passed.len()
-    );
-    for (v, reasons) in &r.wrong {
-        println!("  good, turned down ({}): {} {} {} {}", reasons.join("+"), v.system, v.sha1, v.kind, v.take);
-    }
-    for (v, _) in &r.missed {
-        let reason = if v.reason.is_empty() { "no reason" } else { &v.reason };
-        println!("  bad ({reason}), not caught: {} {} {} {}", v.system, v.sha1, v.kind, v.take);
-    }
     0
 }
 
@@ -1627,9 +1422,7 @@ pub fn main() -> i32 {
         Cmd::Sheet(a) => cmd_sheet(a),
         Cmd::Serve(a) => serve::cmd_serve(a),
         Cmd::Review(a) => serve::cmd_review(a),
-        Cmd::Verdicts(VerdictsCmd::Import { file, screens, work }) => cmd_verdicts_import(&file, screens.as_deref(), work.as_deref()),
-        Cmd::Verdicts(VerdictsCmd::Check { files, takes }) => cmd_verdicts_check(&files, takes),
-        Cmd::Verdicts(VerdictsCmd::Replay { work }) => cmd_verdicts_replay(work.as_deref()),
+        Cmd::Verdicts(c) => verdicts_cmd::run(c),
         Cmd::Publish(a) => cmd_publish(a),
         Cmd::Takedown(a) => cmd_takedown(a),
         Cmd::Formulas(c) => formulas::formulas(c),
