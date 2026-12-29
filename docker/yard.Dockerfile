@@ -198,8 +198,8 @@ FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends zlib1g liblzma5 ca-certificates libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0 libgl1 libgles2 \
  && rm -rf /var/lib/apt/lists/*
-# The cores' C++ library is that GCC's, newer than Debian's.
-COPY --from=cores /usr/local/lib64/libstdc++.so.6 /usr/local/lib64/libgcc_s.so.1 /usr/local/lib/
+# The cores' C++ library is that GCC's, newer than Debian's, and so is Flycast's OpenMP.
+COPY --from=cores /usr/local/lib64/libstdc++.so.6 /usr/local/lib64/libgcc_s.so.1 /usr/local/lib64/libgomp.so.1 /usr/local/lib/
 RUN ldconfig
 COPY --from=cores /cores /opt/picture-disc/cores
 # What a core reads beside itself (Dolphin's Sys), found as a BIOS folder is.
