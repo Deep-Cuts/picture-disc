@@ -18,6 +18,11 @@ Core: `dolphin` (libretro/dolphin, pinned in `cores/cores.toml`), GPL-2.0-or-lat
   and Mario Kart ran out and ended in SIGABRT; with 16, Dolphin's fastmem arena fits, takes
   nearly all of it, and the first save state fails (2026-12-28).
 
+- A take from the rules' walk, which saves and restores states as it goes, may not come out
+  again from its formula (Melee, Mario Kart, Mario Power Tennis, The Simpsons on PS2;
+  2026-12-28), and capturing again gives the same take that still doesn't. Name those frames
+  in a script instead: its straight run replays.
+
 ## Playing by hand
 
 Measured on the 23 dumps (2026-12-28):
