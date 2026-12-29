@@ -19,8 +19,7 @@ and saves, for marking by hand without the server.
 This serves the page on your own network until you stop it (Ctrl+C). Give it
 this machine's address on that network; without `--listen` only this machine
 can open it. Behind a proxy that gives it a name, add `--host` with that name,
-or the page refuses to open by it. On the home network it runs as the systemd
-user unit `picture-disc-review.service` at `audit.frosty.house`.
+or the page refuses to open by it.
 
 It is view only. Every request but a GET is refused (405), and it serves no
 endpoint that writes, so nothing reached through it changes `verdicts.tsv`,
