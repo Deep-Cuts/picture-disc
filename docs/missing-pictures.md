@@ -654,3 +654,10 @@ Many MSX games, the Spanish ones above all, open on "1 KEYBOARD, 2 JOYSTICK, 0 P
 rules had no way to type 0, so they filmed the menu. R now holds `k:0` and is one of the extra
 start buttons. Nuclear Bowls, Ram and Rescate Atlantida went from menus to play, the last two to
 four gameplay pictures.
+
+## Intellivision: titles that wait for the keypad
+
+Most Intellivision games hold their title or a menu until the keypad answers (how many players,
+the course, then ENTER), and the pad rules never pressed a digit, so a game stopped there with
+no gameplay. L is now wired to the keypad's 1 (ENTER is R2 already), and a second line from power
+on presses through with both (`INTV_MASH`).

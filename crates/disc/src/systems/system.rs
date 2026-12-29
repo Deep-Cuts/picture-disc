@@ -38,6 +38,11 @@ pub(super) const FDS_MASH: Mash = Mash {
     cycle: &["r", "l", "r", "start", "a", "start", "a", "right", "a", "a", "start", "a"],
 };
 
+/// The Intellivision's presses past a title: many wait for the keypad (1 player, then ENTER
+/// on R2) before play. L is wired to the keypad's 1.
+pub(super) const INTV_MASH: Mash =
+    Mash { from: 5.0, every: 1.5, hold: 10, until: 90.0, shot: 6.0, cycle: &["r2", "l", "r2", "b", "right", "l", "r2", "a"] };
+
 /// The Amiga's presses past crack intros, trainer menus and prompts (docs/amiga.md).
 pub(super) const AMIGA_MASH: Mash = Mash {
     from: 18.0,

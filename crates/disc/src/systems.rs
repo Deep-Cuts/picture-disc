@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 pub use names::*;
 pub use system::*;
-use system::{AMIGA_MASH, BASE, FDS_MASH};
+use system::{AMIGA_MASH, BASE, FDS_MASH, INTV_MASH};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -1033,7 +1033,9 @@ static ALL: [System; 69] = [
         // A/B/Y and Keypad Enter is R2.
         start_button: "b",
         confirm_button: "b",
-        alt_buttons: &["a", "r2", "y", "x"],
+        alt_buttons: &["a", "r2", "y", "x", "l"],
+        wiring: &[("l", &["k:1"])],
+        mash: Some(INTV_MASH),
         no_select: true,
         fullpath: true,
         bios: &[("exec.bin", &["exec.bin", "INTV_EROM.bin"]), ("grom.bin", &["grom.bin", "INTV_GROM.bin"])],
