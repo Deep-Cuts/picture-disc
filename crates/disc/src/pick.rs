@@ -378,6 +378,8 @@ pub struct Session<M: Machine> {
     /// Frames emulated so far by what they were for (`phase`): the report's `cpu.frames`.
     pub spent: BTreeMap<&'static str, u64>,
     phase: &'static str,
+    /// The dump is a text adventure (takes::parser_game).
+    pub parser: bool,
 }
 
 impl<M: Machine> Session<M> {
@@ -398,6 +400,7 @@ impl<M: Machine> Session<M> {
             sampler: Sampler::default(),
             spent: BTreeMap::new(),
             phase: "line",
+            parser: false,
         }
     }
 
@@ -1156,6 +1159,9 @@ impl<M: Machine> Session<M> {
         facts.insert("screen".into(), r.screen.clone().into());
         if self.system.id == "amiga" {
             facts.insert("computer".into(), true.into());
+        }
+        if self.parser {
+            facts.insert("parser".into(), true.into());
         }
         if r.machine {
             facts.insert("machine".into(), true.into());

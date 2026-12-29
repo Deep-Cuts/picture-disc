@@ -107,6 +107,13 @@ pub const LINES: f64 = 4.0;
 /// 8% on 3 rows, the tile games under 4%.
 pub const COMPUTER_LETTERS: f64 = 0.05;
 pub const COMPUTER_LINES: f64 = 3.0;
+/// Text adventures by dump SHA-1. A take of one has the `parser` fact, and its frames of play
+/// are never text: a page of words is what playing it looks like.
+pub const PARSER_GAMES: &str = include_str!("parser-games.tsv");
+
+pub fn parser_game(sha1: &str) -> bool {
+    PARSER_GAMES.lines().any(|l| l.split_once('\t').is_some_and(|(known, _)| known == sha1))
+}
 /// A known bad screen matches with up to this many of 192 cells different.
 pub const SCREEN_CELLS: usize = 4;
 /// A crack intro (04a34b6d): words only a cracker's screen says, or words it shares with a
@@ -554,7 +561,7 @@ pub fn num<F: Fields + ?Sized>(facts: &F, key: &str) -> Option<f64> {
 pub fn is_text<F: Fields + ?Sized>(facts: &F, kind: &str) -> bool {
     // Monochrome 1px vector strokes on black fill 4..=40 pixels of almost every 8x8 cell they
     // cross, reading as raster glyphs on gameplay and titles alike.
-    if truthy(facts.field("vector")) {
+    if truthy(facts.field("vector")) || (kind == "snap" && truthy(facts.field("parser"))) {
         return false;
     }
     // Play on a tiled board reads as glyphs: a frame of play is text only when it has words to

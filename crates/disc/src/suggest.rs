@@ -48,8 +48,10 @@ fn computer_text(item: &Value) -> bool {
     !is_by_hand(item) && takes::truthy(item["facts"].get("computer")) && takes::is_text(&item["facts"], "snap")
 }
 
-/// Give the takes and rejects of an Amiga report the `computer` fact a capture now records.
-fn mark_computer(report: &mut Value, system: &str) {
+/// Give the takes and rejects of an Amiga report the `computer` and `parser` facts a capture
+/// now records.
+fn mark_computer(report: &mut Value, system: &str, sha1: &str) {
+    let parser = takes::parser_game(sha1);
     if system != "amiga" {
         return;
     }
@@ -57,6 +59,9 @@ fn mark_computer(report: &mut Value, system: &str) {
         for item in report[key].as_array_mut().into_iter().flatten() {
             if let Some(facts) = item["facts"].as_object_mut() {
                 facts.insert("computer".into(), true.into());
+                if parser {
+                    facts.insert("parser".into(), true.into());
+                }
             }
         }
     }
@@ -345,7 +350,7 @@ pub fn suggest(opts: &Options, out: &mut dyn Write) -> i32 {
             .filter_map(|t| t["take"].as_str())
             .count()
             .min(opts.want);
-        mark_computer(&mut report, &opts.system);
+        mark_computer(&mut report, &opts.system, &sha1);
         drop_known_screens(&mut report, &screens);
         let lines = suggest_report(&report, &opts.system, &sha1, opts.want, !opts.raw, &opts.day);
         let snap_lines: Vec<&Verdict> = lines.iter().filter(|v| v.kind == "snap").collect();

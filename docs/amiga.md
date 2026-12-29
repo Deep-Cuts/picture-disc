@@ -110,5 +110,8 @@ adventures: no action game. `dev suggest` applies it to reports captured before.
 
 Still passing: intros in large, shaded or drawn letters, scrollers on a few rows, and logos,
 which are most of that list. Counting letter shapes at low resolution caught more of them but
-also turned down tile games (a cave, a maze, Qix), so it wasn't kept. A text adventure's
-screens are text too, so Infocom's games get no gameplay picture.
+also turned down tile games (a cave, a maze, Qix), so it wasn't kept.
+
+A text adventure's screens are text too, and a share of them can't tell it from a game stuck in
+a trainer menu, so they are named by dump in `crates/disc/src/parser-games.tsv` (Infocom's):
+their frames of play are never `text`. Add a dump there when a parser game loses its pictures.

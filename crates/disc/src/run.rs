@@ -1067,6 +1067,7 @@ pub fn picked(
     screens.extend(crate::verdicts::builtin_screens(system.id));
     let here = std::env::current_dir().map_err(Failure::io)?;
     let mut session = pick::Session::new(Timed { core, emu: 0.0 }, ran.av.fps, system, Some(pairs), retro::Spill::new(here));
+    session.parser = crate::takes::parser_game(ran.sha1);
     if let Some(frame) = job.title {
         let pressed = held(script.map_or(&[][..], |s| &s.inputs));
         return Ok(crate::intros::child(&mut session, pressed, frame, &screens)?);
