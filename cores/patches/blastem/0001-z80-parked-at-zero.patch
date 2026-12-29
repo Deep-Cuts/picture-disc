@@ -1,0 +1,15 @@
+diff --git a/genesis.c b/genesis.c
+index d844080..f13fc23 100644
+--- a/genesis.c
++++ b/genesis.c
+@@ -698,7 +698,9 @@ static m68k_context *sync_components(m68k_context * context, uint32_t address)
+ #ifndef NEW_Z80
+ 			if (z_context->native_pc && !z_context->reset) {
+ 				//advance Z80 core to the start of an instruction
+-				while (!z_context->pc)
++				//pc is also 0 for a Z80 parked at address 0, or off the bus, which would
++				//never leave this loop: no instruction takes anywhere near 256 steps
++				for (int steps = 0; !z_context->pc && steps < 256; steps++)
+ 				{
+ 					sync_z80(gen, z_context->current_cycle + MCLKS_PER_Z80);
+ 				}

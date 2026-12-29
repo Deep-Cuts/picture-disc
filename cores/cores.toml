@@ -263,6 +263,10 @@ licence = "GPL-3.0-only"
 licence_file = "COPYING"
 make = ["make", "-f", "Makefile.libretro"]
 output = "blastem_libretro.so"
+patches = [
+  { file = "blastem/0001-z80-parked-at-zero.patch", sha256 = "9693b824495f97aed0862dca6c33b3f030dbf56bb5f77c9570c1396b7f9813b9", changes_frames = false },
+]
+note = "0001 bounds the loop that steps the Z80 to an instruction boundary before a state is saved: a Z80 parked at address 0 (33 dumps) never left it, so no frame was returned."
 
 [mednafen_supafaust]
 systems = ["snes"]

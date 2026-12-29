@@ -85,6 +85,37 @@ fn ucity_frames_are_pythons() {
 
 /// A replay's guess at the seconds ran short on boards under 49 frames a second, and the frames
 /// past it were left out without a word.
+// A made-up Mega Drive ROM whose 68000 leaves the Z80 spinning at address 0. BlastEm steps the
+// Z80 until its pc isn't 0 before it saves a state, which never happened (33 dumps).
+#[test]
+fn a_z80_parked_at_address_0_still_captures() {
+    let words = |w: &[u16]| w.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+    let mut rom = vec![0u8; 0x8000];
+    rom[..8].copy_from_slice(&words(&[0x00ff, 0xfe00, 0x0000, 0x0200]));
+    rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    let code = [
+        words(&[0x33fc, 0x0100, 0x00a1, 0x1100]),         // ask for the Z80's bus
+        words(&[0x33fc, 0x0100, 0x00a1, 0x1200]),         // let the Z80 out of reset
+        words(&[0x0839, 0x0000, 0x00a1, 0x1100, 0x66f6]), // wait for the bus
+        words(&[0x13fc, 0x0018, 0x00a0, 0x0000]),         // JR
+        words(&[0x13fc, 0x00fe, 0x00a0, 0x0001]),         // -2: to itself
+        words(&[0x33fc, 0x0000, 0x00a1, 0x1200]),         // reset
+        words(&[0x4e71; 40]),
+        words(&[0x33fc, 0x0000, 0x00a1, 0x1100]), // give the bus back
+        words(&[0x33fc, 0x0100, 0x00a1, 0x1200]), // run
+        words(&[0x60fe]),
+    ]
+    .concat();
+    rom[0x200..0x200 + code.len()].copy_from_slice(&code);
+    let dir = Work(std::env::temp_dir().join(format!("pd-capture-test-{}-z80park", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let file = dir.0.join("z80park.md");
+    std::fs::write(&file, rom).unwrap();
+    // An absolute path is kept as it is by the helper's join.
+    let Some((_work, r)) = capture(file.to_str().unwrap(), "blastem", &["--at", "120", "--seconds", "5"]) else { return };
+    assert_eq!(r["ok"], true, "{r}");
+}
+
 #[test]
 fn a_frame_named_past_the_seconds_is_still_captured() {
     let Some((_work, r)) = capture("ucity/ucity.gbc", "gambatte", &["--at", "600", "--seconds", "5"]) else { return };

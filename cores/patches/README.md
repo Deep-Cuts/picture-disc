@@ -11,7 +11,7 @@ licence, not this repository's MIT licence: everything under `vice/` is
 GPL-2.0-or-later, as VICE is, under `fuse/` too, as Fuse is, and under
 `jgenesis/` GPL-3.0-only, as jgenesis is, and under
 `scummvm/` GPL-3.0-or-later, as ScummVM is, and under `sameboy/` MIT (Expat),
-as SameBoy is. Keeping them
+as SameBoy is, and under `blastem/` GPL-3.0-only, as BlastEm is. Keeping them
 here, in the open, is what lets a core built with them be handed on with its
 source.
 
