@@ -154,3 +154,11 @@ and 116 MB of memory at the peak: three times a Game Boy dump, as FCEUmm
 renders four times the pixels. rime's nes folder (956 files, 725 readable)
 comes to about 3.5 hours of CPU, about 20 minutes on twelve jobs.
 `scripts/library-run gb gbc nes` runs it ([batches.md](batches.md)).
+
+## Famicom Disk System: side B
+
+Many disks stop at "SET SIDE B" after the title. fceumm ejects and inserts the disk on R and
+changes the side on L, so the FDS rules have a `mash` line (`FDS_MASH`) that does eject, flip,
+insert between presses of Start and A, and plays on from there. On three games that had a title
+and no gameplay (Yuu Maze, Panic Space, Bio Miracle Bokutte Upa) it gave all four gameplay
+pictures (2026-12-29).

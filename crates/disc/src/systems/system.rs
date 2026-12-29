@@ -27,6 +27,17 @@ impl Mash {
     }
 }
 
+/// The Famicom Disk System's presses past "SET SIDE B": fceumm ejects and inserts on R and
+/// changes the side on L, between presses of what starts and plays a game.
+pub(super) const FDS_MASH: Mash = Mash {
+    from: 20.0,
+    every: 2.0,
+    hold: 8,
+    until: 150.0,
+    shot: 7.0,
+    cycle: &["r", "l", "r", "start", "a", "start", "a", "right", "a", "a", "start", "a"],
+};
+
 /// The Amiga's presses past crack intros, trainer menus and prompts (docs/amiga.md).
 pub(super) const AMIGA_MASH: Mash = Mash {
     from: 18.0,

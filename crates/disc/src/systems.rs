@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 pub use names::*;
 pub use system::*;
-use system::{AMIGA_MASH, BASE};
+use system::{AMIGA_MASH, BASE, FDS_MASH};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -858,6 +858,7 @@ static ALL: [System; 69] = [
         title_first: true,
         search: true,
         bios: &[("disksys.rom", &["disksys.rom", "FDS_disksys-twinfc.rom"])],
+        mash: Some(FDS_MASH),
         ..BASE
     },
     System {
