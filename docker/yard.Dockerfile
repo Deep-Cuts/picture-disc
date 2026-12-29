@@ -101,6 +101,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake nasm pkg-config libevdev-dev libgl-dev libegl-dev libudev-dev libxi-dev libxrandr-dev \
  && rm -rf /var/lib/apt/lists/*
 
+# Preloaded for Flycast, whose memory the container's small /dev/shm can't hold.
+FROM gcc:16.2.0-trixie AS shim
+COPY docker/flycast-shm.c /shim.c
+RUN gcc -O2 -Wall -Werror -shared -fPIC -o /flycast-shm.so /shim.c
+
 FROM heavy AS flycast
 ARG FLYCAST_COMMIT=b515623c6a88a10b76417891119cbe5c02faee23
 RUN git init -q /src \
@@ -207,8 +212,10 @@ COPY --from=dolphin /support/dolphin-emu /opt/picture-disc/bios/dolphin-emu
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY --from=cores /usr/local/bin/lithogen /usr/local/bin/lithogen
 COPY --from=extras /extras /opt/picture-disc/bios
+COPY --from=shim /flycast-shm.so /usr/local/lib/flycast-shm.so
 # The cores, and a work folder relative to the job's directory: run from the
 # repo's root, that is the `work` folder .yard.toml syncs back.
-ENV PICTURE_DISC_CORES=/opt/picture-disc/cores \
+ENV LD_PRELOAD=/usr/local/lib/flycast-shm.so \
+    PICTURE_DISC_CORES=/opt/picture-disc/cores \
     PICTURE_DISC_BIOS=/opt/picture-disc/bios \
     PICTURE_DISC_WORK=work
