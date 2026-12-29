@@ -27,7 +27,7 @@ fn test_excluded_systems_have_no_core() {
 #[test]
 fn test_ids_are_short_and_plain() {
     for id in systems::systems().iter().map(|s| s.id).chain(systems::EXCLUDED.iter().map(|(id, _)| *id)) {
-        assert!((2..=8).contains(&id.len()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{id}");
+        assert!((2..=10).contains(&id.len()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{id}");
     }
 }
 
@@ -46,8 +46,9 @@ fn test_each_extension_names_one_system() {
             let shared_pce = *e == ".pce" && s.id == "sgx";
             let shared_msx = matches!(s.id, "msx" | "msx2" | "msx2p" | "msxtr") && matches!(*e, ".rom" | ".dsk");
             let shared_md = (*e == ".md" && s.id == "pico") || (*e == ".sfc" && s.id == "bsx");
-            // The Sufami Turbo's carts are named as the SNES's, and the SAM's disks as others'.
-            let shared_named = matches!((s.id, *e), ("sufami", ".smc" | ".sfc") | ("samcoupe", ".dsk"));
+            // The Sufami Turbo's carts are named as the SNES's, the SAM's disks as others' and the
+            // Triforce's discs as the GameCube's.
+            let shared_named = matches!((s.id, *e), ("sufami", ".smc" | ".sfc") | ("samcoupe", ".dsk") | ("triforce", ".rvz"));
             assert!(
                 before.is_none() || *e == ".tap" || shared_disc || shared_bin || shared_pce || shared_msx || shared_md || shared_named,
                 "{e} in {before:?} and {}",

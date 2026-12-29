@@ -65,6 +65,19 @@ RUN git init -q /mame \
  && make -s -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoupe.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
 
+# MAME's Model 3 and Aleck 64 drivers (docs/boards.md): likewise a stage of its own.
+FROM gcc:16.2.0-trixie AS mame-boards
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+ARG MAME_COMMIT=cc989eb6a2682f4f49ed968cfe24176714c933bf
+RUN git init -q /mame \
+ && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
+ && git -C /mame checkout -q FETCH_HEAD \
+ && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
+ && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && make -s -f Makefile.libretro SOURCES=src/mame/sega/model3.cpp,src/mame/nintendo/aleck64.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
+ && if ldd -r mame_libretro.so | grep -m5 'undefined symbol'; then echo 'error: a source file is missing from SOURCES='; exit 1; fi \
+ && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
+
 # Files the SAM Coupe and ScummVM systems need that rime's BIOS folders lack: the SAM's ROM
 # from SimCoupe (MAME's rom31.z5 byte for byte) and ScummVM's engine data, both at pins.
 FROM gcc:16.2.0-trixie AS extras
@@ -165,7 +178,7 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /picture-disc /usr/local/bin/picture-disc
 COPY cores/patches /patches
 COPY tests/roms /tests/roms
-RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe --skip flycast --skip ppsspp --skip dolphin --skip pcsx2
+RUN picture-disc cores build --out /cores --jobs "$(nproc)" --patches /patches --tests /tests --skip mame --skip mame_samcoupe --skip mame_boards --skip flycast --skip ppsspp --skip dolphin --skip pcsx2
 COPY --from=flycast /built /built-flycast
 RUN picture-disc cores adopt flycast /built-flycast/flycast_libretro.so --licence /built-flycast/flycast.LICENSE --out /cores --patches /patches && rm -rf /built-flycast
 COPY --from=ppsspp /built /built-ppsspp
@@ -176,8 +189,10 @@ COPY --from=pcsx2 /built /built-pcsx2
 RUN picture-disc cores adopt pcsx2 /built-pcsx2/pcsx2_libretro.so --licence /built-pcsx2/pcsx2.LICENSE --out /cores --patches /patches && rm -rf /built-pcsx2
 COPY --from=mame /built /built
 COPY --from=mame-sam /built /built-sam
+COPY --from=mame-boards /built /built-boards
 RUN picture-disc cores adopt mame /built/mame_libretro.so --licence /built/COPYING --out /cores --patches /patches && rm -rf /built
 RUN picture-disc cores adopt mame_samcoupe /built-sam/mame_libretro.so --licence /built-sam/COPYING --out /cores --patches /patches && rm -rf /built-sam
+RUN picture-disc cores adopt mame_boards /built-boards/mame_libretro.so --licence /built-boards/COPYING --out /cores --patches /patches && rm -rf /built-boards
 
 FROM debian:trixie-slim
 RUN apt-get update \

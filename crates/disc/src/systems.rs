@@ -6,6 +6,7 @@
 //! first value a core lists for an option is its default; a pinned value overrides it, and both
 //! end up in the recipe.
 
+mod boards;
 mod names;
 mod system;
 
@@ -41,7 +42,53 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("l", &["k:1"]),
 ];
 
-static ALL: [System; 61] = [
+const ARCADE: System = System {
+    id: "arcade",
+    name: "Arcade",
+    core: "mame",
+    // Sets rebuilt for the pinned MAME by `picture-disc arcade sets` (docs/arcade.md). No
+    // extension of its own: a .zip is a set only when the system is named.
+    whole_zip: true,
+    options: &[
+        ("mame_thread_mode", "disabled"),
+        ("mame_buttons_profiles", "disabled"),
+        ("mame_rotation_mode", "none"),
+        ("mame_boot_to_osd", "disabled"),
+        ("mame_boot_to_bios", "disabled"),
+        ("mame_read_config", "disabled"),
+        ("mame_write_config", "disabled"),
+        ("mame_mame_paths_enable", "disabled"),
+        ("mame_auto_save", "disabled"),
+        ("mame_softlists_enable", "disabled"),
+        ("mame_alternate_renderer", "disabled"),
+        ("mame_cheats_enable", "disabled"),
+    ],
+    lists: &[],
+    // A board tests its RAM and ROMs before the attract loop shows the title.
+    seconds: 90.0,
+    menus: true,
+    search: true,
+    // MAME maps RetroPad Select to the coin, B to button 1 and A to button 2.
+    start_button: "start",
+    confirm_button: "b",
+    alt_buttons: &["a"],
+    coin: "select",
+    no_select: true,
+    aspect: true,
+    fullpath: true,
+    // retro_serialize refuses until the machine has started.
+    boot_state: false,
+    // Only the CPU limit: a late 2D or early 3D board takes over 600 s of it on the desktop.
+    replayed: true,
+    search_seconds: 1800.0,
+    // A coin and Start reach play without much searching; a board that needs more is a hand's.
+    search_frames: 60_000,
+    // docs/arcade.md: some boards pass 8 GB.
+    memory_mb: 32768,
+    ..BASE
+};
+
+static ALL: [System; 69] = [
     System {
         // Each Game Boy looks in the other's list too: a cart made for both is listed once, and
         // a library may file it under either (rime's gbc folder holds Pokemon Yellow, a Game Boy
@@ -780,51 +827,7 @@ static ALL: [System; 61] = [
         memory_mb: 1536,
         ..BASE
     },
-    System {
-        id: "arcade",
-        name: "Arcade",
-        core: "mame",
-        // Sets rebuilt for the pinned MAME by `picture-disc arcade sets` (docs/arcade.md). No
-        // extension of its own: a .zip is a set only when the system is named.
-        whole_zip: true,
-        options: &[
-            ("mame_thread_mode", "disabled"),
-            ("mame_buttons_profiles", "disabled"),
-            ("mame_rotation_mode", "none"),
-            ("mame_boot_to_osd", "disabled"),
-            ("mame_boot_to_bios", "disabled"),
-            ("mame_read_config", "disabled"),
-            ("mame_write_config", "disabled"),
-            ("mame_mame_paths_enable", "disabled"),
-            ("mame_auto_save", "disabled"),
-            ("mame_softlists_enable", "disabled"),
-            ("mame_alternate_renderer", "disabled"),
-            ("mame_cheats_enable", "disabled"),
-        ],
-        lists: &[],
-        // A board tests its RAM and ROMs before the attract loop shows the title.
-        seconds: 90.0,
-        menus: true,
-        search: true,
-        // MAME maps RetroPad Select to the coin, B to button 1 and A to button 2.
-        start_button: "start",
-        confirm_button: "b",
-        alt_buttons: &["a"],
-        coin: "select",
-        no_select: true,
-        aspect: true,
-        fullpath: true,
-        // retro_serialize refuses until the machine has started.
-        boot_state: false,
-        // Only the CPU limit: a late 2D or early 3D board takes over 600 s of it on the desktop.
-        replayed: true,
-        search_seconds: 1800.0,
-        // A coin and Start reach play without much searching; a board that needs more is a hand's.
-        search_frames: 60_000,
-        // docs/arcade.md: some boards pass 8 GB.
-        memory_mb: 32768,
-        ..BASE
-    },
+    ARCADE,
     System {
         id: "sg1000",
         name: "SG-1000",
@@ -1673,6 +1676,14 @@ static ALL: [System; 61] = [
         clock: "2000-10-26",
         ..BASE
     },
+    boards::NAOMI,
+    boards::NAOMI2,
+    boards::ATOMISWAVE,
+    boards::SYSTEMSP,
+    boards::MODEL2,
+    boards::MODEL3,
+    boards::ALECK64,
+    boards::TRIFORCE,
 ];
 
 /// Every system, by id, in their order here.

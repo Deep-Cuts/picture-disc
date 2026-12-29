@@ -375,7 +375,7 @@ patches = [
 note = "A Rust emulator with no libretro core of its own: 0001 adds the 32X core (GPL-3.0, as jgenesis), 0002 adds Sega CD (.chd/.cue/.m3u) without altering 32X frames or version string. Needs cargo. Carries the 32X boot ROMs inside; Sega CD requires bios_CD_U.bin (and optionally bios_CD_E.bin / bios_CD_J.bin) via PICTURE_DISC_BIOS."
 
 [mame]
-systems = ["arcade"]
+systems = ["arcade", "model2"]
 repo = "https://github.com/libretro/mame"
 commit = "cc989eb6a2682f4f49ed968cfe24176714c933bf"
 committed = "2026-12-18"
@@ -591,8 +591,19 @@ make = ["sh", "-c", "make -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoup
 output = "mame_samcoupe_libretro.so"
 note = "MAME's SAM Coupe driver alone, the arcade core's source at the same pin (libretro-simcoupe is a stub). Requires samcoupe.zip holding rom31.z5 (SimCoupe's samcoupe.rom, byte for byte) via PICTURE_DISC_BIOS. The samcoupe system (docs/samcoupe.md)."
 
+[mame_boards]
+systems = ["model3", "aleck64"]
+repo = "https://github.com/libretro/mame"
+commit = "cc989eb6a2682f4f49ed968cfe24176714c933bf"
+committed = "2026-12-18"
+licence = "GPL-2.0-or-later"
+licence_file = "COPYING"
+make = ["sh", "-c", "make -f Makefile.libretro SOURCES=src/mame/sega/model3.cpp,src/mame/nintendo/aleck64.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\" && cp mame_libretro.so mame_boards_libretro.so", "make"]
+output = "mame_boards_libretro.so"
+note = "MAME's Model 3 and Aleck 64 drivers, the arcade core's source at the same pin, apart so that the arcade core stays as it is (docs/boards.md)."
+
 [flycast]
-systems = ["dc"]
+systems = ["dc", "naomi", "naomi2", "atomiswave", "systemsp"]
 repo = "https://github.com/flyinghead/flycast"
 commit = "b515623c6a88a10b76417891119cbe5c02faee23"
 committed = "2026-12-24"
@@ -601,7 +612,7 @@ licence_file = "LICENSE"
 configure = ["sh", "-c", "git submodule update --init --recursive --depth 1 && cmake -B build -DLIBRETRO=ON -DUSE_VULKAN=OFF -DCMAKE_BUILD_TYPE=Release"]
 make = ["cmake", "--build", "build"]
 output = "build/flycast_libretro.so"
-note = "Draws with OpenGL only: the host gives it llvmpipe with no window (crates/retro/src/gl.rs). Requires dc_boot.bin and dc_flash.bin via PICTURE_DISC_BIOS. The dc system (docs/dreamcast.md)."
+note = "Draws with OpenGL only: the host gives it llvmpipe with no window (crates/retro/src/gl.rs). Requires dc_boot.bin and dc_flash.bin via PICTURE_DISC_BIOS. The dc system (docs/dreamcast.md). Its arcade boards need naomi.zip, naomi2.zip, awbios.zip or segasp.zip (docs/boards.md)."
 
 [ppsspp]
 systems = ["psp"]
@@ -619,7 +630,7 @@ patches = [
 note = "Runs with its software renderer, so no GL. Reads its assets from the PPSSPP folder of a BIOS dir. The psp system (docs/psp.md)."
 
 [dolphin]
-systems = ["gc"]
+systems = ["gc", "triforce"]
 repo = "https://github.com/libretro/dolphin"
 commit = "d53ba41be239378f32b449d3afb28ce0bd1baf8b"
 committed = "2026-12-26"
