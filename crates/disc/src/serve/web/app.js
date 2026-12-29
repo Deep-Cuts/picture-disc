@@ -7,6 +7,7 @@ const PD = (window.PD = {
   systems: [],
   overview: null,
   sibling: null,
+  publishDiff: null,
   jobs: [],
   sse: null,
   viewers: {},
@@ -170,13 +171,37 @@ function updateRail() {
 
   if (ov) {
     const rev = document.getElementById("nav-review");
-    const needRev = (ov.totals.unchecked || 0) + (ov.totals.pending || 0);
-    rev.textContent = fmt(ov.totals.unchecked || 0);
-    rev.hidden = (ov.totals.unchecked || 0) === 0;
-    document.getElementById("corpus").textContent = `${ov.systems.length} systems | ${fmt(ov.totals.games)} games`;
+    const t = ov.totals || {};
+    const inWork = t.in_work != null ? t.in_work : (t.unchecked || 0) + (t.pending || 0);
+    rev.textContent = fmt(inWork);
+    rev.hidden = inWork === 0;
+    document.getElementById("corpus").textContent = `${ov.systems.length} systems | ${fmt(t.games)} games`;
     const setupLine = document.getElementById("setup-line");
     setupLine.hidden = PD.readOnly || Boolean(ov.setup_done);
-    rev.title = `${fmt(needRev)} games need review or more pictures`;
+    rev.title = `${fmt(inWork)} games in work (unchecked or needs play)`;
+  }
+
+  const np = document.getElementById("nav-publish");
+  const mastersCfg = Boolean(ov && ov.masters && ov.masters.configured);
+  if (mastersCfg) {
+    const t = ov.totals || {};
+    if ((t.unreleased || 0) > 0) {
+      np.textContent = `+${fmt(t.unreleased)}`;
+      np.title = `${fmt(t.unreleased)} finished games ready to publish to masters`;
+      np.hidden = false;
+    } else if ((t.staged || 0) > 0) {
+      np.textContent = `${fmt(t.staged)} staged`;
+      np.title = `${fmt(t.staged)} games staged in masters awaiting pressing`;
+      np.hidden = false;
+    } else {
+      np.hidden = true;
+    }
+  } else if (PD.publishDiff && PD.publishDiff.frames_out_configured && PD.publishDiff.new_takes > 0) {
+    np.textContent = `+${fmt(PD.publishDiff.new_takes)}`;
+    np.title = `${fmt(PD.publishDiff.new_takes)} new --own takes for Liner Notes`;
+    np.hidden = false;
+  } else {
+    np.hidden = true;
   }
 
   const sib = PD.sibling;
@@ -436,11 +461,8 @@ async function boot() {
     PD.siblingLoading = false;
   });
   api("/api/publish/diff").then((diff) => {
-    if (diff && diff.new_takes > 0) {
-      const np = document.getElementById("nav-publish");
-      np.textContent = `+${fmt(diff.new_takes)}`;
-      np.hidden = false;
-    }
+    PD.publishDiff = diff;
+    updateRail();
   }).catch(() => null);
   const initHead = parseHash().parts[0] || "";
   if (initHead !== "" && initHead !== "summary") {

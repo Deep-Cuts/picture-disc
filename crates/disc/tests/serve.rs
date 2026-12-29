@@ -686,3 +686,132 @@ fn all_frontend_js_parses_with_node_check() {
         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }
+
+#[test]
+fn masters_pressing_tags_drive_released_staged_unreleased_and_todo() {
+    let dir = TempDir::new("masters-rel");
+    let work = dir.path().join("work");
+    let roms = dir.path().join("roms");
+    let masters = dir.path().join("masters");
+    std::fs::create_dir_all(&roms).unwrap();
+    std::fs::create_dir_all(masters.join("frames")).unwrap();
+    std::fs::create_dir_all(masters.join("adult")).unwrap();
+    seed_work(&work, Some(&roms), None);
+
+    let sha_c = "3333333333333333333333333333333333333333"; // finished, staged (not in tag)
+    let sha_d = "4444444444444444444444444444444444444444"; // finished, unreleased
+    let sha_e = "5555555555555555555555555555555555555555"; // uncaptured (todo)
+    let sha_f = "6666666666666666666666666666666666666666"; // finished via adult list, released
+    for (sha, name) in [(sha_c, "Staged.nes"), (sha_d, "Unreleased.nes"), (sha_f, "AdultRel.nes")] {
+        let td = work.join("takes/nes").join(&sha[..2]);
+        std::fs::create_dir_all(&td).unwrap();
+        let rep = json!({
+            "ok": true, "system": "nes", "sha1": sha, "name": name,
+            "takes": [
+                { "kind": "title", "take": "t1", "frame": 10, "rank": 1 },
+                { "kind": "snap", "take": "p1", "frame": 20, "rank": 1 }
+            ],
+            "rejects": []
+        });
+        std::fs::write(td.join(format!("{sha}.json")), rep.to_string()).unwrap();
+    }
+    // Add SHA_B (captured, finished, released in tag) and uncaptured SHA_E in hashes.jsonl.
+    let td_b = work.join("takes/nes").join(&SHA_B[..2]);
+    std::fs::create_dir_all(&td_b).unwrap();
+    std::fs::write(
+        td_b.join(format!("{SHA_B}.json")),
+        json!({
+            "ok": true, "system": "nes", "sha1": SHA_B, "name": "Released.nes",
+            "takes": [
+                { "kind": "title", "take": "t1", "frame": 10, "rank": 1 },
+                { "kind": "snap", "take": "p1", "frame": 20, "rank": 1 }
+            ],
+            "rejects": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let extra_hash = json!({
+        "path": roms.join("Todo Game (USA).nes").display().to_string(),
+        "size": 4, "mtime": 1, "want": "nes", "sha1": sha_e, "system": "nes",
+        "headerless": null, "bytes": 4, "error": null, "programs": null, "keyed": 0
+    });
+    let prev_hashes = std::fs::read_to_string(work.join("hashes.jsonl")).unwrap();
+    std::fs::write(work.join("hashes.jsonl"), format!("{prev_hashes}{extra_hash}\n")).unwrap();
+
+    // Mark SHA_B, sha_c, sha_d, sha_f finished (SHA_A stays in_work/unchecked).
+    let mut vlines = vec!["# Picture Disc verdicts, format 1: system, sha1, kind, take, verdict, reason, ref, day".to_string()];
+    for sha in [SHA_B, sha_c, sha_d, sha_f] {
+        vlines.push(format!("nes\t{sha}\ttitle\tt1\tbest\t\t\t2026-12-28"));
+        vlines.push(format!("nes\t{sha}\tsnap\tp1\tbest\t\t\t2026-12-28"));
+    }
+    std::fs::write(work.join("verdicts.tsv"), vlines.join("\n") + "\n").unwrap();
+
+    // Valid fair-use README + initial masters commit tagged pressing/2027-01 with SHA_B (frames) and sha_f (adult).
+    std::fs::write(
+        masters.join("README.md"),
+        "# Masters\n\n## Fair use\nFor criticism, review, news reporting and teaching. No rights claimed. Not for commercial use. Takedown requests honoured.\n",
+    )
+    .unwrap();
+    let hdr = "# Picture Disc index, format 1: system, sha1, list, kind, rank, take, width, height, bytes, frame, recipe, by, day, sha256";
+    std::fs::write(
+        masters.join("frames/nes.tsv"),
+        format!("{hdr}\nnes\t{SHA_B}\tno-intro\ttitle\t1\tt1\t256\t240\t100\t10\tr1\towner\t2026-12-28\tabcd\n"),
+    )
+    .unwrap();
+    std::fs::write(masters.join("adult/nes.tsv"), format!("# Picture Disc adult, format 1: system, sha1, day\nnes\t{sha_f}\t2026-12-28\n"))
+        .unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&masters).args(args).output().unwrap();
+        assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["add", "."]);
+    git(&["commit", "-m", "initial"]);
+    git(&["tag", "-a", "pressing/2027-01", "-m", "Pressing 2027-01"]);
+
+    // Stage sha_c in frames/nes.tsv after the pressing tag.
+    let old_m = std::fs::read_to_string(masters.join("frames/nes.tsv")).unwrap();
+    std::fs::write(
+        masters.join("frames/nes.tsv"),
+        format!("{old_m}nes\t{sha_c}\tno-intro\ttitle\t1\tt1\t256\t240\t100\t10\tr1\towner\t2026-12-29\tef01\n"),
+    )
+    .unwrap();
+
+    let ov_cfg = Overrides { roms_dir: Some(roms), masters_dir: Some(masters), ..Overrides::default() };
+    let st = Studio::new(work, vec!["127.0.0.1:8450".into()], true, false, ov_cfg).unwrap();
+
+    let ov = parse_body(&st.handle_request(&Request::get("/api/overview", "127.0.0.1:8450")));
+    assert_eq!(ov["masters"]["configured"], true);
+    assert_eq!(ov["masters"]["latest_pressing"], "2027-01");
+    assert_eq!(ov["totals"]["games"], 5);
+    assert_eq!(ov["totals"]["todo"], 1);
+    assert_eq!(ov["totals"]["in_work"], 1);
+    assert_eq!(ov["totals"]["finished"], 4);
+    assert_eq!(ov["totals"]["released"], 2);
+    assert_eq!(ov["totals"]["staged"], 1);
+    assert_eq!(ov["totals"]["unreleased"], 1);
+
+    let rev_rel = parse_body(&st.handle_request(&Request::get("/api/review/nes?list=released", "127.0.0.1:8450")));
+    assert_eq!(rev_rel["counts"]["released"], 2);
+    assert_eq!(rev_rel["counts"]["staged"], 1);
+    assert_eq!(rev_rel["counts"]["unreleased"], 1);
+    assert_eq!(rev_rel["games"][0]["release_state"], "released");
+    assert_eq!(rev_rel["games"][0]["release_tag"], "2027-01");
+
+    let rev_stg = parse_body(&st.handle_request(&Request::get("/api/review/nes?list=staged", "127.0.0.1:8450")));
+    assert_eq!(rev_stg["total"], 1);
+    assert_eq!(rev_stg["games"][0]["sha1"], sha_c);
+
+    let rev_unr = parse_body(&st.handle_request(&Request::get("/api/review/nes?list=unreleased", "127.0.0.1:8450")));
+    assert_eq!(rev_unr["total"], 1);
+    assert_eq!(rev_unr["games"][0]["sha1"], sha_d);
+
+    let diff = parse_body(&st.handle_request(&Request::get("/api/publish/diff", "127.0.0.1:8450")));
+    assert_eq!(diff["masters"]["latest_pressing"], "2027-01");
+    assert_eq!(diff["masters"]["released_games"], 2);
+    assert_eq!(diff["masters"]["staged_games"], 3);
+    assert_eq!(diff["masters"]["unreleased_games"], 1);
+}

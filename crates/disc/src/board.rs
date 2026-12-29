@@ -73,6 +73,13 @@ pub struct Count {
     pub pending: u64,
     pub blocked: u64,
     pub unchecked: u64,
+    /// Unified 5-stage pipeline counts (todo + captured, where captured = in_work + blocked + finished,
+    /// and finished = unreleased + staged + released).
+    pub todo: u64,
+    pub in_work: u64,
+    pub released: u64,
+    pub staged: u64,
+    pub unreleased: u64,
     /// Pipeline breakdown of finished, unchecked, formulas, failures, and block reasons.
     pub full: u64,
     pub complete: u64,
@@ -170,6 +177,8 @@ pub fn count_slim(
             }
         }
     }
+    c.in_work = c.unchecked + c.pending;
+    c.unreleased = c.finished;
     c
 }
 
@@ -503,6 +512,8 @@ mod tests {
             pending: 3,
             blocked: 0,
             unchecked: 4,
+            in_work: 7,
+            unreleased: 1,
             partial: 1,
             raw: 4,
             ..Count::default()

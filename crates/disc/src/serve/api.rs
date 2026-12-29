@@ -133,7 +133,10 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
         }
         ("GET", ["api", "overview"]) | ("GET", ["api", "summary"]) => handle_overview(s),
         ("GET", ["api", "search"]) => handle_search(s, &params),
-        ("GET", ["api", "review", target]) => from_res(curate::review_list(&s.work, target, s.by_game, &s.cache, &params)),
+        ("GET", ["api", "review", target]) => {
+            let masters = s.masters_snapshot_cached();
+            from_res(curate::review_list(&s.work, target, s.by_game, &s.cache, Some(&masters), &params))
+        }
         ("GET", ["api", "review", system, sha1]) => from_res(curate::game_detail(&s.work, system, sha1)),
         ("POST", ["api", "verdicts"]) => handle_save_verdicts(s, req),
         ("POST", ["api", "flags"]) => handle_save_flags(s, req),
@@ -177,7 +180,9 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
         ("POST", ["api", "sibling", "pull"]) => handle_sibling_pull(s),
         ("GET", ["api", "publish", "diff"]) => {
             let eff = s.effective();
-            Response::json(200, &sibling::publish_diff(&s.work, eff.frames_out_dir.as_deref(), eff.masters_dir.as_deref(), &s.cache))
+            let masters = s.masters_snapshot_cached();
+            let unreleased = curate::unreleased_games_count(&s.work, s.by_game, &s.cache, &masters);
+            Response::json(200, &sibling::publish_diff(&s.work, eff.frames_out_dir.as_deref(), &masters, unreleased, &s.cache))
         }
         ("POST", ["api", "publish", "own"]) => handle_publish_own(s, req),
         ("POST", ["api", "publish", "repo"]) => handle_publish_repo(s, req),
@@ -298,12 +303,15 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
     }
     *s.config.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
     s.invalidate_sibling();
+    s.invalidate_masters();
     handle_get_config(s)
 }
 
 fn handle_overview(s: &Studio) -> Response {
     let eff = s.effective();
-    match curate::overview_json(&s.work, eff.board_file.as_deref(), s.by_game, &s.cache) {
+    let masters = s.masters_snapshot_cached();
+    let hashes_by_sys = s.hashes_by_sys_cached();
+    match curate::overview_json(&s.work, eff.board_file.as_deref(), s.by_game, &s.cache, Some(&masters), &hashes_by_sys) {
         Ok(mut v) => {
             v["replay_summary"] = s.cached_replay_summary().unwrap_or(Value::Null);
             v["read_only"] = json!(s.read_only);

@@ -592,7 +592,7 @@ pub fn contained_in(base: &Path, target: &Path) -> Result<PathBuf, String> {
     Ok(tgt_c)
 }
 
-fn report_sha1s_on_disk(work: &Path, system: &str) -> HashSet<String> {
+pub(crate) fn report_sha1s_on_disk(work: &Path, system: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     let root = work.join("takes").join(system);
     let Ok(shards) = std::fs::read_dir(root) else { return out };

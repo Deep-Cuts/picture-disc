@@ -14,10 +14,14 @@ use crate::cache::{self, ReviewCache};
 use crate::complete;
 use crate::exclude;
 use crate::gallery;
+use crate::games;
+use crate::library;
 use crate::publish;
 use crate::reasons;
 use crate::review;
 use crate::rotate;
+use crate::serve::jobs;
+use crate::serve::sibling::MastersSnapshot;
 use crate::sheet::{self, SlimReport, SlimTake};
 use crate::systems;
 use crate::takes;
@@ -36,13 +40,71 @@ fn valid_set_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+fn system_todo(
+    work: &Path,
+    sys_id: &str,
+    reports: &[SlimReport],
+    plays: Option<&[games::Play]>,
+    hashes_by_sys: &HashMap<String, Vec<(String, String)>>,
+    excluded: &BTreeSet<String>,
+) -> u64 {
+    let mut have_sha1s: HashSet<String> = reports.iter().map(|r| r.sha1.to_ascii_lowercase()).collect();
+    have_sha1s.extend(jobs::report_sha1s_on_disk(work, sys_id));
+    if let Some(plays) = plays {
+        let mut game_seen: HashSet<&str> = HashSet::new();
+        let mut game_done: HashSet<&str> = HashSet::new();
+        for p in plays.iter().filter(|p| p.known) {
+            if p.sha1s.iter().any(|h| excluded.contains(h)) {
+                continue;
+            }
+            game_seen.insert(p.game.as_str());
+            if p.sha1s.iter().any(|h| have_sha1s.contains(h)) {
+                game_done.insert(p.game.as_str());
+            }
+        }
+        return game_seen.difference(&game_done).count() as u64;
+    }
+    let Some(entries) = hashes_by_sys.get(sys_id) else {
+        return 0;
+    };
+    let later: HashSet<String> = if games::on_discs(sys_id) {
+        games::later_discs(entries.iter().filter(|(h, _)| !excluded.contains(h)).map(|(h, p)| {
+            let fname = Path::new(p).file_name().and_then(|x| x.to_str()).unwrap_or(p.as_str());
+            (h.clone(), games::disc_folder(p), fname)
+        }))
+        .into_iter()
+        .collect()
+    } else {
+        HashSet::new()
+    };
+    let mut todo = 0u64;
+    for (sha, path) in entries {
+        if excluded.contains(sha) || later.contains(sha) || have_sha1s.contains(sha) {
+            continue;
+        }
+        if library::side_of(path).is_some_and(|(_, side)| side > 1) {
+            continue;
+        }
+        todo += 1;
+    }
+    todo
+}
+
 /// Discovered systems in `<work>/takes/` merged with systems listed in `board.toml`.
-pub fn overview_json(work: &Path, board_file: Option<&Path>, by_game: bool, cache: &ReviewCache) -> Result<Value, String> {
+pub fn overview_json(
+    work: &Path,
+    board_file: Option<&Path>,
+    by_game: bool,
+    cache: &ReviewCache,
+    masters: Option<&MastersSnapshot>,
+    hashes_by_sys: &HashMap<String, Vec<(String, String)>>,
+) -> Result<Value, String> {
     let v = cache.verdicts(work)?;
     let s = cache.suggestions(work)?;
     let (_, adult_list) = cache.adult(work)?;
     let complete_set = complete::set(work);
     let reasons_map = reasons::by_game(work);
+    let excluded = exclude::set(work);
 
     // Optional board.toml metadata (stages, notes, review sets).
     let board_entries: Vec<board::Entry> = match board_file.filter(|p| p.is_file()) {
@@ -110,6 +172,23 @@ pub fn overview_json(work: &Path, board_file: Option<&Path>, by_game: bool, cach
         let mut c = board::count_slim(&picked, &v.by_sys, &s.by_sys, &complete_set, &reasons_map, &fmap);
         c.failed = failed.values().sum();
         c.failed_by = (*failed).clone();
+        c.todo = system_todo(work, sys_id, &reports, plays.as_deref().map(Vec::as_slice), hashes_by_sys, &excluded);
+        if let Some(ms) = masters.filter(|m| m.configured) {
+            c.released = 0;
+            c.staged = 0;
+            c.unreleased = 0;
+            for &(r, _) in &picked {
+                let key = (r.system.clone(), r.sha1.clone());
+                let mine = of_marks(&v.by_sys, r);
+                if gallery::status(r, mine, complete_set.contains(&key), reasons_map.contains_key(&key)) == gallery::Status::Finished {
+                    match ms.release_state(&r.system, &r.sha1) {
+                        "released" => c.released += 1,
+                        "staged" => c.staged += 1,
+                        _ => c.unreleased += 1,
+                    }
+                }
+            }
+        }
 
         let new_picks = count_new_picks(&picked, &v.by_sys, &s.by_sys);
         let scripts_count = count_dir_json(&work.join("scripts").join(sys_id));
@@ -120,6 +199,11 @@ pub fn overview_json(work: &Path, board_file: Option<&Path>, by_game: bool, cach
         totals.pending += c.pending;
         totals.blocked += c.blocked;
         totals.unchecked += c.unchecked;
+        totals.todo += c.todo;
+        totals.in_work += c.in_work;
+        totals.released += c.released;
+        totals.staged += c.staged;
+        totals.unreleased += c.unreleased;
         totals.full += c.full;
         totals.complete += c.complete;
         totals.partial += c.partial;
@@ -159,26 +243,32 @@ pub fn overview_json(work: &Path, board_file: Option<&Path>, by_game: bool, cach
     // Named review sets from board.toml and <work>/review/*.txt.
     let sets = review_sets(work, &board_entries)?;
 
-    // Later / unstarted systems declared only in board.toml.
-    let unstarted: Vec<Value> = board_entries
-        .iter()
-        .filter(|e| e.id.is_none())
-        .map(|e| json!({ "name": e.name, "stage": e.stage, "note": e.note, "files": e.files }))
+    // Later / unstarted systems declared in board.toml (including ids not registered in this binary yet).
+    let unstarted_entries: Vec<&board::Entry> =
+        board_entries.iter().filter(|e| e.set.is_none() && e.id.as_deref().is_none_or(|id| id != "all" && !known_system(id))).collect();
+    let unstarted_todo: u64 = unstarted_entries.iter().map(|e| e.files.unwrap_or(0)).sum();
+    totals.todo += unstarted_todo;
+    let unstarted: Vec<Value> = unstarted_entries
+        .into_iter()
+        .map(|e| json!({ "name": e.name, "id": e.id, "stage": e.stage, "note": e.note, "files": e.files }))
         .collect();
 
     let reason_labels: BTreeMap<&str, &str> = reasons::CODES.iter().copied().collect();
+    let masters_summary = masters.map_or_else(|| json!({ "configured": false }), MastersSnapshot::summary_json);
 
     Ok(json!({
         "systems": systems_out,
         "unstarted": unstarted,
+        "unstarted_todo": unstarted_todo,
         "sets": sets,
         "totals": totals,
         "adult": adult_list.len(),
         "formulas_total": formulas_total,
         "failed_total": failed_total,
         "scripts_total": scripts_total,
-        "excluded_builtin": exclude::set(work).len(),
+        "excluded_builtin": excluded.len(),
         "reason_labels": reason_labels,
+        "masters": masters_summary,
     }))
 }
 
@@ -198,24 +288,56 @@ fn count_dir_json(dir: &Path) -> u64 {
     std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count() as u64
 }
 
-fn blend_new_picks(mine: &[Verdict], suggested: &[Verdict]) -> Option<Vec<Verdict>> {
-    let newest = mine.iter().map(|v| v.day.as_str()).max()?;
-    let kinds: BTreeSet<&str> = suggested
-        .iter()
-        .filter(|s| matches!(s.verdict.as_str(), "ok" | "best") && s.day.as_str() > newest && !mine.iter().any(|v| v.take == s.take))
-        .map(|s| s.kind.as_str())
-        .collect();
-    if kinds.is_empty() {
-        return None;
+/// Count finished games not yet present in `masters` (released or staged), matching overview totals.
+pub fn unreleased_games_count(work: &Path, by_game: bool, cache: &ReviewCache, masters: &MastersSnapshot) -> u64 {
+    if !masters.configured {
+        return 0;
     }
-    let bad = |s: &Verdict| mine.iter().any(|v| v.kind == s.kind && v.take == s.take && v.verdict == "bad");
-    let mut out: Vec<Verdict> = mine.iter().filter(|v| v.verdict == "bad" || !kinds.contains(v.kind.as_str())).cloned().collect();
-    out.extend(suggested.iter().filter(|s| kinds.contains(s.kind.as_str()) && !bad(s)).cloned());
-    Some(out)
+    let Ok(v) = cache.verdicts(work) else { return 0 };
+    let complete_set = complete::set(work);
+    let reasons_map = reasons::by_game(work);
+    let mut n = 0u64;
+    let Ok(rd) = std::fs::read_dir(work.join("takes")) else { return 0 };
+    for entry in rd.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let Some(sys_id) = entry.file_name().to_str().map(String::from) else { continue };
+        if !known_system(&sys_id) {
+            continue;
+        }
+        let (reports, gen) = cache.reports(work, &sys_id);
+        let (games_stamp, plays) = if by_game {
+            cache.games(work, &sys_id).unwrap_or((cache::FileStamp::default(), None))
+        } else {
+            (cache::FileStamp::default(), None)
+        };
+        let vhash = v.sys_hash.get(&sys_id).copied().unwrap_or([0u8; 32]);
+        let marks = v.by_sys.get(&sys_id).map(Arc::as_ref);
+        let idx_opt = if by_game {
+            Some(cache.by_game_indices(&sys_id, &reports, gen, games_stamp, plays.as_deref().map(Vec::as_slice), vhash, marks))
+        } else {
+            None
+        };
+        let picked: Vec<&SlimReport> = match &idx_opt {
+            Some(idx) => idx.iter().map(|&(i, _)| &reports[i]).collect(),
+            None => reports.iter().collect(),
+        };
+        for r in picked {
+            let key = (r.system.clone(), r.sha1.clone());
+            let mine = of_marks(&v.by_sys, r);
+            if gallery::status(r, mine, complete_set.contains(&key), reasons_map.contains_key(&key)) == gallery::Status::Finished
+                && masters.release_state(&r.system, &r.sha1) == "none"
+            {
+                n += 1;
+            }
+        }
+    }
+    n
 }
 
 fn has_new_picks(r: &SlimReport, mine: &[Verdict], suggested: &[Verdict]) -> bool {
-    !mine.is_empty() && !gallery::all_marked(r, mine) && blend_new_picks(mine, suggested).is_some()
+    !mine.is_empty() && !gallery::all_marked(r, mine) && verdicts::blend_new_picks(mine, suggested).is_some()
 }
 
 fn count_new_picks(picked: &[(&SlimReport, Option<&str>)], marks: &sheet::MarksBySys, suggs: &sheet::MarksBySys) -> u64 {
@@ -326,6 +448,7 @@ pub fn review_list(
     target: &str,
     by_game: bool,
     cache: &ReviewCache,
+    masters: Option<&MastersSnapshot>,
     params: &HashMap<String, String>,
 ) -> Result<Value, (u16, String)> {
     let v = cache.verdicts(work).map_err(|e| (500, e))?;
@@ -450,7 +573,8 @@ pub fn review_list(
 
     // Precompute list counts across the whole pool.
     let mut counts = json!({
-        "unchecked": 0u64, "new": 0u64, "pending": 0u64, "blocked": 0u64, "finished": 0u64, "adult": 0u64, "all": 0u64
+        "unchecked": 0u64, "new": 0u64, "pending": 0u64, "blocked": 0u64, "finished": 0u64,
+        "unreleased": 0u64, "staged": 0u64, "released": 0u64, "adult": 0u64, "all": 0u64
     });
     let mut formulas_by_sys: HashMap<String, Arc<HashSet<String>>> = HashMap::new();
     for ls in &loaded {
@@ -458,7 +582,7 @@ pub fn review_list(
         formulas_by_sys.insert(ls.id.clone(), fs);
     }
 
-    let mut matched: Vec<(&SlimReport, Option<&str>, gallery::Status, bool)> = Vec::new();
+    let mut matched: Vec<(&SlimReport, Option<&str>, gallery::Status, bool, &'static str)> = Vec::new();
     for &(r, gname) in &pool {
         let key = (r.system.clone(), r.sha1.clone());
         let mine = of_marks(&v.by_sys, r);
@@ -468,6 +592,7 @@ pub fn review_list(
         let st = gallery::status(r, mine, is_complete, has_reason);
         let nw = has_new_picks(r, mine, sg);
         let is_adult = adult_set.contains(&key);
+        let rel = masters.filter(|m| m.configured).map_or("none", |m| m.release_state(&r.system, &r.sha1));
 
         let bump = |obj: &mut Value, k: &str| {
             obj[k] = json!(obj[k].as_u64().unwrap_or(0) + 1);
@@ -480,10 +605,20 @@ pub fn review_list(
             bump(&mut counts, "new");
         }
         match st {
-            gallery::Status::Finished => bump(&mut counts, "finished"),
+            gallery::Status::Finished => {
+                bump(&mut counts, "finished");
+                if rel == "none" {
+                    bump(&mut counts, "unreleased");
+                }
+            }
             gallery::Status::Pending => bump(&mut counts, "pending"),
             gallery::Status::Blocked => bump(&mut counts, "blocked"),
             gallery::Status::Unchecked => bump(&mut counts, "unchecked"),
+        }
+        if rel == "released" {
+            bump(&mut counts, "released");
+        } else if rel == "staged" {
+            bump(&mut counts, "staged");
         }
 
         let in_list = match list_filter {
@@ -492,6 +627,9 @@ pub fn review_list(
             "pending" => st == gallery::Status::Pending,
             "blocked" => st == gallery::Status::Blocked,
             "finished" => st == gallery::Status::Finished,
+            "unreleased" => st == gallery::Status::Finished && rel == "none",
+            "staged" => rel == "staged",
+            "released" => rel == "released",
             "adult" => is_adult,
             _ => true,
         };
@@ -504,20 +642,21 @@ pub fn review_list(
                 continue;
             }
         }
-        matched.push((r, gname, st, nw));
+        matched.push((r, gname, st, nw, rel));
     }
 
     let total_matched = matched.len();
     let slice = matched.into_iter().skip(offset).take(limit).collect::<Vec<_>>();
     let keys: BTreeSet<(String, String)> = slice.iter().map(|(r, ..)| (r.system.clone(), r.sha1.clone())).collect();
     let idents = sheet::identify_dumps(work, &keys);
+    let release_tag = masters.and_then(|m| m.latest_pressing.as_deref());
 
     let mut games_out = Vec::with_capacity(slice.len());
-    for (r, gname, st, nw) in slice {
+    for (r, gname, st, nw, rel) in slice {
         let key = (r.system.clone(), r.sha1.clone());
         let mine = of_marks(&v.by_sys, r);
         let sg = of_marks(&s.by_sys, r);
-        let blended = if mine.is_empty() { None } else { blend_new_picks(mine, sg).filter(|_| !gallery::all_marked(r, mine)) };
+        let blended = if mine.is_empty() { None } else { verdicts::blend_new_picks(mine, sg).filter(|_| !gallery::all_marked(r, mine)) };
         let shown: &[Verdict] = if mine.is_empty() { sg } else { blended.as_deref().unwrap_or(mine) };
         let picks = gallery::picks(r, shown);
         let shown_name = gname.unwrap_or(&r.name);
@@ -542,6 +681,8 @@ pub fn review_list(
             "matched_name": matched_name,
             "id_source": id_src,
             "status": st_str,
+            "release_state": rel,
+            "release_tag": release_tag,
             "new_picks": nw,
             "adult": adult_set.contains(&key),
             "rotate": rotate_map.get(&key).copied().unwrap_or(0),

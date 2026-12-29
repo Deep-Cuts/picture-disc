@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod play;
 pub mod sibling;
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::net::TcpListener;
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::cache::{self, ReviewCache};
+use crate::library;
 
 use self::config::{EffectiveConfig, Overrides, StudioConfig};
 use self::http::{Request, Response};
@@ -27,6 +29,10 @@ use self::play::PlayManager;
 
 const MAX_CONNECTIONS: usize = 128;
 const SIBLING_CACHE_TTL: Duration = Duration::from_secs(30);
+
+type MastersCache = Arc<Mutex<Option<(String, Arc<sibling::MastersSnapshot>)>>>;
+type HashesBySys = HashMap<String, Vec<(String, String)>>;
+type HashesCache = Arc<Mutex<Option<(cache::FileStamp, Arc<HashesBySys>)>>>;
 
 pub struct Studio {
     pub work: PathBuf,
@@ -41,6 +47,8 @@ pub struct Studio {
     pub play: Arc<PlayManager>,
     replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>>,
     sibling_cache: Arc<Mutex<Option<(std::time::Instant, String, Value)>>>,
+    masters_cache: MastersCache,
+    hashes_cache: HashesCache,
 }
 
 impl Studio {
@@ -48,11 +56,15 @@ impl Studio {
         let cfg = StudioConfig::load(&work)?;
         let replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>> = Arc::new(Mutex::new(None));
         let sibling_cache: Arc<Mutex<Option<(std::time::Instant, String, Value)>>> = Arc::new(Mutex::new(None));
+        let masters_cache: MastersCache = Arc::new(Mutex::new(None));
+        let hashes_cache: HashesCache = Arc::new(Mutex::new(None));
         let rc_clear = Arc::clone(&replay_cache);
         let sc_clear = Arc::clone(&sibling_cache);
+        let mc_clear = Arc::clone(&masters_cache);
         let jobs = Arc::new(JobManager::new(Some(Arc::new(move || {
             *rc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
             *sc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            *mc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }))));
         Ok(Studio {
             work,
@@ -67,6 +79,8 @@ impl Studio {
             play: Arc::new(PlayManager::default()),
             replay_cache,
             sibling_cache,
+            masters_cache,
+            hashes_cache,
         })
     }
 
@@ -117,6 +131,57 @@ impl Studio {
 
     pub fn invalidate_sibling(&self) {
         *self.sibling_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn invalidate_masters(&self) {
+        *self.masters_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn masters_snapshot_cached(&self) -> Arc<sibling::MastersSnapshot> {
+        let eff = self.effective();
+        let fp = sibling::masters_fingerprint(eff.masters_dir.as_deref());
+        {
+            let g = self.masters_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((k, v)) = g.as_ref() {
+                if *k == fp {
+                    return Arc::clone(v);
+                }
+            }
+        }
+        let snap = Arc::new(sibling::load_masters_snapshot(eff.masters_dir.as_deref()));
+        *self.masters_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((fp, Arc::clone(&snap)));
+        snap
+    }
+
+    pub fn hashes_by_sys_cached(&self) -> Arc<HashesBySys> {
+        let stamp = cache::FileStamp::of(&self.work.join("hashes.jsonl"));
+        {
+            let g = self.hashes_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((st, v)) = g.as_ref() {
+                if *st == stamp {
+                    return Arc::clone(v);
+                }
+            }
+        }
+        let mut by_sys: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+        if stamp.exists {
+            let hashes = library::Hashes::new(&self.work);
+            for e in hashes.files() {
+                if e.error.as_deref().is_some_and(|s| !s.is_empty()) {
+                    continue;
+                }
+                let Some(sys) = e.system.as_deref().filter(|s| !s.is_empty()) else { continue };
+                let Some(sha_raw) = e.sha1.as_deref().filter(|s| s.len() == 40) else { continue };
+                let sha = sha_raw.to_ascii_lowercase();
+                if seen.insert((sys.to_string(), sha.clone())) {
+                    by_sys.entry(sys.to_string()).or_default().push((sha, e.path.clone()));
+                }
+            }
+        }
+        let arc = Arc::new(by_sys);
+        *self.hashes_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, Arc::clone(&arc)));
+        arc
     }
 
     pub fn sibling_status_cached(&self) -> Value {

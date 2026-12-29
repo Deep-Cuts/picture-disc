@@ -254,6 +254,9 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (list === "pending") return g.status === "pending";
     if (list === "blocked") return g.status === "blocked";
     if (list === "finished") return g.status === "finished";
+    if (list === "unreleased") return g.status === "finished" && (!g.release_state || g.release_state === "none");
+    if (list === "staged") return g.release_state === "staged";
+    if (list === "released") return g.release_state === "released";
     if (list === "adult") return Boolean(g.adult);
     return true;
   }
@@ -264,11 +267,15 @@ PD.viewers.review = async function (main, targetArg, params) {
     else removedKeys.add(k);
   }
 
-  function applyCountDelta(prevStatus, nextStatus, prevNew, nextNew) {
+  function applyCountDelta(prevStatus, nextStatus, prevNew, nextNew, releaseState) {
     if (!data || !data.counts) return;
     if (prevStatus && prevStatus !== nextStatus) {
       data.counts[prevStatus] = Math.max(0, (data.counts[prevStatus] || 0) - 1);
       data.counts[nextStatus] = (data.counts[nextStatus] || 0) + 1;
+      if (!releaseState || releaseState === "none") {
+        if (prevStatus === "finished") data.counts.unreleased = Math.max(0, (data.counts.unreleased || 0) - 1);
+        if (nextStatus === "finished") data.counts.unreleased = (data.counts.unreleased || 0) + 1;
+      }
     }
     if (Boolean(prevNew) !== Boolean(nextNew)) {
       data.counts.new = Math.max(0, (data.counts.new || 0) + (nextNew ? 1 : -1));
@@ -289,7 +296,7 @@ PD.viewers.review = async function (main, targetArg, params) {
     if (res && typeof res.need_play === "boolean") g.need_play = res.need_play;
     if (res && typeof res.status === "string") g.status = res.status;
     if (res && typeof res.new_picks === "boolean") g.new_picks = res.new_picks;
-    applyCountDelta(prevStatus, g.status, prevNew, g.new_picks);
+    applyCountDelta(prevStatus, g.status, prevNew, g.new_picks, g.release_state);
     syncRemoved(g);
   }
 
@@ -454,9 +461,30 @@ PD.viewers.review = async function (main, targetArg, params) {
       h("option", { value: "adult", selected: target === "adult" }, "Adult-tagged"),
       ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === target }, `${s.name} (${s.id})`)),
     );
-    const listTabs = ["unchecked", "new", "pending", "blocked", "finished", "adult", "all"].map((k) =>
+    const mastersCfg = Boolean(PD.overview && PD.overview.masters && PD.overview.masters.configured);
+    const listKeys = ["unchecked", "pending", "blocked", "finished"];
+    if (mastersCfg || list === "unreleased" || list === "staged" || list === "released") {
+      listKeys.push("unreleased", "staged", "released");
+    }
+    if (((data.counts || {}).new || 0) > 0 || list === "new") {
+      listKeys.push("new");
+    }
+    listKeys.push("adult", "all");
+    const listLabels = {
+      unchecked: "In Work",
+      pending: "Needs Play",
+      blocked: "Blocked",
+      finished: "Finished",
+      unreleased: "Ready",
+      staged: "Staged",
+      released: "Released",
+      new: "New picks",
+      adult: "Adult",
+      all: "All",
+    };
+    const listTabs = listKeys.map((k) =>
       h("button", { type: "button", class: "tab" + (list === k ? " on" : ""), onclick: () => { list = k; idx = 0; offset = 0; load(false); } },
-        k === "new" ? "New picks" : k === "blocked" ? "With a reason" : k[0].toUpperCase() + k.slice(1),
+        listLabels[k] || k,
         h("b", null, fmt((data.counts || {})[k] || 0)))
     );
 
@@ -632,6 +660,8 @@ PD.viewers.review = async function (main, targetArg, params) {
       h("h2", { style: "font:600 21px var(--serif)" }, g.name),
       h("span", { class: "pill" }, g.system),
       h("span", { class: "pill " + (g.id_source === "unidentified" ? "bad" : g.id_source === "title-match" ? "warn" : "good") }, g.id_source),
+      g.release_state === "released" && h("span", { class: "pill teal" }, g.release_tag ? `RELEASED (${g.release_tag})` : "RELEASED"),
+      g.release_state === "staged" && h("span", { class: "pill teal" }, "STAGED"),
       g.new_picks && h("span", { class: "pill plum" }, "New picks"),
       g.adult && h("span", { class: "pill bad" }, "Adult"),
       g.complete && h("span", { class: "pill good" }, "Complete <4"),

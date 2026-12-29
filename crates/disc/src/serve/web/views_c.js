@@ -350,17 +350,64 @@ PD.viewers.publish = async function (main) {
   const [sib, diff] = await Promise.all([api("/api/sibling"), api("/api/publish/diff")]);
   if (!active()) return;
   PD.sibling = sib;
+  PD.publishDiff = diff;
   updateRail();
   const tdSys = h("input", { class: "text mono", placeholder: "system (e.g. nes)" });
   const tdGame = h("input", { class: "text", placeholder: "game title" });
   const tdRef = h("input", { class: "text mono", placeholder: "ref (#12)" });
   const mergeIn = h("input", { class: "text mono", placeholder: "Other work folders (comma-separated)" });
+  const m = diff.masters || {};
+  const mastersCard = h("div", { class: "card wf-fields", style: "margin-bottom:14px" },
+    h("div", { class: "row" },
+      h("h2", { style: "font:600 18px var(--serif)" }, "Maintainer / Masters & Pressings"),
+      m.configured && h("span", { class: "pill " + (m.fair_use_ok ? "good" : "bad") }, m.fair_use_ok ? "Fair-use OK" : "Gate failed"),
+      m.configured && m.latest_pressing && h("span", { class: "pill teal" }, `Pressing ${m.latest_pressing}`),
+    ),
+    m.configured && h("div", { class: "kpis", style: "margin-bottom:4px" },
+      h("div", { class: "kpi teal" }, h("div", { class: "lbl" }, "Latest Pressing"), h("div", { class: "val" }, m.latest_pressing || "none"), h("div", { class: "sub" }, m.latest_pressing ? `tag pressing/${m.latest_pressing}` : "no pressing/* tag yet")),
+      h("div", { class: "kpi teal" }, h("div", { class: "lbl" }, "Released Games"), h("div", { class: "val" }, fmt(m.released_games || 0)), h("div", { class: "sub" }, `${fmt(m.released_takes || 0)} takes`)),
+      h("div", { class: "kpi" }, h("div", { class: "lbl" }, "In Masters"), h("div", { class: "val" }, fmt(m.staged_games || 0)), h("div", { class: "sub" }, m.latest_pressing ? `${fmt(m.staged_takes || 0)} takes | ${fmt(Math.max(0, (m.staged_games || 0) - (m.released_games || 0)))} new since ${m.latest_pressing}` : `${fmt(m.staged_takes || 0)} takes`)),
+      h("div", { class: "kpi good" }, h("div", { class: "lbl" }, "Ready to Publish"), h("div", { class: "val" }, fmt(m.unreleased_games || 0)), h("div", { class: "sub" }, "finished, not in masters")),
+    ),
+    !m.configured && h("p", { class: "dim", style: "font-size:12.5px" }, "Configure masters_dir (--masters) to track pressing tags, staged games, and publish into Deep-Cuts/masters."),
+    h("div", { class: "row" }, ...Object.entries(diff.refused_by || {}).map(([k, n]) => h("span", { class: "pill" }, `${k}: ${fmt(n)}`))),
+    !PD.readOnly && m.configured && h("div", { class: "row" },
+      h("button", { type: "button", class: "btn small primary", onclick: async () => { try { await api("/api/publish/repo", { method: "POST", json: {} }); toast("Publish to masters started."); } catch (e) { toast(e.message, true); } } }, "Publish to Masters"),
+      h("button", { type: "button", class: "btn small", onclick: async () => { try { const r = await api("/api/takedown/check", { method: "POST", json: {} }); toast(r.ok ? `withdrawn.tsv OK (${r.count} lines)` : r.issues.join("; "), !r.ok); } catch (e) { toast(e.message, true); } } }, "Check Takedowns"),
+    ),
+    !PD.readOnly && h("div", { class: "wf-fields", style: "margin-top:6px" },
+      h("div", { class: "grid-3" }, tdSys, tdGame, tdRef),
+      h("button", {
+        type: "button", class: "btn small", onclick: async () => {
+          try {
+            const r = await api("/api/takedown/preview", { method: "POST", json: { system: tdSys.value, game: tdGame.value, ref: tdRef.value } });
+            if (!active()) return;
+            openModal("Takedown Lines Preview", h("pre", { class: "code" }, (r.lines || []).join("\n") || "No matching dumps."));
+          } catch (e) { toast(e.message, true); }
+        }
+      }, "Preview Takedown Lines"),
+    ),
+  );
+  const ownCard = h("div", { class: "card", style: "margin-bottom:14px" },
+    h("div", { class: "row", style: diff.frames_out_configured ? "margin-bottom:12px" : "" },
+      h("h2", { style: "font:600 18px var(--serif)" }, "Your Liner Notes (publish --own)"),
+      diff.frames_out_configured && h("span", { class: "pill warn" }, diff.has_not_for_upload ? "NOT-FOR-UPLOAD present" : "NOT-FOR-UPLOAD written on sync"),
+    ),
+    diff.frames_out_configured
+      ? h("div", { class: "kpis", style: "margin-bottom:0" },
+          h("div", { class: "kpi plum" }, h("div", { class: "lbl" }, "New Takes"), h("div", { class: "val" }, `+${fmt(diff.new_takes)}`), h("div", { class: "sub" }, `${fmt(diff.candidate_takes)} total local`)),
+          h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Removed"), h("div", { class: "val" }, fmt(diff.removed_takes)), h("div", { class: "sub" }, `${fmt(diff.existing_takes)} in index.tsv`)),
+          h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Rotations"), h("div", { class: "val" }, fmt(diff.rotations)), h("div", { class: "sub" }, "rotate.tsv")),
+          h("div", { class: "kpi warn" }, h("div", { class: "lbl" }, "Adult Flags"), h("div", { class: "val" }, fmt(diff.adult_flags)), h("div", { class: "sub" }, "adult.tsv")),
+        )
+      : h("p", { class: "dim", style: "font-size:12.5px;margin-top:6px" }, "Configure frames_out_dir (--frames-out) to push local unreviewed frames straight to your own Liner Notes instance."),
+  );
 
   mount(main,
     h("div", { class: "page-head" },
-      h("div", null, h("h1", null, "Publish & Liner Notes Bridge"), h("p", null, "Drop reviewed frames straight into your own Liner Notes, or publish to masters.")),
-      !PD.readOnly && h("button", {
-        type: "button", class: "btn primary", disabled: !diff.frames_out_configured, onclick: async () => {
+      h("div", null, h("h1", null, "Publish & Liner Notes Bridge"), h("p", null, "Stage reviewed frames into masters, track pressings, or sync straight to your own Liner Notes.")),
+      !PD.readOnly && diff.frames_out_configured && h("button", {
+        type: "button", class: "btn primary", onclick: async () => {
           try { await api("/api/publish/own", { method: "POST", json: {} }); toast("Syncing --own frames to Liner Notes."); location.hash = "#/capture"; } catch (e) { toast(e.message, true); }
         }
       }, "Sync to Liner Notes"),
@@ -382,56 +429,20 @@ PD.viewers.publish = async function (main) {
         h("span", { class: "mono faint", style: "font-size:11px" }, "DC-03 | Studio"),
       ),
     ),
-    h("div", { class: "card", style: "margin-bottom:14px" },
-      h("div", { class: "row", style: "margin-bottom:12px" },
-        h("h2", { style: "font:600 18px var(--serif)" }, "Your Liner Notes (publish --own)"),
-        h("span", { class: "pill warn" }, diff.has_not_for_upload ? "NOT-FOR-UPLOAD present" : "NOT-FOR-UPLOAD written on sync"),
-      ),
-      h("div", { class: "kpis", style: "margin-bottom:0" },
-        h("div", { class: "kpi plum" }, h("div", { class: "lbl" }, "New Takes"), h("div", { class: "val" }, `+${fmt(diff.new_takes)}`), h("div", { class: "sub" }, `${fmt(diff.candidate_takes)} total local`)),
-        h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Removed"), h("div", { class: "val" }, fmt(diff.removed_takes)), h("div", { class: "sub" }, `${fmt(diff.existing_takes)} in index.tsv`)),
-        h("div", { class: "kpi" }, h("div", { class: "lbl" }, "Rotations"), h("div", { class: "val" }, fmt(diff.rotations)), h("div", { class: "sub" }, "rotate.tsv")),
-        h("div", { class: "kpi warn" }, h("div", { class: "lbl" }, "Adult Flags"), h("div", { class: "val" }, fmt(diff.adult_flags)), h("div", { class: "sub" }, "adult.tsv")),
-      ),
-    ),
-    h("div", { class: "grid-2" },
-      h("div", { class: "card wf-fields" },
-        h("div", { class: "row" },
-          h("h2", { style: "font:600 17px var(--serif)" }, "Maintainer / Masters"),
-          diff.masters && diff.masters.configured && h("span", { class: "pill " + (diff.masters.fair_use_ok ? "good" : "bad") }, diff.masters.fair_use_ok ? "Fair-use OK" : "Gate failed"),
-        ),
-        h("div", { class: "row" }, ...Object.entries(diff.refused_by || {}).map(([k, n]) => h("span", { class: "pill" }, `${k}: ${fmt(n)}`))),
-        !PD.readOnly && diff.masters && diff.masters.configured && h("div", { class: "row" },
-          h("button", { type: "button", class: "btn small primary", onclick: async () => { try { await api("/api/publish/repo", { method: "POST", json: {} }); toast("Publish to masters started."); } catch (e) { toast(e.message, true); } } }, "Publish to Masters"),
-          h("button", { type: "button", class: "btn small", onclick: async () => { try { const r = await api("/api/takedown/check", { method: "POST", json: {} }); toast(r.ok ? `withdrawn.tsv OK (${r.count} lines)` : r.issues.join("; "), !r.ok); } catch (e) { toast(e.message, true); } } }, "Check Takedowns"),
-        ),
-        !PD.readOnly && h("div", { class: "wf-fields", style: "margin-top:6px" },
-          h("div", { class: "grid-3" }, tdSys, tdGame, tdRef),
-          h("button", {
-            type: "button", class: "btn small", onclick: async () => {
-              try {
-                const r = await api("/api/takedown/preview", { method: "POST", json: { system: tdSys.value, game: tdGame.value, ref: tdRef.value } });
-                if (!active()) return;
-                openModal("Takedown Lines Preview", h("pre", { class: "code" }, (r.lines || []).join("\n") || "No matching dumps."));
-              } catch (e) { toast(e.message, true); }
-            }
-          }, "Preview Takedown Lines"),
-        ),
-      ),
-      h("div", { class: "card wf-fields" },
-        h("h2", { style: "font:600 17px var(--serif)" }, "Merge Work Folders"),
-        h("p", { class: "dim", style: "font-size:12.5px" }, "Combine shard work folders from batch --share into this studio work folder."),
-        !PD.readOnly && mergeIn,
-        !PD.readOnly && h("button", {
-          type: "button", class: "btn small", onclick: async () => {
-            try {
-              await api("/api/merge", { method: "POST", json: { from: mergeIn.value.split(",").map((x) => x.trim()).filter(Boolean) } });
-              toast("Merge job started.");
-              location.hash = "#/capture";
-            } catch (e) { toast(e.message, true); }
-          }
-        }, "Run Merge"),
-      ),
+    m.configured ? [mastersCard, ownCard] : [ownCard, mastersCard],
+    h("div", { class: "card wf-fields" },
+      h("h2", { style: "font:600 17px var(--serif)" }, "Merge Work Folders"),
+      h("p", { class: "dim", style: "font-size:12.5px" }, "Combine shard work folders from batch --share into this studio work folder."),
+      !PD.readOnly && mergeIn,
+      !PD.readOnly && h("button", {
+        type: "button", class: "btn small", onclick: async () => {
+          try {
+            await api("/api/merge", { method: "POST", json: { from: mergeIn.value.split(",").map((x) => x.trim()).filter(Boolean) } });
+            toast("Merge job started.");
+            location.hash = "#/capture";
+          } catch (e) { toast(e.message, true); }
+        }
+      }, "Run Merge"),
     ),
   );
 };

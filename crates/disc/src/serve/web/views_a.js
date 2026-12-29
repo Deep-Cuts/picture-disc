@@ -18,11 +18,19 @@ PD.viewers.overview = async function (main) {
   updateRail();
 
   const t = ov.totals || {};
-  const pct = t.games > 0 ? ((t.finished / t.games) * 100).toFixed(1) : "0.0";
+  const masters = ov.masters || {};
+  const mastersCfg = Boolean(masters.configured);
+  const totalTodo = t.todo || 0;
+  const inWork = t.in_work != null ? t.in_work : (t.unchecked || 0) + (t.pending || 0);
+  const released = t.released || 0;
+  const staged = t.staged || 0;
+  const unreleased = t.unreleased != null ? t.unreleased : (t.finished || 0);
+  const finPct = t.games > 0 ? (((t.finished || 0) / t.games) * 100).toFixed(1) : "0.0";
 
   const calloutSlot = h("div");
-  const lnKpiVal = h("div", { class: "val" }, "-");
-  const lnKpiSub = h("div", { class: "sub" }, "checking sibling...");
+  const lnOwnNote = h("span");
+  const fourthVal = h("div", { class: "val" }, mastersCfg ? fmt(released) : "-", mastersCfg ? h("small", { style: "color:var(--teal)" }, masters.latest_pressing || "not yet") : null);
+  const fourthSub = h("div", { class: "sub" }, mastersCfg ? `${fmt(staged)} staged in masters | ${fmt(unreleased)} waiting` : "checking sibling...", lnOwnNote);
 
   const applySibling = (sib) => {
     if (!active()) return;
@@ -58,62 +66,102 @@ PD.viewers.overview = async function (main) {
     } else {
       mount(calloutSlot);
     }
-    lnKpiVal.textContent = sib && sib.frames_out && sib.frames_out.configured ? fmt(sib.frames_out.index_takes) : "-";
-    lnKpiSub.textContent = sib && sib.frames_out && sib.frames_out.configured
-      ? (sib.frames_out.has_not_for_upload ? "NOT-FOR-UPLOAD set" : "ready to sync")
-      : sib ? "configure frames_out_dir" : "checking sibling...";
+    const ownConfigured = Boolean(sib && sib.frames_out && sib.frames_out.configured);
+    if (mastersCfg) {
+      lnOwnNote.textContent = ownConfigured ? ` | LN --own: ${fmt(sib.frames_out.index_takes)}` : "";
+    } else {
+      fourthVal.textContent = ownConfigured ? fmt(sib.frames_out.index_takes) : "-";
+      fourthSub.textContent = ownConfigured
+        ? (sib.frames_out.has_not_for_upload ? "NOT-FOR-UPLOAD set" : "ready to sync")
+        : sib ? "configure masters_dir or frames_out_dir" : "checking sibling...";
+    }
   };
+
+  const workParts = [
+    t.raw > 0 ? `${fmt(t.raw)} raw` : "",
+    t.suggested > 0 ? `${fmt(t.suggested)} sugg` : "",
+    t.pending > 0 ? `${fmt(t.pending)} needs play` : "",
+    t.blocked > 0 ? `${fmt(t.blocked)} blocked` : "",
+  ].filter(Boolean);
 
   const kpis = h("div", { class: "kpis" },
     h("div", { class: "kpi plum" },
       h("div", { class: "lbl" }, "Captured"),
-      h("div", { class: "val" }, fmt(t.games)),
-      h("div", { class: "sub" }, `${fmt(ov.failed_total)} failed | ${fmt(ov.scripts_total)} scripts`),
+      h("div", { class: "val" }, fmt(t.games), totalTodo > 0 ? h("small", { style: "color:var(--faint)" }, `+${fmt(totalTodo)} todo`) : null),
+      h("div", { class: "sub" }, `${fmt(totalTodo)} todo | ${fmt(ov.failed_total)} failed | ${fmt(ov.scripts_total)} scripts`),
+    ),
+    h("div", { class: "kpi " + (inWork > 0 ? "warn" : "good") },
+      h("div", { class: "lbl" }, "In Work"),
+      h("div", { class: "val" }, fmt(inWork)),
+      h("div", { class: "sub" }, workParts.join(" | ") || "none remaining"),
     ),
     h("div", { class: "kpi good" },
       h("div", { class: "lbl" }, "Finished"),
-      h("div", { class: "val" }, fmt(t.finished), h("small", null, `${pct}%`)),
-      h("div", { class: "sub" }, `${fmt(t.unchecked)} unchecked | ${fmt(t.pending)} pending`),
+      h("div", { class: "val" }, fmt(t.finished), h("small", null, `${finPct}%`)),
+      h("div", { class: "sub" }, `${fmt(unreleased)} ready to publish | ${fmt(ov.formulas_total)} formulas | ${fmt(ov.adult)} adult`),
     ),
-    h("div", { class: "kpi amber" },
-      h("div", { class: "lbl" }, "Synced to LN"),
-      lnKpiVal,
-      lnKpiSub,
+    h("div", { class: "kpi " + (mastersCfg ? "teal" : "amber") },
+      h("div", { class: "lbl" }, mastersCfg ? "Released" : "Synced to LN"),
+      fourthVal,
+      fourthSub,
     ),
-    h("div", { class: "kpi teal" },
-      h("div", { class: "lbl" }, "Formulas"),
-      h("div", { class: "val" }, fmt(ov.formulas_total)),
-      h("div", { class: "sub" }, ov.replay_summary && ov.replay_summary.catch_rate != null ? `rules catch ${ov.replay_summary.catch_rate.toFixed(1)}%` : `${fmt(ov.adult)} adult tagged`),
-    ),
+  );
+
+  const legend = h("div", { class: "pipe-legend" },
+    h("span", null, h("i", { class: "r" }), "Released"),
+    h("span", null, h("i", { class: "s" }), "Staged"),
+    h("span", null, h("i", { class: "g" }), "Finished"),
+    h("span", null, h("i", { class: "p" }), "In Work"),
+    h("span", null, h("i", { class: "b" }), "Blocked"),
+    h("span", null, h("i"), "Todo"),
   );
 
   const cards = (ov.systems || []).map((s) => {
     const c = s.count;
-    const total = Math.max(c.games, 1);
-    const doneW = (c.finished / total) * 100;
-    const revW = (c.unchecked / total) * 100;
-    const pendW = ((c.pending + c.blocked) / total) * 100;
-    const donePct = c.games > 0 ? Math.round((c.finished / c.games) * 100) : 0;
+    const cInWork = c.in_work != null ? c.in_work : (c.unchecked || 0) + (c.pending || 0);
+    const cRel = c.released || 0;
+    const cStg = c.staged || 0;
+    const cUnrel = c.unreleased != null ? c.unreleased : (c.finished || 0);
+    const cTodo = c.todo || 0;
+    const denom = (c.games || 0) + cTodo;
+    const total = Math.max(denom, 1);
+    const relW = (cRel / total) * 100;
+    const stgW = (cStg / total) * 100;
+    const finW = (cUnrel / total) * 100;
+    const wrkW = (cInWork / total) * 100;
+    const blkW = ((c.blocked || 0) / total) * 100;
+    const donePct = denom > 0 ? Math.round(((c.finished || 0) / denom) * 100) : 0;
+    const metaLeft = cRel > 0
+      ? `${fmt(cRel)} released · ${fmt(c.finished)} / ${fmt(denom)} finished`
+      : cStg > 0
+        ? `${fmt(cStg)} staged · ${fmt(c.finished)} / ${fmt(denom)} finished`
+        : `${fmt(c.finished)} / ${fmt(denom)} finished`;
     return h("div", { class: "sys-card", style: `--stripe:${sysStripe(s.id)}` },
       h("div", { class: "sys-top" },
         h("b", null, s.name),
         h("span", null, `${s.core} (${s.id})`),
       ),
       h("div", { class: "sys-meta" },
-        h("span", null, `${fmt(c.finished)} / ${fmt(c.games)} finished`),
+        h("span", null, metaLeft),
         h("span", null, `${donePct}%`),
       ),
       h("div", { class: "seg-bar" },
-        h("i", { class: "g", style: `width:${doneW}%` }),
-        h("i", { class: "p", style: `width:${revW}%` }),
-        h("i", { class: "w", style: `width:${pendW}%` }),
+        h("i", { class: "r", style: `width:${relW}%` }),
+        h("i", { class: "s", style: `width:${stgW}%` }),
+        h("i", { class: "g", style: `width:${finW}%` }),
+        h("i", { class: "p", style: `width:${wrkW}%` }),
+        h("i", { class: "b", style: `width:${blkW}%` }),
       ),
       s.note ? h("p", { class: "sys-note" }, s.note) : null,
       h("div", { class: "sys-pills" },
-        h("a", { class: "pill plum", href: `#/review/${s.id}?list=unchecked` }, `Unchecked ${fmt(c.unchecked)}`),
+        cRel > 0 && h("a", { class: "pill teal", href: `#/review/${s.id}?list=released` }, `Released ${fmt(cRel)}`),
+        cStg > 0 && h("a", { class: "pill teal", href: `#/review/${s.id}?list=staged` }, `Staged ${fmt(cStg)}`),
+        mastersCfg && cUnrel > 0 && h("a", { class: "pill good", href: `#/review/${s.id}?list=unreleased` }, `Ready ${fmt(cUnrel)}`),
+        c.unchecked > 0 && h("a", { class: "pill plum", href: `#/review/${s.id}?list=unchecked` }, `In Work ${fmt(c.unchecked)}`),
         s.new_picks > 0 && h("a", { class: "pill plum", href: `#/review/${s.id}?list=new` }, `New ${fmt(s.new_picks)}`),
-        c.pending > 0 && h("a", { class: "pill warn", href: `#/review/${s.id}?list=pending` }, `Pending ${fmt(c.pending)}`),
+        c.pending > 0 && h("a", { class: "pill warn", href: `#/review/${s.id}?list=pending` }, `Needs Play ${fmt(c.pending)}`),
         c.blocked > 0 && h("a", { class: "pill", href: `#/review/${s.id}?list=blocked` }, `Blocked ${fmt(c.blocked)}`),
+        cTodo > 0 && h("a", { class: "pill", href: `#/capture?tab=scan&system=${s.id}` }, `Todo ${fmt(cTodo)}`),
         !PD.readOnly && h("button", {
           type: "button", class: "pill", style: "cursor:pointer", onclick: async () => {
             try {
@@ -127,6 +175,22 @@ PD.viewers.overview = async function (main) {
       ),
     );
   });
+
+  const unstartedSection = (ov.unstarted && ov.unstarted.length)
+    ? [
+        h("div", { class: "sec-head" }, h("h2", null, "Queued Systems"), h("span", null, `${fmt(ov.unstarted_todo || 0)} files`)),
+        h("div", { class: "grid-2" }, ...ov.unstarted.map((u) =>
+          h("div", { class: "sys-card", style: "--stripe:#6d655b" },
+            h("div", { class: "sys-top" },
+              h("b", null, u.name),
+              h("span", { class: "pill" }, u.stage || "next"),
+            ),
+            u.files != null ? h("div", { class: "sys-meta" }, h("span", null, `${fmt(u.files)} todo files`), h("span", null, u.id || "")) : null,
+            u.note ? h("p", { class: "sys-note" }, u.note) : null,
+          )
+        )),
+      ]
+    : [];
 
   const setsSection = (ov.sets && ov.sets.length)
     ? [
@@ -142,7 +206,7 @@ PD.viewers.overview = async function (main) {
 
   mount(main,
     h("div", { class: "page-head" },
-      h("div", null, h("h1", null, "Studio Overview"), h("p", null, "Capture, review, hand play, replay formulas, and sync straight to Liner Notes.")),
+      h("div", null, h("h1", null, "Studio Overview"), h("p", null, "Track every system from Todo through In Work, Blocked, Finished, and Released.")),
       h("div", { class: "tabs", style: "margin:0" },
         h("a", { class: "tab on", href: "#/" }, "Overview"),
         h("a", { class: "tab", href: "#/summary" }, "Summary & Flow"),
@@ -151,7 +215,7 @@ PD.viewers.overview = async function (main) {
     ),
     calloutSlot,
     kpis,
-    h("div", { class: "sec-head" }, h("h2", null, "Systems"), h("span", null, `${ov.systems.length} captured systems`)),
+    h("div", { class: "sec-head" }, h("h2", null, "Systems"), legend),
     cards.length
       ? h("div", { class: "grid-2" }, ...cards)
       : h("div", { class: "card empty" },
@@ -161,6 +225,7 @@ PD.viewers.overview = async function (main) {
             h("a", { class: "btn primary", href: "#/welcome" }, "Run Setup Wizard"),
           ),
         ),
+    ...unstartedSection,
     ...setsSection,
   );
   window.onPDSibling = applySibling;
@@ -185,21 +250,30 @@ PD.viewers.summary = async function (main) {
   PD.overview = ov;
   updateRail();
   const t = ov.totals || {};
+  const masters = ov.masters || {};
+  const inWorkTotal = t.in_work != null ? t.in_work : (t.unchecked || 0) + (t.pending || 0);
+  const unreleasedTotal = t.unreleased != null ? t.unreleased : (t.finished || 0);
 
-  const buckets = { later: [], capturing: [], suggested: [], review: [], settled: [] };
+  const buckets = { todo: [], inWork: [], finished: [], staged: [], released: [] };
+  (ov.unstarted || []).forEach((u) => buckets.todo.push({ id: u.id || u.name, href: "#/" }));
   ov.systems.forEach((s) => {
     const c = s.count;
-    if (c.games === 0) buckets.later.push(s);
-    else if (c.unchecked === 0 && c.pending === 0) buckets.settled.push(s);
-    else if (c.suggested > 0 && c.finished === 0) buckets.suggested.push(s);
-    else if (c.finished > 0 || c.pending > 0) buckets.review.push(s);
-    else buckets.capturing.push(s);
+    const cInWork = c.in_work != null ? c.in_work : (c.unchecked || 0) + (c.pending || 0);
+    const cRel = c.released || 0;
+    const cStg = c.staged || 0;
+    const cUnrel = c.unreleased != null ? c.unreleased : (c.finished || 0);
+    if (c.games === 0) buckets.todo.push({ id: s.id, href: `#/capture?tab=scan&system=${s.id}` });
+    else if (cInWork > 0) buckets.inWork.push({ id: s.id, href: `#/review/${s.id}?list=unchecked` });
+    else if (cUnrel > 0) buckets.finished.push({ id: s.id, href: `#/review/${s.id}?list=finished` });
+    else if (cStg > 0) buckets.staged.push({ id: s.id, href: `#/review/${s.id}?list=staged` });
+    else if (cRel > 0) buckets.released.push({ id: s.id, href: `#/review/${s.id}?list=released` });
+    else buckets.finished.push({ id: s.id, href: `#/review/${s.id}` });
   });
 
   const col = (cls, title, items) => h("div", { class: `f-col ${cls}` },
     h("b", null, title),
     h("div", { class: "f-cnt" }, String(items.length)),
-    h("div", { class: "f-tags" }, ...items.slice(0, 12).map((s) => h("a", { class: "pill", href: `#/review/${s.id}` }, s.id))),
+    h("div", { class: "f-tags" }, ...items.slice(0, 12).map((s) => h("a", { class: "pill", href: s.href }, s.id))),
   );
 
   const drawer = h("div", { class: "dag-drawer" },
@@ -208,17 +282,19 @@ PD.viewers.summary = async function (main) {
   );
 
   const nodeInfo = {
-    tracked: ["Captured Dumps", `Total captured game entries across ${ov.systems.length} systems.`, `Failed: ${fmt(ov.failed_total)}`],
-    finished: ["Finished", "Every kept take reviewed with title and gameplay (or marked complete).", `Full 1+4: ${fmt(t.full)} | Complete: ${fmt(t.complete)} | Partial: ${fmt(t.partial)}`],
-    unchecked: ["Unchecked", "Kept takes without verdicts yet.", `Suggested: ${fmt(t.suggested)} | Raw: ${fmt(t.raw)}`],
-    pending: ["Pending", "Marked games waiting for a real title or gameplay frame.", `Queue search / hand play`],
-    blocked: ["Blocked with Reason", "Pending games explained in reasons.tsv.", Object.entries(t.reasons || {}).map(([k, v]) => `${k}: ${v}`).join(", ") || "none"],
-    formulas: ["Capture Formulas", "Deterministic replay recipes (zero images) exported from reports and verdicts.", `${fmt(ov.formulas_total)} formulas | ${fmt(ov.scripts_total)} scripts`],
+    todo: ["Todo", "Uncaptured library games plus queued systems from board.toml.", `${fmt(ov.unstarted_todo || 0)} queued files`],
+    tracked: ["Captured", `Total captured game entries across ${ov.systems.length} systems.`, `Failed: ${fmt(ov.failed_total)}`],
+    inWork: ["In Work", "Games needing review, suggestion promotion, or hand play.", `Raw: ${fmt(t.raw)} | Sugg: ${fmt(t.suggested)} | Needs play: ${fmt(t.pending)}`],
+    blocked: ["Blocked", "Short or uncaptured games explained in reasons.tsv.", Object.entries(t.reasons || {}).map(([k, v]) => `${k}: ${v}`).join(", ") || "none"],
+    finished: ["Finished", "Reviewed games ready to publish to masters (or already staged/released).", `Ready: ${fmt(unreleasedTotal)} | Full 1+4: ${fmt(t.full)} | Complete: ${fmt(t.complete)}`],
+    staged: ["Staged in Masters", "Published into Deep-Cuts/masters ahead of the next pressing.", masters.configured ? `${fmt(masters.staged_takes || 0)} takes` : "masters_dir not set"],
+    released: ["Released", "Shipped in the latest pressing tag on Deep-Cuts/masters.", masters.latest_pressing ? `Pressing ${masters.latest_pressing}` : "no pressing tag yet"],
+    formulas: ["Formulas", "Deterministic replay recipes (zero images) exported from reports and verdicts.", `${fmt(ov.formulas_total)} formulas | ${fmt(ov.scripts_total)} scripts`],
   };
 
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("viewBox", "0 0 760 210");
+  svg.setAttribute("viewBox", "0 0 840 210");
   svg.setAttribute("class", "dag-svg");
   const mk = (tag, attrs, text) => {
     const el = document.createElementNS(svgNS, tag);
@@ -227,64 +303,73 @@ PD.viewers.summary = async function (main) {
     return el;
   };
   [
-    "M176 96 C210 96 210 46 250 46",
-    "M176 104 C210 104 210 104 250 104",
-    "M176 112 C210 112 210 162 250 162",
-    "M420 46 C460 46 460 46 500 46",
-    "M420 162 C460 162 460 162 500 162",
-  ].forEach((d) => svg.appendChild(mk("path", { d, stroke: "#b48ead", "stroke-width": 2.4, fill: "none", opacity: "0.5" })));
+    "M146 105 L172 105",
+    "M312 95 C332 95 330 43 348 43",
+    "M312 105 L348 105",
+    "M312 115 C332 115 330 167 348 167",
+    "M488 43 L524 43",
+    "M664 43 L688 43",
+    "M488 55 C508 55 504 167 524 167",
+  ].forEach((d) => svg.appendChild(mk("path", { d, stroke: "#b48ead", "stroke-width": 2.2, fill: "none", opacity: "0.5" })));
 
   const drawNode = (key, x, y, lbl, val, sub, color) => {
     const g = mk("g", { class: "dag-node" + (key === "finished" ? " sel" : "") });
-    g.appendChild(mk("rect", { class: "bg", x, y, width: 170, height: 50, rx: 7 }));
+    g.appendChild(mk("rect", { class: "bg", x, y, width: 140, height: 50, rx: 7 }));
     g.appendChild(mk("rect", { x, y, width: 4, height: 50, rx: 2, fill: color }));
-    g.appendChild(mk("text", { x: x + 14, y: y + 17, fill: "#aaa294", "font-family": "IBM Plex Mono, monospace", "font-size": 10 }, lbl));
-    g.appendChild(mk("text", { x: x + 14, y: y + 36, fill: "#ece7dc", "font-family": "Source Serif 4, serif", "font-size": 18, "font-weight": 600 }, val));
-    g.appendChild(mk("text", { x: x + 158, y: y + 36, fill: "#9b9385", "font-family": "IBM Plex Mono, monospace", "font-size": 9.5, "text-anchor": "end" }, sub));
+    g.appendChild(mk("text", { x: x + 12, y: y + 17, fill: "#aaa294", "font-family": "IBM Plex Mono, monospace", "font-size": 9.5 }, lbl));
+    g.appendChild(mk("text", { x: x + 12, y: y + 36, fill: "#ece7dc", "font-family": "Source Serif 4, serif", "font-size": 17, "font-weight": 600 }, val));
+    g.appendChild(mk("text", { x: x + 132, y: y + 36, fill: "#9b9385", "font-family": "IBM Plex Mono, monospace", "font-size": 9, "text-anchor": "end" }, sub));
     g.addEventListener("click", () => {
       svg.querySelectorAll(".dag-node").forEach((n) => n.classList.remove("sel"));
       g.classList.add("sel");
       const info = nodeInfo[key];
       mount(drawer,
         h("div", null, h("b", null, info[0]), h("p", { class: "dim", style: "font-size:12.5px" }, info[1])),
-        h("span", { class: key === "formulas" ? "pill teal" : "pill good" }, info[2]),
+        h("span", { class: key === "released" || key === "staged" || key === "formulas" ? "pill teal" : "pill good" }, info[2]),
       );
     });
     svg.appendChild(g);
   };
-  drawNode("tracked", 6, 80, "CAPTURED", fmt(t.games), `${ov.systems.length} sys`, "#f2e8d5");
-  drawNode("finished", 250, 21, "FINISHED", fmt(t.finished), `${fmt(t.full)} full`, "#8fc98b");
-  drawNode("unchecked", 250, 80, "UNCHECKED", fmt(t.unchecked), `${fmt(t.suggested)} sugg`, "#b48ead");
-  drawNode("pending", 250, 138, "PENDING", fmt(t.pending), "gaps", "#e0b25c");
-  drawNode("blocked", 500, 138, "BLOCKED", fmt(t.blocked), "reasons.tsv", "#8c96a0");
-  drawNode("formulas", 500, 21, "FORMULAS", fmt(ov.formulas_total), "replayable", "#7cc4c0");
+  drawNode("todo", 6, 80, "TODO", fmt(t.todo), "library", "#6d655b");
+  drawNode("tracked", 172, 80, "CAPTURED", fmt(t.games), `${ov.systems.length} sys`, "#f2e8d5");
+  drawNode("finished", 348, 18, "FINISHED", fmt(t.finished), `${fmt(unreleasedTotal)} rdy`, "#8fc98b");
+  drawNode("inWork", 348, 80, "IN WORK", fmt(inWorkTotal), "active", "#b48ead");
+  drawNode("blocked", 348, 142, "BLOCKED", fmt(t.blocked), "reasons", "#6d655b");
+  drawNode("staged", 524, 18, "STAGED", fmt(t.staged), "masters", "#4c9692");
+  drawNode("formulas", 524, 142, "FORMULAS", fmt(ov.formulas_total), "replay", "#7cc4c0");
+  drawNode("released", 688, 18, "RELEASED", fmt(t.released), masters.latest_pressing || "none", "#7cc4c0");
 
-  const tableRows = ov.systems.map((s) => h("tr", null,
-    h("td", null, h("a", { href: `#/review/${s.id}`, style: "text-decoration:none;font-weight:600" }, s.name)),
-    h("td", { class: "mono faint" }, s.core),
-    h("td", { class: "num" }, fmt(s.count.games)),
-    h("td", { class: "num", style: "color:var(--good)" }, fmt(s.count.finished)),
-    h("td", { class: "num", style: "color:var(--plum)" }, fmt(s.count.unchecked)),
-    h("td", { class: "num", style: "color:var(--warn)" }, fmt(s.count.pending)),
-    h("td", { class: "num" }, fmt(s.count.blocked)),
-    h("td", { class: "num" }, fmt(s.formulas_files)),
-    h("td", { class: "num" }, fmt(s.count.failed)),
-  ));
+  const tableRows = ov.systems.map((s) => {
+    const c = s.count;
+    const cInWork = c.in_work != null ? c.in_work : (c.unchecked || 0) + (c.pending || 0);
+    return h("tr", null,
+      h("td", null, h("a", { href: `#/review/${s.id}`, style: "text-decoration:none;font-weight:600" }, s.name)),
+      h("td", { class: "mono faint" }, s.core),
+      h("td", { class: "num" }, fmt(c.todo)),
+      h("td", { class: "num" }, fmt(c.games)),
+      h("td", { class: "num", style: "color:var(--plum)" }, fmt(cInWork)),
+      h("td", { class: "num" }, fmt(c.blocked)),
+      h("td", { class: "num", style: "color:var(--good)" }, fmt(c.finished)),
+      h("td", { class: "num", style: "color:#4c9692" }, fmt(c.staged)),
+      h("td", { class: "num", style: "color:var(--teal)" }, fmt(c.released)),
+      h("td", { class: "num" }, fmt(c.failed)),
+    );
+  });
 
   mount(main,
     h("div", { class: "page-head" },
-      h("div", null, h("h1", null, "Pipeline Summary & Flow"), h("p", null, "Live funnel across all captured systems without double-counting review sets.")),
+      h("div", null, h("h1", null, "Pipeline Summary & Flow"), h("p", null, "Unified funnel from Todo through In Work, Blocked, Finished, Staged, and Released.")),
       h("div", { class: "tabs", style: "margin:0" },
         h("a", { class: "tab", href: "#/" }, "Overview"),
         h("a", { class: "tab on", href: "#/summary" }, "Summary & Flow"),
       ),
     ),
     h("div", { class: "funnel" },
-      col("", "Not started", buckets.later),
-      col("", "Capturing", buckets.capturing),
-      col("warn", "Suggested", buckets.suggested),
-      col("warn", "In review", buckets.review),
-      col("done", "Settled", buckets.settled),
+      col("", "Todo", buckets.todo),
+      col("warn", "In Work", buckets.inWork),
+      col("done", "Finished", buckets.finished),
+      col("", "Staged", buckets.staged),
+      col("done", "Released", buckets.released),
     ),
     h("div", { class: "sec-head" }, h("h2", null, "Game-flow diagram"), h("span", null, "interactive")),
     h("div", { class: "dag-wrap" }, svg, drawer),
@@ -292,10 +377,11 @@ PD.viewers.summary = async function (main) {
     h("div", { class: "tbl-wrap" },
       h("table", null,
         h("thead", null, h("tr", null,
-          h("th", null, "System"), h("th", null, "Core"), h("th", { class: "num" }, "Games"),
-          h("th", { class: "num" }, "Finished"), h("th", { class: "num" }, "Unchecked"),
-          h("th", { class: "num" }, "Pending"), h("th", { class: "num" }, "Blocked"),
-          h("th", { class: "num" }, "Formulas"), h("th", { class: "num" }, "Failed"),
+          h("th", null, "System"), h("th", null, "Core"), h("th", { class: "num" }, "Todo"),
+          h("th", { class: "num" }, "Captured"), h("th", { class: "num" }, "In Work"),
+          h("th", { class: "num" }, "Blocked"), h("th", { class: "num" }, "Finished"),
+          h("th", { class: "num" }, "Staged"), h("th", { class: "num" }, "Released"),
+          h("th", { class: "num" }, "Failed"),
         )),
         h("tbody", null, ...tableRows),
       ),
