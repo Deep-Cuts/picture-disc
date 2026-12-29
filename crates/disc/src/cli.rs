@@ -995,13 +995,14 @@ fn cmd_merge(a: MergeArgs) -> i32 {
                 let kept =
                     if m.marks_kept.is_empty() { String::new() } else { format!("; kept this folder's {}", m.marks_kept.join(", ")) };
                 println!(
-                    "merge {}: {} copied, {} the same, {} newer, {} older left, {} lines joined{kept}",
+                    "merge {}: {} copied, {} the same, {} newer, {} older left, {} lines joined, {} named takes kept{kept}",
                     from.display(),
                     commas(m.copied as u64),
                     commas(m.same as u64),
                     commas(m.newer as u64),
                     commas(m.older as u64),
-                    commas(m.lines as u64)
+                    commas(m.lines as u64),
+                    commas(m.takes as u64)
                 );
             }
             Err(e) => {

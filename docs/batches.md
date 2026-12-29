@@ -154,6 +154,8 @@ window) takes `LOWPRIO_HERE=1` or `yard exec --here`.
   first and both back afterwards: a file one hasn't got is copied, of two
   that differ the newer is kept, `runs.tsv` and `hashes.jsonl` are joined
   line by line, and the marks (verdicts and the rest) are never replaced.
+  Of two reports of one dump, the takes that suggestions.tsv or verdicts.tsv
+  name are kept from both.
   By default hoarfrost takes 8 parts of 10 at 12 jobs and rime 2 at 4 jobs
   and 6 GB, leaving rime room for Plex (`SPLIT` sets them).
 - **Reading a failure.** `yard exec` writes `===== sync =====`,
