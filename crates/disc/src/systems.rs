@@ -40,6 +40,7 @@ const MSX_WIRING: &[(&str, &[&str])] = &[
     ("x", &["k:return"]),
     ("y", &["k:f1"]),
     ("l", &["k:1"]),
+    ("r", &["k:0"]),
 ];
 
 const ARCADE: System = System {
@@ -1090,7 +1091,7 @@ static ALL: [System; 69] = [
         fullpath: true,
         start_button: "start",
         confirm_button: "a",
-        alt_buttons: &["x", "y", "b", "l"],
+        alt_buttons: &["x", "y", "b", "l", "r"],
         no_select: true,
         search_seconds: 360.0,
         memory_mb: 1536,
@@ -1122,7 +1123,7 @@ static ALL: [System; 69] = [
         fullpath: true,
         start_button: "start",
         confirm_button: "a",
-        alt_buttons: &["x", "y", "b", "l"],
+        alt_buttons: &["x", "y", "b", "l", "r"],
         no_select: true,
         search_seconds: 420.0,
         memory_mb: 1536,
@@ -1154,7 +1155,7 @@ static ALL: [System; 69] = [
         fullpath: true,
         start_button: "start",
         confirm_button: "a",
-        alt_buttons: &["x", "y", "b", "l"],
+        alt_buttons: &["x", "y", "b", "l", "r"],
         no_select: true,
         search_seconds: 420.0,
         memory_mb: 1536,
@@ -1186,7 +1187,7 @@ static ALL: [System; 69] = [
         fullpath: true,
         start_button: "start",
         confirm_button: "a",
-        alt_buttons: &["x", "y", "b", "l"],
+        alt_buttons: &["x", "y", "b", "l", "r"],
         no_select: true,
         search_seconds: 420.0,
         memory_mb: 1536,

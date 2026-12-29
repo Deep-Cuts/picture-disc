@@ -647,3 +647,10 @@ disk stops at BASIC, at a syntax error or at "hold CTRL". A dump whose name says
 During Boot" (or Left Shift) has the key held for the first 600 frames (`run.rs`, `boot_hold`),
 pinned as `picturedisc_boot_hold` so its recipe replays. `search` tries the same as `ctrl-boot` on
 `.dsk` dumps whose names don't say it.
+
+## MSX menus that start on 0 (2026-12-29)
+
+Many MSX games, the Spanish ones above all, open on "1 KEYBOARD, 2 JOYSTICK, 0 PLAY". The pad
+rules had no way to type 0, so they filmed the menu. R now holds `k:0` and is one of the extra
+start buttons. Nuclear Bowls, Ram and Rescate Atlantida went from menus to play, the last two to
+four gameplay pictures.
