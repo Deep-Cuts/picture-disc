@@ -567,6 +567,9 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             let dos = std::fs::read(here.join("samdos2.sbt")).map_err(Failure::io)?;
             dump.data = sam::add_dos(&dump.data, &dos).ok_or_else(|| Failure::Other("ValueError: no room on the disk for a DOS".into()))?;
         }
+        if let Some(with_auto) = sam::add_auto(&dump.data) {
+            dump.data = with_auto;
+        }
         name = Path::new(&name).with_extension("mgt").to_string_lossy().into_owned();
     }
     // In a folder below the core's own: VICE takes a path beginning with its save folder's

@@ -17,6 +17,10 @@ source and pin), library folder `samcoupe`, `.dsk`, `.mgt` and `.sad` disks.
   disk gets SimCoupe's `samdos2.sbt` (sha1 `746dcbd74069eb67624de5eea590401eec9a93fe`, from
   the image; on the desktop `/scratch/picture-disc/bios`) where the ROM loads a DOS from, and
   the files that lay there move to free sectors.
+- **Disks with no AUTO file**: SAMDOS and MasterDOS run only a file named `AUTO...` after `BOOT`,
+  so four dumps stopped at `101 no AUTO* file`. The directory gets a second entry, `AUTO`, for the
+  disk's `MENU...` program, else its first BASIC program with a start line. Other DOSes (Daton's
+  `dos`) start the first program themselves and are left alone.
 - **Mouse**: the mouse interface is plugged in (`-mouseport mouse`); Daton's card games and
   Domino Box are worked by it. A script moves it with `m:x.. m:y..` and clicks with `m:click`.
   Right is positive x. The pointer starts near the middle left of the picture.

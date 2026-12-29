@@ -13,6 +13,8 @@ const DATA: usize = SECTOR - 2;
 /// The directory: the first four tracks of side 0, 20 entries a track.
 const ENTRIES: usize = 80;
 const ENTRY: usize = 256;
+/// A directory entry's type for a BASIC program.
+const BASIC: u8 = 16;
 /// Where the ROM's BOOT loads a DOS from: 20 sectors on from track 4, sector 1.
 const DOS_SECTORS: usize = 20;
 /// The header a CODE file of SAMDOS's 10,000 bytes opens with: type, length, start, pages.
@@ -107,6 +109,32 @@ fn dos_area() -> impl Iterator<Item = At> {
 pub(super) fn has_dos(mgt: &[u8]) -> bool {
     let at = offset((4, 1)).map(|o| o + 256);
     at.and_then(|o| mgt.get(o..o + 4)).is_some_and(|sig| sig.iter().zip(b"BOOT").all(|(a, b)| a & 0x5f == *b))
+}
+
+/// The disk with its first BASIC starter also listed as "AUTO", for a DOS (SAMDOS, MasterDOS)
+/// that runs only a file of that name. None if it has one already, has another DOS, or has no
+/// program that starts itself.
+pub(super) fn add_auto(mgt: &[u8]) -> Option<Vec<u8>> {
+    let entry = |n: usize| n / 20 * 20 * SECTOR + (n % 20) * ENTRY;
+    let entries = || (0..ENTRIES).map(entry).filter_map(|at| mgt.get(at..at + ENTRY).map(|e| (at, e)));
+    let name = |e: &[u8]| String::from_utf8_lossy(&e[1..11]).to_ascii_uppercase();
+    // The DOS is the file BOOT loads, at the first data sector.
+    let dos = entries().find(|(_, e)| e[0] != 0 && (e[13], e[14]) == (4, 1)).map(|(_, e)| name(e));
+    if !dos.is_some_and(|d| d.starts_with("SAMDOS") || d.starts_with("MDOS")) {
+        return None;
+    }
+    let basic: Vec<_> = entries().filter(|(_, e)| e[0] & 0x3f == BASIC).collect();
+    if basic.iter().any(|(_, e)| name(e).starts_with("AUTO")) {
+        return None;
+    }
+    // Byte 242 is 0xff for a program with no line to start at.
+    let starts: Vec<_> = basic.iter().filter(|(_, e)| e[242] != 0xff).collect();
+    let (from, _) = starts.iter().find(|(_, e)| name(e).starts_with("MENU")).or(starts.first())?;
+    let (to, _) = entries().find(|(_, e)| e[0] == 0)?;
+    let mut out = mgt.to_vec();
+    out.copy_within(*from..*from + ENTRY, to);
+    out[to + 1..to + 11].copy_from_slice(b"AUTO      ");
+    Some(out)
 }
 
 /// The disk with `dos` (samdos2) where BOOT loads it from, what lay there moved to free sectors.
@@ -232,5 +260,24 @@ mod tests {
             at = (out[o + DATA], out[o + DATA + 1]);
         }
         assert_eq!(read, (1..=30).collect::<Vec<u8>>());
+    }
+
+    /// Hare and Hedgehog, LCD Games, Quadrato and Zenith Graphics stopped at "101 no AUTO*
+    /// file" and gave no picture (2026-12-29).
+    #[test]
+    fn a_disk_with_no_auto_file_starts_its_menu() {
+        let mut disk = vec![0u8; DISK];
+        for (n, kind, name, track) in [(0, 19, "samdos2   ", 4), (1, BASIC, "first     ", 6), (2, BASIC, "MENU      ", 7)] {
+            let e = n * ENTRY;
+            (disk[e], disk[e + 13], disk[e + 14]) = (kind, track, 1);
+            disk[e + 1..e + 11].copy_from_slice(name.as_bytes());
+        }
+        let out = add_auto(&disk).unwrap();
+        let added = &out[3 * ENTRY..4 * ENTRY];
+        assert_eq!((added[0], &added[1..11], added[13]), (BASIC, b"AUTO      ".as_slice(), 7));
+        assert_eq!(add_auto(&out), None);
+        // Another DOS runs what it likes.
+        disk[1..11].copy_from_slice(b"DOS       ");
+        assert_eq!(add_auto(&disk), None);
     }
 }
