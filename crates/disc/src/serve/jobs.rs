@@ -1,7 +1,8 @@
-//! Supervised background job runner (`picture-disc` subprocesses with SSE streaming),
+//! Supervised background job runner (`picture-disc` subprocesses with per-resource queuing,
+//! non-UTF-8-safe SSE streaming, and lifecycle isolation from HTTP connection threads),
 //! plus scanner, cost telemetry, cores/BIOS status, and dump-list inspection.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -21,7 +22,8 @@ use crate::lists;
 use crate::systems;
 
 const MAX_LOG_LINES: usize = 400;
-const MAX_JOBS_HISTORY: usize = 30;
+const MAX_LINE_BYTES: usize = 4096;
+const MAX_JOBS_HISTORY: usize = 40;
 const SIGSTOP: i32 = 19;
 const SIGCONT: i32 = 18;
 const SIGTERM: i32 = 15;
@@ -30,9 +32,10 @@ const SIGKILL: i32 = 9;
 #[derive(Clone, Debug, Serialize)]
 pub struct JobSnapshot {
     pub id: String,
+    pub queue_key: String,
     pub kind: String,
     pub label: String,
-    pub state: String, // "running", "paused", "done", "failed", "cancelled"
+    pub state: String, // "queued", "running", "paused", "done", "failed", "cancelled"
     pub started_at: u64,
     pub finished_at: Option<u64>,
     pub exit_code: Option<i32>,
@@ -43,8 +46,18 @@ pub struct JobSnapshot {
     pub error: Option<String>,
 }
 
+pub struct JobSpec {
+    pub queue_key: String,
+    pub kind: String,
+    pub label: String,
+    pub args: Vec<String>,
+    pub env_vars: Vec<(String, String)>,
+    pub temp_cleanup: Vec<PathBuf>,
+}
+
 struct JobEntry {
     snap: JobSnapshot,
+    args: Vec<String>,
     pid: Option<i32>,
     cancel_requested: Arc<AtomicBool>,
     exited: Arc<(Mutex<bool>, Condvar)>,
@@ -55,17 +68,28 @@ struct JobEntry {
 struct Inner {
     order: VecDeque<String>,
     jobs: HashMap<String, JobEntry>,
+    active_queues: HashSet<String>,
     subs: Vec<Sender<String>>,
 }
 
+type FinishHook = Arc<dyn Fn() + Send + Sync>;
+
 pub struct JobManager {
     inner: Mutex<Inner>,
+    queue_cv: Condvar,
     seq: AtomicU64,
+    on_finish: Option<FinishHook>,
 }
 
 impl Default for JobManager {
     fn default() -> Self {
-        JobManager { inner: Mutex::new(Inner::default()), seq: AtomicU64::new(1) }
+        JobManager::new(None)
+    }
+}
+
+impl JobManager {
+    pub fn new(on_finish: Option<FinishHook>) -> Self {
+        JobManager { inner: Mutex::new(Inner::default()), queue_cv: Condvar::new(), seq: AtomicU64::new(1), on_finish }
     }
 }
 
@@ -74,7 +98,11 @@ fn unix_secs() -> u64 {
 }
 
 fn sse_frame(event: &str, data: &Value) -> String {
-    format!("event: {event}\ndata: {}\n\n", data)
+    format!("event: {event}\ndata: {data}\n\n")
+}
+
+fn is_live_state(st: &str) -> bool {
+    matches!(st, "queued" | "running" | "paused")
 }
 
 fn parse_progress(line: &str, snap: &mut JobSnapshot) {
@@ -82,7 +110,6 @@ fn parse_progress(line: &str, snap: &mut JobSnapshot) {
     if trimmed.is_empty() {
         return;
     }
-    // Match patterns like "12/42 ..." or "[12/42] ..."
     for token in trimmed.split_whitespace() {
         let clean = token.trim_matches(|c| matches!(c, '[' | ']' | '(' | ')' | ',' | ':'));
         if let Some((a, b)) = clean.split_once('/') {
@@ -95,10 +122,85 @@ fn parse_progress(line: &str, snap: &mut JobSnapshot) {
             }
         }
     }
-    if trimmed.len() <= 140 {
-        snap.current = trimmed.to_string();
-    } else {
-        snap.current = trimmed.chars().take(140).collect();
+    snap.current = if trimmed.len() <= 140 { trimmed.to_string() } else { trimmed.chars().take(140).collect() };
+}
+
+fn spawn_reader<R: std::io::Read + Send + 'static>(mgr: Arc<JobManager>, jid: String, stream: R) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stream);
+        let mut buf = Vec::with_capacity(256);
+        loop {
+            buf.clear();
+            let mut total_read = 0usize;
+            let mut truncated = false;
+            loop {
+                match reader.fill_buf() {
+                    Ok([]) => break,
+                    Ok(avail) => {
+                        if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
+                            let take = &avail[..pos];
+                            if buf.len() < MAX_LINE_BYTES {
+                                let room = MAX_LINE_BYTES - buf.len();
+                                buf.extend_from_slice(&take[..take.len().min(room)]);
+                                if take.len() > room {
+                                    truncated = true;
+                                }
+                            } else {
+                                truncated = true;
+                            }
+                            reader.consume(pos + 1);
+                            total_read += pos + 1;
+                            break;
+                        }
+                        let n = avail.len();
+                        if buf.len() < MAX_LINE_BYTES {
+                            let room = MAX_LINE_BYTES - buf.len();
+                            buf.extend_from_slice(&avail[..n.min(room)]);
+                            if n > room {
+                                truncated = true;
+                            }
+                        } else {
+                            truncated = true;
+                        }
+                        reader.consume(n);
+                        total_read += n;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => return,
+                }
+            }
+            if total_read == 0 {
+                break;
+            }
+            while buf.last() == Some(&b'\r') {
+                buf.pop();
+            }
+            let mut text = String::from_utf8_lossy(&buf).into_owned();
+            if truncated {
+                text.push_str(" ...");
+            }
+            let updated = {
+                let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(entry) = g.jobs.get_mut(&jid) else { break };
+                parse_progress(&text, &mut entry.snap);
+                entry.snap.logs.push(text.clone());
+                if entry.snap.logs.len() > MAX_LOG_LINES {
+                    let drop_n = entry.snap.logs.len() - MAX_LOG_LINES;
+                    entry.snap.logs.drain(0..drop_n);
+                }
+                entry.snap.clone()
+            };
+            mgr.broadcast(
+                "job_log",
+                &json!({ "id": jid, "line": text, "done": updated.done, "total": updated.total, "current": updated.current }),
+            );
+        }
+    })
+}
+
+fn cleanup_files(files: Vec<PathBuf>) {
+    for p in files {
+        let _ = std::fs::remove_file(&p);
     }
 }
 
@@ -123,96 +225,167 @@ impl JobManager {
         g.subs.retain(|tx| tx.send(msg.clone()).is_ok());
     }
 
-    /// Spawn `picture-disc <args...>` in its own session and stream output to SSE subscribers.
-    pub fn spawn(self: &Arc<Self>, kind: &str, label: &str, args: Vec<String>, temp_cleanup: Vec<PathBuf>) -> Result<JobSnapshot, String> {
-        let exe = std::env::current_exe().map_err(|e| format!("cannot locate binary: {e}"))?;
-        let mut cmd = Command::new(exe);
-        cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        retro::sys::own_session(&mut cmd);
-        let mut child: Child = cmd.spawn().map_err(|e| format!("failed to spawn {kind}: {e}"))?;
-        let pid = child.id() as i32;
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
+    fn prune_history(g: &mut Inner) {
+        while g.order.len() > MAX_JOBS_HISTORY {
+            if let Some(old_id) = g.order.front().cloned() {
+                let finished = g.jobs.get(&old_id).is_some_and(|e| !is_live_state(&e.snap.state));
+                if finished {
+                    g.order.pop_front();
+                    g.jobs.remove(&old_id);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
 
-        let id = format!("j-{}-{}", unix_secs(), self.seq.fetch_add(1, Ordering::Relaxed));
-        let cancel_requested = Arc::new(AtomicBool::new(false));
-        let exited = Arc::new((Mutex::new(false), Condvar::new()));
-        let snap = JobSnapshot {
-            id: id.clone(),
-            kind: kind.to_string(),
-            label: label.to_string(),
-            state: "running".to_string(),
-            started_at: unix_secs(),
-            finished_at: None,
-            exit_code: None,
-            done: 0,
-            total: 0,
-            current: "starting...".to_string(),
-            logs: Vec::new(),
-            error: None,
-        };
-        {
+    /// Enqueue a job with exact duplicate rejection on `(kind, args)` while live.
+    pub fn enqueue(self: &Arc<Self>, spec: JobSpec) -> Result<JobSnapshot, (u16, String)> {
+        self.enqueue_inner(spec, false)
+    }
+
+    /// Coalesced enqueue (used for `auto_sync_own`): at most one running plus one queued.
+    pub fn enqueue_coalesced(self: &Arc<Self>, spec: JobSpec) -> Result<JobSnapshot, (u16, String)> {
+        self.enqueue_inner(spec, true)
+    }
+
+    fn enqueue_inner(self: &Arc<Self>, spec: JobSpec, coalesce: bool) -> Result<JobSnapshot, (u16, String)> {
+        let (id, snap, cancel_requested, exited) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if coalesce {
+                if let Some(existing) = g.jobs.values().find(|e| e.snap.queue_key == spec.queue_key && e.snap.state == "queued") {
+                    cleanup_files(spec.temp_cleanup);
+                    return Ok(existing.snap.clone());
+                }
+            } else if g.jobs.values().any(|e| is_live_state(&e.snap.state) && e.snap.kind == spec.kind && e.args == spec.args) {
+                cleanup_files(spec.temp_cleanup);
+                return Err((409, "An identical job is already queued or running.".into()));
+            }
+            let id = format!("j-{}-{}", unix_secs(), self.seq.fetch_add(1, Ordering::Relaxed));
+            let cancel_requested = Arc::new(AtomicBool::new(false));
+            let exited = Arc::new((Mutex::new(false), Condvar::new()));
+            let busy = g.active_queues.contains(&spec.queue_key);
+            let snap = JobSnapshot {
+                id: id.clone(),
+                queue_key: spec.queue_key.clone(),
+                kind: spec.kind.clone(),
+                label: spec.label.clone(),
+                state: if busy { "queued" } else { "running" }.to_string(),
+                started_at: unix_secs(),
+                finished_at: None,
+                exit_code: None,
+                done: 0,
+                total: 0,
+                current: if busy { "queued..." } else { "starting..." }.to_string(),
+                logs: Vec::new(),
+                error: None,
+            };
+            if !busy {
+                g.active_queues.insert(spec.queue_key.clone());
+            }
             g.order.push_back(id.clone());
             g.jobs.insert(
                 id.clone(),
                 JobEntry {
                     snap: snap.clone(),
-                    pid: Some(pid),
+                    args: spec.args.clone(),
+                    pid: None,
                     cancel_requested: Arc::clone(&cancel_requested),
                     exited: Arc::clone(&exited),
-                    temp_cleanup,
+                    temp_cleanup: spec.temp_cleanup,
                 },
             );
-            while g.order.len() > MAX_JOBS_HISTORY {
-                if let Some(old_id) = g.order.front().cloned() {
-                    let finished = g.jobs.get(&old_id).is_some_and(|e| e.pid.is_none());
-                    if finished {
-                        g.order.pop_front();
-                        g.jobs.remove(&old_id);
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
+            Self::prune_history(&mut g);
+            (id, snap, cancel_requested, exited)
+        };
         self.broadcast("job_update", &json!(snap));
 
-        // Reader threads stream stdout/stderr without holding mutex during I/O.
-        fn spawn_reader<R: std::io::Read + Send + 'static>(
-            mgr: Arc<JobManager>,
-            jid: String,
-            stream: R,
-            prefix: &'static str,
-        ) -> std::thread::JoinHandle<()> {
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stream);
-                for line in reader.lines().map_while(Result::ok) {
-                    let text = if prefix.is_empty() { line } else { format!("{prefix}{line}") };
-                    let updated = {
-                        let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        let Some(entry) = g.jobs.get_mut(&jid) else { break };
-                        parse_progress(&text, &mut entry.snap);
-                        entry.snap.logs.push(text.clone());
-                        if entry.snap.logs.len() > MAX_LOG_LINES {
-                            let drop_n = entry.snap.logs.len() - MAX_LOG_LINES;
-                            entry.snap.logs.drain(0..drop_n);
-                        }
-                        entry.snap.clone()
-                    };
-                    mgr.broadcast(
-                        "job_log",
-                        &json!({ "id": jid, "line": text, "done": updated.done, "total": updated.total, "current": updated.current }),
-                    );
-                }
-            })
-        }
-        let rt_out = stdout.map(|s| spawn_reader(Arc::clone(self), id.clone(), s, ""));
-        let rt_err = stderr.map(|s| spawn_reader(Arc::clone(self), id.clone(), s, ""));
-
+        // Spawn on a dedicated thread that lives until child.wait() finishes, so PR_SET_PDEATHSIG
+        // never fires when an HTTP connection thread exits.
         let mgr = Arc::clone(self);
         let jid = id.clone();
+        let qkey = spec.queue_key;
+        let args = spec.args;
+        let env_vars = spec.env_vars;
+        let initially_queued = snap.state == "queued";
         std::thread::spawn(move || {
+            if initially_queued {
+                let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                while g.active_queues.contains(&qkey) && !cancel_requested.load(Ordering::SeqCst) {
+                    g = mgr.queue_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                }
+                if cancel_requested.load(Ordering::SeqCst) {
+                    let cleanup = if let Some(entry) = g.jobs.get_mut(&jid) {
+                        entry.snap.state = "cancelled".into();
+                        entry.snap.finished_at = Some(unix_secs());
+                        entry.snap.current = "cancelled".into();
+                        std::mem::take(&mut entry.temp_cleanup)
+                    } else {
+                        Vec::new()
+                    };
+                    drop(g);
+                    cleanup_files(cleanup);
+                    return;
+                }
+                g.active_queues.insert(qkey.clone());
+                let started_snap = g.jobs.get_mut(&jid).map(|entry| {
+                    entry.snap.state = "running".into();
+                    entry.snap.current = "starting...".into();
+                    entry.snap.clone()
+                });
+                drop(g);
+                if let Some(s) = started_snap {
+                    mgr.broadcast("job_update", &json!(s));
+                }
+            }
+
+            let exe = std::env::current_exe();
+            let spawn_res: Result<Child, String> = exe.map_err(|e| format!("cannot locate binary: {e}")).and_then(|bin| {
+                let mut cmd = Command::new(bin);
+                cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                for (k, v) in &env_vars {
+                    cmd.env(k, v);
+                }
+                retro::sys::own_session(&mut cmd);
+                cmd.spawn().map_err(|e| format!("failed to spawn: {e}"))
+            });
+
+            let mut child = match spawn_res {
+                Ok(c) => c,
+                Err(err) => {
+                    let (final_snap, cleanup) = {
+                        let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        g.active_queues.remove(&qkey);
+                        mgr.queue_cv.notify_all();
+                        let Some(entry) = g.jobs.get_mut(&jid) else { return };
+                        entry.snap.state = "failed".into();
+                        entry.snap.error = Some(err);
+                        entry.snap.finished_at = Some(unix_secs());
+                        (entry.snap.clone(), std::mem::take(&mut entry.temp_cleanup))
+                    };
+                    cleanup_files(cleanup);
+                    mgr.broadcast("job_update", &json!(final_snap));
+                    if let Some(hook) = &mgr.on_finish {
+                        hook();
+                    }
+                    return;
+                }
+            };
+
+            let pid = child.id() as i32;
+            let cancel_now = {
+                let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(entry) = g.jobs.get_mut(&jid) {
+                    entry.pid = Some(pid);
+                }
+                cancel_requested.load(Ordering::SeqCst)
+            };
+            if cancel_now {
+                retro::sys::kill(-pid, SIGKILL);
+            }
+            let rt_out = child.stdout.take().map(|s| spawn_reader(Arc::clone(&mgr), jid.clone(), s));
+            let rt_err = child.stderr.take().map(|s| spawn_reader(Arc::clone(&mgr), jid.clone(), s));
+
             let status = child.wait();
             {
                 let (lock, cv) = &*exited;
@@ -228,6 +401,8 @@ impl JobManager {
             }
             let (final_snap, cleanup) = {
                 let mut g = mgr.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.active_queues.remove(&qkey);
+                mgr.queue_cv.notify_all();
                 let Some(entry) = g.jobs.get_mut(&jid) else { return };
                 entry.pid = None;
                 entry.snap.finished_at = Some(unix_secs());
@@ -252,13 +427,13 @@ impl JobManager {
                         entry.snap.error = Some(e.to_string());
                     }
                 }
-                let cleanup = std::mem::take(&mut entry.temp_cleanup);
-                (entry.snap.clone(), cleanup)
+                (entry.snap.clone(), std::mem::take(&mut entry.temp_cleanup))
             };
-            for p in cleanup {
-                let _ = std::fs::remove_file(&p);
-            }
+            cleanup_files(cleanup);
             mgr.broadcast("job_update", &json!(final_snap));
+            if let Some(hook) = &mgr.on_finish {
+                hook();
+            }
         });
 
         Ok(snap)
@@ -297,27 +472,41 @@ impl JobManager {
     }
 
     pub fn cancel(&self, id: &str) -> Result<JobSnapshot, (u16, String)> {
-        let (pid, was_paused, exited, snap) = {
+        let (pid_opt, was_paused, exited, snap, cleanup) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = g.jobs.get_mut(id).ok_or_else(|| (404, "No such job.".to_string()))?;
-            let pid = entry.pid.ok_or_else(|| (409, "Job already finished.".to_string()))?;
+            if !is_live_state(&entry.snap.state) {
+                return Err((409, "Job already finished.".to_string()));
+            }
             entry.cancel_requested.store(true, Ordering::SeqCst);
             let was_paused = entry.snap.state == "paused";
+            let was_queued = entry.snap.state == "queued";
             entry.snap.state = "cancelled".into();
-            (pid, was_paused, Arc::clone(&entry.exited), entry.snap.clone())
+            entry.snap.current = "cancelled".into();
+            let cleanup = if was_queued || entry.pid.is_none() {
+                entry.snap.finished_at = Some(unix_secs());
+                std::mem::take(&mut entry.temp_cleanup)
+            } else {
+                Vec::new()
+            };
+            (entry.pid, was_paused, Arc::clone(&entry.exited), entry.snap.clone(), cleanup)
         };
-        if was_paused {
-            retro::sys::kill(-pid, SIGCONT);
-        }
-        retro::sys::kill(-pid, SIGTERM);
-        std::thread::spawn(move || {
-            let (lock, cv) = &*exited;
-            let done = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (done, _) = cv.wait_timeout_while(done, Duration::from_secs(2), |d| !*d).unwrap_or_else(|e| e.into_inner());
-            if !*done {
-                retro::sys::kill(-pid, SIGKILL);
+        self.queue_cv.notify_all();
+        cleanup_files(cleanup);
+        if let Some(pid) = pid_opt {
+            if was_paused {
+                retro::sys::kill(-pid, SIGCONT);
             }
-        });
+            retro::sys::kill(-pid, SIGTERM);
+            std::thread::spawn(move || {
+                let (lock, cv) = &*exited;
+                let done = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let (done, _) = cv.wait_timeout_while(done, Duration::from_secs(2), |d| !*d).unwrap_or_else(|e| e.into_inner());
+                if !*done {
+                    retro::sys::kill(-pid, SIGKILL);
+                }
+            });
+        }
         self.broadcast("job_update", &json!(snap));
         Ok(snap)
     }
@@ -327,13 +516,14 @@ impl JobManager {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut out = Vec::new();
             for entry in g.jobs.values_mut() {
+                entry.cancel_requested.store(true, Ordering::SeqCst);
                 if let Some(pid) = entry.pid {
-                    entry.cancel_requested.store(true, Ordering::SeqCst);
                     out.push(pid);
                 }
             }
             out
         };
+        self.queue_cv.notify_all();
         for pid in pids {
             retro::sys::kill(-pid, SIGCONT);
             retro::sys::kill(-pid, SIGKILL);
@@ -369,7 +559,8 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
     let mut kept_lists = lists::Lists::new(work);
     let now = batch::now();
     let hashes = library::Hashes::new(work);
-    let mut seen: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut seen_keys: HashSet<(String, String)> = HashSet::new();
+    let mut rows_map: BTreeMap<(String, String), Value> = BTreeMap::new();
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
 
     for e in hashes.files() {
@@ -379,7 +570,7 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
             continue;
         }
         let key = (sys.to_string(), sha1.to_ascii_lowercase());
-        if seen.contains_key(&key) {
+        if !seen_keys.insert(key.clone()) {
             continue;
         }
         let (st_raw, tries, _) = batch::state(work, sys, &key.1, now);
@@ -397,7 +588,7 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
         if !q.is_empty() && !file_name.to_ascii_lowercase().contains(&q) && !key.1.contains(&q) {
             continue;
         }
-        seen.insert(
+        rows_map.insert(
             key.clone(),
             json!({
                 "system": sys,
@@ -410,8 +601,8 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
             }),
         );
     }
-    let total = seen.len();
-    let rows: Vec<Value> = seen.into_values().skip(offset).take(limit).collect();
+    let total = rows_map.len();
+    let rows: Vec<Value> = rows_map.into_values().skip(offset).take(limit).collect();
     json!({
         "counts": counts,
         "total": total,
@@ -419,6 +610,10 @@ pub fn scan_view(work: &Path, params: &HashMap<String, String>) -> Value {
         "limit": limit,
         "rows": rows,
     })
+}
+
+fn run_cell<'a>(r: &'a [(&'static str, String)], k: &str) -> &'a str {
+    r.iter().find(|(n, _)| *n == k).map_or("", |(_, v)| v.as_str())
 }
 
 /// Structured cost telemetry aggregated from `<work>/runs.tsv`.
@@ -429,19 +624,16 @@ pub fn cost_json(work: &Path, system_filter: Option<&str>) -> Value {
     let (mut total_runs, mut total_ok, mut total_fail, mut total_cpu, mut total_wall, mut max_peak) =
         (0u64, 0u64, 0u64, 0.0f64, 0.0f64, 0.0f64);
 
-    fn cell<'a>(r: &'a [(&'static str, String)], k: &str) -> &'a str {
-        r.iter().find(|(n, _)| *n == k).map_or("", |(_, v)| v.as_str())
-    }
     for r in &rows {
-        let sys = cell(r, "system");
+        let sys = run_cell(r, "system");
         if system_filter.is_some_and(|f| f != sys) {
             continue;
         }
-        let res = cell(r, "result");
+        let res = run_cell(r, "result");
         let ok = res == "ok";
-        let cpu = cell(r, "cpu").parse::<f64>().unwrap_or(0.0);
-        let wall = cell(r, "wall").parse::<f64>().unwrap_or(0.0);
-        let peak = cell(r, "peak_mb").parse::<f64>().unwrap_or(0.0);
+        let cpu = run_cell(r, "cpu").parse::<f64>().unwrap_or(0.0);
+        let wall = run_cell(r, "wall").parse::<f64>().unwrap_or(0.0);
+        let peak = run_cell(r, "peak_mb").parse::<f64>().unwrap_or(0.0);
         total_runs += 1;
         if ok {
             total_ok += 1;

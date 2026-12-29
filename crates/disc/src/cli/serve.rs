@@ -69,6 +69,9 @@ pub struct ServeArgs {
     /// show every captured dump separately instead of grouping one card per game
     #[arg(long)]
     pub all_dumps: bool,
+    /// allow writable access when bound to a non-loopback address or extra --host (or PICTURE_DISC_OPEN=1)
+    #[arg(long)]
+    pub open: bool,
     /// refuse all non-GET/HEAD requests with 405 and disable write UI
     #[arg(long)]
     pub read_only: bool,
@@ -98,6 +101,18 @@ pub fn cmd_review(a: ReviewArgs) -> i32 {
 }
 
 pub fn cmd_serve(a: ServeArgs) -> i32 {
+    let mut extra_hosts = Vec::new();
+    if let Some(env_hosts) = env_opt("PICTURE_DISC_HOSTS") {
+        for h in env_hosts.split(',').map(str::trim).filter(|h| !h.is_empty()) {
+            extra_hosts.push(h.to_string());
+        }
+    }
+    for h in a.host {
+        let t = h.trim();
+        if !t.is_empty() {
+            extra_hosts.push(t.to_string());
+        }
+    }
     let listen = match a.listen {
         Some(addr) => addr,
         None => match env_opt("PICTURE_DISC_LISTEN") {
@@ -113,6 +128,13 @@ pub fn cmd_serve(a: ServeArgs) -> i32 {
     };
     let work = work_folder(a.work.as_deref());
     if !a.read_only {
+        let open = a.open || env_opt("PICTURE_DISC_OPEN").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if !open && (!listen.ip().is_loopback() || !extra_hosts.is_empty()) {
+            eprintln!(
+                "serve: refusing writable server on {listen} (no built-in login). Use --read-only, bind 127.0.0.1 without --host, or pass --open (PICTURE_DISC_OPEN=1) on a trusted network."
+            );
+            return 1;
+        }
         if let Err(e) = std::fs::create_dir_all(&work) {
             eprintln!("serve: {}: {e}", work.display());
             return 1;
@@ -132,17 +154,7 @@ pub fn cmd_serve(a: ServeArgs) -> i32 {
         hosts.push(format!("127.0.0.1:{port}"));
         hosts.push(format!("[::1]:{port}"));
     }
-    if let Some(env_hosts) = env_opt("PICTURE_DISC_HOSTS") {
-        for h in env_hosts.split(',').map(str::trim).filter(|h| !h.is_empty()) {
-            hosts.push(h.to_string());
-        }
-    }
-    for h in a.host {
-        let t = h.trim();
-        if !t.is_empty() {
-            hosts.push(t.to_string());
-        }
-    }
+    hosts.extend(extra_hosts.iter().cloned());
     let overrides = Overrides {
         roms_dir: env_path(a.roms.as_ref(), "PICTURE_DISC_ROMS"),
         cores_dir: env_path(a.cores.as_ref(), "PICTURE_DISC_CORES"),

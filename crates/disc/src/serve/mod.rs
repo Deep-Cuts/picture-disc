@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod play;
 pub mod sibling;
 
+use std::io::Write;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::board;
 use crate::cache::{self, ReviewCache};
 
 use self::config::{EffectiveConfig, Overrides, StudioConfig};
@@ -35,16 +35,20 @@ pub struct Studio {
     pub overrides: Overrides,
     pub config: Mutex<StudioConfig>,
     pub cache: Arc<ReviewCache>,
-    pub board_counts: board::Counts,
     pub write_lock: Mutex<()>,
     pub jobs: Arc<JobManager>,
     pub play: Arc<PlayManager>,
-    replay_cache: Mutex<Option<(cache::FileStamp, Value)>>,
+    replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>>,
 }
 
 impl Studio {
     pub fn new(work: PathBuf, hosts: Vec<String>, by_game: bool, read_only: bool, overrides: Overrides) -> Result<Studio, String> {
         let cfg = StudioConfig::load(&work)?;
+        let replay_cache: Arc<Mutex<Option<(cache::FileStamp, Value)>>> = Arc::new(Mutex::new(None));
+        let rc_clear = Arc::clone(&replay_cache);
+        let jobs = Arc::new(JobManager::new(Some(Arc::new(move || {
+            *rc_clear.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }))));
         Ok(Studio {
             work,
             hosts,
@@ -53,11 +57,10 @@ impl Studio {
             overrides,
             config: Mutex::new(cfg),
             cache: Arc::new(ReviewCache::default()),
-            board_counts: board::Counts::default(),
             write_lock: Mutex::new(()),
-            jobs: Arc::new(JobManager::default()),
+            jobs,
             play: Arc::new(PlayManager::default()),
-            replay_cache: Mutex::new(None),
+            replay_cache,
         })
     }
 
@@ -66,14 +69,29 @@ impl Studio {
         cfg.resolve(&self.work, &self.overrides)
     }
 
+    pub fn env_for_child(&self) -> Vec<(String, String)> {
+        let eff = self.effective();
+        let mut envs = vec![("PICTURE_DISC_WORK".to_string(), self.work.display().to_string())];
+        if let Some(bios) = eff.bios_dir {
+            envs.push(("PICTURE_DISC_BIOS".to_string(), bios.display().to_string()));
+        }
+        envs
+    }
+
+    pub fn verdicts_stamp(&self) -> cache::FileStamp {
+        cache::FileStamp::of(&self.work.join("verdicts.tsv"))
+    }
+
     pub fn cached_replay_summary(&self) -> Option<Value> {
-        let stamp = cache::FileStamp::of(&self.work.join("verdicts.tsv"));
+        let stamp = self.verdicts_stamp();
         let g = self.replay_cache.lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref().filter(|(st, _)| *st == stamp).map(|(_, v)| v.clone())
     }
 
-    pub fn store_replay_summary(&self, full: &Value) {
-        let stamp = cache::FileStamp::of(&self.work.join("verdicts.tsv"));
+    pub fn store_replay_summary(&self, expected_stamp: cache::FileStamp, full: &Value) {
+        if self.verdicts_stamp() != expected_stamp {
+            return;
+        }
         let summary = serde_json::json!({
             "caught": full["caught"],
             "missed": full["missed"],
@@ -84,7 +102,7 @@ impl Studio {
             "good_total": full["good_total"],
             "catch_rate": full["catch_rate"],
         });
-        *self.replay_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((stamp, summary));
+        *self.replay_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((expected_stamp, summary));
     }
 
     pub fn invalidate_replay(&self) {
@@ -129,8 +147,11 @@ impl Studio {
     }
 }
 
-/// Serve until the listener stops, handling each connection on a bounded thread pool counter.
+/// Serve until the listener stops, handling each connection on a bounded thread counter.
 pub fn run(studio: Studio, listener: &TcpListener) {
+    if !studio.read_only {
+        play::sweep_stale_dirs(&studio.work);
+    }
     let studio = Arc::new(studio);
     // Background idle reaper for abandoned Hand-Play sessions.
     let reaper_play = Arc::clone(&studio.play);
@@ -142,13 +163,17 @@ pub fn run(studio: Studio, listener: &TcpListener) {
     let warm = Arc::clone(&studio);
     std::thread::spawn(move || {
         let _ = warm.cache.verdicts(&warm.work);
+        let stamp = warm.verdicts_stamp();
         if let Ok(rep) = curate::replay_json(&warm.work) {
-            warm.store_replay_summary(&rep);
+            warm.store_replay_summary(stamp, &rep);
         }
     });
     let open = Arc::new(());
-    for stream in listener.incoming().flatten() {
+    for mut stream in listener.incoming().flatten() {
         if Arc::strong_count(&open) > MAX_CONNECTIONS {
+            let _ = stream.write_all(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\nContent-Length: 30\r\n\r\n{\"error\":\"Server busy (503).\"}",
+            );
             continue;
         }
         let (st, tok) = (Arc::clone(&studio), Arc::clone(&open));

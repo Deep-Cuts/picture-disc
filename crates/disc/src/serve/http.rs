@@ -10,6 +10,7 @@ const HEAD_LIMIT: u64 = 32 << 10;
 const BODY_LIMIT: usize = 4 << 20;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const SSE_KEEPALIVE: Duration = Duration::from_secs(15);
+const CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -210,6 +211,14 @@ pub fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn is_header_token(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
+        })
+}
+
 fn read_request(from: &mut impl BufRead) -> Option<Result<Request, u16>> {
     let mut head = from.by_ref().take(HEAD_LIMIT);
     let mut line = || {
@@ -229,25 +238,40 @@ fn read_request(from: &mut impl BufRead) -> Option<Result<Request, u16>> {
         "HTTP/1.0" => true,
         _ => return None,
     };
+    if parts.next().is_some() {
+        return Some(Err(400));
+    }
     let mut heads = HashMap::new();
     loop {
         let l = line()?;
         if l.is_empty() {
             break;
         }
-        let (name, val) = l.split_once(':')?;
-        heads.insert(name.to_ascii_lowercase(), val.trim().to_string());
+        let Some((name, val)) = l.split_once(':') else { return Some(Err(400)) };
+        if !is_header_token(name) {
+            return Some(Err(400));
+        }
+        let key = name.to_ascii_lowercase();
+        if (key == "content-length" || key == "host") && heads.contains_key(&key) {
+            return Some(Err(400));
+        }
+        heads.insert(key, val.trim().to_string());
     }
     if heads.contains_key("transfer-encoding") {
         return Some(Err(411));
     }
     let content_len: usize = match heads.get("content-length") {
         None => 0,
-        Some(v) => match v.parse::<usize>() {
-            Ok(n) if n <= BODY_LIMIT => n,
-            Ok(_) => return Some(Err(413)),
-            Err(_) => return Some(Err(400)),
-        },
+        Some(v) => {
+            if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                return Some(Err(400));
+            }
+            match v.parse::<usize>() {
+                Ok(n) if n <= BODY_LIMIT => n,
+                Ok(_) => return Some(Err(413)),
+                Err(_) => return Some(Err(400)),
+            }
+        }
     };
     let mut body = vec![0u8; content_len];
     if content_len > 0 && from.read_exact(&mut body).is_err() {
@@ -295,6 +319,7 @@ fn status_reason(status: u16) -> &'static str {
         413 => "Payload Too Large",
         429 => "Too Many Requests",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "Error",
     }
 }
@@ -312,7 +337,7 @@ fn write_bytes(to: &mut impl Write, resp: Response, is_head: bool, accept_gzip: 
     };
     let len = out_body.len();
     let mut h = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nCache-Control: {cache_control}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nCache-Control: {cache_control}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: {CSP}\r\n",
         status_reason(status)
     );
     if let Some(loc) = location {
@@ -335,7 +360,10 @@ fn write_bytes(to: &mut impl Write, resp: Response, is_head: bool, accept_gzip: 
 fn write_sse(stream: &TcpStream, to: &mut impl Write, rx: Receiver<String>, initial: Vec<String>) -> std::io::Result<()> {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     to.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n",
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nContent-Security-Policy: {CSP}\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n"
+        )
+        .as_bytes(),
     )?;
     for msg in initial {
         to.write_all(msg.as_bytes())?;

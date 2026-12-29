@@ -216,7 +216,12 @@ pub fn pull_games_from_liner_notes(work: &Path, liner_notes_url: &str) -> Result
             Err(ureq::Error::StatusCode(404)) => {
                 not_found += 1;
             }
-            Err(e) => errors.push(format!("{}: {e}", sys.id)),
+            Err(ureq::Error::StatusCode(code)) => {
+                errors.push(format!("{}: HTTP {code}", sys.id));
+            }
+            Err(e) => {
+                return Err(format!("Liner Notes unreachable ({}): {e}", sys.id));
+            }
         }
     }
     if updated.is_empty() && not_found == attempted {

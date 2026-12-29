@@ -37,13 +37,7 @@ fn valid_set_name(name: &str) -> bool {
 }
 
 /// Discovered systems in `<work>/takes/` merged with systems listed in `board.toml`.
-pub fn overview_json(
-    work: &Path,
-    board_file: Option<&Path>,
-    by_game: bool,
-    cache: &ReviewCache,
-    counts: &board::Counts,
-) -> Result<Value, String> {
+pub fn overview_json(work: &Path, board_file: Option<&Path>, by_game: bool, cache: &ReviewCache) -> Result<Value, String> {
     let v = cache.verdicts(work)?;
     let s = cache.suggestions(work)?;
     let (_, adult_list) = cache.adult(work)?;
@@ -164,7 +158,6 @@ pub fn overview_json(
 
     // Named review sets from board.toml and <work>/review/*.txt.
     let sets = review_sets(work, &board_entries)?;
-    let _ = counts;
 
     // Later / unstarted systems declared only in board.toml.
     let unstarted: Vec<Value> = board_entries
@@ -644,31 +637,62 @@ pub struct VerdictsRequest {
     pub clear: bool,
 }
 
-fn known_takes_in_report(work: &Path, system: &str, sha1: &str) -> Result<BTreeSet<String>, (u16, String)> {
-    let report = batch::read_report(work, system, sha1);
-    let merged = verify::merged(work, report.as_ref(), system, sha1).ok_or_else(|| (404, "No report for that dump.".to_string()))?;
-    let set = ["takes", "rejects", "contributed"]
-        .iter()
-        .flat_map(|k| merged[*k].as_array().into_iter().flatten())
-        .filter_map(|t| t["take"].as_str().map(String::from))
-        .collect();
-    Ok(set)
-}
-
-/// Atomically save verdicts for one `(system, sha1)` (caller must hold `write_lock`).
 pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, String)> {
     if !known_system(&req.system) || !is_sha1(&req.sha1) {
         return Err((400, "Invalid system or sha1.".into()));
     }
     let sha1 = req.sha1.to_ascii_lowercase();
-    let valid_takes = known_takes_in_report(work, &req.system, &sha1)?;
+    let report = batch::read_report(work, &req.system, &sha1);
+    let merged_report =
+        verify::merged(work, report.as_ref(), &req.system, &sha1).ok_or_else(|| (404, "No report for that dump.".to_string()))?;
+    let valid_takes: BTreeSet<String> = ["takes", "rejects", "contributed"]
+        .iter()
+        .flat_map(|k| merged_report[*k].as_array().into_iter().flatten())
+        .filter_map(|t| t["take"].as_str().map(String::from))
+        .collect();
     let day = publish::today();
+    let path = work.join("verdicts.tsv");
+    let old = if path.is_file() { verdicts::read(&path).map_err(|e| (500, e))? } else { Vec::new() };
+    let old_bad_reason: HashMap<(String, String), String> = old
+        .iter()
+        .filter(|v| v.system == req.system && v.sha1 == sha1 && v.verdict == "bad")
+        .map(|v| ((v.kind.clone(), v.take.clone()), v.reason.clone()))
+        .collect();
+    let req_bad_reason: HashMap<(String, String), String> =
+        req.bad.iter().map(|b| ((b.kind.clone(), b.take.clone()), b.reason.clone())).collect();
+
     let mut new_lines: Vec<Verdict> = Vec::new();
     let mut used_takes: HashSet<(String, String)> = HashSet::new();
 
     if !req.clear {
+        for b in &req.bad {
+            if !verdicts::KINDS.contains(&b.kind.as_str()) {
+                return Err((400, format!("Invalid kind: {}", b.kind)));
+            }
+            if !valid_takes.contains(&b.take) {
+                return Err((400, format!("Unknown take id: {}", b.take)));
+            }
+            if !b.reason.is_empty() && !takes::REASONS.contains(&b.reason.as_str()) {
+                return Err((400, format!("Unknown reason: {}", b.reason)));
+            }
+        }
+
+        let kept_of_kind = |kind: &str| -> Vec<(String, bool)> {
+            ["takes", "contributed"]
+                .iter()
+                .flat_map(|sec| merged_report[*sec].as_array().into_iter().flatten())
+                .filter(|t| t["kind"].as_str() == Some(kind))
+                .filter_map(|t| {
+                    let take = t["take"].as_str()?.to_string();
+                    let by_hand = matches!(t["how"].as_str(), Some("by hand" | "search"));
+                    Some((take, by_hand))
+                })
+                .collect()
+        };
+
         let mut push_kind = |kind: &str, picks: &[VerdictPick], none_flag: bool| -> Result<(), (u16, String)> {
-            if none_flag {
+            let empty = none_flag || picks.is_empty();
+            if empty {
                 new_lines.push(Verdict {
                     system: req.system.clone(),
                     sha1: sha1.clone(),
@@ -679,6 +703,23 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     r#ref: String::new(),
                     day: day.clone(),
                 });
+                // `*` does not cover `by hand` or `search` takes in gallery::all_marked; mark them bad explicitly.
+                for (take, by_hand) in kept_of_kind(kind) {
+                    if by_hand && used_takes.insert((kind.to_string(), take.clone())) {
+                        let key = (kind.to_string(), take.clone());
+                        let reason = req_bad_reason.get(&key).or_else(|| old_bad_reason.get(&key)).cloned().unwrap_or_default();
+                        new_lines.push(Verdict {
+                            system: req.system.clone(),
+                            sha1: sha1.clone(),
+                            kind: kind.to_string(),
+                            take,
+                            verdict: "bad".to_string(),
+                            reason,
+                            r#ref: String::new(),
+                            day: day.clone(),
+                        });
+                    }
+                }
                 return Ok(());
             }
             for (idx, p) in picks.iter().enumerate() {
@@ -699,7 +740,6 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                 if idx == 0 && p.more {
                     refs.push("more".to_string());
                 }
-                let _ = &p.verdict;
                 new_lines.push(Verdict {
                     system: req.system.clone(),
                     sha1: sha1.clone(),
@@ -711,37 +751,57 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
                     day: day.clone(),
                 });
             }
+            // Mirror sheet.html finish(): unselected kept takes of a non-empty kind become bad so Done finishes the game.
+            for (take, _) in kept_of_kind(kind) {
+                let key = (kind.to_string(), take.clone());
+                if used_takes.insert(key.clone()) {
+                    let reason = req_bad_reason.get(&key).or_else(|| old_bad_reason.get(&key)).cloned().unwrap_or_default();
+                    new_lines.push(Verdict {
+                        system: req.system.clone(),
+                        sha1: sha1.clone(),
+                        kind: kind.to_string(),
+                        take,
+                        verdict: "bad".to_string(),
+                        reason,
+                        r#ref: String::new(),
+                        day: day.clone(),
+                    });
+                }
+            }
             Ok(())
         };
         push_kind("title", &req.title, req.none_title)?;
         push_kind("snap", &req.snap, req.none_snap)?;
 
         for b in &req.bad {
-            if !verdicts::KINDS.contains(&b.kind.as_str()) {
-                return Err((400, format!("Invalid kind: {}", b.kind)));
+            let key = (b.kind.clone(), b.take.clone());
+            if used_takes.insert(key) {
+                new_lines.push(Verdict {
+                    system: req.system.clone(),
+                    sha1: sha1.clone(),
+                    kind: b.kind.clone(),
+                    take: b.take.clone(),
+                    verdict: "bad".to_string(),
+                    reason: b.reason.clone(),
+                    r#ref: String::new(),
+                    day: day.clone(),
+                });
             }
-            if !valid_takes.contains(&b.take) {
-                return Err((400, format!("Unknown take id: {}", b.take)));
+        }
+        // Preserve existing bad rows (with reasons) on takes not moved into title/snap.
+        for ((kind, take), reason) in old_bad_reason {
+            if used_takes.insert((kind.clone(), take.clone())) {
+                new_lines.push(Verdict {
+                    system: req.system.clone(),
+                    sha1: sha1.clone(),
+                    kind,
+                    take,
+                    verdict: "bad".to_string(),
+                    reason,
+                    r#ref: String::new(),
+                    day: day.clone(),
+                });
             }
-            if !b.reason.is_empty() && !takes::REASONS.contains(&b.reason.as_str()) {
-                return Err((400, format!("Unknown reason: {}", b.reason)));
-            }
-            if used_takes.contains(&(b.kind.clone(), b.take.clone())) {
-                continue; // explicit kept pick takes precedence over leftover bad entry
-            }
-            if !used_takes.insert((b.kind.clone(), b.take.clone())) {
-                continue;
-            }
-            new_lines.push(Verdict {
-                system: req.system.clone(),
-                sha1: sha1.clone(),
-                kind: b.kind.clone(),
-                take: b.take.clone(),
-                verdict: "bad".to_string(),
-                reason: b.reason.clone(),
-                r#ref: String::new(),
-                day: day.clone(),
-            });
         }
     }
 
@@ -750,8 +810,6 @@ pub fn save_verdicts(work: &Path, req: VerdictsRequest) -> Result<Value, (u16, S
         return Err((400, problems.join("; ")));
     }
 
-    let path = work.join("verdicts.tsv");
-    let old = if path.is_file() { verdicts::read(&path).map_err(|e| (500, e))? } else { Vec::new() };
     let dumps = BTreeSet::from([(req.system.clone(), sha1.clone())]);
     let merged = verdicts::merge(&old, &new_lines, &dumps);
     verdicts::write(&path, &merged).map_err(|e| (500, e.to_string()))?;
@@ -780,6 +838,14 @@ pub struct ReasonFlag {
     pub why: String,
 }
 
+fn deserialize_some<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize)]
 pub struct FlagsRequest {
     pub system: String,
@@ -790,7 +856,7 @@ pub struct FlagsRequest {
     pub rotate: Option<u16>,
     #[serde(default)]
     pub complete: Option<CompleteFlag>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_some")]
     pub reason: Option<Option<ReasonFlag>>,
 }
 
@@ -798,6 +864,20 @@ pub struct FlagsRequest {
 pub fn save_flags(work: &Path, req: FlagsRequest) -> Result<Value, (u16, String)> {
     if !known_system(&req.system) || !is_sha1(&req.sha1) {
         return Err((400, "Invalid system or sha1.".into()));
+    }
+    // Validate every field before touching any TSV file so failures never partially write.
+    if let Some(deg) = req.rotate {
+        if !matches!(deg, 0 | 90 | 180 | 270) {
+            return Err((400, format!("degrees must be 0, 90, 180 or 270, not {deg}")));
+        }
+    }
+    if let Some(Some(ref r)) = req.reason {
+        if reasons::label(&r.code).is_none() {
+            return Err((400, format!("unknown reason code: {}", r.code)));
+        }
+        if r.why.replace(['\t', '\n', '\r'], " ").trim().is_empty() {
+            return Err((400, "reason explanation cannot be empty".into()));
+        }
     }
     let sha1 = req.sha1.to_ascii_lowercase();
     let day = publish::today();

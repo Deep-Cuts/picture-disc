@@ -1,13 +1,16 @@
 //! Browser Hand-Play Studio (`picture-disc dev play` session manager) plus
 //! Formulas browsing and zero-image `--share` submission export.
+//!
+//! Each `dev play` child is spawned from a dedicated supervisor thread so `PR_SET_PDEATHSIG`
+//! never kills the session when the HTTP connection thread closes.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -25,6 +28,7 @@ const MAX_SESSIONS: usize = 4;
 const SESSION_IDLE: Duration = Duration::from_secs(15 * 60);
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const CMD_TIMEOUT: Duration = Duration::from_secs(30);
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(120);
 const SIGKILL: i32 = 9;
 
 struct PlaySession {
@@ -33,8 +37,10 @@ struct PlaySession {
     sha1: String,
     rom: PathBuf,
     dir: PathBuf,
-    child: Child,
-    pid: i32,
+    pid: Option<i32>,
+    ready: bool,
+    cancel: Arc<AtomicBool>,
+    cmd_lock: Arc<Mutex<()>>,
     last_active: Instant,
 }
 
@@ -42,6 +48,31 @@ struct PlaySession {
 pub struct PlayManager {
     sessions: Mutex<HashMap<String, PlaySession>>,
     seq: AtomicU64,
+}
+
+struct CleanupDir(PathBuf);
+
+impl Drop for CleanupDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Remove orphaned session and verify temp folders left behind by an unclean exit.
+pub fn sweep_stale_dirs(work: &Path) {
+    for sub in ["play-sessions", "play-verify"] {
+        let dir = work.join(sub);
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    let _ = std::fs::remove_dir_all(&p);
+                } else {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
+    }
 }
 
 fn is_valid_session_id(s: &str) -> bool {
@@ -114,21 +145,47 @@ fn rewrite_shots(session_id: &str, mut reply: Value) -> Value {
 impl PlayManager {
     pub fn list(&self) -> Vec<Value> {
         let g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        g.values().map(|s| json!({ "id": s.id, "system": s.system, "sha1": s.sha1, "idle_s": s.last_active.elapsed().as_secs() })).collect()
+        g.values()
+            .filter(|s| s.ready)
+            .map(|s| json!({ "id": s.id, "system": s.system, "sha1": s.sha1, "idle_s": s.last_active.elapsed().as_secs() }))
+            .collect()
     }
 
     pub fn reap_idle(&self) {
-        let dead: Vec<PlaySession> = {
+        let dead: Vec<(PathBuf, Option<i32>, Arc<AtomicBool>)> = {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            let ids: Vec<String> = g.iter().filter(|(_, s)| s.last_active.elapsed() > SESSION_IDLE).map(|(k, _)| k.clone()).collect();
-            ids.into_iter().filter_map(|id| g.remove(&id)).collect()
+            let ids: Vec<String> =
+                g.iter().filter(|(_, s)| s.ready && s.last_active.elapsed() > SESSION_IDLE).map(|(k, _)| k.clone()).collect();
+            ids.into_iter().filter_map(|id| g.remove(&id).map(|s| (s.dir, s.pid, s.cancel))).collect()
         };
-        for s in dead {
-            terminate(s);
+        for (dir, pid, cancel) in dead {
+            terminate_session(dir, pid, cancel);
         }
     }
 
-    pub fn start(&self, work: &Path, cores_dir: &Path, system: &str, sha1: &str) -> Result<Value, (u16, String)> {
+    pub fn validate_session(&self, id: &str, system: &str, sha1: &str) -> Result<(), (u16, String)> {
+        if !is_valid_session_id(id) {
+            return Err((400, "Invalid session id.".into()));
+        }
+        let g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let s = g.get(id).ok_or_else(|| (404, "Session not found.".to_string()))?;
+        if !s.ready {
+            return Err((409, "Session is still starting.".into()));
+        }
+        if s.system != system || s.sha1 != sha1.to_ascii_lowercase() {
+            return Err((400, "Session does not match system/sha1.".into()));
+        }
+        Ok(())
+    }
+
+    pub fn start(
+        self: &Arc<Self>,
+        work: &Path,
+        cores_dir: &Path,
+        env_vars: &[(String, String)],
+        system: &str,
+        sha1: &str,
+    ) -> Result<Value, (u16, String)> {
         self.reap_idle();
         if systems::get(system).is_none() || !verify::is_hex(sha1, 40) {
             return Err((400, "Invalid system or sha1.".into()));
@@ -136,12 +193,6 @@ impl PlayManager {
         let sha1 = sha1.to_ascii_lowercase();
         if exclude::set(work).contains(&sha1) {
             return Err((403, "That dump is excluded and cannot be booted.".into()));
-        }
-        {
-            let g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            if g.len() >= MAX_SESSIONS {
-                return Err((429, format!("Maximum {MAX_SESSIONS} concurrent Hand-Play sessions active.")));
-            }
         }
         let hashes = library::Hashes::new(work);
         let rom_str = hashes
@@ -152,68 +203,162 @@ impl PlayManager {
         let rom = PathBuf::from(rom_str);
         let id = make_session_id(self.seq.fetch_add(1, Ordering::Relaxed));
         let dir = work.join("play-sessions").join(&id);
-        std::fs::create_dir_all(&dir).map_err(|e| (500, e.to_string()))?;
+        let cancel = Arc::new(AtomicBool::new(false));
 
-        let exe = std::env::current_exe().map_err(|e| (500, e.to_string()))?;
-        let mut cmd = Command::new(exe);
-        cmd.args(["dev", "play"]).arg(&dir).arg(&rom).args(["--system", system]).arg("--cores").arg(cores_dir).arg("--work").arg(work);
-        let existing_script = batch::script_path(work, system, &sha1);
-        if existing_script.is_file() {
-            cmd.arg("--script").arg(&existing_script);
-        }
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        retro::sys::own_session(&mut cmd);
-        let mut child = cmd.spawn().map_err(|e| {
-            let _ = std::fs::remove_dir_all(&dir);
-            (500, format!("failed to launch dev play: {e}"))
-        })?;
-        let pid = child.id() as i32;
-
-        // Wait until start or failed marker appears.
-        let deadline = Instant::now() + START_TIMEOUT;
-        loop {
-            if dir.join("start").is_file() {
-                break;
-            }
-            if dir.join("failed").is_file() {
-                let why = std::fs::read_to_string(dir.join("failed")).unwrap_or_else(|_| "failed to start".into());
-                retro::sys::kill(-pid, SIGKILL);
-                let _ = child.wait();
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err((500, why.trim().to_string()));
-            }
-            if let Ok(Some(st)) = child.try_wait() {
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err((500, format!("dev play exited early ({st})")));
-            }
-            if Instant::now() >= deadline {
-                retro::sys::kill(-pid, SIGKILL);
-                let _ = child.wait();
-                let _ = std::fs::remove_dir_all(&dir);
-                return Err((500, "Timed out waiting for core to boot.".into()));
-            }
-            std::thread::sleep(Duration::from_millis(80));
-        }
-
-        let initial = send_sock(&dir.join("sock"), "shot").map(|r| rewrite_shots(&id, r)).unwrap_or_else(|_| json!({}));
-        let script = std::fs::read(&existing_script).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        // Reserve slot under the lock BEFORE spawning so concurrent starts cannot exceed MAX_SESSIONS
+        // and shutdown() sees booting sessions.
         {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if g.len() >= MAX_SESSIONS {
+                return Err((429, format!("Maximum {MAX_SESSIONS} concurrent Hand-Play sessions active.")));
+            }
             g.insert(
                 id.clone(),
                 PlaySession {
                     id: id.clone(),
                     system: system.to_string(),
                     sha1: sha1.clone(),
-                    rom,
-                    dir,
-                    child,
-                    pid,
+                    rom: rom.clone(),
+                    dir: dir.clone(),
+                    pid: None,
+                    ready: false,
+                    cancel: Arc::clone(&cancel),
+                    cmd_lock: Arc::new(Mutex::new(())),
                     last_active: Instant::now(),
                 },
             );
         }
+
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            return Err((500, e.to_string()));
+        }
+
+        let existing_script = batch::script_path(work, system, &sha1);
+        let (tx, rx) = mpsc::sync_channel::<Result<i32, String>>(1);
+        let mgr = Arc::clone(self);
+        let sup_id = id.clone();
+        let sup_dir = dir.clone();
+        let sup_rom = rom.clone();
+        let sup_cores = cores_dir.to_path_buf();
+        let sup_work = work.to_path_buf();
+        let sup_sys = system.to_string();
+        let sup_script = existing_script.clone();
+        let sup_env = env_vars.to_vec();
+        let sup_cancel = Arc::clone(&cancel);
+
+        // Dedicated supervisor thread spawns and waits for `dev play` so PR_SET_PDEATHSIG
+        // stays tied to a thread that outlives the HTTP request.
+        std::thread::spawn(move || {
+            let exe = match std::env::current_exe() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = tx.send(Err(e.to_string()));
+                    let _ = std::fs::remove_dir_all(&sup_dir);
+                    return;
+                }
+            };
+            let mut cmd = Command::new(exe);
+            cmd.args(["dev", "play"])
+                .arg(&sup_dir)
+                .arg(&sup_rom)
+                .args(["--system", &sup_sys])
+                .arg("--cores")
+                .arg(&sup_cores)
+                .arg("--work")
+                .arg(&sup_work);
+            if sup_script.is_file() {
+                cmd.arg("--script").arg(&sup_script);
+            }
+            for (k, v) in &sup_env {
+                cmd.env(k, v);
+            }
+            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            retro::sys::own_session(&mut cmd);
+            let mut child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Err(format!("failed to launch dev play: {e}")));
+                    let _ = std::fs::remove_dir_all(&sup_dir);
+                    return;
+                }
+            };
+            let pid = child.id() as i32;
+            {
+                let mut g = mgr.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(s) = g.get_mut(&sup_id) {
+                    s.pid = Some(pid);
+                }
+            }
+            if sup_cancel.load(Ordering::SeqCst) {
+                retro::sys::kill(-pid, SIGKILL);
+            }
+            let _ = tx.send(Ok(pid));
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&sup_dir);
+            mgr.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&sup_id);
+        });
+
+        let pid = match rx.recv_timeout(START_TIMEOUT) {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                return Err((500, e));
+            }
+            Err(_) => {
+                cancel.store(true, Ordering::SeqCst);
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                return Err((500, "Timed out launching dev play.".into()));
+            }
+        };
+
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                self.remove_and_kill(&id);
+                return Err((409, "Session cancelled while starting.".into()));
+            }
+            if dir.join("start").is_file() {
+                break;
+            }
+            if dir.join("failed").is_file() {
+                let why = std::fs::read_to_string(dir.join("failed")).unwrap_or_else(|_| "failed to start".into());
+                self.remove_and_kill(&id);
+                return Err((500, why.trim().to_string()));
+            }
+            if !self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&id) {
+                return Err((500, "dev play exited early.".into()));
+            }
+            if Instant::now() >= deadline {
+                self.remove_and_kill(&id);
+                return Err((500, "Timed out waiting for core to boot.".into()));
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+
+        let cmd_lock = {
+            let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = g.get_mut(&id) else {
+                retro::sys::kill(-pid, SIGKILL);
+                return Err((500, "Session exited during startup.".into()));
+            };
+            s.ready = true;
+            s.last_active = Instant::now();
+            Arc::clone(&s.cmd_lock)
+        };
+        let initial = {
+            let _cg = cmd_lock.lock().unwrap_or_else(|e| e.into_inner());
+            send_sock(&dir.join("sock"), "shot").map(|r| rewrite_shots(&id, r)).unwrap_or_else(|_| json!({}))
+        };
+        let script = std::fs::read(&existing_script).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         Ok(json!({ "id": id, "system": system, "sha1": sha1, "state": initial, "script": script }))
+    }
+
+    fn remove_and_kill(&self, id: &str) {
+        let removed = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(id).map(|s| (s.dir, s.pid, s.cancel));
+        if let Some((dir, pid, cancel)) = removed {
+            terminate_session(dir, pid, cancel);
+        }
     }
 
     pub fn command(&self, id: &str, cmd_str: &str) -> Result<Value, (u16, String)> {
@@ -227,12 +372,16 @@ impl PlayManager {
         if cleaned.split(';').any(|part| part.trim().eq_ignore_ascii_case("quit")) {
             return Err((400, "Use /close to stop the session.".into()));
         }
-        let sock = {
+        let (sock, cmd_lock) = {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let s = g.get_mut(id).ok_or_else(|| (404, "Session not found.".to_string()))?;
+            if !s.ready {
+                return Err((409, "Session is still starting.".into()));
+            }
             s.last_active = Instant::now();
-            s.dir.join("sock")
+            (s.dir.join("sock"), Arc::clone(&s.cmd_lock))
         };
+        let _cg = cmd_lock.lock().unwrap_or_else(|e| e.into_inner());
         let reply = send_sock(&sock, cleaned).map_err(|e| (500, e))?;
         Ok(rewrite_shots(id, reply))
     }
@@ -254,22 +403,38 @@ impl PlayManager {
         std::fs::read(dir.join(name)).map_err(|_| (404, "No such shot.".into()))
     }
 
-    pub fn verify_script(&self, work: &Path, cores_dir: &Path, id: &str, script: &Value) -> Result<Value, (u16, String)> {
-        let (system, sha1, rom, dir) = {
+    pub fn verify_script(
+        &self,
+        work: &Path,
+        cores_dir: &Path,
+        env_vars: &[(String, String)],
+        id: &str,
+        script: &Value,
+    ) -> Result<Value, (u16, String)> {
+        if !is_valid_session_id(id) {
+            return Err((400, "Invalid session id.".into()));
+        }
+        let (system, sha1, rom) = {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let s = g.get_mut(id).ok_or_else(|| (404, "Session not found.".to_string()))?;
+            if !s.ready {
+                return Err((409, "Session is still starting.".into()));
+            }
             s.last_active = Instant::now();
-            (s.system.clone(), s.sha1.clone(), s.rom.clone(), s.dir.clone())
+            (s.system.clone(), s.sha1.clone(), s.rom.clone())
         };
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        let tmp_work = dir.join(format!("verify-{stamp}"));
-        let tmp_script = dir.join(format!("verify-{stamp}.json"));
+        let verify_root = work.join("play-verify").join(format!("verify-{id}-{stamp}"));
+        let tmp_work = verify_root.join("work");
+        let tmp_script = verify_root.join("script.json");
         std::fs::create_dir_all(&tmp_work).map_err(|e| (500, e.to_string()))?;
+        let _guard = CleanupDir(verify_root);
         std::fs::write(&tmp_script, serde_json::to_vec_pretty(script).map_err(|e| (400, e.to_string()))?)
             .map_err(|e| (500, e.to_string()))?;
+
         let exe = std::env::current_exe().map_err(|e| (500, e.to_string()))?;
-        let out = Command::new(exe)
-            .args(["capture"])
+        let mut cmd = Command::new(exe);
+        cmd.args(["capture"])
             .arg(&rom)
             .args(["--system", &system])
             .arg("--cores")
@@ -278,18 +443,42 @@ impl PlayManager {
             .arg(&tmp_work)
             .arg("--script")
             .arg(&tmp_script)
-            .output()
-            .map_err(|e| {
-                let _ = std::fs::remove_dir_all(&tmp_work);
-                let _ = std::fs::remove_file(&tmp_script);
-                (500, e.to_string())
-            })?;
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        for (k, v) in env_vars {
+            cmd.env(k, v);
+        }
+        retro::sys::own_session(&mut cmd);
+        let mut child = cmd.spawn().map_err(|e| (500, e.to_string()))?;
+        let pid = child.id() as i32;
+        let deadline = Instant::now() + VERIFY_TIMEOUT;
+        let timed_out = loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break false,
+                Ok(None) if Instant::now() >= deadline => {
+                    retro::sys::kill(-pid, SIGKILL);
+                    let _ = child.wait();
+                    break true;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Err(e) => {
+                    retro::sys::kill(-pid, SIGKILL);
+                    let _ = child.wait();
+                    return Err((500, e.to_string()));
+                }
+            }
+        };
+        if timed_out {
+            return Err((504, "Power-on verify timed out after 120s.".into()));
+        }
         let report = batch::read_report(&tmp_work, &system, &sha1);
-        let _ = std::fs::remove_dir_all(&tmp_work);
-        let _ = std::fs::remove_file(&tmp_script);
-        let _ = work;
         let Some(r) = report else {
-            return Err((500, String::from_utf8_lossy(&out.stderr).trim().to_string()));
+            let mut stderr = String::new();
+            if let Some(mut e) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut e, &mut stderr);
+            }
+            return Err((500, stderr.trim().to_string()));
         };
         let kept = r.get("takes").and_then(Value::as_array).map_or(0, Vec::len);
         let unstable = r
@@ -303,21 +492,25 @@ impl PlayManager {
     }
 
     pub fn close(&self, id: &str) -> Result<Value, (u16, String)> {
-        let s = {
+        if !is_valid_session_id(id) {
+            return Err((400, "Invalid session id.".into()));
+        }
+        let (dir, pid, cancel) = {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            g.remove(id).ok_or_else(|| (404, "Session not found.".to_string()))?
+            let s = g.remove(id).ok_or_else(|| (404, "Session not found.".to_string()))?;
+            (s.dir, s.pid, s.cancel)
         };
-        terminate(s);
+        terminate_session(dir, pid, cancel);
         Ok(json!({ "ok": true }))
     }
 
     pub fn shutdown(&self) {
-        let all: Vec<PlaySession> = {
+        let all: Vec<(PathBuf, Option<i32>, Arc<AtomicBool>)> = {
             let mut g = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            g.drain().map(|(_, s)| s).collect()
+            g.drain().map(|(_, s)| (s.dir, s.pid, s.cancel)).collect()
         };
-        for s in all {
-            terminate(s);
+        for (dir, pid, cancel) in all {
+            terminate_session(dir, pid, cancel);
         }
     }
 }
@@ -328,12 +521,14 @@ impl Drop for PlayManager {
     }
 }
 
-fn terminate(mut s: PlaySession) {
-    let _ = send_sock(&s.dir.join("sock"), "quit");
-    std::thread::sleep(Duration::from_millis(120));
-    retro::sys::kill(-s.pid, SIGKILL);
-    let _ = s.child.wait();
-    let _ = std::fs::remove_dir_all(&s.dir);
+fn terminate_session(dir: PathBuf, pid_opt: Option<i32>, cancel: Arc<AtomicBool>) {
+    cancel.store(true, Ordering::SeqCst);
+    let _ = send_sock(&dir.join("sock"), "quit");
+    if let Some(pid) = pid_opt {
+        std::thread::sleep(Duration::from_millis(120));
+        retro::sys::kill(-pid, SIGKILL);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Atomically save a hand-play script JSON into `<work>/scripts/<system>/<sha1>.json`.

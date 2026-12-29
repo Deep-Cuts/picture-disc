@@ -12,10 +12,59 @@ use super::jobs;
 use super::play;
 use super::sibling;
 use super::Studio;
-use crate::batch;
 use crate::cores;
 use crate::systems;
 use crate::verify;
+
+static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn temp_stamp() -> String {
+    let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{ns}-{seq}", std::process::id())
+}
+
+fn enqueue_job(s: &Studio, queue_key: &str, kind: &str, label: &str, args: Vec<String>, temp_cleanup: Vec<PathBuf>) -> Response {
+    let spec = jobs::JobSpec {
+        queue_key: queue_key.to_string(),
+        kind: kind.to_string(),
+        label: label.to_string(),
+        args,
+        env_vars: s.env_for_child(),
+        temp_cleanup,
+    };
+    from_res(s.jobs.enqueue(spec).map(|j| json!(j)))
+}
+
+fn patches_dir() -> Option<PathBuf> {
+    if let Ok(env) = std::env::var("PICTURE_DISC_PATCHES") {
+        let p = PathBuf::from(env.trim());
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    let opt = PathBuf::from("/opt/picture-disc/cores/patches");
+    if opt.is_dir() {
+        return Some(opt);
+    }
+    let compiled = PathBuf::from(cores::PATCHES);
+    compiled.is_dir().then_some(compiled)
+}
+
+fn tests_dir_with_roms() -> Option<PathBuf> {
+    if let Ok(env) = std::env::var("PICTURE_DISC_TESTS") {
+        let p = PathBuf::from(env.trim());
+        if p.join("roms").is_dir() {
+            return Some(p);
+        }
+    }
+    let opt = PathBuf::from("/opt/picture-disc/tests");
+    if opt.join("roms").is_dir() {
+        return Some(opt);
+    }
+    let compiled = PathBuf::from(cores::TESTS);
+    compiled.join("roms").is_dir().then_some(compiled)
+}
 
 fn parse_json(body: &[u8]) -> Result<Value, Response> {
     if body.is_empty() {
@@ -67,7 +116,7 @@ fn work_arg(args: &mut Vec<String>, work: &Path) {
 
 pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
     let params = parse_query(&req.query);
-    let m = req.method.as_str();
+    let m = if req.method == "HEAD" { "GET" } else { req.method.as_str() };
     match (m, parts) {
         ("GET", ["api", "health"]) => {
             Response::json(200, &json!({ "ok": true, "read_only": s.read_only, "version": env!("CARGO_PKG_VERSION") }))
@@ -85,13 +134,16 @@ pub fn dispatch(s: &Studio, req: &Request, parts: &[&str]) -> Response {
         ("POST", ["api", "verdicts"]) => handle_save_verdicts(s, req),
         ("POST", ["api", "flags"]) => handle_save_flags(s, req),
         ("POST", ["api", "screens", "teach"]) => handle_teach_boot(s, req),
-        ("GET", ["api", "verdicts", "replay"]) | ("POST", ["api", "verdicts", "replay"]) => match curate::replay_json(&s.work) {
-            Ok(v) => {
-                s.store_replay_summary(&v);
-                Response::json(200, &v)
+        ("GET", ["api", "verdicts", "replay"]) | ("POST", ["api", "verdicts", "replay"]) => {
+            let stamp = s.verdicts_stamp();
+            match curate::replay_json(&s.work) {
+                Ok(v) => {
+                    s.store_replay_summary(stamp, &v);
+                    Response::json(200, &v)
+                }
+                Err(e) => Response::err(500, e),
             }
-            Err(e) => Response::err(500, e),
-        },
+        }
         ("GET", ["api", "scan"]) => Response::json(200, &jobs::scan_view(&s.work, &params)),
         ("POST", ["api", "scan"]) => handle_job_scan(s, req),
         ("GET", ["api", "cost"]) => {
@@ -173,6 +225,22 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
         Err(r) => return r,
     };
     let _guard = s.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let eff = s.effective();
+    let pinned_map = [
+        ("roms_dir", eff.pinned.roms_dir),
+        ("cores_dir", eff.pinned.cores_dir),
+        ("bios_dir", eff.pinned.bios_dir),
+        ("board_file", eff.pinned.board_file),
+        ("liner_notes_url", eff.pinned.liner_notes_url),
+        ("frames_out_dir", eff.pinned.frames_out_dir),
+        ("masters_dir", eff.pinned.masters_dir),
+        ("fonts_dir", eff.pinned.fonts_dir),
+    ];
+    for (key, is_pinned) in pinned_map {
+        if is_pinned && body.get(key).is_some() {
+            return Response::err(403, format!("{key} is pinned by CLI flags or environment variables."));
+        }
+    }
     let mut cfg = s.config.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let set_path = |dst: &mut Option<PathBuf>, key: &str| -> Result<(), String> {
         if let Some(val) = body.get(key) {
@@ -181,7 +249,15 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
             } else if let Some(raw) = val.as_str() {
                 let t = raw.trim();
                 *dst = if t.is_empty() { None } else { Some(validate_path(key, Path::new(t))?) };
+            } else {
+                return Err(format!("{key} must be a string or null."));
             }
+        }
+        Ok(())
+    };
+    let set_bool = |dst: &mut bool, key: &str| -> Result<(), String> {
+        if let Some(val) = body.get(key) {
+            *dst = val.as_bool().ok_or_else(|| format!("{key} must be a boolean."))?;
         }
         Ok(())
     };
@@ -199,23 +275,21 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
             } else if let Some(raw) = val.as_str() {
                 let t = raw.trim();
                 cfg.liner_notes_url = if t.is_empty() { None } else { Some(validate_url(t)?) };
+            } else {
+                return Err("liner_notes_url must be a string or null.".into());
             }
         }
-        if let Some(b) = body.get("auto_sync_own").and_then(Value::as_bool) {
-            cfg.auto_sync_own = b;
-        }
-        if let Some(b) = body.get("allow_noncommercial").and_then(Value::as_bool) {
-            cfg.allow_noncommercial = b;
-        }
-        if let Some(j) = body.get("default_jobs").and_then(Value::as_u64) {
+        set_bool(&mut cfg.auto_sync_own, "auto_sync_own")?;
+        set_bool(&mut cfg.allow_noncommercial, "allow_noncommercial")?;
+        if let Some(val) = body.get("default_jobs") {
+            let j = val.as_u64().ok_or_else(|| "default_jobs must be a positive integer.".to_string())?;
             cfg.default_jobs = j as usize;
         }
-        if let Some(p) = body.get("default_pace").and_then(Value::as_f64) {
+        if let Some(val) = body.get("default_pace") {
+            let p = val.as_f64().ok_or_else(|| "default_pace must be a number.".to_string())?;
             cfg.default_pace = p;
         }
-        if let Some(b) = body.get("setup_done").and_then(Value::as_bool) {
-            cfg.setup_done = b;
-        }
+        set_bool(&mut cfg.setup_done, "setup_done")?;
         cfg.save(&s.work)
     })();
     if let Err(e) = apply {
@@ -227,12 +301,12 @@ fn handle_set_config(s: &Studio, req: &Request) -> Response {
 
 fn handle_overview(s: &Studio) -> Response {
     let eff = s.effective();
-    match curate::overview_json(&s.work, eff.board_file.as_deref(), s.by_game, &s.cache, &s.board_counts) {
+    match curate::overview_json(&s.work, eff.board_file.as_deref(), s.by_game, &s.cache) {
         Ok(mut v) => {
             v["replay_summary"] = s.cached_replay_summary().unwrap_or(Value::Null);
             v["read_only"] = json!(s.read_only);
             v["setup_done"] = json!(eff.setup_done || eff.roms_dir.is_some());
-            v["jobs_active"] = json!(s.jobs.list().iter().filter(|j| j.state == "running" || j.state == "paused").count());
+            v["jobs_active"] = json!(s.jobs.list().iter().filter(|j| matches!(j.state.as_str(), "queued" | "running" | "paused")).count());
             Response::json(200, &v)
         }
         Err(e) => Response::err(500, e),
@@ -293,7 +367,15 @@ fn handle_save_verdicts(s: &Studio, req: &Request) -> Response {
                 if let Some(dir) = eff.frames_out_dir {
                     let mut args = vec!["publish".into(), "--own".into(), "--out".into(), dir.display().to_string()];
                     work_arg(&mut args, &s.work);
-                    let _ = s.jobs.spawn("publish_own", "Auto-sync Liner Notes (--own)", args, Vec::new());
+                    let spec = jobs::JobSpec {
+                        queue_key: "publish_own".into(),
+                        kind: "publish_own".into(),
+                        label: "Auto-sync Liner Notes (--own)".into(),
+                        args,
+                        env_vars: s.env_for_child(),
+                        temp_cleanup: Vec::new(),
+                    };
+                    let _ = s.jobs.enqueue_coalesced(spec);
                 }
             }
             Response::json(200, &v)
@@ -351,10 +433,7 @@ fn handle_job_scan(s: &Studio, req: &Request) -> Response {
         label = format!("Scan {sys}");
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("scan", &label, args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "scan", &label, args, Vec::new())
 }
 
 fn handle_job_batch(s: &Studio, req: &Request) -> Response {
@@ -401,10 +480,7 @@ fn handle_job_batch(s: &Studio, req: &Request) -> Response {
         args.extend(["--core".into(), core]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("batch", &label, args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "batch", &label, args, Vec::new())
 }
 
 fn handle_job_capture(s: &Studio, req: &Request) -> Response {
@@ -452,10 +528,7 @@ fn handle_job_capture(s: &Studio, req: &Request) -> Response {
     }
     work_arg(&mut args, &s.work);
     let fname = safe_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    match s.jobs.spawn("capture", &format!("Capture: {fname}"), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "capture", &format!("Capture: {fname}"), args, Vec::new())
 }
 
 fn handle_job_search(s: &Studio, req: &Request) -> Response {
@@ -487,7 +560,7 @@ fn handle_job_search(s: &Studio, req: &Request) -> Response {
         if !valid.is_empty() {
             let tmp_dir = s.work.join("tmp");
             let _ = std::fs::create_dir_all(&tmp_dir);
-            let tmp_file = tmp_dir.join(format!("search-only-{}-{}.txt", sys, std::process::id()));
+            let tmp_file = tmp_dir.join(format!("search-only-{sys}-{}.txt", temp_stamp()));
             if std::fs::write(&tmp_file, valid.join("\n") + "\n").is_ok() {
                 args.extend(["--only".into(), tmp_file.display().to_string()]);
                 cleanup.push(tmp_file);
@@ -495,10 +568,7 @@ fn handle_job_search(s: &Studio, req: &Request) -> Response {
         }
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("search", &format!("Search variants: {sys}"), args, cleanup) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "search", &format!("Search variants: {sys}"), args, cleanup)
 }
 
 fn handle_job_search_apply(s: &Studio, req: &Request) -> Response {
@@ -513,10 +583,7 @@ fn handle_job_search_apply(s: &Studio, req: &Request) -> Response {
     let stage = s.work.join("search-stage").join(&sys);
     let mut args = vec!["search".into(), "--system".into(), sys.clone(), "--out".into(), stage.display().to_string(), "--apply".into()];
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("search_apply", &format!("Apply search: {sys}"), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "search_apply", &format!("Apply search: {sys}"), args, Vec::new())
 }
 
 fn handle_job_more(s: &Studio, req: &Request) -> Response {
@@ -550,10 +617,7 @@ fn handle_job_more(s: &Studio, req: &Request) -> Response {
         args.push("--reviewed".into());
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("more", &format!("Top up short: {sys}"), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "more", &format!("Top up short: {sys}"), args, Vec::new())
 }
 
 fn handle_cores_build(s: &Studio, req: &Request) -> Response {
@@ -589,10 +653,15 @@ fn handle_cores_build(s: &Studio, req: &Request) -> Response {
     args.extend(["--out".into(), eff.cores_dir.display().to_string()]);
     let jobs_n = body.get("jobs").and_then(Value::as_u64).map_or(eff.default_jobs, |n| n as usize).clamp(1, 16);
     args.extend(["--jobs".into(), jobs_n.to_string()]);
-    match s.jobs.spawn("cores_build", &format!("Build cores: {}", names.join(", ")), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
+    if let Some(pd) = patches_dir() {
+        args.extend(["--patches".into(), pd.display().to_string()]);
     }
+    if let Some(td) = tests_dir_with_roms() {
+        args.extend(["--tests".into(), td.display().to_string()]);
+    } else {
+        args.push("--untuned".into());
+    }
+    enqueue_job(s, "cores", "cores_build", &format!("Build cores: {}", names.join(", ")), args, Vec::new())
 }
 
 fn handle_cores_adopt(s: &Studio, req: &Request) -> Response {
@@ -615,7 +684,7 @@ fn handle_cores_adopt(s: &Studio, req: &Request) -> Response {
         Err(e) => return Response::err(400, e),
     };
     let eff = s.effective();
-    let args = vec![
+    let mut args = vec![
         "cores".into(),
         "adopt".into(),
         name.clone(),
@@ -625,10 +694,10 @@ fn handle_cores_adopt(s: &Studio, req: &Request) -> Response {
         "--out".into(),
         eff.cores_dir.display().to_string(),
     ];
-    match s.jobs.spawn("cores_adopt", &format!("Adopt core: {name}"), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
+    if let Some(pd) = patches_dir() {
+        args.extend(["--patches".into(), pd.display().to_string()]);
     }
+    enqueue_job(s, "cores", "cores_adopt", &format!("Adopt core: {name}"), args, Vec::new())
 }
 
 fn handle_lists_update(s: &Studio, req: &Request) -> Response {
@@ -644,10 +713,7 @@ fn handle_lists_update(s: &Studio, req: &Request) -> Response {
         args.extend(["--system".into(), sys]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("lists_update", "Update libretro DATs", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "lists_update", "Update libretro DATs", args, Vec::new())
 }
 
 fn handle_lists_tosec(s: &Studio, req: &Request) -> Response {
@@ -662,10 +728,7 @@ fn handle_lists_tosec(s: &Studio, req: &Request) -> Response {
     };
     let mut args = vec!["lists".into(), "tosec".into(), dir];
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("lists_tosec", "Import TOSEC DAT pack", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "lists_tosec", "Import TOSEC DAT pack", args, Vec::new())
 }
 
 fn handle_arcade_sets(s: &Studio, req: &Request) -> Response {
@@ -701,10 +764,7 @@ fn handle_arcade_sets(s: &Studio, req: &Request) -> Response {
         args.extend(["--roms".into(), bios.display().to_string()]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("arcade_sets", "Rebuild MAME arcade sets", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "arcade", "arcade_sets", "Rebuild MAME arcade sets", args, Vec::new())
 }
 
 fn handle_sibling_pull(s: &Studio) -> Response {
@@ -712,9 +772,10 @@ fn handle_sibling_pull(s: &Studio) -> Response {
     let Some(url) = eff.liner_notes_url else {
         return Response::err(400, "liner_notes_url is not configured.");
     };
+    let _guard = s.write_lock.lock().unwrap_or_else(|e| e.into_inner());
     match sibling::pull_games_from_liner_notes(&s.work, &url) {
         Ok(v) => Response::json(200, &v),
-        Err(e) => Response::err(500, e),
+        Err(e) => Response::err(502, e),
     }
 }
 
@@ -744,10 +805,7 @@ fn handle_publish_own(s: &Studio, req: &Request) -> Response {
         args.extend(["--system".into(), sys]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("publish_own", "Sync to Liner Notes (--own)", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "publish_own", "publish_own", "Sync to Liner Notes (--own)", args, Vec::new())
 }
 
 fn handle_publish_repo(s: &Studio, req: &Request) -> Response {
@@ -767,10 +825,7 @@ fn handle_publish_repo(s: &Studio, req: &Request) -> Response {
         args.extend(["--system".into(), sys]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("publish_repo", "Publish to masters", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "publish_repo", "publish_repo", "Publish to masters", args, Vec::new())
 }
 
 fn handle_takedown_check(s: &Studio, _req: &Request) -> Response {
@@ -822,10 +877,7 @@ fn handle_merge(s: &Studio, req: &Request) -> Response {
     let mut args = vec!["merge".into()];
     args.extend(from);
     args.extend(["--into".into(), s.work.display().to_string()]);
-    match s.jobs.spawn("merge", "Merge work folders", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "merge", "Merge work folders", args, Vec::new())
 }
 
 fn handle_formulas_export(s: &Studio, req: &Request) -> Response {
@@ -841,10 +893,7 @@ fn handle_formulas_export(s: &Studio, req: &Request) -> Response {
         args.extend(["--system".into(), sys]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("formulas_export", "Export capture formulas", args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "formulas_export", "Export capture formulas", args, Vec::new())
 }
 
 fn handle_formulas_replay(s: &Studio, req: &Request) -> Response {
@@ -875,10 +924,7 @@ fn handle_formulas_replay(s: &Studio, req: &Request) -> Response {
         args.extend(["--every".into(), every.to_string()]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("formulas_replay", &format!("Replay formulas: {sys}"), args, Vec::new()) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "formulas_replay", &format!("Replay formulas: {sys}"), args, Vec::new())
 }
 
 fn handle_verify(s: &Studio, req: &Request) -> Response {
@@ -892,13 +938,19 @@ fn handle_verify(s: &Studio, req: &Request) -> Response {
     if !verify::is_login(&by) {
         return Response::err(400, "Invalid contributor login.");
     }
+    let rref = match str_opt(&body, "ref") {
+        Some(r) => match check_no_flag_chars("ref", &r) {
+            Ok(ok) => Some(ok),
+            Err(e) => return Response::err(400, e),
+        },
+        None => None,
+    };
     let eff = s.effective();
     let tmp_dir = s.work.join("tmp");
     if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
         return Response::err(500, e.to_string());
     }
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let tmp_file = tmp_dir.join(format!("verify-{stamp}.json"));
+    let tmp_file = tmp_dir.join(format!("verify-{}.json", temp_stamp()));
     if let Err(e) = std::fs::write(&tmp_file, text) {
         return Response::err(500, e.to_string());
     }
@@ -910,18 +962,11 @@ fn handle_verify(s: &Studio, req: &Request) -> Response {
         "--cores".into(),
         eff.cores_dir.display().to_string(),
     ];
-    if let Some(rref) = str_opt(&body, "ref") {
-        let rref = match check_no_flag_chars("ref", &rref) {
-            Ok(r) => r,
-            Err(e) => return Response::err(400, e),
-        };
-        args.extend(["--ref".into(), rref]);
+    if let Some(r) = rref {
+        args.extend(["--ref".into(), r]);
     }
     work_arg(&mut args, &s.work);
-    match s.jobs.spawn("verify", &format!("Verify submission by @{by}"), args, vec![tmp_file]) {
-        Ok(j) => Response::json(200, &json!(j)),
-        Err(e) => Response::err(500, e),
-    }
+    enqueue_job(s, "work", "verify", &format!("Verify submission by @{by}"), args, vec![tmp_file])
 }
 
 fn handle_play_start(s: &Studio, req: &Request) -> Response {
@@ -933,7 +978,7 @@ fn handle_play_start(s: &Studio, req: &Request) -> Response {
         return Response::err(400, "system and sha1 are required.");
     };
     let eff = s.effective();
-    from_res(s.play.start(&s.work, &eff.cores_dir, &sys, &sha1))
+    from_res(s.play.start(&s.work, &eff.cores_dir, &s.env_for_child(), &sys, &sha1))
 }
 
 fn handle_play_cmd(s: &Studio, id: &str, req: &Request) -> Response {
@@ -952,7 +997,7 @@ fn handle_play_verify(s: &Studio, id: &str, req: &Request) -> Response {
     };
     let script = body.get("script").cloned().unwrap_or_else(|| json!({}));
     let eff = s.effective();
-    from_res(s.play.verify_script(&s.work, &eff.cores_dir, id, &script))
+    from_res(s.play.verify_script(&s.work, &eff.cores_dir, &s.env_for_child(), id, &script))
 }
 
 fn handle_play_save(s: &Studio, id: &str, req: &Request) -> Response {
@@ -963,6 +1008,9 @@ fn handle_play_save(s: &Studio, id: &str, req: &Request) -> Response {
     let (Some(sys), Some(sha1)) = (str_opt(&body, "system"), str_opt(&body, "sha1")) else {
         return Response::err(400, "system and sha1 are required.");
     };
+    if let Err((code, msg)) = s.play.validate_session(id, &sys, &sha1) {
+        return Response::err(code, msg);
+    }
     let script = body.get("script").cloned().unwrap_or_else(|| json!({}));
     let recapture = body.get("recapture").and_then(Value::as_bool).unwrap_or(false);
     let saved = {
@@ -990,12 +1038,18 @@ fn handle_play_save(s: &Studio, id: &str, req: &Request) -> Response {
                 path.display().to_string(),
             ];
             work_arg(&mut args, &s.work);
-            if let Ok(j) = s.jobs.spawn("capture", &format!("Recapture script: {sys}"), args, Vec::new()) {
+            let spec = jobs::JobSpec {
+                queue_key: "work".into(),
+                kind: "capture".into(),
+                label: format!("Recapture script: {sys}"),
+                args,
+                env_vars: s.env_for_child(),
+                temp_cleanup: Vec::new(),
+            };
+            if let Ok(j) = s.jobs.enqueue(spec) {
                 job_val = json!(j);
             }
         }
     }
-    let _ = batch::script_path;
-    let _ = id;
     Response::json(200, &json!({ "ok": true, "path": path.display().to_string(), "job": job_val }))
 }

@@ -91,19 +91,16 @@ pub struct PinnedFields {
     pub fonts_dir: bool,
 }
 
-fn check_no_nul(label: &str, value: &str) -> Result<(), String> {
-    if value.contains('\0') {
-        return Err(format!("{label} cannot contain NUL bytes"));
-    }
-    if value.contains('\n') || value.contains('\r') {
-        return Err(format!("{label} cannot contain newlines"));
+fn check_no_control(label: &str, value: &str) -> Result<(), String> {
+    if value.chars().any(char::is_control) {
+        return Err(format!("{label} cannot contain control characters"));
     }
     Ok(())
 }
 
 pub fn validate_url(url: &str) -> Result<String, String> {
     let u = url.trim().trim_end_matches('/');
-    check_no_nul("liner_notes_url", u)?;
+    check_no_control("liner_notes_url", u)?;
     if !(u.starts_with("http://") || u.starts_with("https://")) {
         return Err("liner_notes_url must start with http:// or https://".into());
     }
@@ -115,10 +112,15 @@ pub fn validate_url(url: &str) -> Result<String, String> {
 
 pub fn validate_path(label: &str, raw: &Path) -> Result<PathBuf, String> {
     let s = raw.to_string_lossy();
-    check_no_nul(label, &s)?;
+    check_no_control(label, &s)?;
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return Err(format!("{label} cannot be empty"));
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Ok(PathBuf::from(home).join(rest));
+        }
     }
     Ok(PathBuf::from(trimmed))
 }
@@ -170,12 +172,22 @@ impl StudioConfig {
 
     pub fn save(&self, work: &Path) -> Result<(), String> {
         self.validate()?;
+        let text = self.to_toml();
+        let reparsed: StudioConfig = toml::from_str(&text).map_err(|e| format!("invalid generated config: {e}"))?;
+        reparsed.validate()?;
         std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
         let p = Self::path(work);
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let tmp = work.join(format!("{FILE_NAME}.{}.{stamp}.tmp", std::process::id()));
-        std::fs::write(&tmp, self.to_toml()).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+        if let Err(e) = std::fs::write(&tmp, text) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+        if let Err(e) = std::fs::rename(&tmp, &p) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.to_string());
+        }
+        Ok(())
     }
 
     fn to_toml(&self) -> String {
