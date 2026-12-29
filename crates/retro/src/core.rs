@@ -924,6 +924,7 @@ pub(crate) mod tests {
             pads: vec![0],
             wiring: BTreeMap::new(),
             devices: BTreeMap::new(),
+            boot_hold: None,
             second: false,
             held: false,
             down: BTreeSet::new(),
