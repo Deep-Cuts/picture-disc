@@ -376,7 +376,9 @@ fn rtc_from(name: &str, files: &[(&str, &[u8])], start: Value) {
     if name == "boot" {
         assert!(text.ends_with("BOOTED"), "{name}: {text}");
     } else {
-        assert!(text.contains("90-01-01 00:00:3"), "{name}: {text}");
+        // Frame 2400 is 34 s on at VGA text's 70 a second, 40 s at EGA's 60.
+        let at = if name == "settings" { "90-01-01 00:00:40" } else { "90-01-01 00:00:3" };
+        assert!(text.contains(at), "{name}: {text}");
     }
     assert_eq!(height, 480, "{name}");
 }
