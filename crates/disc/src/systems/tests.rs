@@ -24,8 +24,8 @@ fn a_mash_presses_its_buttons_in_turn() {
     let mash = get("amiga").unwrap().mash.unwrap();
     let (inputs, end) = mash.presses(50.0);
     assert_eq!(end, 9000);
-    assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1100, "b".into(), 8), (1300, "m:rclick".into(), 8)]);
-    assert_eq!(inputs[8].1, "m:click");
+    assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1000, "b".into(), 8), (1100, "m:y40".into(), 8)]);
+    assert_eq!(inputs[25].1, "m:click");
     assert!(inputs.iter().all(|(f, b, h)| f + h <= end && retro::control(b).is_some()));
 }
 

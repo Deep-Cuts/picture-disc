@@ -27,6 +27,23 @@ impl Mash {
     }
 }
 
+/// The Amiga's presses past crack intros, trainer menus and prompts (docs/amiga.md).
+pub(super) const AMIGA_MASH: Mash = Mash {
+    from: 18.0,
+    every: 2.0,
+    hold: 8,
+    until: 180.0,
+    shot: 9.0,
+    // The mouse and fire for an intro; the mouse taken to the bottom and clicked for a
+    // trainer menu's "start game"; Space, N and Return for a prompt, F1 and 1 for a menu
+    // of players; then up (from a menu's first line to its last) and down with fire for
+    // a joystick's menu.
+    cycle: &[
+        "m:click", "b", "m:y40", "m:click", "m:rclick", "b", "k:space", "b", "k:n", "b", "k:return", "b", "k:f1", "b", "k:1", "b", "up",
+        "b", "down", "down", "down", "down", "down", "down", "b",
+    ],
+};
+
 #[derive(Clone, Debug)]
 pub struct System {
     pub id: &'static str,

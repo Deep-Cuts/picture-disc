@@ -33,12 +33,27 @@ showed.
 Of 1,405 counted games 580 had neither a title nor gameplay. Most stood at a crack intro or a
 trainer's menu waiting for a mouse button, which the rules don't press often enough or at all (the
 right one has no pad button). Every Amiga game is played once more after the rules, on the
-`mashed` line: the left button, fire, the right button, fire, Space, fire, N, fire, one every 4
-seconds for 3 minutes (`System.mash`). It doesn't wait for the rules to find nothing: what the
-search takes for play on a crack intro's menu or a password screen would keep it from running
-(Bagitman, Benefactor). A frame every 9 seconds goes among the report's rejects as `mashed`, for
-whoever judges the game. The rules can't pick from this line: no direction is held on it, so a
-screen of play holds still or goes on by itself. It costs about 40 s of CPU.
+`mashed` line (`System.mash`), one press every 2 seconds for 3 minutes. It doesn't wait for the
+rules to find nothing: what the search takes for play on a crack intro's menu or a password
+screen would keep it from running (Bagitman, Benefactor). A frame every 9 seconds goes among the
+report's rejects as `mashed`, for whoever judges the game.
+
+## Playing on from the mashed line (2026-12-29)
+
+850 games were still short. Sampled by eye, the causes and what answers them:
+
+- **Play reached by the presses was never picked.** The mashed line's frames were only rejects.
+  The screens on it that answer the pad are now played on from, like a search's (`pick::played_on`,
+  lines `mashed-on1`...), and what they give goes ahead of the rules' own gameplay.
+- **Trainer menus are mouse menus.** Fire and the joystick often don't move them. The mouse taken
+  down (`m:y40`) and clicked picks "start game" (Rolling Thunder, Rambo III).
+- **Prompts and menus of players** want a key: F1, 1, Return, Space, N.
+- **Disks numbered without the word "disk"** (`hrtchi-1`, `Apidya2`, `Zool (1)`, `BAT - 2-2`)
+  booted alone, so "insert disk 2" had no answer and each disk was a game of its own. They are
+  now sides (`library::side_of`, `.adf` and `.adz` only).
+
+Still not handled: menus that answer neither pad nor this sequence (Airball's trainer), games
+that ask for a code from the manual, data disks asked for by name, and crashes of the core.
 
 ## The first games (2026-12-23)
 

@@ -12,8 +12,8 @@ mod system;
 use std::collections::BTreeMap;
 
 pub use names::*;
-use system::BASE;
 pub use system::*;
+use system::{AMIGA_MASH, BASE};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -716,14 +716,7 @@ static ALL: [System; 61] = [
         search_frames: 60_000,
         // A crack intro waits on a mouse button, a trainer's menu on the other one or on N, and
         // neither is the joystick's fire, which the rules press (docs/amiga.md).
-        mash: Some(Mash {
-            from: 18.0,
-            every: 4.0,
-            hold: 8,
-            until: 180.0,
-            shot: 9.0,
-            cycle: &["m:click", "b", "m:rclick", "b", "k:space", "b", "k:n", "b"],
-        }),
+        mash: Some(AMIGA_MASH),
         // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
         // after some 900 restores of Accordion (2026-12-23).
         memory_mb: 3072,
