@@ -482,7 +482,8 @@ static ALL: [System; 61] = [
         alt_buttons: &["a"],
         aspect: true,
         search_seconds: 1200.0,
-        memory_mb: 3072,
+        // NBA Basketball 2000 aborted on a failed allocation with 3 GB; it peaks at 3.2 GB.
+        memory_mb: 4096,
         bios: &[("scph1001.bin", &["scph1001.bin", "SCPH1001.BIN", "scph5501.bin", "SCPH5501.BIN"])],
         ..BASE
     },
