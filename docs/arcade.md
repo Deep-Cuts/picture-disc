@@ -63,6 +63,15 @@ used). At 3 GB, 2026-12-28, about 20 late 2D, 3D and disk boards died on a faile
 music, Street Fighter III, NBA ShowTime among them), and at 8 GB Cave's and CPS3's still did. It
 shows as `child ended by SIGABRT` with `memory allocation of N bytes failed` in the report's `stderr`.
 
+## Boards the rules can't start (2026-12-29)
+
+- **Williams boards** (Defender, Robotron, Joust and the rest) boot with blank battery RAM, restore
+  their factory settings and wait. A script that resets the machine (`k:f3` at frame 1200) and then
+  coins up, starts and plays gets their pictures. Judge Dredd asks for Start to restore its
+  defaults the same way.
+- **DECO cassette games** and Fax count down or load for about 5 minutes: `capture --seconds 480`
+  reaches their play.
+
 ## Running it
 
 ```
