@@ -161,7 +161,7 @@ stillest screen, and the attract demo holds still longer.
   `Painter`, `Pocket Smash Out`, `Pocket Smash Out & Race Time`, `Race Time`,
   `Space Invasion`, `Space Invasion & Karate Joe`) all use unlicensed Rocket
   Games Europe mapper bytes `0x97` or `0x99`, are refused by both `gambatte`
-  and `mgba`, and are not worth a custom mapper patch. Because `mgba` runs
+  and `mgba`. SameBoy runs them with a mapper patch (below). Because `mgba` runs
   slower than `gambatte`, `run` raises `search_seconds` to at least 360 s
   when `mgba_libretro` is selected.
 - **Wisdom Tree carts under gambatte (Waybill 995bb29c).** All four carts
@@ -173,6 +173,27 @@ stillest screen, and the attract demo holds still longer.
   Warfare` (3 titles, 1 gameplay take, 15.69 s CPU). `Exodus` and `Joshua`
   needed the raised 360 s `mgba` search limit; `King James Bible` already
   captures under `gambatte` and segfaults under `mgba`.
+
+## SameBoy, the second core
+
+SameBoy 1.0.5 is pinned beside Gambatte (2026-12-29). A dump Gambatte
+refuses to load is run again with it (`System.fallback`) when no `--core`
+was named, and `--core sameboy` runs any other. The recipe records which
+core ran, a formula's runs are each replayed with their own core, and
+`dev more` plays on with the report's.
+
+Two patches: the power-on RAM is seeded the same every boot and the
+cartridge clock runs with the game, so a capture repeats; and the Rocket
+Games mapper (cartridge types `0x97` and `0x99`, after hhugboy's), which
+neither Gambatte nor mGBA has. With it all eleven Rocket Games Europe dumps
+of the library capture, and Kirby - Tilt 'n' Tumble, the Game Boy Camera,
+Ray-Thunder and Mick & Mack do too. SameBoy has to be told not to step a
+Rocket cartridge that declares RAM on to the next cartridge type, which left
+five of the eleven white.
+
+SameBoy does not have the Wisdom Tree mapper (Exodus, Joshua, the NIV
+Bible): those stay with `--core mgba`. It always runs a boot ROM of its own,
+so its boot shows a SameBoy logo that no other core's does.
 
 ## Cost
 
