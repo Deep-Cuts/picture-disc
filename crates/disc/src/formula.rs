@@ -336,8 +336,11 @@ impl Replay<'_> {
         let rom = rom_for(f, r, self.file, tmp)?;
         let walk = r.takes.is_empty() && script.inputs.is_empty() && crate::walk::walk_of(system.id).is_some();
         // PUAE's states aren't exact, and a capture's take is the render of a restored state
-        // (pick.rs), not the frame a straight run draws: an Amiga take is made the way it was.
-        let picked = system.id == "amiga" && !r.takes.is_empty();
+        // (pick.rs), not the frame a straight run draws. DOSBox Pure runs on from a saved
+        // state differently than it would have without saving (Core::save), so a straight run
+        // with its own saves drifts in the later frames (14 of 35 takes matched, 2026-12-29).
+        // Both are made the way they were captured.
+        let picked = (system.id == "amiga" || system.reload) && !r.takes.is_empty();
         if picked {
             let frames = |kind: &str| r.takes.iter().filter(|t| t.kind == kind).map(|t| t.frame).collect();
             (script.title, script.snaps) = (Some(frames("title")), Some(frames("snap")));

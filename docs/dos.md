@@ -498,3 +498,7 @@ whose text, read off the screen, says CRACKED or TRAINER is turned down as
 `wrong`. PRESENTS and GREETINGS count only over raster bars in a border,
 which a DOS screen hasn't got, so Mistral Report's credits ("Greets:") stay
 a page of text ([c64.md](c64.md)).
+
+A formula of a DOS run is replayed the way it was captured (saving states as it goes), not as a
+straight run: DOSBox Pure runs on from a saved state differently, and straight replays drifted in
+the later frames (14 of 35 takes matched, 33 of 35 once replayed this way, 2026-12-29).
