@@ -81,7 +81,7 @@ const ZX: &[Variant] = &[
 /// MSX: the pad's ways and the keys its text menus ask for; then CTRL down through boot, for a
 /// disk that only loads with the second drive off (most say so in their name, run.rs's
 /// boot_hold, not all), by the rules and by the keys.
-const MSX: &[Variant] = &[way("mash"), way("keys"), way("start"), way("confirm"), CTRL_BOOT, CTRL_KEYS];
+const MSX: &[Variant] = &[way("mash"), way("keys"), way("caps"), way("start"), way("confirm"), CTRL_BOOT, CTRL_KEYS];
 const HOLD_CTRL: &[(&str, &str)] = &[(retro::BOOT_HOLD, "k:ctrl")];
 const CTRL_BOOT: Variant = Variant { only: &["dsk"], ..set("ctrl-boot", HOLD_CTRL) };
 const CTRL_KEYS: Variant = Variant { only: &["dsk"], ..set("ctrl-keys", HOLD_CTRL) };
@@ -92,6 +92,7 @@ const MSX2_CTRL: &[(&str, &str)] = &[("bluemsx_msxtype", "MSX2"), (retro::BOOT_H
 const MSX1: &[Variant] = &[
     way("mash"),
     way("keys"),
+    way("caps"),
     way("start"),
     way("confirm"),
     CTRL_BOOT,

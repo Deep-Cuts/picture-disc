@@ -116,6 +116,8 @@ back, or Select, so a name entry isn't typed into and an options screen isn't to
 | `accept` | Start, A, A (SNES, PlayStation, Mega Drive's C) | 40 | games where the confirm button goes back |
 | `start` | Start | 90 | menus where either button changes an option or goes back |
 | `confirm` | confirm | 30 | games where Start opens the options |
+| `keys` | the keys 1, 0, Return, Space, N | 60 | MSX text menus |
+| `caps` | Caps Lock once, then those keys and Y, J, K, G | 60 | MSX menus that compare against capitals |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
 where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it

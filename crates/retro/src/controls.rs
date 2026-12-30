@@ -43,7 +43,7 @@ pub const BUTTONS: [(&str, u32); 16] = [
 /// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
 /// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
 /// Caps Shift and Symbol Shift in Fuse.
-pub const KEYS: [(&str, u32); 48] = [
+pub const KEYS: [(&str, u32); 49] = [
     ("return", 13),
     ("space", 32),
     ("comma", 44),
@@ -77,6 +77,7 @@ pub const KEYS: [(&str, u32); 48] = [
     ("equals", 61),
     ("backslash", 92),
     ("delete", 127),
+    ("capslock", 301),
     ("insert", 277),
     ("home", 278),
     ("end", 279),

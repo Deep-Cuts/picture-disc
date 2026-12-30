@@ -28,7 +28,9 @@ pub enum Beat {
 #[derive(Debug, PartialEq)]
 pub struct Way {
     pub name: &'static str,
-    /// Pressed in turn, over and over,
+    /// Pressed once, before the rhythm,
+    pub first: Option<Beat>,
+    /// pressed in turn, over and over,
     pub beats: &'static [Beat],
     /// this many frames apart,
     pub apart: u64,
@@ -36,18 +38,34 @@ pub struct Way {
     pub seconds: f64,
 }
 
-pub const WAYS: [Way; 5] = [
+pub const WAYS: [Way; 6] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
-    Way { name: "mash", beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0 },
+    Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0 },
     // Where the other button accepts and the first one goes back.
-    Way { name: "accept", beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0 },
+    Way { name: "accept", first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0 },
     // Where either goes back or changes an option, and Start goes on.
-    Way { name: "start", beats: &[Beat::Start], apart: 90, seconds: 180.0 },
+    Way { name: "start", first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0 },
     // Where Start opens the options, or quits what A began.
-    Way { name: "confirm", beats: &[Beat::Confirm], apart: 30, seconds: 180.0 },
+    Way { name: "confirm", first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0 },
     // A computer's text menus: a numbered choice, a level, "press space", "instructions (Y/N)?".
-    Way { name: "keys", beats: &KEYS, apart: 60, seconds: 180.0 },
+    Way { name: "keys", first: None, beats: &KEYS, apart: 60, seconds: 180.0 },
+    // Menus that compare against capitals ("please engage CAPS LOCK"), and ask for other letters.
+    Way { name: "caps", first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0 },
+];
+
+const CAPS_KEYS: [Beat; 11] = [
+    Beat::Key("k:n"),
+    Beat::Key("k:1"),
+    Beat::Key("k:return"),
+    Beat::Key("k:space"),
+    Beat::Key("k:k"),
+    Beat::Key("k:j"),
+    Beat::Key("k:return"),
+    Beat::Key("k:0"),
+    Beat::Key("k:g"),
+    Beat::Key("k:y"),
+    Beat::Key("k:space"),
 ];
 
 const KEYS: [Beat; 7] = [
@@ -89,8 +107,12 @@ fn button(system: &System, beat: Beat) -> &'static str {
 
 /// A way's presses on a system, up to `upto`.
 pub fn presses(way: &Way, system: &System, upto: u64) -> Vec<Press> {
-    (0..)
-        .map(|k: u64| (FIRST_PRESS + k * way.apart, way.beats[(k % way.beats.len() as u64) as usize]))
+    let beats = (0..).map(|k: u64| way.beats[(k % way.beats.len() as u64) as usize]);
+    way.first
+        .into_iter()
+        .chain(beats)
+        .zip(0u64..)
+        .map(|(beat, k)| (FIRST_PRESS + k * way.apart, beat))
         .take_while(|&(frame, _)| frame <= upto)
         .map(|(frame, beat)| Press::new(frame, button(system, beat), HOLD))
         .collect()
@@ -269,7 +291,7 @@ mod tests {
     fn a_way_presses_no_direction_no_b_and_no_select() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in WAYS.iter().filter(|w| w.name != "keys") {
+            for w in WAYS.iter().filter(|w| w.first.is_none() && w.name != "keys") {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
                     assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);
