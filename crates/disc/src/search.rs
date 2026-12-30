@@ -112,7 +112,7 @@ fn way_of(name: &str) -> Option<&'static pick::Way> {
 const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm")];
 const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm")];
 /// The Dreamcast and 3D arcade boards, some of them driving cabinets (docs/boards.md).
-const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal")];
+const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal"), way("long")];
 
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {

@@ -20,7 +20,7 @@ Added 2026-12-29, when the library gained their folders. Each folder is named as
   core's pin, so that adding them did not change the arcade core. MAME marks every Model 3 game
   `preliminary`.
 - SELECT is the coin on every board.
-- `picture-disc search` tries these boards with `mash`, `start`, `confirm` and `pedal`
+- `picture-disc search` tries these boards with `mash`, `start`, `confirm`, `pedal` and `long`
   ([formulas.md](formulas.md)).
 - MAME's Model 3 and Aleck 64 drivers stop the whole machine on a texture type, a display list
   address, an audio FIFO underflow or a TLUT load they don't know, which took VF3 and three

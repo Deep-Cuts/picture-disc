@@ -41,7 +41,7 @@ pub struct Way {
     pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 7] = [
+pub const WAYS: [Way; 8] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
@@ -62,6 +62,16 @@ pub const WAYS: [Way; 7] = [
         beats: &[Beat::Start, Beat::Key("r2"), Beat::Key("r2")],
         apart: 40,
         seconds: 180.0,
+        held: Some("r2"),
+    },
+    // A board that asks for a card, then walks a player through minutes of how to play, before
+    // the first round: press on much longer.
+    Way {
+        name: "long",
+        first: None,
+        beats: &[Beat::Start, Beat::Confirm, Beat::Key("r2"), Beat::Confirm],
+        apart: 40,
+        seconds: 540.0,
         held: Some("r2"),
     },
 ];
