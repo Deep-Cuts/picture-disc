@@ -44,7 +44,9 @@ A formula holds no images, only sha1s, presses and settings, so it can be publis
 the published takes' formulas in masters' `formulas/<system>/`.
 
 On the Amiga and CDTV a take is the frame a run from power-on draws with no saved or restored
-state, in the capture as in the replay (docs/amiga.md).
+state, in the capture as in the replay (docs/amiga.md). `formulas straighten --system amiga --out
+DIR` remakes older formulas that way, with each changed take's picture; `--avoid` names pictures
+not to pick again.
 
 ## Control schemes
 

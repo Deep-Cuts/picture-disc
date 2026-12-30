@@ -42,6 +42,24 @@ pub enum FormulasCmd {
         #[command(flatten)]
         files: Files,
     },
+    /// make a straight system's formulas come back from power-on (docs/amiga.md)
+    Straighten {
+        /// work folder (or PICTURE_DISC_WORK)
+        #[arg(long)]
+        work: Option<PathBuf>,
+        #[arg(long, value_parser = system_names())]
+        system: String,
+        /// where each dump's new formula, changes and pictures go
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// only these dumps
+        sha1s: Vec<String>,
+        /// take ids not to pick again, one a line
+        #[arg(long, value_name = "FILE")]
+        avoid: Option<PathBuf>,
+        #[command(flatten)]
+        files: Files,
+    },
 }
 
 #[derive(Args)]
@@ -94,6 +112,9 @@ pub fn formulas(cmd: FormulasCmd) -> i32 {
         FormulasCmd::Replay { work, system, out, sha1s, every, files } => {
             replay(&work_folder(work.as_deref()), &system, &out, sha1s, every, &files)
         }
+        FormulasCmd::Straighten { work, system, out, sha1s, avoid, files } => {
+            straighten(&work_folder(work.as_deref()), &system, &out, sha1s, avoid.as_deref(), &files)
+        }
     };
     done.map_or_else(
         |e| {
@@ -129,6 +150,62 @@ fn export(work: &Path, system: Option<&str>, also: &[PathBuf]) -> Result<(), Str
     Ok(())
 }
 
+fn straighten(work: &Path, system: &str, out: &Path, mut todo: Vec<String>, avoid: Option<&Path>, files: &Files) -> Result<(), String> {
+    let avoid: BTreeSet<String> = match avoid {
+        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?.split_whitespace().map(String::from).collect(),
+        None => BTreeSet::new(),
+    };
+    let sys = systems::get(system).filter(|s| s.straight).ok_or("not a straight system")?;
+    let core = cores_folder(files.cores.as_deref(), work).join(format!("{}_libretro.so", sys.core));
+    let core = std::fs::canonicalize(&core).map_err(|e| format!("{}: {e}", core.display()))?;
+    let lists = if files.hashes.is_empty() { vec![work.join("hashes.jsonl")] } else { files.hashes.clone() };
+    let paths = search::files(&lists, files.under().as_ref())?;
+    if todo.is_empty() {
+        todo = formula_names(work, system)?.into_iter().collect();
+    }
+    let screens = Some(work.join("screens").join(format!("{system}.tsv"))).filter(|p| p.is_file());
+    let next = AtomicUsize::new(0);
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    std::thread::scope(|s| {
+        for _ in 0..files.jobs.max(1) {
+            s.spawn(|| {
+                while let Some(sha1) = todo.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    let file = |s: &str| paths.get(s).map(PathBuf::from);
+                    let result = formula::read(&formula::path(work, system, sha1)).and_then(|f| {
+                        let tmp = run::temp_dir("picture-disc-straighten-").map_err(|e| e.to_string())?;
+                        let replay = formula::Replay { core: core.clone(), file: &file, screens: screens.clone(), started: None };
+                        let report = batch::read_report(work, system, sha1);
+                        let pictures = out.join("frames").join(sha1);
+                        let done = formula::straighten::straighten(sys, &replay, &f, report.as_ref(), &avoid, &pictures, &tmp);
+                        let _ = std::fs::remove_dir_all(&tmp);
+                        let done = done?;
+                        let row = serde_json::json!({"sha1": sha1, "formula": done.formula, "changes": done.changes});
+                        let to = out.join(format!("{sha1}.json"));
+                        std::fs::write(&to, format!("{row}\n")).map_err(|e| format!("{}: {e}", to.display()))?;
+                        let lost = done.changes.iter().filter(|c| c["lost"] == true).count();
+                        Ok((done.takes, done.changes.len(), lost))
+                    });
+                    match result {
+                        Ok((takes, changed, lost)) => println!("{sha1}\t{changed}/{takes} changed, {lost} lost"),
+                        Err(e) => println!("{sha1}\terror: {e}"),
+                    }
+                }
+            });
+        }
+    });
+    println!("{} formulas straightened", todo.len());
+    Ok(())
+}
+
+fn formula_names(work: &Path, system: &str) -> Result<BTreeSet<String>, String> {
+    let folder = work.join("formulas").join(system);
+    Ok(std::fs::read_dir(&folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .flatten()
+        .filter_map(|f| f.file_name().to_str()?.strip_suffix(".json").map(String::from))
+        .collect())
+}
+
 fn replay(work: &Path, system: &str, out: &Path, sha1s: Vec<String>, every: usize, files: &Files) -> Result<(), String> {
     let sys = systems::get(system).ok_or("unknown system")?;
     let core = cores_folder(files.cores.as_deref(), work).join(format!("{}_libretro.so", sys.core));
@@ -137,13 +214,7 @@ fn replay(work: &Path, system: &str, out: &Path, sha1s: Vec<String>, every: usiz
     let paths = search::files(&lists, files.under().as_ref())?;
     let mut todo: Vec<String> = sha1s;
     if todo.is_empty() {
-        let folder = work.join("formulas").join(system);
-        let names: BTreeSet<String> = std::fs::read_dir(&folder)
-            .map_err(|e| format!("{}: {e}", folder.display()))?
-            .flatten()
-            .filter_map(|f| f.file_name().to_str()?.strip_suffix(".json").map(String::from))
-            .collect();
-        todo = names.into_iter().step_by(every.max(1)).collect();
+        todo = formula_names(work, system)?.into_iter().step_by(every.max(1)).collect();
     }
     let screens = Some(work.join("screens").join(format!("{system}.tsv"))).filter(|p| p.is_file());
     let next = AtomicUsize::new(0);

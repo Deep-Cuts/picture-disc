@@ -129,6 +129,10 @@ whose frame doesn't pass moves to the nearest that does, up to 420 frames away, 
 reject. A formula's replay runs straight too. The render no longer has to match its sample to 4%
 (the `unstable` reason), since the restored render isn't kept.
 
+Formulas written before this are remade with `picture-disc formulas straighten`, which judges
+each take the same way and writes the new formula and what changed to `--out`, leaving the work
+folder as it is.
+
 The same rules can't tell every menu from play, so look at pictures that changed.
 
 ## Prompts and trainer menus aren't play (2026-12-29)

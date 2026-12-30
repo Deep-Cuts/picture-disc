@@ -12,7 +12,7 @@ use crate::systems::System;
 use crate::takes::{self, BLANK_SNAP, MOVE_HIGH, MOVE_LOW, SPARSE};
 
 /// The frames tried for a take whose own doesn't pass, nearest first.
-const AROUND: [i64; 8] = [30, -30, 90, -90, 210, -210, 420, -420];
+const AROUND: [i64; 12] = [30, -30, 90, -90, 210, -210, 420, -420, 900, -900, 1800, -1800];
 
 /// What the pixel rules read of a frame a run drew, for judging it again.
 pub(crate) fn read(px: &[u32], width: u32, height: u32, sampler: &mut pixels::Sampler) -> Value {
@@ -66,6 +66,9 @@ fn facts(old: &Value, run: &Value, row: &Value, frame: i64, fps: i64) -> Map<Str
 fn reasons(take: &Value, facts: &Map<String, Value>, screens: &[(String, String)]) -> Vec<&'static str> {
     let kind = take["kind"].as_str().unwrap_or("snap");
     let mut out = takes::judge(facts, kind, screens);
+    // A take the rules had turned down and a mark chose anyway: not again for the same.
+    let allowed = take["reasons"].as_array();
+    out.retain(|r| *r == "blank" || !allowed.is_some_and(|a| a.iter().any(|x| x == r)));
     if take["how"] == crate::pick::hand::BY_HAND {
         out.retain(|r| *r == "blank");
     }
@@ -94,10 +97,12 @@ pub fn settle(system: &System, mut report: Value, of: &BTreeMap<(String, i64), (
         let Some((key, old)) = of.get(&at) else { continue };
         let Some(run) = runs.get(key) else { continue };
         let mut turned_down = None;
+        // Pictures looked at and turned down (`formulas straighten --avoid`).
+        let avoid = t["avoid"].as_array().cloned().unwrap_or_default();
         let found = std::iter::once(at.1).chain(around(at.1)).find_map(|frame| {
             let row = frame_of(key, frame)?;
             let take = row["take"].as_str()?;
-            if used.contains(take) {
+            if used.contains(take) || avoid.iter().any(|a| a == take) {
                 return None;
             }
             // The very picture the capture judged.

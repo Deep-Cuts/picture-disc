@@ -459,6 +459,7 @@ fn published(report: &Value) -> Value {
 }
 
 pub(crate) mod straight;
+pub mod straighten;
 
 #[cfg(test)]
 mod tests {
