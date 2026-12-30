@@ -36,22 +36,34 @@ pub struct Way {
     pub apart: u64,
     /// for this long.
     pub seconds: f64,
+    /// Held down while play is followed: an accelerator pedal, without which a driving game
+    /// sits at its start line.
+    pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 6] = [
+pub const WAYS: [Way; 7] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
-    Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0 },
+    Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
     // Where the other button accepts and the first one goes back.
-    Way { name: "accept", first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0 },
+    Way { name: "accept", first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0, held: None },
     // Where either goes back or changes an option, and Start goes on.
-    Way { name: "start", first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0 },
+    Way { name: "start", first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None },
     // Where Start opens the options, or quits what A began.
-    Way { name: "confirm", first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0 },
+    Way { name: "confirm", first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0, held: None },
     // A computer's text menus: a numbered choice, a level, "press space", "instructions (Y/N)?".
-    Way { name: "keys", first: None, beats: &KEYS, apart: 60, seconds: 180.0 },
+    Way { name: "keys", first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None },
     // Menus that compare against capitals ("please engage CAPS LOCK"), and ask for other letters.
-    Way { name: "caps", first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0 },
+    Way { name: "caps", first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0, held: None },
+    // An arcade driving cabinet: a selection is made with the accelerator, and held it drives.
+    Way {
+        name: "pedal",
+        first: None,
+        beats: &[Beat::Start, Beat::Key("r2"), Beat::Key("r2")],
+        apart: 40,
+        seconds: 180.0,
+        held: Some("r2"),
+    },
 ];
 
 const CAPS_KEYS: [Beat; 11] = [
@@ -129,10 +141,10 @@ pub fn advance<M: Machine>(
     let system = session.system;
     let mut line = Line::new("advance");
     for p in presses(way, system, upto) {
-        line.press(p.frame, &p.buttons, p.hold);
+        coined(system, &mut line, p.frame, &p.buttons, p.hold);
     }
     session.extend(&mut line, upto, None, None)?;
-    played_on(session, line, upto, EARLY * CHECK * session.every, screens)
+    held_on(session, line, upto, EARLY * CHECK * session.every, way.held, screens)
 }
 
 /// Play on from the screens of a line of presses (already run to `upto`) that answer the pad,
@@ -143,6 +155,18 @@ pub fn played_on<M: Machine>(
     line: Line,
     upto: u64,
     from: u64,
+    screens: &[(String, String)],
+) -> Result<(Picked, Vec<Line>), Error> {
+    held_on(session, line, upto, from, None, screens)
+}
+
+/// `played_on` with a button held down all through each screen's play (Way.held).
+fn held_on<M: Machine>(
+    session: &mut Session<M>,
+    line: Line,
+    upto: u64,
+    from: u64,
+    held: Option<&str>,
     screens: &[(String, String)],
 ) -> Result<(Picked, Vec<Line>), Error> {
     let main = line.name.clone();
@@ -165,7 +189,10 @@ pub fn played_on<M: Machine>(
             at += step;
             continue;
         }
-        let on = session.fork(&line, at, &format!("{prefix}{}", lines.len() + 1))?;
+        let mut on = session.fork(&line, at, &format!("{prefix}{}", lines.len() + 1))?;
+        if let Some(button) = held {
+            on.press(at + 1, button, search::FOLLOW * fps);
+        }
         let found = session.follow_on(on, at)?;
         plays += usize::from(found.share >= PLAYING);
         after.insert(found.line.name.clone(), at);
@@ -291,7 +318,7 @@ mod tests {
     fn a_way_presses_no_direction_no_b_and_no_select() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in WAYS.iter().filter(|w| w.first.is_none() && w.name != "keys") {
+            for w in WAYS.iter().filter(|w| w.first.is_none() && w.name != "keys" && w.held.is_none()) {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
                     assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);

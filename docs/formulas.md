@@ -118,12 +118,15 @@ back, or Select, so a name entry isn't typed into and an options screen isn't to
 | `confirm` | confirm | 30 | games where Start opens the options |
 | `keys` | the keys 1, 0, Return, Space, N | 60 | MSX text menus |
 | `caps` | Caps Lock once, then those keys and Y, J, K, G | 60 | MSX menus that compare against capitals |
+| `pedal` | Start, R2, R2, then R2 held through the play that follows | 40 | arcade driving cabinets, which choose with the pedal (the Dreamcast and 3D boards only) |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
 where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it
 plays (the same question a search asks: does a held direction go on moving something), and from one
 that does the pad policy plays 30 s. The takes must answer the pad as play does, pages of words are
 turned down, and the rest is the usual rules.
+
+On a machine that takes coins, every Start of a way has a coin ahead of it.
 
 A way's presses are all there is to replay: a take's formula is the script of the inputs that led to
 it, the way's up to where play was found and the policy's after. Nothing reads the way's name.

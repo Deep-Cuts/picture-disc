@@ -20,6 +20,8 @@ Added 2026-12-29, when the library gained their folders. Each folder is named as
   core's pin, so that adding them did not change the arcade core. MAME marks every Model 3 game
   `preliminary`.
 - SELECT is the coin on every board.
+- `picture-disc search` tries these boards with `mash`, `start`, `confirm` and `pedal`
+  ([formulas.md](formulas.md)).
 - The `bios` folder of rime's library also holds web pages saved as `segaboot.gcm` and
   `triforce.zip` (`bios/triforce-champion/`), so SegaBoot is asked for by its path.
 

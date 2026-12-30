@@ -111,6 +111,8 @@ fn way_of(name: &str) -> Option<&'static pick::Way> {
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
 const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm")];
 const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm")];
+/// The Dreamcast and 3D arcade boards, some of them driving cabinets (docs/boards.md).
+const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal")];
 
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
@@ -119,6 +121,7 @@ pub fn variants(system: &str) -> &'static [Variant] {
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
+        "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" => BOARD,
         _ => match systems::get(system) {
             Some(s) if s.search && s.accept_button.is_some() => PAD_ACCEPT,
             Some(s) if s.search => PAD,
