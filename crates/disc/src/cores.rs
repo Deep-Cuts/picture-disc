@@ -506,7 +506,17 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
     std::fs::create_dir_all(&src).map_err(|e| format!("error: {name}: {e}"))?;
     git(&["init", "-q"], &src)?;
     println!("{name}: fetching {} from {}", &pin.commit[..12], text("repo"));
-    git(&["fetch", "-q", "--depth", "1", &text("repo"), &pin.commit], &src)?;
+    // Forges drop fetches now and then (codeberg answered 504 for hours on 2026-12-30), and one
+    // dropped fetch fails a whole image build on a place: try again with growing waits.
+    let mut wait = 15;
+    while let Err(e) = git(&["fetch", "-q", "--depth", "1", &text("repo"), &pin.commit], &src) {
+        if wait > 240 {
+            return Err(e);
+        }
+        eprintln!("{name}: fetch failed, again in {wait} s: {e}");
+        std::thread::sleep(std::time::Duration::from_secs(wait));
+        wait *= 2;
+    }
     git(&["checkout", "-q", "--detach", "FETCH_HEAD"], &src)?;
     let head = git(&["rev-parse", "HEAD"], &src)?;
     if head != pin.commit {
