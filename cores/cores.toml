@@ -604,6 +604,9 @@ licence = "GPL-2.0-or-later"
 licence_file = "COPYING"
 make = ["sh", "-c", "make -f Makefile.libretro SOURCES=src/mame/sega/model3.cpp,src/mame/nintendo/aleck64.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 \"$@\" && cp mame_libretro.so mame_boards_libretro.so", "make"]
 output = "mame_boards_libretro.so"
+patches = [
+  { file = "mame_boards/0001-carry-on-past-bad-lists.patch", sha256 = "c1b2fb6925ce0e38e01a43351088b9f68e2e8e4fd7f42d278b1ef826b120922c", changes_frames = false },
+]
 note = "MAME's Model 3 and Aleck 64 drivers, the arcade core's source at the same pin, apart so that the arcade core stays as it is (docs/boards.md)."
 
 [flycast]

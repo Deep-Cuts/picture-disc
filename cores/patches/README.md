@@ -31,6 +31,11 @@ sha256 is in the recipe: a fix to it is a new patch on top.
 [docs/vice-patches.md](../../docs/vice-patches.md) says how each was checked
 and what it saves.
 
+- `mame_boards/0001-carry-on-past-bad-lists.patch`: MAME stops the machine
+  on a texture type or display list address Model 3 games use that it does
+  not know, and on an Aleck 64 audio FIFO underflow or a low-half TLUT load.
+  These carry on instead (GPL-2.0-or-later, as MAME is). A run that never
+  reached them draws the same frames.
 - `sameboy/0001-fixed-power-on.patch`: SameBoy seeds the RAM it powers on with
   from the host's clock and keeps a cartridge's clock with the host's; the
   seed is fixed and the clock defaults to running with the game, so a capture

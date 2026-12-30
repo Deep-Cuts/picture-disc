@@ -22,6 +22,9 @@ Added 2026-12-29, when the library gained their folders. Each folder is named as
 - SELECT is the coin on every board.
 - `picture-disc search` tries these boards with `mash`, `start`, `confirm` and `pedal`
   ([formulas.md](formulas.md)).
+- MAME's Model 3 and Aleck 64 drivers stop the whole machine on a texture type, a display list
+  address, an audio FIFO underflow or a TLUT load they don't know, which took VF3 and three
+  Aleck 64 games down. `cores/patches/mame_boards` makes them carry on (2026-12-30).
 - The `bios` folder of rime's library also holds web pages saved as `segaboot.gcm` and
   `triforce.zip` (`bios/triforce-champion/`), so SegaBoot is asked for by its path.
 

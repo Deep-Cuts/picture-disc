@@ -72,10 +72,12 @@ RUN git init -q /mame \
 # MAME's Model 3 and Aleck 64 drivers (docs/boards.md): likewise a stage of its own.
 FROM gcc:16.2.0-trixie AS mame-boards
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+COPY cores/patches/mame_boards /patches-boards
 ARG MAME_COMMIT=cc989eb6a2682f4f49ed968cfe24176714c933bf
 RUN git init -q /mame \
  && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
  && git -C /mame checkout -q FETCH_HEAD \
+ && git -C /mame apply /patches-boards/*.patch \
  && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
  && c=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) && m=$(awk '/MemTotal/{print int($2/6291456)}' /proc/meminfo) \
  && jobs=$([ "$m" -lt 1 ] && echo 1 || { [ "$m" -lt "$c" ] && echo "$m" || echo "$c"; }) \

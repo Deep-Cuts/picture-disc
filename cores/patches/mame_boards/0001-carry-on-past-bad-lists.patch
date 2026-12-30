@@ -1,0 +1,52 @@
+diff --git a/src/mame/nintendo/n64_m.cpp b/src/mame/nintendo/n64_m.cpp
+index d7d849b..eaf73fa 100644
+--- a/src/mame/nintendo/n64_m.cpp
++++ b/src/mame/nintendo/n64_m.cpp
+@@ -1241,7 +1241,9 @@ void n64_periphs::ai_fifo_pop()
+ 
+ 	if (ai_fifo_num < 0)
+ 	{
+-		fatalerror("ai_fifo_pop: FIFO underflow!\n");
++		logerror("ai_fifo_pop: FIFO underflow!\n");
++		ai_fifo_num = 0;
++		return;
+ 	}
+ 
+ 	if (ai_fifo_rpos >= AUDIO_DMA_DEPTH)
+diff --git a/src/mame/nintendo/n64_v.cpp b/src/mame/nintendo/n64_v.cpp
+index d88272a..b45635b 100644
+--- a/src/mame/nintendo/n64_v.cpp
++++ b/src/mame/nintendo/n64_v.cpp
+@@ -2308,7 +2308,8 @@ void n64_rdp::cmd_load_tlut(uint64_t *cmd_buf)
+ 		{
+ 			if (tile[tilenum].tmem < 256)
+ 			{
+-				fatalerror("rdp_load_tlut: loading tlut into low half at %d qwords\n",tile[tilenum].tmem);
++				// The hardware takes it; skip the load rather than stop the machine.
++				return;
+ 			}
+ 			int32_t srcstart = (m_misc_state.m_ti_address + (tl >> 2) * (m_misc_state.m_ti_width << 1) + (sl >> 1)) >> 1;
+ 			int32_t dststart = tile[tilenum].tmem << 2;
+diff --git a/src/mame/sega/model3_v.cpp b/src/mame/sega/model3_v.cpp
+index fac2dfb..31151eb 100644
+--- a/src/mame/sega/model3_v.cpp
++++ b/src/mame/sega/model3_v.cpp
+@@ -1189,7 +1189,7 @@ void model3_state::real3d_upload_texture(uint32_t header, uint32_t *data)
+ 		case 0x80:      /* Gamma-table ? */
+ 			break;
+ 		default:
+-			fatalerror("Unknown texture type: %02X (%08X)\n", header >> 24, header);
++			logerror("Unknown texture type: %02X (%08X)\n", header >> 24, header);
+ 			break;
+ 	}
+ }
+@@ -1774,7 +1774,8 @@ uint32_t *model3_state::get_memory_pointer(uint32_t address)
+ 	if (address & 0x800000)
+ 	{
+ 		if (address >= 0x840000) {
+-			fatalerror("get_memory_pointer: invalid display list memory address %08X\n", address);
++			logerror("get_memory_pointer: invalid display list memory address %08X\n", address);
++			return &m_display_list_ram[0];
+ 		}
+ 		return &m_display_list_ram[address & 0x7fffff];
+ 	}
