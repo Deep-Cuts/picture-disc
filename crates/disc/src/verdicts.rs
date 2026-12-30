@@ -296,6 +296,7 @@ pub fn read_screens(path: &Path) -> std::io::Result<Vec<(String, String)>> {
 /// The screens of a machine itself, in the binary so that every work folder and place has them.
 pub fn builtin_screens(system: &str) -> Vec<(String, String)> {
     match system {
+        "amiga" => parse_screens(include_str!("screens/amiga.tsv")),
         "cdtv" => parse_screens(include_str!("screens/cdtv.tsv")),
         "neogeocd" => parse_screens(include_str!("screens/neogeocd.tsv")),
         "msx" | "msx2" | "msx2p" | "msxtr" => parse_screens(include_str!("screens/msx.tsv")),

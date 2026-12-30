@@ -386,6 +386,21 @@ fn msx_boot_logo_frames_are_boot_screens() {
     assert!(known_screen(&json!({"screen": game}), &built).is_none());
 }
 
+/// Trainer menus were offered as Amiga gameplay (2026-12-29), a joystick moving their cursor:
+/// two looks that many cracked dumps share, under different words and backdrops.
+#[test]
+fn amiga_trainer_menus_are_boot_screens() {
+    use serde_json::json;
+    let frames: Vec<&str> = include_str!("amiga-trainer.txt").lines().collect();
+    assert_eq!(frames.len(), 6);
+    let built = crate::verdicts::builtin_screens("amiga");
+    for [menu, other, game] in frames.as_chunks::<3>().0 {
+        assert!(known_screen(&json!({"screen": menu}), &built).is_some());
+        assert!(known_screen(&json!({"screen": other}), &built).is_some());
+        assert!(known_screen(&json!({"screen": game}), &built).is_none());
+    }
+}
+
 #[test]
 fn known_screens() {
     use crate::pixels::screens_apart;
@@ -403,7 +418,7 @@ fn known_screens() {
     let loose = vec![(format!("{a}~5"), "clock".to_string())];
     assert_eq!(known_screen(&json!({"screen": b}), &loose), Some("clock"));
     // A built-in line that isn't a whole signature would match nothing and say nothing.
-    for system in ["cdtv", "neogeocd", "msx2"] {
+    for system in ["amiga", "cdtv", "neogeocd", "msx2"] {
         let built = crate::verdicts::builtin_screens(system);
         assert!(built.iter().all(|(sig, _)| sig.split('~').next().map(str::len) == Some(3 * 192)), "{system}");
     }
