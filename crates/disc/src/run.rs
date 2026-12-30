@@ -658,7 +658,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
     let asked = job.at.iter().copied().max().map_or(0, |f| f.max(0) as u64);
     let named = script.as_ref().and_then(Script::last).unwrap_or(0).max(asked);
     let total = (((job.seconds * av.fps).round_ties_even() as i64).max(1) as u64).max(named);
-    // A system without save states runs straight to the frames its script names.
+    // Without save states, run straight to the frames the script names.
     let named_pictures = system.stateless && job.at.is_empty();
     if job.at.is_empty() && !system.stateless {
         let ran = Ran {
@@ -773,7 +773,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         }
     }
 
-    // A restored state must run to the same frame, or nothing found later can be made again.
+    // A restored state must reach the same frame, or later finds can't be made again.
     let mut states = json!({"bytes": state.as_ref().map_or(0, Vec::len), "repeats": null});
     if let (Some(s), Some(sf)) = (state.as_ref().filter(|s| !s.is_empty()), state_frame.as_ref().filter(|s| !s.is_empty())) {
         states["repeats"] = (state_repeats(&mut core, s, &pressed, check_at)? == *sf).into();
