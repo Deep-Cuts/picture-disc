@@ -13,3 +13,6 @@ Mesa. Where a GPU's own EGL is installed, libglvnd would pick it, so the host na
 - The first capture here was drawn by the desktop's NVIDIA card and was taken again.
 - Measured on three discs (2026-12-28, desktop, Mesa's llvmpipe): 300 to 410 s of CPU a game,
   title screens on all three and play on two.
+
+The console's real-time clock reads the host's: pinned (systems.rs `clock`, 2026-12-29). Some discs
+still time a few frames differently from run to run (South Park Rally).

@@ -536,6 +536,9 @@ static ALL: [System; 69] = [
         alt_buttons: &["a", "x", "start"],
         no_select: true,
         bios: &[("colecovision.rom", &["colecovision.rom", "coleco.rom"])],
+        // Gearcoleco fills its RAM from a generator it seeds with time(): unpinned, a game that
+        // reads it (Oil's Well) played differently on every run (2026-12-29).
+        clock: "1990-01-01",
         ..BASE
     },
     System {
@@ -1570,6 +1573,8 @@ static ALL: [System; 69] = [
         search_frames: 12_000,
         memory_mb: 6144,
         bios: &[("dc/dc_boot.bin", &["dc_boot.bin"]), ("dc/dc_flash.bin", &["dc_flash.bin"])],
+        // The console's real-time clock reads time().
+        clock: "1999-09-09",
         ..BASE
     },
     System {
