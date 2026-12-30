@@ -354,12 +354,13 @@ impl Replay<'_> {
     }
 
     /// Every run of a formula made into one dump's report, as `batch` saves it. A take whose id
-    /// differs is left out and named in `drifted`.
+    /// differs is left out and named in `drifted`; `redone` says what each gives now.
     pub fn capture(&self, f: &Formula, out: &Path, tmp: &Path) -> Value {
         let mut report: Option<Value> = None;
         let mut takes = Vec::new();
         let mut frames = Vec::new();
         let mut drifted = Vec::new();
+        let mut redone = Vec::new();
         for r in &f.runs {
             let got = match self.run(f, r, out, tmp) {
                 Ok(v) => v,
@@ -379,6 +380,7 @@ impl Replay<'_> {
                     continue;
                 };
                 if row["take"].as_str() != Some(t.take.as_str()) {
+                    redone.push(json!({"take": t.take, "now": row["take"], "frame": t.frame, "kind": t.kind}));
                     drifted.push(t.take.clone());
                     continue;
                 }
@@ -399,6 +401,7 @@ impl Replay<'_> {
         report["lines"] = json!({});
         if !drifted.is_empty() {
             report["drifted"] = drifted.into();
+            report["redone"] = redone.into();
         }
         report
     }

@@ -36,7 +36,8 @@ whether the walk found it, a player scripted it by hand or a search hit on it.
 - `disks` are the dump's other disks or tape sides, the dump first. Disks go in the drive as a
   playlist; tapes are joined into one (a TZX after its first loses its header).
 - `takes` are the pictures to keep, by frame, and the take id each must come out as. A take whose
-  id differs is left out and named in the report's `drifted`.
+  id differs is left out and named in the report's `drifted`; `formulas replay` also writes
+  `<out>/<system>/<sha1>.json`, what each such take's frame gives now.
 - `found` says how the run was made: `walk`, `script`, `boot` or `search:<variant>`.
 
 A formula holds no images, only sha1s, presses and settings, so it can be published. `publish` puts

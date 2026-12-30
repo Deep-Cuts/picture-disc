@@ -167,6 +167,11 @@ fn replay(work: &Path, system: &str, out: &Path, sha1s: Vec<String>, every: usiz
                                 report["detail"].as_str().unwrap_or("")
                             ));
                         }
+                        // The pictures a drifted take gives now are beside this, by frame.
+                        if let Some(redone) = report.get("redone") {
+                            let beside = out.join(system).join(format!("{sha1}.json"));
+                            std::fs::write(&beside, format!("{redone}\n")).map_err(|e| format!("{}: {e}", beside.display()))?;
+                        }
                         Ok((named, report["drifted"].as_array().map_or(0, Vec::len)))
                     });
                     let mut t = totals.lock().unwrap_or_else(|e| e.into_inner());
