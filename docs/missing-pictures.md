@@ -661,6 +661,13 @@ rules had no way to type 0, so they filmed the menu. R now holds `k:0` and is on
 start buttons. Nuclear Bowls, Ram and Rescate Atlantida went from menus to play, the last two to
 four gameplay pictures.
 
+## MSX menus that compare against capitals (2026-12-30)
+
+Some menus and prompts ("PLEASE ENGAGE CAPS LOCK NOW", Y/N questions) read the letter as a
+capital and ignore every key `keys` types, since a key typed with Caps Lock off arrives in
+lower case. The `caps` way presses Caps Lock once, then the same keys and Y, J, K and G
+(Hunter Killer started on N only after it).
+
 ## Intellivision: titles that wait for the keypad
 
 Most Intellivision games hold their title or a menu until the keypad answers (how many players,
