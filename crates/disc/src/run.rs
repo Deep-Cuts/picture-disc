@@ -815,6 +815,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         scheme.map(|s| s.name),
     ));
     recipe.extend(cart_of(system, &dump.sha1).map(|c| ("cart".to_string(), Value::from(c.1))));
+    recipe.extend(script.as_ref().and_then(Script::set_options));
     if let Some(w) = &walker {
         recipe.push(("inputs".into(), inputs_value(&w.inputs)));
     } else if let Some(s) = &script {

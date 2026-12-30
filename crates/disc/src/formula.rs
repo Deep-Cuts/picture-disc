@@ -27,7 +27,7 @@ use crate::verify;
 pub const FORMAT: u32 = 1;
 /// Core options a formula keeps besides the system's own: the ones a walk's boot, a retry, a
 /// control scheme or a search pins.
-const PINNED: [&str; 20] = [
+const PINNED: [&str; 29] = [
     "vice_autostart",
     "vice_c64_model",
     "vice_drive_true_emulation",
@@ -55,6 +55,16 @@ const PINNED: [&str; 20] = [
     "fuse_auto_machine",
     "fuse_fast_load",
     "fuse_auto_load",
+    // What scripts set before a recipe listed its script's options (`script_options`).
+    "vice_drive_sound_emulation",
+    "vice_virtual_device_traps",
+    "vice_autoloadwarp",
+    "vice_warp_boost",
+    "fceumm_show_crosshair",
+    "fuse_issue2",
+    "stella2014_paddle_digital_sensitivity",
+    "stella2014_mix_frames",
+    "dosbox_pure_sblaster_conf",
 ];
 
 /// A take a run gives: its kind and id, and the frame from power-on it is.
@@ -126,11 +136,17 @@ pub fn write(work: &Path, f: &Formula) -> std::io::Result<PathBuf> {
     Ok(dest)
 }
 
-/// A recipe's options down to the ones a formula keeps.
-fn pins(system: &System, options: &Map<String, Value>) -> Map<String, Value> {
+/// A recipe's options down to the ones a formula keeps: the system's, PINNED, and those
+/// its script set (`set`).
+fn pins(system: &System, options: &Map<String, Value>, set: &[Value]) -> Map<String, Value> {
     options
         .iter()
-        .filter(|(k, v)| v.is_string() && (PINNED.contains(&k.as_str()) || system.options.iter().any(|(o, _)| o == k)))
+        .filter(|(k, v)| {
+            v.is_string()
+                && (PINNED.contains(&k.as_str())
+                    || system.options.iter().any(|(o, _)| o == k)
+                    || set.iter().any(|s| s.as_str() == Some(k.as_str())))
+        })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
 }
@@ -140,7 +156,8 @@ pub fn script_of(system: &System, recipe: &Value) -> Result<Value, String> {
     let mut script = verify::script(recipe)?;
     let o = script.as_object_mut().expect("a script is an object");
     o.remove("note");
-    let mut kept = o.get("options").and_then(Value::as_object).map(|m| pins(system, m)).unwrap_or_default();
+    let set = recipe.get("script_options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let mut kept = o.get("options").and_then(Value::as_object).map(|m| pins(system, m, set)).unwrap_or_default();
     // Not a core option, so a recipe only shows it in the base cartridge it recorded.
     if system.id == "bsx" && recipe.get("bios").and_then(|b| b.get("BS-X.bin")).is_some() {
         kept.insert("bsx_town".into(), "on".into());
@@ -465,6 +482,18 @@ mod tests {
         let text = serde_json::to_string(&f).unwrap();
         assert_eq!(parse(&text).unwrap(), f);
         assert!(parse(&text.replace("\"formula\":1", "\"formula\":2")).is_err());
+    }
+
+    // Night Driver was captured with stella2014_mix_frames and its formula dropped it, so
+    // it replayed as other pictures (2026-12-29).
+    #[test]
+    fn a_formula_keeps_the_options_a_script_set() {
+        let a2600 = systems::get("a2600").unwrap();
+        let recipe = json!({"core": "stella2014", "inputs": [], "script_options": ["stella2014_palette"],
+                            "options": {"stella2014_mix_frames": "mix", "stella2014_palette": "z26",
+                                        "stella2014_color_depth": "16bit"}});
+        let script = script_of(a2600, &recipe).unwrap();
+        assert_eq!(script["options"], json!({"stella2014_mix_frames": "mix", "stella2014_palette": "z26"}));
     }
 
     #[test]

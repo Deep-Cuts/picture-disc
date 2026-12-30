@@ -222,6 +222,13 @@ pub fn read_script_file(path: &Path) -> Result<Script, String> {
 }
 
 impl Script {
+    /// The options a script set, for its recipe: a formula keeps them beside the pins
+    /// (formula::script_of).
+    pub fn set_options(&self) -> Option<(String, Value)> {
+        let keys: Vec<Value> = self.options.keys().cloned().map(Value::from).collect();
+        (!keys.is_empty()).then(|| ("script_options".into(), keys.into()))
+    }
+
     /// The script as the recipe and a report hold it: options, inputs, note, then the rest when
     /// it has them.
     pub fn to_value(&self) -> Value {

@@ -30,7 +30,9 @@ whether the walk found it, a player scripted it by hand or a search hit on it.
 
 - `script` is a script as `batch` and `capture` read it (run/script.rs) with its options cut to the
   ones that change what happens: machine model, ROM region, drive settings, tape loading and
-  joystick port. `controls` names a scheme (below). `inputs` are `[frame, buttons, hold]`.
+  joystick port, and every option the run's script set (a recipe lists those in `script_options`;
+  Night Driver replayed as other pictures without its `stella2014_mix_frames`, 2026-12-29).
+  `controls` names a scheme (below). `inputs` are `[frame, buttons, hold]`.
 - `disks` are the dump's other disks or tape sides, the dump first. Disks go in the drive as a
   playlist; tapes are joined into one (a TZX after its first loses its header).
 - `takes` are the pictures to keep, by frame, and the take id each must come out as. A take whose
