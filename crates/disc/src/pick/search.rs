@@ -14,6 +14,10 @@
 
 use super::decide::Asks;
 use super::*;
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use std::io::{Read, Write};
 
 /// Frames a direction is held for while the screen is watched.
 pub const WATCH: u64 = 96;
@@ -377,11 +381,33 @@ const LET_GO: u64 = 4;
 /// Frames a key is held to see whether it is typed.
 const TYPED: u64 = 24;
 
+/// A state packed small. A search holds two for every screen it reached, hundreds in all, and
+/// blueMSX's are 4 MB of mostly zeros: held whole they filled the child's memory, and the core
+/// crashed saving the next one (2026-12-29).
+struct Packed(Vec<u8>);
+
+impl Packed {
+    fn new(state: &[u8]) -> Result<Packed, Error> {
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+        z.write_all(state).and_then(|()| z.finish()).map(Packed).map_err(packing)
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, Error> {
+        let mut out = Vec::new();
+        ZlibDecoder::new(&self.0[..]).read_to_end(&mut out).map_err(packing)?;
+        Ok(out)
+    }
+}
+
+fn packing(e: std::io::Error) -> Error {
+    Error::Other(format!("OSError: {e}"))
+}
+
 /// Where a search stands: the state, its frame, the presses to it from the title's state, and
 /// the places they went through.
 #[derive(Clone)]
 struct At {
-    state: Rc<Vec<u8>>,
+    state: Rc<Packed>,
     frame: u64,
     presses: Vec<Press>,
     through: BTreeSet<usize>,
@@ -501,8 +527,9 @@ impl<M: Machine> Session<M> {
         let before = self.spent.get("search").copied().unwrap_or(0);
         if hunt.places.is_empty() {
             let state = boot.states.get(&hunt.from).ok_or_else(|| missing(hunt.from))?;
-            let state = Rc::new(state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?.to_vec());
+            let state = state.bytes().map_err(|e| Error::Core(CoreError(e.to_string())))?;
             self.restore(&state)?;
+            let state = Rc::new(Packed::new(&state)?);
             let (sig, _) = self.settle()?;
             hunt.places.push(Place::new(sig, At { state, frame: hunt.from, presses: Vec::new(), through: BTreeSet::new() }));
         }
@@ -519,7 +546,7 @@ impl<M: Machine> Session<M> {
                 if turn > 0 && turn.is_multiple_of(rounds.len()) { place.first.clone() } else { place.last.clone() };
             // The title wants Start first when Start differs from the confirm button.
             let round = &rounds[(if k == 0 && rounds.len() > 1 && start_first_diff { turn + 1 } else { turn }) % rounds.len()];
-            self.restore(&state)?;
+            self.restore(&state.bytes()?)?;
             for &(buttons, hold, then) in round {
                 if hold > 0 {
                     presses.push(Press::new(at + 1, buttons, hold));
@@ -537,7 +564,8 @@ impl<M: Machine> Session<M> {
             through.insert(k);
             let known = hunt.places.iter().position(|p| apart(&p.sig, &sig) < ELSEWHERE);
             let back = known.is_some_and(|j| through.contains(&j));
-            let now = At { state: Rc::new(self.core.save()?), frame: at + n, presses, through };
+            let saved = self.core.save()?;
+            let now = At { state: Rc::new(Packed::new(&saved)?), frame: at + n, presses, through };
             let here = match known {
                 Some(j) if j != k => {
                     // Come back to with something done: a name entered, a mode chosen.
@@ -563,7 +591,7 @@ impl<M: Machine> Session<M> {
             if hunt.places[here].wordy || hunt.places[here].found {
                 continue;
             }
-            let (any, plays) = self.plays(&now.state)?;
+            let (any, plays) = self.plays(&saved)?;
             let p = &mut hunt.places[here];
             p.shows |= any;
             if plays {
@@ -728,6 +756,16 @@ pub(super) fn searched(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_held_state_packs_small_and_comes_back_whole() {
+        // blueMSX's state: 4 MB, the machine's memory at the front and zeros after.
+        let mut state = vec![0u8; 4 << 20];
+        state[..600_000].iter_mut().enumerate().for_each(|(i, b)| *b = (i / 512 % 251) as u8);
+        let packed = super::Packed::new(&state).unwrap();
+        assert!(packed.0.len() < 128 << 10, "{}", packed.0.len());
+        assert!(packed.bytes().unwrap() == state);
+    }
+
     use super::*;
     use crate::systems;
 
