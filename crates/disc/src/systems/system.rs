@@ -64,15 +64,17 @@ pub(super) const AMIGA_MASH: Mash = Mash {
     from: 18.0,
     every: 2.0,
     hold: 8,
-    until: 180.0,
+    until: 240.0,
     shot: 9.0,
-    // The mouse and fire for an intro; the mouse taken to the bottom and clicked for a
-    // trainer menu's "start game"; Space, N and Return for a prompt, F1 and 1 for a menu
-    // of players; then up (from a menu's first line to its last) and down with fire for
-    // a joystick's menu.
+    // The mouse, fire and Space for an intro. A trainer's menu starts without cheats on F10,
+    // Return or the right button, and answers "unlimited lives?" with N. A joystick's menu
+    // has "start game" on its last line: up wraps to it, else six downs reach it. A mouse's
+    // has it at the bottom: the pointer is taken there and clicked on the way up, so start
+    // comes before the lines above it are toggled. F1 and 1 pick a menu of players.
     cycle: &[
-        "m:click", "b", "m:y40", "m:click", "m:rclick", "b", "k:space", "b", "k:n", "b", "k:return", "b", "k:f1", "b", "k:1", "b", "up",
-        "b", "down", "down", "down", "down", "down", "down", "b",
+        "m:click", "b", "k:space", "b", "k:f10", "b", "k:return", "b", "k:n", "k:n", "k:n", "b", "m:rclick", "b", "up", "b", "down",
+        "down", "down", "down", "down", "down", "b", "m:y40", "m:click", "m:y-6", "m:click", "m:y-6", "m:click", "b", "k:f1", "b", "k:1",
+        "b",
     ],
 };
 

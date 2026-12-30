@@ -52,7 +52,16 @@ report's rejects as `mashed`, for whoever judges the game.
   booted alone, so "insert disk 2" had no answer and each disk was a game of its own. They are
   now sides (`library::side_of`, `.adf` and `.adz` only).
 
-Still not handled: menus that answer neither pad nor this sequence (Airball's trainer), games
+## Skipping the trainer (2026-12-29)
+
+264 games still showed only intros, trainer menus and boot screens. Menus that wait on F10
+or Return, ask several Y/N questions, or put "start game" at the bottom of a mouse menu
+weren't answered often enough or at all, so the `mashed` line now presses F10, Return and N
+three times running, clicks up from the bottom of a mouse menu, and runs for 4 minutes
+instead of 3 so the whole sequence comes round twice and the game has time to load.
+
+Still not handled: Workbench windows whose game is an icon to open, and menus that answer
+neither pad nor this sequence (Airball's trainer), games
 that ask for a code from the manual, data disks asked for by name, and crashes of the core.
 
 ## The first games (2026-12-23)

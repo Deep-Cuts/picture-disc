@@ -31,10 +31,14 @@ fn only_the_heavy_systems_search_for_less() {
 fn a_mash_presses_its_buttons_in_turn() {
     let mash = get("amiga").unwrap().mash.unwrap();
     let (inputs, end) = mash.presses(50.0);
-    assert_eq!(end, 9000);
-    assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1000, "b".into(), 8), (1100, "m:y40".into(), 8)]);
-    assert_eq!(inputs[25].1, "m:click");
+    assert_eq!(end, 12_000);
+    assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1000, "b".into(), 8), (1100, "k:space".into(), 8)]);
+    assert_eq!(inputs[mash.cycle.len()].1, "m:click");
     assert!(inputs.iter().all(|(f, b, h)| f + h <= end && retro::control(b).is_some()));
+    // What starts a game past a trainer's menu without its cheats, pressed at least twice.
+    for skip in ["b", "m:click", "m:rclick", "k:n", "k:f10", "k:return", "k:space"] {
+        assert!(inputs.iter().filter(|(_, b, _)| b == skip).count() >= 2, "{skip}");
+    }
 }
 
 #[test]
