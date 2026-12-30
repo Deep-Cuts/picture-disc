@@ -41,13 +41,16 @@ FROM gcc:16.2.0-trixie AS mame
 RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 COPY cores/patches/mame /patches-mame
 ARG MAME_COMMIT=cc989eb6a2682f4f49ed968cfe24176714c933bf
-# A job takes up to 2 GB: 12 on a big place, 4 on a small one (rime runs Plex).
+# A job takes up to 2 GB: 12 on a big place, 4 on a small one (rime runs Plex). BuildKit
+# builds the three MAME stages at once, so each also stops at a job per 6 GB of the box's
+# memory: whiteout (16 GB) ran out of memory at 12 each (2026-12-30).
 RUN git init -q /mame \
  && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
  && git -C /mame checkout -q FETCH_HEAD \
  && git -C /mame apply /patches-mame/*.patch \
  && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
- && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && c=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) && m=$(awk '/MemTotal/{print int($2/6291456)}' /proc/meminfo) \
+ && jobs=$([ "$m" -lt 1 ] && echo 1 || { [ "$m" -lt "$c" ] && echo "$m" || echo "$c"; }) \
  && make -s -f Makefile.libretro SOURCES="$(cat picture-disc-sources.txt)" NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
  && if ldd -r mame_libretro.so | grep -m5 'undefined symbol'; then echo 'error: a source file is missing from SOURCES='; exit 1; fi \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
@@ -61,7 +64,8 @@ RUN git init -q /mame \
  && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
  && git -C /mame checkout -q FETCH_HEAD \
  && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
- && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && c=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) && m=$(awk '/MemTotal/{print int($2/6291456)}' /proc/meminfo) \
+ && jobs=$([ "$m" -lt 1 ] && echo 1 || { [ "$m" -lt "$c" ] && echo "$m" || echo "$c"; }) \
  && make -s -f Makefile.libretro SOURCES=src/mame/samcoupe/samcoupe.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
 
@@ -73,7 +77,8 @@ RUN git init -q /mame \
  && git -C /mame fetch -q --depth 1 https://github.com/libretro/mame "$MAME_COMMIT" \
  && git -C /mame checkout -q FETCH_HEAD \
  && cd /mame && export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
- && jobs=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) \
+ && c=$([ "$(nproc)" -le 8 ] && echo 4 || echo 12) && m=$(awk '/MemTotal/{print int($2/6291456)}' /proc/meminfo) \
+ && jobs=$([ "$m" -lt 1 ] && echo 1 || { [ "$m" -lt "$c" ] && echo "$m" || echo "$c"; }) \
  && make -s -f Makefile.libretro SOURCES=src/mame/sega/model3.cpp,src/mame/nintendo/aleck64.cpp NOWERROR=1 PYTHON_EXECUTABLE=python3 -j"$jobs" \
  && if ldd -r mame_libretro.so | grep -m5 'undefined symbol'; then echo 'error: a source file is missing from SOURCES='; exit 1; fi \
  && mkdir /built && cp mame_libretro.so COPYING /built/ && cd / && rm -rf /mame
