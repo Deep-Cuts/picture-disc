@@ -82,10 +82,43 @@ async function api(path, opts) {
   return data;
 }
 
-function openModal(title, bodyEl, footerEls) {
+PD.fitImg = function (img, boxW, boxH, rotate, fallbackW, fallbackH) {
+  const deg = ((rotate || 0) % 360 + 360) % 360;
+  const nw = img.naturalWidth || fallbackW || 0;
+  const nh = img.naturalHeight || fallbackH || 0;
+  if (!nw || !nh) {
+    img.style.width = "100%";
+    img.style.height = "100%";
+    img.style.objectFit = "contain";
+    img.style.transform = deg ? `rotate(${deg}deg)` : "";
+    return;
+  }
+  if (!(boxW > 0 && boxH > 0)) return;
+  const swapped = deg === 90 || deg === 270;
+  const effW = swapped ? nh : nw;
+  const effH = swapped ? nw : nh;
+  const s = Math.min(boxW / effW, boxH / effH);
+  img.style.objectFit = "";
+  img.style.width = Math.max(1, Math.round(nw * s)) + "px";
+  img.style.height = Math.max(1, Math.round(nh * s)) + "px";
+  img.style.transform = deg ? `rotate(${deg}deg)` : "";
+  img.classList.toggle("px", s >= 1 && nw <= 512);
+};
+
+PD.enableHorizWheel = function (el) {
+  el.addEventListener("wheel", (e) => {
+    if (el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  }, { passive: false });
+};
+
+function openModal(title, bodyEl, footerEls, wide) {
   const modal = document.getElementById("modal");
   mount(modal,
-    h("div", { class: "box", role: "dialog", "aria-modal": "true" },
+    h("div", { class: "box" + (wide ? " wide" : ""), role: "dialog", "aria-modal": "true" },
       h("div", { class: "row" },
         h("h2", null, title),
         h("span", { class: "spacer" }),
@@ -111,15 +144,25 @@ function openLightbox(items, startIdx) {
   renderLightbox();
 }
 
+function sizeLightboxImg() {
+  const st = PD.lbState;
+  if (!st) return;
+  const lb = document.getElementById("lightbox");
+  const stage = lb.querySelector(".lb-stage");
+  const img = stage && stage.querySelector("img");
+  if (!stage || !img) return;
+  PD.fitImg(img, stage.clientWidth, stage.clientHeight, st.items[st.idx].rotate || 0);
+}
+
 function renderLightbox() {
   const lb = document.getElementById("lightbox");
   const st = PD.lbState;
   if (!st) { lb.hidden = true; lb.replaceChildren(); return; }
   const it = st.items[st.idx];
-  const img = h("img", { src: it.src, alt: it.label || "", class: "px" });
-  if (it.rotate) img.style.transform = `rotate(${it.rotate}deg)`;
+  const img = h("img", { src: it.src, alt: it.label || "", class: "px", onload: sizeLightboxImg });
+  const stage = h("div", { class: "lb-stage" }, img);
   lb.replaceChildren(
-    img,
+    stage,
     h("div", { class: "lb-bar" },
       h("button", { type: "button", class: "btn small", onclick: () => stepLightbox(-1) }, "Prev"),
       h("span", { class: "pill" }, `${it.label || ""} (${st.idx + 1}/${st.items.length})`),
@@ -128,7 +171,9 @@ function renderLightbox() {
     )
   );
   lb.hidden = false;
-  lb.onclick = (e) => { if (e.target === lb) closeLightbox(); };
+  lb.onclick = (e) => { if (e.target === lb || e.target === stage) closeLightbox(); };
+  if (img.complete && img.naturalWidth) requestAnimationFrame(sizeLightboxImg);
+  else requestAnimationFrame(sizeLightboxImg);
 }
 
 function stepLightbox(d) {
@@ -290,6 +335,9 @@ async function route() {
   const main = document.getElementById("main");
   const head = r.parts[0] || "";
   document.body.classList.toggle("welcome-mode", head === "welcome");
+  document.body.classList.toggle("view-wide", head === "review" || head === "play");
+  document.body.classList.toggle("view-review", head === "review");
+  document.body.classList.toggle("view-play", head === "play");
 
   const loadTimer = setTimeout(() => {
     if (PD.routeSeq === seq) {
@@ -448,6 +496,7 @@ async function boot() {
   }
   updateRail();
   connectSSE();
+  window.addEventListener("resize", () => { if (PD.lbState) sizeLightboxImg(); });
   window.addEventListener("hashchange", route);
 
   // Kick off sibling probe, publish diff, and (for non-home routes) overview in the background

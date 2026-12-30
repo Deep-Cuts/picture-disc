@@ -14,6 +14,21 @@ PD.viewers.play = async function (main, initSys, initSha) {
   let shots = [];
   let frame = 0;
   let plug = "pad";
+  let stripScrollLeft = 0;
+  let prevShotCount = 0;
+  let curPlayFit = null;
+  let playResizeRaf = 0;
+  const schedulePlayFit = () => {
+    if (!curPlayFit || playResizeRaf) return;
+    playResizeRaf = requestAnimationFrame(() => {
+      playResizeRaf = 0;
+      if (active() && curPlayFit) curPlayFit();
+    });
+  };
+  const onPlayResize = () => schedulePlayFit();
+  const playResizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedulePlayFit) : null;
+  if (playResizeObs) playResizeObs.observe(main);
+  window.addEventListener("resize", onPlayResize);
 
   async function sendCmd(cmd) {
     if (!session) return;
@@ -53,6 +68,9 @@ PD.viewers.play = async function (main, initSys, initSha) {
   function render() {
     if (!active()) return;
     if (!session) {
+      curPlayFit = null;
+      stripScrollLeft = 0;
+      prevShotCount = 0;
       const sysIn = h("select", { onchange: (e) => { curSys = e.target.value; } }, ...PD.systems.map((s) => h("option", { value: s.id, selected: s.id === curSys }, `${s.name} (${s.id})`)));
       const shaIn = h("input", { class: "text mono", value: curSha, placeholder: "40-hex dump SHA-1", oninput: (e) => { curSha = e.target.value; } });
       mount(main,
@@ -103,10 +121,13 @@ PD.viewers.play = async function (main, initSys, initSha) {
       return;
     }
 
+    const prevStrip = main.querySelector(".strip");
+    if (prevStrip) stripScrollLeft = prevStrip.scrollLeft;
+
     const curShot = shots.find((s) => s.frame === frame) || [...shots].reverse().find((s) => s.frame <= frame) || (shots.length ? shots[shots.length - 1] : null);
     const cmdIn = h("input", { class: "text mono", placeholder: "cmd (e.g. type:START or g:120,80)" });
     const vpImg = curShot ? h("img", {
-      src: curShot.url, class: "px", alt: "live frame", onclick: (e) => {
+      src: curShot.url, class: "px", alt: "live frame", onload: schedulePlayFit, onclick: (e) => {
         const rect = e.target.getBoundingClientRect();
         const nx = (e.clientX - rect.left) / rect.width;
         const ny = (e.clientY - rect.top) / rect.height;
@@ -121,9 +142,15 @@ PD.viewers.play = async function (main, initSys, initSha) {
         }
       }
     }) : h("div", { class: "empty" }, "Click Shot or +60f");
+    const vpBox = h("div", { class: "vp-box" }, vpImg);
+    const stripEl = h("div", { class: "strip" }, ...shots.map((s) => h("div", { class: "kf", onclick: () => sendCmd(`back:${s.frame};shot`) },
+      h("img", { src: s.url, class: "px", alt: `f:${s.frame}` }),
+      h("div", null, h("span", null, `back:${s.frame}`), h("b", { style: "color:var(--plum)" }, (script.snaps || []).includes(s.frame) ? "S" : script.title === s.frame ? "T" : "")),
+    )));
+    PD.enableHorizWheel(stripEl);
 
     mount(main,
-      h("div", { class: "page-head" },
+      h("div", { class: "page-head", style: "margin-bottom:8px" },
         h("div", null, h("h1", null, `Hand Play: ${session.system}`), h("p", { class: "mono" }, `sha1 ${shortSha(session.sha1)} | frame ${frame}`)),
         h("div", { class: "row" },
           h("button", {
@@ -147,14 +174,13 @@ PD.viewers.play = async function (main, initSys, initSha) {
         ),
       ),
       h("div", { class: "play-grid" },
-        h("div", { class: "card", style: "display:flex;flex-direction:column;gap:10px" },
-          h("div", { class: "vp-box" }, vpImg),
+        h("div", { class: "card", style: "display:flex;flex-direction:column;gap:8px;padding:10px" },
+          vpBox,
           h("div", { class: "row" },
             ...["pad", "zapper", "mat-b", "mouse"].map((p) => h("button", { type: "button", class: "btn small" + (plug === p ? " primary" : ""), onclick: () => { plug = p; if (p === "pad") delete script.plug; else script.plug = p; render(); } }, p)),
-          ),
-          h("div", { class: "row" },
-            h("button", { type: "button", class: "btn small", style: "flex:1", onclick: () => { script.title = frame - (frame % 6); toast(`Pinned title at f:${script.title}`); render(); } }, "Pin Title"),
-            h("button", { type: "button", class: "btn primary small", style: "flex:1", onclick: () => { const f = frame - (frame % 6); script.snaps = [...new Set([...(script.snaps || []), f])].sort((a, b) => a - b); toast(`Pinned snap at f:${f}`); render(); } }, "Pin Snap"),
+            h("span", { class: "spacer" }),
+            h("button", { type: "button", class: "btn small", onclick: () => { script.title = frame - (frame % 6); toast(`Pinned title at f:${script.title}`); render(); } }, "Pin Title"),
+            h("button", { type: "button", class: "btn primary small", onclick: () => { const f = frame - (frame % 6); script.snaps = [...new Set([...(script.snaps || []), f])].sort((a, b) => a - b); toast(`Pinned snap at f:${f}`); render(); } }, "Pin Snap"),
           ),
         ),
         h("div", { style: "display:flex;flex-direction:column;gap:10px" },
@@ -181,17 +207,34 @@ PD.viewers.play = async function (main, initSys, initSha) {
           ),
         ),
       ),
-      h("div", { class: "card", style: "margin-top:12px" },
+      h("div", { class: "card", style: "margin-top:10px;padding:10px 12px" },
         h("div", { class: "mono faint", style: "font-size:11px;text-transform:uppercase" }, `Checkpoint Filmstrip (${shots.length}) - click to rewind`),
-        h("div", { class: "strip" }, ...shots.map((s) => h("div", { class: "kf", onclick: () => sendCmd(`back:${s.frame};shot`) },
-          h("img", { src: s.url, class: "px", alt: `f:${s.frame}` }),
-          h("div", null, h("span", null, `back:${s.frame}`), h("b", { style: "color:var(--plum)" }, (script.snaps || []).includes(s.frame) ? "S" : script.title === s.frame ? "T" : "")),
-        ))),
+        stripEl,
       ),
     );
+    if (shots.length > prevShotCount) stripEl.scrollLeft = stripEl.scrollWidth;
+    else stripEl.scrollLeft = stripScrollLeft;
+    prevShotCount = shots.length;
+
+    const fitPlayViewport = () => {
+      if (!active() || !vpBox.isConnected) return;
+      const docTop = vpBox.getBoundingClientRect().top + window.scrollY;
+      const maxH = Math.max(320, window.innerHeight - docTop - 210);
+      vpBox.style.height = `${Math.floor(maxH)}px`;
+      if (vpImg && vpImg.tagName === "IMG") {
+        PD.fitImg(vpImg, vpBox.clientWidth, vpBox.clientHeight, 0);
+      }
+    };
+    curPlayFit = fitPlayViewport;
+    fitPlayViewport();
+    schedulePlayFit();
   }
   PD.curCleanup = () => {
     alive = false;
+    curPlayFit = null;
+    if (playResizeRaf) { cancelAnimationFrame(playResizeRaf); playResizeRaf = 0; }
+    if (playResizeObs) playResizeObs.disconnect();
+    window.removeEventListener("resize", onPlayResize);
     if (session) api(`/api/play/${session.id}/close`, { method: "POST" }).catch(() => {});
   };
   render();

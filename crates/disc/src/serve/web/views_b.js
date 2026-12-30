@@ -247,6 +247,22 @@ PD.viewers.review = async function (main, targetArg, params) {
   let undoStack = [];
   let saving = false;
   let loadSeq = 0;
+  let activeDrag = null;
+  let rejScrollLeft = 0;
+  let lastGameKey = "";
+  let curFitFn = null;
+  let resizeRaf = 0;
+  const scheduleFit = () => {
+    if (!curFitFn || resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      if (active() && curFitFn) curFitFn();
+    });
+  };
+  const onWinResize = () => scheduleFit();
+  const resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
+  if (resizeObs) resizeObs.observe(main);
+  window.addEventListener("resize", onWinResize);
 
   function matchesCurrentList(g) {
     if (list === "unchecked") return g.status === "unchecked";
@@ -527,58 +543,233 @@ PD.viewers.review = async function (main, targetArg, params) {
     ) : null;
 
     if (gridMode) {
-      mount(main, top, h("div", { class: "tabs" }, ...listTabs),
-        h("div", { class: "sheet-grid" }, ...data.games.map((g, i) =>
-          h("div", { class: "sg-card", onclick: () => { gridMode = false; goTo(i); } },
-            h("div", { class: "sg-pair" },
-              g.title_picks[0] ? h("img", { src: frameUrl(g, g.title_picks[0]), class: "px", loading: "lazy", alt: "" }) : h("div"),
-              g.play_picks[0] ? h("img", { src: frameUrl(g, g.play_picks[0]), class: "px", loading: "lazy", alt: "" }) : h("div"),
-            ),
-            h("div", { class: "sg-meta" },
-              h("b", null, g.name),
-              h("span", { class: "pill " + (g.status === "finished" ? "good" : g.status === "pending" ? "warn" : "") }, `${g.title_picks.length}+${g.play_picks.length}`),
-            ),
-          )
-        )),
-        pagerBar,
-      );
+      curFitFn = null;
+      const sgPairs = [];
+      const cards = data.games.map((g, i) => {
+        const makeSlot = (take) => {
+          const slot = h("div", { class: "sg-slot" });
+          if (take) {
+            const img = h("img", { src: frameUrl(g, take), class: "px", loading: "lazy", alt: "" });
+            const fitIt = () => PD.fitImg(img, slot.clientWidth, slot.clientHeight, g.rotate || 0, g.av && g.av.width, g.av && g.av.height);
+            img.addEventListener("load", fitIt);
+            slot.appendChild(img);
+            sgPairs.push(fitIt);
+          }
+          return slot;
+        };
+        return h("div", { class: "sg-card", onclick: () => { gridMode = false; goTo(i); } },
+          h("div", { class: "sg-pair" }, makeSlot(g.title_picks[0]), makeSlot(g.play_picks[0])),
+          h("div", { class: "sg-meta" },
+            h("b", null, g.name),
+            h("span", { class: "pill " + (g.status === "finished" ? "good" : g.status === "pending" ? "warn" : "") }, `${g.title_picks.length}+${g.play_picks.length}`),
+          ),
+        );
+      });
+      top.classList.add("rv-head");
+      mount(main, top, h("div", { class: "tabs rv-tabs" }, ...listTabs), h("div", { class: "sheet-grid" }, ...cards), pagerBar);
+      curFitFn = () => { sgPairs.forEach((fn) => fn()); };
+      scheduleFit();
       return;
     }
 
     const g = data.games[idx];
-    const allKnown = [...g.takes, ...g.rejects, ...g.contributed];
-    const findTake = (tid) => allKnown.find((t) => t.take === tid);
+    const gameKey = `${g.system}:${g.sha1}`;
+    const prevStrip = main.querySelector(".rej-strip");
+    if (gameKey !== lastGameKey) {
+      lastGameKey = gameKey;
+      rejScrollLeft = 0;
+    } else if (prevStrip) {
+      rejScrollLeft = prevStrip.scrollLeft;
+    }
+
+    const takeMap = new Map();
+    for (const t of [...g.takes, ...g.contributed, ...g.rejects]) {
+      if (!takeMap.has(t.take)) takeMap.set(t.take, t);
+    }
+    const allKnown = [...takeMap.values()];
+    const findTake = (tid) => takeMap.get(tid);
+
+    const inDraft = new Set([...draft.title.map((x) => x.take), ...draft.snap.map((x) => x.take)]);
+    const turnedDown = allKnown.filter((t) => !inDraft.has(t.take));
+
     const lbItems = [
       ...draft.title.map((x) => ({ src: frameUrl(g, x.take), label: `Title ${x.take}`, rotate: g.rotate })),
       ...draft.snap.map((x, i) => ({ src: frameUrl(g, x.take), label: `Play #${i + 1} ${x.take}`, rotate: g.rotate })),
+      ...turnedDown.map((t) => ({ src: frameUrl(g, t.take), label: `${t.reason || t.kind} ${t.take}`, rotate: g.rotate })),
     ];
 
-    const moveToKind = (fromKind, tid, toKind) => {
-      if (toKind === "snap" && fromKind !== "snap" && !draft.snap.some((x) => x.take === tid) && draft.snap.length >= 4) {
-        toast("Gameplay bucket already has 4 picks; remove one first.", true);
+    const clearBad = (take, kind) => {
+      draft.bad = draft.bad.filter((b) => !(b.take === take && (!kind || b.kind === kind)));
+    };
+    const addBad = (kind, take) => {
+      if (!draft.bad.some((b) => b.kind === kind && b.take === take)) {
+        draft.bad.push({ kind, take, reason: "" });
+      }
+    };
+    const clearDragUI = () => {
+      activeDrag = null;
+      main.querySelectorAll(".drag-over").forEach((el) => el.classList.remove("drag-over"));
+      main.querySelectorAll(".is-dragging").forEach((el) => el.classList.remove("is-dragging"));
+    };
+    const readDrag = (e) => {
+      if (activeDrag && activeDrag.take) return activeDrag;
+      try {
+        const parsed = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
+        return parsed && parsed.take ? parsed : null;
+      } catch (_) {
+        return null;
+      }
+    };
+    const bindDragSource = (el, kind, index, take) => {
+      if (PD.readOnly) return;
+      el.setAttribute("draggable", "true");
+      el.addEventListener("dragstart", (e) => {
+        if (e.target.closest("button")) { e.preventDefault(); return; }
+        activeDrag = { kind, index, take };
+        el.classList.add("is-dragging");
+        try {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", JSON.stringify(activeDrag));
+        } catch (_) {}
+      });
+      el.addEventListener("dragend", clearDragUI);
+    };
+    const attachDropHandlers = (el, toKind, toIdx) => {
+      if (PD.readOnly) return;
+      el.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.add("drag-over");
+      });
+      el.addEventListener("dragleave", (e) => {
+        if (!el.contains(e.relatedTarget)) el.classList.remove("drag-over");
+      });
+      el.addEventListener("drop", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        el.classList.remove("drag-over");
+        const from = readDrag(e);
+        clearDragUI();
+        if (from && from.take) dropOnSlot(from, toKind, toIdx);
+      });
+    };
+
+    const dropOnSlot = (from, toKind, toIdx) => {
+      if (!from || !from.take) return;
+      const fKind = from.kind || "pool";
+      const tid = from.take;
+      const findSnapIdx = () => (
+        typeof from.index === "number" && from.index >= 0 && draft.snap[from.index] && draft.snap[from.index].take === tid
+          ? from.index
+          : draft.snap.findIndex((x) => x.take === tid)
+      );
+
+      if (toKind === "pool") {
+        if (fKind !== "title" && fKind !== "snap") return;
+        pushUndo();
+        if (fKind === "title") draft.title = draft.title.filter((x) => x.take !== tid);
+        else draft.snap = draft.snap.filter((x) => x.take !== tid);
+        addBad(fKind, tid);
+        draw();
         return;
       }
-      pushUndo();
-      if (fromKind === "title" || fromKind === "snap") {
-        draft[fromKind] = draft[fromKind].filter((x) => x.take !== tid);
-      } else {
-        draft.title = draft.title.filter((x) => x.take !== tid);
-        draft.snap = draft.snap.filter((x) => x.take !== tid);
-        draft.bad = draft.bad.filter((b) => b.take !== tid);
+
+      if (fKind === "pool") {
+        if (toKind === "title") {
+          pushUndo();
+          draft.none_title = false;
+          clearBad(tid, "title");
+          draft.snap = draft.snap.filter((x) => x.take !== tid);
+          draft.title = [{ take: tid, more: false }];
+          draw();
+          return;
+        }
+        if (toKind === "snap") {
+          if (toIdx >= 0 && toIdx < draft.snap.length) {
+            pushUndo();
+            draft.none_snap = false;
+            clearBad(tid, "snap");
+            draft.snap[toIdx] = { take: tid, more: false };
+            draw();
+            return;
+          }
+          if (draft.snap.length >= 4) {
+            toast("Drop directly on a gameplay slot to swap it.", true);
+            return;
+          }
+          pushUndo();
+          draft.none_snap = false;
+          clearBad(tid, "snap");
+          if (!draft.snap.some((x) => x.take === tid)) draft.snap.push({ take: tid, more: false });
+          draw();
+          return;
+        }
       }
-      if (toKind === "title") {
+
+      if (fKind === "snap" && toKind === "snap") {
+        const si = findSnapIdx();
+        if (si < 0 || si === toIdx) return;
+        pushUndo();
+        const more0 = Boolean(draft.snap[0] && draft.snap[0].more);
+        if (toIdx >= 0 && toIdx < draft.snap.length) {
+          const tmp = draft.snap[si];
+          draft.snap[si] = draft.snap[toIdx];
+          draft.snap[toIdx] = tmp;
+        } else {
+          const [moved] = draft.snap.splice(si, 1);
+          draft.snap.push(moved);
+        }
+        draft.snap.forEach((x, k) => { x.more = k === 0 ? more0 : false; });
+        draw();
+        return;
+      }
+
+      if (fKind === "snap" && toKind === "title") {
+        const si = findSnapIdx();
+        if (si < 0) return;
+        pushUndo();
         draft.none_title = false;
-        draft.bad = draft.bad.filter((b) => !(b.kind === "title" && b.take === tid));
-        draft.title = [{ take: tid, more: false }];
-      } else if (toKind === "snap") {
-        draft.none_snap = false;
-        draft.bad = draft.bad.filter((b) => !(b.kind === "snap" && b.take === tid));
-        draft.snap = draft.snap.filter((x) => x.take !== tid);
-        draft.snap.push({ take: tid, more: false });
-      } else {
-        draft.bad.push({ kind: fromKind, take: tid, reason: "" });
+        const prevSnap = draft.snap[si];
+        clearBad(prevSnap.take, "title");
+        if (draft.title.length > 0) {
+          const prevTitle = draft.title[0];
+          clearBad(prevTitle.take, "snap");
+          draft.title = [{ take: prevSnap.take, more: false }];
+          draft.snap[si] = { take: prevTitle.take, more: si === 0 && Boolean(prevSnap.more) };
+        } else {
+          draft.snap.splice(si, 1);
+          draft.title = [{ take: prevSnap.take, more: false }];
+          if (si === 0 && draft.snap.length > 0 && prevSnap.more) draft.snap[0].more = true;
+        }
+        draw();
+        return;
       }
-      draw();
+
+      if (fKind === "title" && toKind === "snap") {
+        if (!draft.title.length) return;
+        const prevTitle = draft.title[0];
+        if (toIdx >= 0 && toIdx < draft.snap.length) {
+          pushUndo();
+          draft.none_snap = false;
+          const prevSnap = draft.snap[toIdx];
+          clearBad(prevTitle.take, "snap");
+          clearBad(prevSnap.take, "title");
+          draft.snap[toIdx] = { take: prevTitle.take, more: toIdx === 0 && Boolean(prevSnap.more) };
+          draft.title = [{ take: prevSnap.take, more: false }];
+          draw();
+          return;
+        }
+        if (draft.snap.length >= 4) {
+          toast("Drop directly on a gameplay slot to swap it.", true);
+          return;
+        }
+        pushUndo();
+        draft.none_snap = false;
+        clearBad(prevTitle.take, "snap");
+        draft.snap.push({ take: prevTitle.take, more: false });
+        draft.title = [];
+        draw();
+      }
     };
 
     const openTakeInspector = async (tid) => {
@@ -587,53 +778,84 @@ PD.viewers.review = async function (main, targetArg, params) {
         if (!active()) return;
         const rep = detail.report || {};
         const match = [...(rep.takes || []), ...(rep.rejects || []), ...(rep.contributed || [])].find((t) => t.take === tid);
+        const lbIdx = lbItems.findIndex((it) => it.src === frameUrl(g, tid));
+        const img = h("img", { src: frameUrl(g, tid), class: "px", alt: tid });
+        const box = h("div", {
+          class: "inspector-media",
+          title: "Open full screen",
+          onclick: () => openLightbox(lbIdx >= 0 ? lbItems : [{ src: frameUrl(g, tid), label: tid, rotate: g.rotate }], Math.max(0, lbIdx)),
+        }, img);
+        const fitInsp = () => PD.fitImg(img, box.clientWidth, box.clientHeight, g.rotate || 0, g.av && g.av.width, g.av && g.av.height);
+        img.addEventListener("load", fitInsp);
         const body = h("div", { class: "wf-fields" },
-          h("div", { class: "row" },
-            h("img", { src: frameUrl(g, tid), class: "px", style: "max-width:220px;max-height:180px;border:1px solid var(--line);border-radius:6px", alt: tid }),
-            h("div", { class: "mono dim", style: "font-size:11.5px;display:flex;flex-direction:column;gap:4px" },
-              h("span", null, `take: ${tid}`),
-              h("span", null, `frame: ${match && match.frame != null ? match.frame : "?"}`),
-              h("span", null, `kind: ${match ? match.kind : "?"}`),
-              h("span", null, `line: ${match && match.line ? match.line : "-"}`),
-              h("span", null, `score: ${match && match.score != null ? match.score : "-"}`),
-              match && match.reason ? h("span", { style: "color:var(--bad)" }, `reason: ${match.reason}`) : null,
-            ),
+          box,
+          h("div", { class: "row mono dim", style: "font-size:11.5px;gap:14px" },
+            h("span", null, `take: ${tid}`),
+            h("span", null, `frame: ${match && match.frame != null ? match.frame : "?"}`),
+            h("span", null, `kind: ${match ? match.kind : "?"}`),
+            h("span", null, `line: ${match && match.line ? match.line : "-"}`),
+            h("span", null, `score: ${match && match.score != null ? match.score : "-"}`),
+            match && match.reason ? h("span", { style: "color:var(--bad)" }, `reason: ${match.reason}`) : null,
           ),
-          h("pre", { class: "code", style: "max-height:260px" }, JSON.stringify(match || { take: tid }, null, 2)),
+          h("pre", { class: "code", style: "max-height:220px" }, JSON.stringify(match || { take: tid }, null, 2)),
         );
-        openModal(`Take Inspector: ${tid}`, body);
+        openModal(`Take Inspector: ${tid}`, body, null, true);
+        requestAnimationFrame(fitInsp);
       } catch (e) { toast(e.message, true); }
     };
 
     const makeTile = (kind, item, i) => {
       const info = findTake(item.take) || {};
-      const img = h("img", { src: frameUrl(g, item.take), class: "px", alt: item.take, onclick: () => {
-        const offset = kind === "title" ? i : draft.title.length + i;
-        openLightbox(lbItems, offset);
-      } });
-      if (g.rotate) img.style.transform = `rotate(${g.rotate}deg)`;
-      return h("div", {
-        class: "frame-tile" + (i === 0 ? " best" : ""),
-        draggable: PD.readOnly ? "false" : "true",
-        ondragstart: (e) => e.dataTransfer.setData("text/plain", JSON.stringify({ kind, take: item.take })),
-      },
-        h("div", { class: "frame-ctrls" },
-          h("button", { type: "button", class: "fc-btn", title: "Inspect take facts", onclick: () => openTakeInspector(item.take) }, "i"),
-          !PD.readOnly && kind === "snap" && i > 0 && h("button", { type: "button", class: "fc-btn", title: "Promote", onclick: () => { pushUndo(); const [x] = draft.snap.splice(i, 1); draft.snap.splice(i - 1, 0, x); draw(); } }, "^"),
-          !PD.readOnly && h("button", { type: "button", class: "fc-btn", title: "Move to other bucket", onclick: () => moveToKind(kind, item.take, kind === "title" ? "snap" : "title") }, kind === "title" ? "P" : "T"),
-          !PD.readOnly && h("button", { type: "button", class: "fc-btn", title: "Turn down", onclick: () => moveToKind(kind, item.take, "bad") }, "x"),
+      const img = h("img", {
+        src: frameUrl(g, item.take),
+        class: "px",
+        alt: item.take,
+        draggable: "false",
+        onload: scheduleFit,
+        onclick: () => openLightbox(lbItems, kind === "title" ? i : draft.title.length + i),
+      });
+      const tile = h("div", { class: "frame-tile" + (i === 0 ? " best" : ""), "data-slot-kind": kind, "data-slot-idx": String(i) },
+        h("div", { class: "frame-media" },
+          h("div", { class: "frame-ctrls" },
+            h("button", { type: "button", class: "fc-btn", title: "Inspect take facts", onclick: () => openTakeInspector(item.take) }, "i"),
+            !PD.readOnly && kind === "snap" && i > 0 && h("button", {
+              type: "button", class: "fc-btn", title: "Promote", onclick: () => {
+                pushUndo();
+                const more0 = Boolean(draft.snap[0] && draft.snap[0].more);
+                const [x] = draft.snap.splice(i, 1);
+                draft.snap.splice(i - 1, 0, x);
+                draft.snap.forEach((it, k) => { it.more = k === 0 ? more0 : false; });
+                draw();
+              }
+            }, "^"),
+            !PD.readOnly && h("button", {
+              type: "button",
+              class: "fc-btn",
+              title: kind === "title" ? (draft.snap.length >= 4 ? "Swap with gameplay #1" : "Move to gameplay") : "Swap with title",
+              onclick: () => kind === "title"
+                ? dropOnSlot({ kind: "title", index: 0, take: item.take }, "snap", draft.snap.length >= 4 ? 0 : -1)
+                : dropOnSlot({ kind: "snap", index: i, take: item.take }, "title", 0),
+            }, kind === "title" ? "P" : "T"),
+            !PD.readOnly && h("button", { type: "button", class: "fc-btn", title: "Turn down", onclick: () => dropOnSlot({ kind, index: i, take: item.take }, "pool", -1) }, "x"),
+          ),
+          img,
         ),
-        img,
         h("div", { class: "frame-cap" }, h("b", null, i === 0 ? (item.more ? "best*" : "best") : `@${i + 1}`), h("span", null, info.frame != null ? `f:${info.frame}` : shortSha(item.take))),
       );
+      bindDragSource(tile, kind, i, item.take);
+      attachDropHandlers(tile, kind, i);
+      return tile;
     };
 
-    const inDraft = new Set([...draft.title.map((x) => x.take), ...draft.snap.map((x) => x.take)]);
-    const turnedDown = allKnown.filter((t) => !inDraft.has(t.take));
+    const makeEmptySlot = (kind, i, text) => {
+      const el = h("div", { class: "slot-empty", "data-slot-kind": kind, "data-slot-idx": String(i) }, text);
+      attachDropHandlers(el, kind, i);
+      return el;
+    };
 
-    const flagBtn = (label, active, fn) => h("button", { type: "button", class: "btn small" + (active ? " primary" : ""), onclick: fn }, label);
+    const flagBtn = (label, activeFlag, fn) => h("button", { type: "button", class: "btn small" + (activeFlag ? " primary" : ""), onclick: fn }, label);
 
-    const acts = !PD.readOnly ? h("div", { class: "card row" },
+    const acts = !PD.readOnly ? h("div", { class: "card row rv-acts" },
       h("button", { type: "button", class: "btn primary small", disabled: saving, onclick: () => commitVerdicts(g, true) }, saving ? "Saving..." : "Done", h("kbd", null, "Enter")),
       h("button", { type: "button", class: "btn small", onclick: () => { pushUndo(); if (draft.snap[0]) draft.snap[0].more = !draft.snap[0].more; else draft.none_snap = true; draw(); } }, "Needs play", h("kbd", null, "N")),
       h("button", { type: "button", class: "btn small", onclick: () => { pushUndo(); if (draft.title[0]) draft.title[0].more = !draft.title[0].more; else draft.none_title = true; draw(); } }, "Needs title", h("kbd", null, "T")),
@@ -654,10 +876,10 @@ PD.viewers.review = async function (main, targetArg, params) {
           } catch (e) { toast(e.message, true); }
         }
       }, "Share"),
-    ) : h("div", { class: "card row" }, h("span", { class: "dim" }, "View-only mode: every non-GET request returns 405."));
+    ) : h("div", { class: "card row rv-acts" }, h("span", { class: "dim" }, "View-only mode: every non-GET request returns 405."));
 
-    const headInfo = h("div", { class: "row", style: "margin-bottom:8px" },
-      h("h2", { style: "font:600 21px var(--serif)" }, g.name),
+    const headInfo = h("div", { class: "row rv-gamehead" },
+      h("h2", null, g.name),
       h("span", { class: "pill" }, g.system),
       h("span", { class: "pill " + (g.id_source === "unidentified" ? "bad" : g.id_source === "title-match" ? "warn" : "good") }, g.id_source),
       g.release_state === "released" && h("span", { class: "pill teal" }, g.release_tag ? `RELEASED (${g.release_tag})` : "RELEASED"),
@@ -666,69 +888,83 @@ PD.viewers.review = async function (main, targetArg, params) {
       g.adult && h("span", { class: "pill bad" }, "Adult"),
       g.complete && h("span", { class: "pill good" }, "Complete <4"),
       g.reason && h("span", { class: "pill warn" }, `${g.reason.code}: ${g.reason.why}`),
-      h("span", { class: "mono faint", style: "font-size:11.5px;margin-left:auto" }, `sha1 ${shortSha(g.sha1)}`),
+      h("span", { class: "mono faint", style: "font-size:11px;margin-left:auto" }, `sha1 ${shortSha(g.sha1)}`),
     );
 
+    const titleBucket = h("div", { class: "bucket bucket-title" },
+      h("div", { class: "bucket-lbl" }, h("span", null, "Title (1)"), h("b", null, draft.none_title ? "none" : "best")),
+      h("div", { class: "title-slot-wrap" },
+        draft.title.length ? makeTile("title", draft.title[0], 0) : makeEmptySlot("title", 0, draft.none_title ? "Marked none" : "Drop title here"),
+      ),
+    );
+    attachDropHandlers(titleBucket, "title", 0);
+
+    const snapSlots = [0, 1, 2, 3].map((i) =>
+      draft.snap[i]
+        ? makeTile("snap", draft.snap[i], i)
+        : makeEmptySlot("snap", i, draft.snap.length === 0 && draft.none_snap ? "Marked none" : "Drop gameplay here")
+    );
+    const snapBucket = h("div", { class: "bucket bucket-snap" },
+      h("div", { class: "bucket-lbl" }, h("span", null, `Gameplay (${draft.snap.length}/4)`), h("span", null, "drag onto a slot to swap")),
+      h("div", { class: "snap-grid" }, ...snapSlots),
+    );
+    attachDropHandlers(snapBucket, "snap", -1);
+
+    const bucketsEl = h("div", { class: "buckets" }, titleBucket, snapBucket);
+
+    const stripEl = h("div", { class: "rej-strip" }, ...turnedDown.map((t, ti) => {
+      const rImg = h("img", {
+        src: frameUrl(g, t.take),
+        class: "px",
+        loading: "lazy",
+        alt: t.take,
+        draggable: "false",
+        onload: scheduleFit,
+        onclick: () => openLightbox(lbItems, draft.title.length + draft.snap.length + ti),
+      });
+      const rTile = h("div", { class: "rej-tile" },
+        h("div", { class: "rej-media" }, rImg),
+        h("div", { class: "ft" },
+          h("div", { class: "row", style: "justify-content:space-between;flex-wrap:nowrap" }, h("span", { style: t.reason ? "color:var(--bad)" : "color:var(--dim)" }, t.reason || t.kind), h("span", { class: "faint" }, t.frame != null ? `f:${t.frame}` : "")),
+          h("div", { class: "row", style: "gap:4px;flex-wrap:nowrap" },
+            h("button", { type: "button", class: "btn small", style: "padding:2px 5px;font-size:10.5px", title: "Inspect take facts", onclick: () => openTakeInspector(t.take) }, "i"),
+            !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;justify-content:center;padding:2px 4px;font-size:10.5px", onclick: () => dropOnSlot({ kind: "pool", index: -1, take: t.take }, "title", 0) }, "Title"),
+            !PD.readOnly && h("button", {
+              type: "button",
+              class: "btn small",
+              style: "flex:1;justify-content:center;padding:2px 4px;font-size:10.5px",
+              onclick: () => {
+                if (draft.snap.length >= 4) toast("Gameplay has 4/4: drag onto a slot to swap.", true);
+                else dropOnSlot({ kind: "pool", index: -1, take: t.take }, "snap", -1);
+              },
+            }, "Play"),
+            !PD.readOnly && t.reason === "boot" && h("button", {
+              type: "button", class: "btn small", style: "padding:2px 4px;font-size:10.5px", onclick: async () => {
+                try { await api("/api/screens/teach", { method: "POST", json: { system: g.system, sha1: g.sha1, take: t.take } }); toast("Added screen to screens/" + g.system + ".tsv"); } catch (e) { toast(e.message, true); }
+              }
+            }, "Teach"),
+          ),
+        ),
+      );
+      bindDragSource(rTile, "pool", ti, t.take);
+      return rTile;
+    }));
+    PD.enableHorizWheel(stripEl);
+
+    const rejBox = h("div", { class: "rej-box" },
+      h("div", { class: "row" }, h("span", { class: "mono faint", style: "font-size:10.5px;text-transform:uppercase" }, `Other & Turned-Down Takes (${turnedDown.length})`), h("span", { class: "spacer" }), h("span", { class: "mono faint", style: "font-size:10.5px" }, "drag onto title or gameplay to swap")),
+      turnedDown.length ? stripEl : h("div", { class: "rej-empty" }, "No other takes - drag a pick here to turn it down"),
+    );
+    attachDropHandlers(rejBox, "pool", -1);
+
+    top.classList.add("rv-head");
+    const tabsEl = h("div", { class: "tabs rv-tabs" }, ...listTabs);
+    const shellEl = h("div", { class: "rv-shell" }, top, tabsEl, headInfo, bucketsEl, acts, rejBox);
+
     mount(main,
-      top,
-      h("div", { class: "tabs" }, ...listTabs),
-      headInfo,
-      h("div", { class: "buckets" },
-        h("div", {
-          class: "bucket",
-          ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); },
-          ondragleave: (e) => e.currentTarget.classList.remove("drag-over"),
-          ondrop: (e) => {
-            e.preventDefault(); e.currentTarget.classList.remove("drag-over");
-            const payload = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
-            if (payload.take) moveToKind(payload.kind, payload.take, "title");
-          },
-        },
-          h("div", { class: "bucket-lbl" }, h("span", null, "Title (1)"), h("b", null, draft.none_title ? "none" : "best")),
-          draft.title.length ? makeTile("title", draft.title[0], 0) : h("div", { class: "empty", style: "padding:24px 8px" }, draft.none_title ? "Marked none" : "Drop title here"),
-        ),
-        h("div", {
-          class: "bucket",
-          ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); },
-          ondragleave: (e) => e.currentTarget.classList.remove("drag-over"),
-          ondrop: (e) => {
-            e.preventDefault(); e.currentTarget.classList.remove("drag-over");
-            const payload = JSON.parse(e.dataTransfer.getData("text/plain") || "{}");
-            if (payload.take) moveToKind(payload.kind, payload.take, "snap");
-          },
-        },
-          h("div", { class: "bucket-lbl" }, h("span", null, `Gameplay (${draft.snap.length}/4)`), h("span", null, "drag or click controls")),
-          draft.snap.length ? h("div", { class: "snap-grid" }, ...draft.snap.map((it, i) => makeTile("snap", it, i))) : h("div", { class: "empty", style: "padding:24px 8px" }, draft.none_snap ? "Marked none" : "Drop gameplay here"),
-        ),
-      ),
-      acts,
-      h("div", { class: "rej-box" },
-        h("div", { class: "row" }, h("span", { class: "mono faint", style: "font-size:10.5px;text-transform:uppercase" }, `Other & Turned-Down Takes (${turnedDown.length})`), h("span", { class: "spacer" }), h("span", { class: "mono faint", style: "font-size:10.5px" }, "promote to keep or teach boot screen")),
-        h("div", { class: "rej-grid" }, ...turnedDown.map((t) =>
-          h("div", {
-            class: "rej-tile",
-            draggable: PD.readOnly ? "false" : "true",
-            ondragstart: (e) => e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "pool", take: t.take })),
-          },
-            h("img", { src: frameUrl(g, t.take), class: "px", loading: "lazy", alt: t.take, onclick: () => openLightbox([{ src: frameUrl(g, t.take), label: `${t.reason || t.kind} ${t.take}`, rotate: g.rotate }], 0) }),
-            h("div", { class: "ft" },
-              h("div", { class: "row", style: "justify-content:space-between" }, h("span", { style: t.reason ? "color:var(--bad)" : "color:var(--dim)" }, t.reason || t.kind), h("span", { class: "faint" }, t.frame != null ? `f:${t.frame}` : "")),
-              h("div", { class: "row", style: "gap:4px" },
-                h("button", { type: "button", class: "btn small", style: "padding:3px 5px;font-size:10.5px", title: "Inspect take facts", onclick: () => openTakeInspector(t.take) }, "i"),
-                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => moveToKind("pool", t.take, "title") }, "Title"),
-                !PD.readOnly && h("button", { type: "button", class: "btn small", style: "flex:1;padding:3px 4px;font-size:10.5px", onclick: () => moveToKind("pool", t.take, "snap") }, "Play"),
-                !PD.readOnly && t.reason === "boot" && h("button", {
-                  type: "button", class: "btn small", style: "padding:3px 4px;font-size:10.5px", onclick: async () => {
-                    try { await api("/api/screens/teach", { method: "POST", json: { system: g.system, sha1: g.sha1, take: t.take } }); toast("Added screen to screens/" + g.system + ".tsv"); } catch (e) { toast(e.message, true); }
-                  }
-                }, "Teach"),
-              ),
-            ),
-          )
-        )),
-      ),
+      shellEl,
       pagerBar,
-      h("div", { class: "card row", style: "margin-top:12px;padding:9px 14px" },
+      h("div", { class: "card row", style: "margin-top:10px;padding:8px 14px" },
         h("span", { class: "mono dim", style: "font-size:11.5px" }, replayData
           ? `verdicts replay: ${replayData.caught}/${replayData.bad_total} bad caught (${replayData.catch_rate != null ? replayData.catch_rate.toFixed(1) + "%" : "-"}), ${replayData.wrong} good turned down`
           : "verdicts replay checks how well the rules match your marks"),
@@ -745,6 +981,76 @@ PD.viewers.review = async function (main, targetArg, params) {
         }, "Run Replay"),
       ),
     );
+    stripEl.scrollLeft = rejScrollLeft;
+
+    const fitReviewStage = () => {
+      if (!active() || gridMode || !bucketsEl.isConnected) return;
+      const rot = ((g.rotate || 0) % 360 + 360) % 360;
+      const swapped = rot === 90 || rot === 270;
+      const fw = g.av && g.av.width;
+      const fh = g.av && g.av.height;
+      const loadedImg = [...bucketsEl.querySelectorAll("img"), ...rejBox.querySelectorAll("img")].find((im) => im.naturalWidth > 0 && im.naturalHeight > 0);
+      const rawAr = Math.min(3.0, Math.max(0.4, loadedImg ? loadedImg.naturalWidth / loadedImg.naturalHeight : (fw > 0 && fh > 0 ? fw / fh : 4 / 3)));
+      const ar = swapped ? 1 / rawAr : rawAr;
+
+      if (window.innerWidth <= 980) {
+        bucketsEl.style.gridTemplateColumns = "";
+        bucketsEl.querySelectorAll(".frame-media, .slot-empty").forEach((el) => {
+          el.style.width = "";
+          el.style.height = "";
+        });
+        bucketsEl.querySelectorAll(".frame-media img").forEach((im) => {
+          const box = im.parentElement;
+          PD.fitImg(im, box.clientWidth, box.clientHeight, rot, fw, fh);
+        });
+      } else {
+        const W = bucketsEl.clientWidth;
+        if (W > 0) {
+          const docTop = bucketsEl.getBoundingClientRect().top + window.scrollY;
+          const bottomReserve = acts.offsetHeight + rejBox.offsetHeight + 24;
+          const availH = Math.max(300, window.innerHeight - docTop - bottomReserve);
+          const colGap = 10;
+          const cellGap = 8;
+          const bPadX = 18;
+          const bPadY = 18;
+          const lbl = bucketsEl.querySelector(".bucket-lbl");
+          const bHead = (lbl ? lbl.offsetHeight : 16) + 6;
+          const capH = 23;
+          const overheadW = 2 * bPadX + colGap + cellGap + 6;
+          const htByW = ((W - overheadW) / ar + capH + cellGap) / 2;
+          const htByH = availH - bPadY - bHead - capH;
+          const ht = Math.max(180, Math.floor(Math.min(htByH, htByW)));
+          const hg = Math.max(80, Math.floor((ht - capH - cellGap) / 2));
+          const wt = Math.max(120, Math.floor(ht * ar));
+          const wg = Math.max(80, Math.floor(hg * ar));
+          bucketsEl.style.gridTemplateColumns = `${wt + bPadX + 2}px ${2 * wg + cellGap + bPadX + 4}px`;
+
+          titleBucket.querySelectorAll(".frame-media").forEach((el) => { el.style.width = `${wt}px`; el.style.height = `${ht}px`; });
+          titleBucket.querySelectorAll(".slot-empty").forEach((el) => { el.style.width = `${wt + 2}px`; el.style.height = `${ht + capH}px`; });
+          titleBucket.querySelectorAll(".frame-media img").forEach((im) => PD.fitImg(im, wt, ht, rot, fw, fh));
+
+          snapBucket.querySelectorAll(".frame-media").forEach((el) => { el.style.width = `${wg}px`; el.style.height = `${hg}px`; });
+          snapBucket.querySelectorAll(".slot-empty").forEach((el) => { el.style.width = `${wg + 2}px`; el.style.height = `${hg + capH}px`; });
+          snapBucket.querySelectorAll(".frame-media img").forEach((im) => PD.fitImg(im, wg, hg, rot, fw, fh));
+        }
+      }
+
+      rejBox.querySelectorAll(".rej-media").forEach((m) => {
+        const im = m.querySelector("img");
+        if (!im) return;
+        if (swapped) {
+          PD.fitImg(im, m.clientWidth, m.clientHeight, rot, fw, fh);
+        } else {
+          im.style.width = "";
+          im.style.height = "";
+          im.style.objectFit = "";
+          im.style.transform = rot === 180 ? "rotate(180deg)" : "";
+        }
+      });
+    };
+    curFitFn = fitReviewStage;
+    fitReviewStage();
+    scheduleFit();
   }
 
   const onKey = (e) => {
@@ -776,6 +1082,13 @@ PD.viewers.review = async function (main, targetArg, params) {
     else if (k === "u" && undoStack.length) { draft = JSON.parse(undoStack.pop()); draw(); }
   };
   document.addEventListener("keydown", onKey);
-  PD.curCleanup = () => { alive = false; document.removeEventListener("keydown", onKey); };
+  PD.curCleanup = () => {
+    alive = false;
+    curFitFn = null;
+    if (resizeRaf) { cancelAnimationFrame(resizeRaf); resizeRaf = 0; }
+    if (resizeObs) resizeObs.disconnect();
+    window.removeEventListener("resize", onWinResize);
+    document.removeEventListener("keydown", onKey);
+  };
   await load(false);
 };
