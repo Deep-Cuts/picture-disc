@@ -45,6 +45,10 @@ const MAX_CHECKS_PASS1: usize = 18;
 const MAX_CHECKS_PASS2: usize = 12;
 /// Frames to let go before checking whether a candidate responds to controls.
 const LET_GO: u64 = 6;
+/// Minimum time gap on the same line for the near pass (seconds).
+const NEAR_GAP: u64 = 2;
+/// Maximum live gameplay checks in the near pass.
+const MAX_CHECKS_NEAR: usize = 24;
 /// Minimum gap from a failed gameplay check before trying another candidate (seconds).
 const DEAD_GAP: u64 = 2;
 
@@ -98,6 +102,9 @@ pub struct Ask {
     pub existing: Vec<String>,
     /// Prefix for branch names (`<prefix>1`, `<prefix>2`).
     pub prefix: String,
+    /// Also keep frames of play that differ only a little (a moved piece or sprite).
+    #[serde(default)]
+    pub near: bool,
 }
 
 /// How the game responds to controls at the seed frame.
@@ -324,6 +331,7 @@ fn verify_candidate<M: Machine>(
     screens: &[(String, String)],
     seen_takes: &BTreeSet<String>,
     dead_frames: &mut Vec<(String, u64)>,
+    near: bool,
 ) -> Result<(Option<Kept>, bool), Error> {
     let frame = cand.frame;
     let fps = session.fps as u64;
@@ -382,6 +390,8 @@ fn verify_candidate<M: Machine>(
         PlayMode::Discrete => !ans.asks && ans.moved.iter().any(|m| m.places > 0),
         PlayMode::TurnBased => !ans.asks && apart(&sample.sig, seed_sig) >= FALLBACK_APART,
     };
+    // Near: a screen that waits for input after play is still play, as long as it changed.
+    let ok = ok || near && !ans.asks && apart(&sample.sig, seed_sig) > 0.0;
     if !ok {
         dead_frames.push((line.name.clone(), frame));
         return Ok((None, true));
@@ -512,6 +522,7 @@ pub fn child(
                 screens,
                 &seen_takes,
                 &mut dead_frames,
+                ask.near,
             )?;
             checks += usize::from(checked);
             if let Some(k) = got {
@@ -580,6 +591,7 @@ pub fn child(
                 screens,
                 &seen_takes,
                 &mut dead_frames,
+                ask.near,
             )?;
             checks += usize::from(checked);
             if let Some(k) = got {
@@ -587,6 +599,47 @@ pub fn child(
                 existing_sigs.push(k.sig.clone());
                 kept_frames.push((k.line.clone(), k.frame));
                 kept.push(k);
+            }
+        }
+    }
+
+    // Pass 3 (near): earliest frames first, as play right after the seed is the surest.
+    if ask.near && kept.len() < ask.need {
+        let gap = NEAR_GAP * fps as u64;
+        let mut checks = 0usize;
+        'near: for (bi, cands) in branch_cands.iter().enumerate() {
+            let line = &branches[bi];
+            let mut cands: Vec<&Candidate> = cands.iter().collect();
+            cands.sort_by_key(|c| c.frame);
+            for cand in cands {
+                if kept.len() >= ask.need || checks >= MAX_CHECKS_NEAR {
+                    break 'near;
+                }
+                let sig = &line.samples[cand.index].sig;
+                if !far_enough(&line.name, cand.frame, &kept_frames, gap) || min_apart(sig, &existing_sigs) <= 0.0 {
+                    continue;
+                }
+                let (got, checked) = verify_candidate(
+                    session,
+                    line,
+                    cand,
+                    hand,
+                    mode,
+                    &seed_sig,
+                    seed_wordy,
+                    title_sample.as_ref(),
+                    screens,
+                    &seen_takes,
+                    &mut dead_frames,
+                    true,
+                )?;
+                checks += usize::from(checked);
+                if let Some(k) = got {
+                    seen_takes.insert(k.take.clone());
+                    existing_sigs.push(k.sig.clone());
+                    kept_frames.push((k.line.clone(), k.frame));
+                    kept.push(k);
+                }
             }
         }
     }
@@ -666,6 +719,7 @@ pub struct Options {
     pub want: usize,
     pub jobs: usize,
     pub reviewed: bool,
+    pub near: bool,
 }
 
 fn held_upto(inputs: &Value, frame: u64) -> BTreeMap<u64, BTreeSet<String>> {
@@ -1113,6 +1167,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             title_frame,
                             existing: existing.into_iter().collect(),
                             prefix,
+                            near: opts.near,
                         };
                         let replay_secs = from as f64 / 50.0;
                         let total_secs = replay_secs + opts.seconds as f64 + SECOND_SECONDS as f64 + 30.0;
@@ -1165,7 +1220,8 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                                 for t in &new_takes {
                                     let Some(id) = t["take"].as_str() else { continue };
                                     let sig = png_signature(&child_out.join(format!("{id}.png")), sys, &mut pal);
-                                    if sig.is_none_or(|s| min_apart(&s, &ref_sigs) >= FALLBACK_APART) {
+                                    let floor = if opts.near { f64::MIN_POSITIVE } else { FALLBACK_APART };
+                                    if sig.is_none_or(|s| min_apart(&s, &ref_sigs) >= floor) {
                                         keep_ids.insert(id.to_string());
                                     }
                                 }
