@@ -47,6 +47,7 @@ fn system_todo(
     plays: Option<&[games::Play]>,
     hashes_by_sys: &HashMap<String, Vec<(String, String)>>,
     excluded: &BTreeSet<String>,
+    by_game: bool,
 ) -> u64 {
     let mut have_sha1s: HashSet<String> = reports.iter().map(|r| r.sha1.to_ascii_lowercase()).collect();
     have_sha1s.extend(jobs::report_sha1s_on_disk(work, sys_id));
@@ -77,7 +78,15 @@ fn system_todo(
     } else {
         HashSet::new()
     };
-    let mut todo = 0u64;
+    // With no list, batch takes a folder for a game (games.rs), so a folder with a report is done.
+    let game_of = |path: &str| -> String {
+        match path.split_once("/library/").and_then(|(_, rest)| rest.split_once('/')) {
+            Some((_, inside)) if by_game => inside.split('/').next().unwrap_or(inside).to_string(),
+            _ => path.to_string(),
+        }
+    };
+    let done: HashSet<String> = entries.iter().filter(|(sha, _)| have_sha1s.contains(sha)).map(|(_, path)| game_of(path)).collect();
+    let mut todo = HashSet::new();
     for (sha, path) in entries {
         if excluded.contains(sha) || later.contains(sha) || have_sha1s.contains(sha) {
             continue;
@@ -85,9 +94,12 @@ fn system_todo(
         if library::side_of(path).is_some_and(|(_, side)| side > 1) {
             continue;
         }
-        todo += 1;
+        let game = game_of(path);
+        if !by_game || !done.contains(&game) {
+            todo.insert(if by_game { game } else { sha.clone() });
+        }
     }
-    todo
+    todo.len() as u64
 }
 
 /// Discovered systems in `<work>/takes/` merged with systems listed in `board.toml`.
@@ -172,7 +184,7 @@ pub fn overview_json(
         let mut c = board::count_slim(&picked, &v.by_sys, &s.by_sys, &complete_set, &reasons_map, &fmap);
         c.failed = failed.values().sum();
         c.failed_by = (*failed).clone();
-        c.todo = system_todo(work, sys_id, &reports, plays.as_deref().map(Vec::as_slice), hashes_by_sys, &excluded);
+        c.todo = system_todo(work, sys_id, &reports, plays.as_deref().map(Vec::as_slice), hashes_by_sys, &excluded, by_game);
         if let Some(ms) = masters.filter(|m| m.configured) {
             c.released = 0;
             c.staged = 0;
@@ -1186,4 +1198,20 @@ pub fn replay_json(work: &Path) -> Result<Value, String> {
         "missed_samples": r.missed.iter().take(25).map(fmt_item).collect::<Vec<_>>(),
         "wrong_samples": r.wrong.iter().take(25).map(fmt_item).collect::<Vec<_>>(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_with_a_report_leaves_nothing_to_do_by_game() {
+        let file = |sha1: &str, path: &str| (sha1.to_string(), format!("/volumes/roms/library/apple2/{path}"));
+        let mut hashes = HashMap::new();
+        hashes.insert("apple2".to_string(), vec![file("aa", "Eamon/Main.dsk"), file("bb", "Eamon/037.dsk"), file("cc", "New/New.dsk")]);
+        let report = SlimReport { sha1: "aa".into(), ..SlimReport::default() };
+        let work = Path::new("/nonexistent");
+        let todo = |by_game| system_todo(work, "apple2", std::slice::from_ref(&report), None, &hashes, &BTreeSet::new(), by_game);
+        assert_eq!((todo(true), todo(false)), (1, 2));
+    }
 }
