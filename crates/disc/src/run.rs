@@ -52,6 +52,7 @@ mod town;
 use bios::bios_value;
 pub use bios::{bios_dirs, copy_bios, resolve_bios};
 use cart::{cart_of, missing_path, read_cart, CART_AND_DISK};
+use parent::emulation;
 pub use parent::{again, capture, children_run, supervise, twice, Started};
 pub(crate) use parent::{py_g, temp_dir};
 pub use script::{held, read_script, read_script_file, Cd, Script};
@@ -710,7 +711,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         let ran = if read { core.run(1, keys) } else { core.pass(1, keys) };
         ran?;
         emu += retro::sys::thread_cpu() - t;
-        if f == check_at {
+        if f == check_at && !system.straight {
             state = core.save().ok();
         }
         if !read {
@@ -761,6 +762,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         }
         if want {
             let mut px = px.expect("whole");
+            let read = system.straight.then(|| crate::formula::straight::read(&px, w, h, &mut sampler));
             if system.greys {
                 px = pixels::snap_greys(px, 8);
             }
@@ -769,7 +771,11 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
             let data = pixels::png(w, h, &px, Some(&credit)).map_err(|e| Failure::Other(format!("ValueError: {e}")))?;
             std::fs::write(job.out.join(format!("{take}.png")), &data).map_err(Failure::io)?;
             let colours = sampler.colours(&px);
-            written.push(json!({"frame": f, "take": take, "width": w, "height": h, "colours": colours, "bytes": data.len(), "file": format!("{take}.png")}));
+            let mut row = json!({"frame": f, "take": take, "width": w, "height": h, "colours": colours, "bytes": data.len(), "file": format!("{take}.png")});
+            if let Some(read) = read {
+                row["read"] = read;
+            }
+            written.push(row);
         }
     }
 
@@ -915,12 +921,6 @@ pub struct Ran<'a> {
     pub bios: &'a BTreeMap<String, String>,
     /// The named control scheme it was played with (systems::CONTROLS).
     pub controls: Option<&'static str>,
-}
-
-/// The CPU spent in the core: `inside`, this thread's inside its calls, and all of every
-/// other thread's, which are the core's own (DOSBox Pure runs DOS on one).
-fn emulation(inside: f64) -> f64 {
-    inside + (retro::sys::process_cpu() - retro::sys::thread_cpu()).max(0.0)
 }
 
 /// The core with this thread's CPU spent inside it counted (emulation).

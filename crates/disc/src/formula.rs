@@ -252,9 +252,20 @@ pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, 
         let line = t["line"].as_str().unwrap_or("").to_string();
         of.insert((line, frame), (key, take.to_string()));
     }
+    // Kept takes get frames around them too, for one the straight run doesn't pass.
+    if system.straight {
+        for t in report["takes"].as_array().into_iter().flatten() {
+            let (Some(line), Some(frame)) = (t["line"].as_str(), t["frame"].as_i64()) else { continue };
+            let Some((key, _)) = of.get(&(line.to_string(), frame)) else { continue };
+            if let Some((_, frames)) = runs.get_mut(key) {
+                frames.extend(straight::around(frame));
+            }
+        }
+    }
     let fps = report["av"]["fps"].as_f64().filter(|f| *f > 0.0).unwrap_or(60.0);
     let mut now: BTreeMap<(&str, i64), String> = BTreeMap::new();
     let mut cpu = report["cpu"]["total"].as_f64().unwrap_or(0.0);
+    let mut made: BTreeMap<String, Value> = BTreeMap::new();
     for (key, (script, frames)) in &runs {
         let Ok(script) = run::read_script(script) else { continue };
         let frames: Vec<i64> = frames.iter().copied().collect();
@@ -265,6 +276,13 @@ pub fn rebase(system: &System, mut report: Value, replay: &dyn Fn(&run::Script, 
                 now.insert((key, frame), take.to_string());
             }
         }
+        if system.straight {
+            made.insert(key.clone(), got);
+        }
+    }
+    if system.straight {
+        report["cpu"]["total"] = float(round(cpu, 3));
+        return straight::settle(system, report, &of, &made);
     }
     let swap_by_frame: BTreeMap<(String, i64), String> = of
         .iter()
@@ -335,12 +353,11 @@ impl Replay<'_> {
         let mut script = run::read_script(&r.script)?;
         let rom = rom_for(f, r, self.file, tmp)?;
         let walk = r.takes.is_empty() && script.inputs.is_empty() && crate::walk::walk_of(system.id).is_some();
-        // PUAE's states aren't exact, and a capture's take is the render of a restored state
-        // (pick.rs), not the frame a straight run draws. DOSBox Pure runs on from a saved
-        // state differently than it would have without saving (Core::save), so a straight run
-        // with its own saves drifts in the later frames (14 of 35 takes matched, 2026-12-29).
-        // Both are made the way they were captured.
-        let picked = (system.id == "amiga" || system.reload) && !r.takes.is_empty();
+        // DOSBox Pure runs on from a saved state differently than it would have without saving
+        // (Core::save), so a straight run drifts in the later frames (14 of 35 takes matched,
+        // 2026-12-29): a DOS take is made the way it was captured. An Amiga take is made
+        // straight in the capture too (System.straight).
+        let picked = system.reload && !r.takes.is_empty();
         if picked {
             let frames = |kind: &str| r.takes.iter().filter(|t| t.kind == kind).map(|t| t.frame).collect();
             (script.title, script.snaps) = (Some(frames("title")), Some(frames("snap")));
@@ -440,6 +457,8 @@ fn published(report: &Value) -> Value {
     }
     out
 }
+
+pub(crate) mod straight;
 
 #[cfg(test)]
 mod tests {

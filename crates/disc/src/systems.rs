@@ -735,6 +735,8 @@ static ALL: [System; 69] = [
         seconds: 120.0,
         menus: true,
         search: true,
+        replayed: true,
+        straight: true,
         sides: true,
         // PUAE's RetroPad B is the joystick's fire button; most games start on fire.
         start_button: "b",
@@ -1331,6 +1333,8 @@ static ALL: [System; 69] = [
         seconds: 150.0,
         menus: true,
         search: true,
+        replayed: true,
+        straight: true,
         sides: true,
         disc: true,
         fullpath: true,

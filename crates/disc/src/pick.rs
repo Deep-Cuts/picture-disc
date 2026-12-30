@@ -1196,20 +1196,18 @@ impl<M: Machine> Session<M> {
         let (s_w, s_h, aspect) = (s.width, s.height, s.aspect);
         let sig = self.sig_of(&s.px);
         let k = *line.index.get(&frame).ok_or_else(|| missing(frame))?;
-        // PUAE's states aren't exact: a restored run draws the same screen with a colour cycle
-        // a step out (BC Kid's lava, 0.04% of the pixels), the same on every run of the capture.
-        // Asked for the very same grid, every Amiga picture with something animated in it was
-        // turned down as unstable (2026-12-25). vecx's save states likewise omit fcycles and the
+        // vecx's save states omit fcycles and the
         // vector draw buffers, shifting the refresh phase by a frame on restore; vectrex replays
         // its final takes straight from power-on (System.replayed).
         let mut full = s.whole.expect("asked for whole");
         self.sampler.px = s.px;
         let colours = self.sampler.colours(&full);
-        let loose = self.system.font == "rom" || self.system.id == "amiga";
+        let loose = self.system.font == "rom";
         // Arcade takes are made again from power-on (formula::rebase), so how a restored state
         // drew one says nothing of what is kept: asked to repeat, Halley's Comet had no
         // picture at all (2026-12-27).
         let repeats = self.system.id == "arcade"
+            || self.system.straight
             || sig == line.samples[k].sig
             || (loose && differ(&sig, &line.samples[k].sig) <= 0.04)
             || (self.system.vector && (colours > 1) == (line.samples[k].colours > 1) && differ(&sig, &line.samples[k].sig) <= 0.04);

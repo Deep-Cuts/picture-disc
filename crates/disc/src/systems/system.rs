@@ -171,6 +171,10 @@ pub struct System {
     /// Takes are made again from power-on, as their formulas run, and those pictures kept
     /// (formula::rebase): a core whose states don't come back as they were.
     pub replayed: bool,
+    /// Saving or restoring a state changes what the core draws afterwards, so a take is the
+    /// frame of a run from power-on that does neither, judged again there (straight.rs).
+    /// Set with `replayed`.
+    pub straight: bool,
     /// A game on several disks is captured as one, its sides swapped in as it asks
     /// (batch::plan). Elsewhere each side is a dump of its own: Fuse loads one tape.
     pub sides: bool,
@@ -345,6 +349,7 @@ pub(super) const BASE: System = System {
     border: 0,
     twice: false,
     replayed: false,
+    straight: false,
     sides: false,
     alternates: &[],
     aspect: false,

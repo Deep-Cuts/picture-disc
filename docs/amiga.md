@@ -107,20 +107,29 @@ The Amiga's budget is 60,000 (`System.search_frames`). Counting the games whose 
 search, that keeps about 93% of games with gameplay at 1.85 times the games an hour.
 
 
-## Restored states are not exact (2026-12-25)
+## States are not exact, and saving one changes the run (2026-12-30)
 
-A capture renders each pick by restoring a saved state and playing to its frame, and turns it
-down as `unstable` when the screen differs from the straight run. PUAE's states are not exact:
-the restored run draws a colour cycle a step out (BC Kid's lava, 0.04% of the pixels), the same
-on every run. The Amiga now takes a render that differs in at most 4% of the sampled grid
-(pick.rs), as the DOS systems do. Of 1,613 pending games with reports, 639 had gameplay turned
-down only as `unstable`, and 393 of those would reach four gameplay pictures if all of those
-passed. How many do is not known until they are captured again.
+A capture picked each Amiga take by restoring a saved state and playing to its frame, and a
+formula replayed it the same way. Measured on three drifting dumps (Dojo Dan, Pang, Microbes):
 
-A restored render is not the frame a straight run draws, so a formula's Amiga takes are replayed
-the way a capture picks them (formula.rs), and a take's pixels can depend on which other frames
-the capture was asked for. After a hand play, capture with exactly the frames kept and check them
-with `formulas replay` (the hand pilot's 30 Amiga takes: 30 came out the same).
+- A run from power-on with no save or restore is exact: twice over it gave the same twelve
+  frames. It differed from the capture's picture on 11 of the 12, some by a colour cycle a step
+  out, some by another state of the game (Pang's clock at 090 where the capture's was at 095).
+- Saving alone changes what comes later: one save at the middle of Microbes' run gave other
+  pictures at frames 9,180 and 9,534 than none. PUAE's `save_cia` updates and reschedules the
+  CIA timers before it writes them.
+- A restore repeats itself, on the desktop and on a place alike, but it is not the run it was
+  saved from. So a line of play branched from a state (a probe, a poke, the search, `dev more`)
+  is a game no run from power-on plays.
+
+So on the Amiga and CDTV (`System.straight`) a take is the frame a run from power-on draws with
+no save and no restore. The capture still picks with states, then makes every line again that way
+(`formula::rebase`) and judges each take on what that run drew (formula/straight.rs): a take
+whose frame doesn't pass moves to the nearest that does, up to 420 frames away, or becomes a
+reject. A formula's replay runs straight too. The render no longer has to match its sample to 4%
+(the `unstable` reason), since the restored render isn't kept.
+
+The same rules can't tell every menu from play, so look at pictures that changed.
 
 ## Prompts and trainer menus aren't play (2026-12-29)
 

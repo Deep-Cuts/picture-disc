@@ -43,6 +43,9 @@ whether the walk found it, a player scripted it by hand or a search hit on it.
 A formula holds no images, only sha1s, presses and settings, so it can be published. `publish` puts
 the published takes' formulas in masters' `formulas/<system>/`.
 
+On the Amiga and CDTV a take is the frame a run from power-on draws with no saved or restored
+state, in the capture as in the replay (docs/amiga.md).
+
 ## Control schemes
 
 | System | Name | What it does |

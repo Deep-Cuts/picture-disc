@@ -1199,6 +1199,25 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             let _ = std::fs::remove_dir_all(&child_out);
                             return Err(format!("{} ({})", r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
                         }
+                        // The new takes are made again from power-on where the system needs it
+                        // (System.replayed), with the report's recipe and their own line's presses.
+                        let mut lines = report["lines"].as_object().cloned().unwrap_or_default();
+                        lines.extend(r["lines"].as_object().cloned().unwrap_or_default());
+                        let mut r = if sys.straight {
+                            let found = json!({"ok": true, "system": opts.system, "recipe": report["recipe"], "av": report["av"],
+                                               "cpu": r["cpu"], "lines": lines, "new_lines": r["lines"], "takes": r["takes"], "rejects": [],
+                                               "frames": r["frames"], "mode": r["mode"], "hand": r["hand"]});
+                            run::twice(found, &job, None)
+                        } else {
+                            r
+                        };
+                        if r["ok"] != true {
+                            let _ = std::fs::remove_dir_all(&child_out);
+                            return Err(format!("{} ({})", r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
+                        }
+                        if sys.straight {
+                            r["lines"] = r["new_lines"].take();
+                        }
                         let mut new_takes = r["takes"].as_array().cloned().unwrap_or_default();
                         let mut new_frames = r["frames"].as_array().cloned().unwrap_or_default();
                         let new_lines = r["lines"].as_object().cloned().unwrap_or_default();

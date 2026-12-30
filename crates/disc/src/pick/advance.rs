@@ -300,7 +300,7 @@ pub fn capture(
         more: None,
         advance: Some(way.name.into()),
     };
-    let report = crate::run::supervise(&job, wall, None);
+    let report = crate::run::twice(crate::run::supervise(&job, wall, None), &job, None);
     // The search takes a failed child for a way that found nothing: say which failed.
     if report["ok"] != true {
         let of = |k: &str| report[k].as_str().unwrap_or("");

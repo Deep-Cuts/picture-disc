@@ -275,8 +275,32 @@ pub fn twice(report: Value, job: &Job, started: Started) -> Value {
         r
     };
     match replayed {
-        Some(s) => crate::formula::rebase(s, report, &|script, seconds, frames| run(script, seconds, frames, Some(&job.out))),
+        Some(s) => {
+            let report = crate::formula::rebase(s, report, &|script, seconds, frames| run(script, seconds, frames, Some(&job.out)));
+            if s.straight {
+                prune(&report, &job.out);
+            }
+            report
+        }
         None => again(report, &|script, seconds, frames| run(script, seconds, frames, None)),
+    }
+}
+
+/// The CPU spent in the core: `inside`, this thread's inside its calls, and all of every
+/// other thread's, which are the core's own (DOSBox Pure runs DOS on one).
+pub(super) fn emulation(inside: f64) -> f64 {
+    inside + (retro::sys::process_cpu() - retro::sys::thread_cpu()).max(0.0)
+}
+
+/// Drop the pictures no row names: the restored renders replaced, and the frames around a take
+/// that weren't needed.
+fn prune(report: &Value, out: &Path) {
+    let named: BTreeSet<&str> = report["frames"].as_array().into_iter().flatten().filter_map(|f| f["file"].as_str()).collect();
+    for png in std::fs::read_dir(out).into_iter().flatten().flatten() {
+        let name = png.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".png") && !named.contains(name.as_str()) {
+            let _ = std::fs::remove_file(png.path());
+        }
     }
 }
 
