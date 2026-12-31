@@ -125,7 +125,7 @@ back, or Select, so a name entry isn't typed into and an options screen isn't to
 | `keys` | the keys 1, 0, Return, Space, N | 60 | MSX text menus |
 | `caps` | Caps Lock once, then those keys and Y, J, K, G | 60 | MSX menus that compare against capitals |
 | `answers` | 1, Return, K, Space, T, Return, 2, 0, Space | 90 | questions asked one after another (keyboard or joystick) |
-| `pedal` | Start, R2, R2, then R2 held through the play that follows | 40 | arcade driving cabinets, which choose with the pedal (the Dreamcast and 3D boards only) |
+| `pedal` | Start, R2, R2, then R2 held through the play that follows | 40 | arcade driving cabinets, which choose with the pedal (the Dreamcast, Triforce and 3D boards only) |
 | `long` | Start, confirm, R2, confirm, pressed for nine minutes, then R2 held through the play | 40 | boards that ask for a card or teach for minutes first |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one

@@ -122,7 +122,7 @@ pub fn variants(system: &str) -> &'static [Variant] {
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
-        "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" => BOARD,
+        "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" | "triforce" => BOARD,
         _ => match systems::get(system) {
             Some(s) if s.search && s.accept_button.is_some() => PAD_ACCEPT,
             Some(s) if s.search => PAD,
