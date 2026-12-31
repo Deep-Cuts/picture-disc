@@ -90,8 +90,10 @@ pub(super) const TRIFORCE: System = System {
     coin: "select",
     no_select: true,
     aspect: true,
-    search_seconds: 3000.0,
-    search_frames: 8_000,
+    // A cabinet checks itself and its link for minutes before the demo: Mario Kart's starts
+    // near frame 6,600, F-Zero's after its calibration screen.
+    search_seconds: 9000.0,
+    search_frames: 14_000,
     memory_mb: 12_288,
     // SegaBoot by its path: rime also holds web pages saved under its name.
     bios: &[("User/Triforce/segaboot.gcm", &["Sega/Triforce/segaboot.gcm"])],
