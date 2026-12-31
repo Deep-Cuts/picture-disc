@@ -63,6 +63,8 @@ const C64: &[Variant] = &[
     controls("joystick1"),
     controls("keys"),
     way("numbers"),
+    way("way-keys"),
+    way("way-answers"),
     set("ntsc", &[("vice_c64_model", "C64 NTSC auto")]),
     set("c64c", &[("vice_c64_model", "C64C PAL auto")]),
     Variant { only: DISK, ..set("true-drive", &[("vice_drive_true_emulation", "enabled")]) },
@@ -74,6 +76,8 @@ const ZX: &[Variant] = &[
     controls("sinclair1"),
     controls("keys"),
     way("numbers"),
+    way("way-keys"),
+    way("way-answers"),
     set("128k", &[("fuse_machine", "Spectrum 128K"), ("fuse_auto_machine", "disabled")]),
     Variant { only: TAPE, ..set("plus2a", &[("fuse_machine", "Spectrum +2A"), ("fuse_auto_machine", "disabled")]) },
     Variant { only: &["dsk"], ..set("plus3", &[("fuse_machine", "Spectrum +3"), ("fuse_auto_machine", "disabled")]) },
@@ -404,7 +408,7 @@ impl Search<'_> {
             let _ = std::fs::remove_dir_all(&out);
             // A way of pressing through looks only for play, and a menu over a moving background
             // passes for it: one way's pictures aren't enough, a second is asked for too.
-            let pad = way_of(v.name).is_some();
+            let pad = v.controls.is_none() && way_of(v.name).is_some();
             if found.enough(have, !pad) && (!pad || found.variants.len() > 1) {
                 break;
             }
@@ -422,7 +426,8 @@ impl Search<'_> {
             script["controls"] = c.into();
         }
         let script = run::read_script(&script)?;
-        if let Some(way) = way_of(v.name) {
+        // A variant with controls is a script's run, whatever its name ("keys" is both).
+        if let Some(way) = way_of(v.name).filter(|_| v.controls.is_none()) {
             let pins = (!v.options.is_empty()).then_some(script);
             return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, pins, self.screens.as_deref()));
         }
