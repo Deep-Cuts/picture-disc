@@ -1007,7 +1007,15 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("bios".into(), bios_value(ran.bios)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1).or_else(|| core.plugged(0)), ran.disks, ran.controls));
+    recipe.extend(wiring(
+        ran.system,
+        ran.name,
+        ran.start.as_ref(),
+        core.clock().is_some(),
+        core.plugged(1).or_else(|| core.plugged(0)),
+        ran.disks,
+        ran.controls,
+    ));
     recipe.extend(cart_of(ran.system, ran.sha1).map(|c| ("cart".to_string(), Value::from(c.1))));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));
