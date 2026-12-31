@@ -79,10 +79,11 @@ pub fn on_discs(system: &str) -> bool {
     systems::get(system).is_some_and(|s| s.disc)
 }
 
-/// The later disks of a floppy system's games, which the library's own file names show. Only
-/// the Amiga's: its disks boot from the first, while a C64 side may be a game of its own.
+/// The later disks of a floppy system's games, which the library's own file names show. The
+/// Amiga's and the Apple II's: their disks boot from the first, while a C64 side may be a game
+/// of its own.
 pub fn later_disks(work: &Path, system: &str) -> HashSet<String> {
-    if system != "amiga" {
+    if system != "amiga" && system != "apple2" {
         return HashSet::new();
     }
     library::Hashes::new(work).later_disks(system)

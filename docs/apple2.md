@@ -85,5 +85,5 @@ searched (`explore`, pick/explore.rs).
 
 - `picture-disc search` tries Apple II games by the pad's ways, by keys (`keys`, `caps`, and
   `numbers` for menus drawn in graphics), on an Apple II Plus, and with the other sides in.
-- A disk numbered "(Disk 2 of 3)" or later, with disk 1 in the same folder, is the same game: it
-  is not captured or counted on its own. C64 too.
+- A later disk or side of a game is counted as part of it, as on the Amiga
+  (`games::later_disks`).
