@@ -45,6 +45,10 @@ has them play as ever, then runs the script from power-on and puts its frames in
 The takes the rules made before come out the same, so marks on them hold. The report has the
 script's presses under `lines.script`, and each named take says `by hand`.
 
+`picture-disc search --variant hand` runs each listed game's script and adds its pictures to
+the takes the game already has, for `search --apply` to take in: a capture with the script
+would take their place.
+
 ## A light gun or a mat
 
 Some NES games can't be started with a pad. A script's `plug` puts something else in port 1:

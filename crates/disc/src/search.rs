@@ -417,7 +417,13 @@ impl Search<'_> {
         let mut refs = pictures(&self.o.work.join("frames").join(&self.o.system).join(sha1), self.system, &mut palette);
         let stage = self.o.out.join("frames").join(&self.o.system).join(sha1);
         let mut found = Found { variants: Vec::new(), tried: Vec::new(), takes: Vec::new(), frames: Vec::new(), base: None };
-        for v in variants(&self.o.system) {
+        // A game's own script (docs/hand.md) goes first, and adds its pictures to what the
+        // game has where a capture of it would take their place.
+        let own = self.o.work.join("scripts").join(&self.o.system).join(format!("{sha1}.json"));
+        let own = std::fs::read_to_string(own).ok();
+        let hand = own.as_ref().map(|_| way("hand"));
+        for v in hand.iter().chain(variants(&self.o.system)) {
+            let text = own.as_deref().filter(|_| v.name == "hand");
             if !self.o.variants.is_empty() && !self.o.variants.contains(v.name) {
                 continue;
             }
@@ -429,12 +435,14 @@ impl Search<'_> {
                 continue;
             }
             found.tried.push(v.name);
-            let rom = match sides.filter(|_| v.sides) {
+            // A script that swaps disks ("d:2") has them all in.
+            let swaps = text.is_some_and(|t| t.contains("\"d:"));
+            let rom = match sides.filter(|_| v.sides || swaps) {
                 Some(disks) => self.playlist(sha1, disks)?,
                 None => PathBuf::from(path),
             };
             let out = self.tmp.join(format!("{sha1}-{}", v.name));
-            let got = self.walk(v, &rom, &out)?;
+            let got = self.walk(v, text.unwrap_or(v.script), &rom, &out)?;
             if got["ok"] == true {
                 self.keep(v, &got, &out, &stage, have, &mut refs, &mut palette, &mut found)?;
             }
@@ -449,9 +457,9 @@ impl Search<'_> {
         Ok(found)
     }
 
-    fn walk(&self, v: &Variant, rom: &Path, out: &Path) -> Result<Value, String> {
+    fn walk(&self, v: &Variant, text: &str, rom: &Path, out: &Path) -> Result<Value, String> {
         let options: serde_json::Map<String, Value> = v.options.iter().map(|&(k, x)| (k.to_string(), x.into())).collect();
-        let mut script = match v.script {
+        let mut script = match text {
             "" => json!({"options": options}),
             text => serde_json::from_str(text).map_err(|e| e.to_string())?,
         };
@@ -473,7 +481,7 @@ impl Search<'_> {
             seconds,
             &[],
             Some(&script),
-            v.script.is_empty() && walk::walk_of(self.system.id).is_some(),
+            text.is_empty() && walk::walk_of(self.system.id).is_some(),
             None,
             self.screens.as_deref(),
             None,
