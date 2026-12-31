@@ -79,7 +79,9 @@ pub fn straighten(
             if !lost {
                 kept.push(Pick { kind: kind.into(), take: take.into(), frame });
             }
-            if lost || take != was {
+            // The same picture can come back at another frame: that is a change too.
+            let moved = run.takes.iter().any(|p| p.take == was && p.kind == kind && p.frame != frame);
+            if lost || moved || take != was {
                 let from = dir.join(format!("{take}.png"));
                 std::fs::copy(&from, out.join(format!("{take}.png"))).map_err(|e| format!("{}: {e}", from.display()))?;
                 changes.push(json!({"kind": kind, "was": was, "take": take, "frame": frame, "lost": lost,
