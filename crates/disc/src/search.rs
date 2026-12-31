@@ -56,6 +56,22 @@ const fn set(name: &'static str, options: &'static [(&'static str, &'static str)
     Variant { options, ..way(name) }
 }
 
+macro_rules! c64_mouse {
+    ($port:literal) => {
+        concat!(
+            r#"{"options": {"vice_joyport_type": "3", "vice_joyport": ""#,
+            $port,
+            r#""}, "seconds": 150, "inputs": [
+    [3000, "k:space", 8], [3200, "m:click", 8], [3600, "k:return", 8], [3900, "m:click", 8],
+    [4200, "m:x-4", 16], [4240, "m:click", 8], [4500, "m:y4", 16], [4540, "m:click", 8],
+    [4800, "m:x8", 16], [4840, "m:click", 8], [5100, "m:y-8", 16], [5140, "m:click", 8],
+    [5400, "m:x-4", 16], [5440, "m:click", 8], [5700, "m:y4", 16], [5740, "m:click", 8],
+    [6000, "m:x-12", 16], [6040, "m:click", 8], [6300, "m:y8", 16], [6340, "m:click", 8]
+], "snaps": [4002, 4602, 5202, 5802, 6402, 7002]}"#
+        )
+    };
+}
+
 const DISK: &[&str] = &["d64", "g64", "d71", "d81"];
 const TAPE: &[&str] = &["tap", "tzx"];
 
@@ -69,7 +85,14 @@ const C64: &[Variant] = &[
     set("c64c", &[("vice_c64_model", "C64C PAL auto")]),
     Variant { only: DISK, ..set("true-drive", &[("vice_drive_true_emulation", "enabled")]) },
     Variant { sides: true, ..way("sides") },
+    Variant { script: C64_MOUSE1, ..way("mouse1") },
+    Variant { script: C64_MOUSE2, ..way("mouse2") },
 ];
+
+/// A game whose pointer is a 1351 mouse, in port 1 or 2: fire and Space past the title once it
+/// has loaded, then clicks about the screen as ZX_MOUSE's.
+const C64_MOUSE1: &str = c64_mouse!("1");
+const C64_MOUSE2: &str = c64_mouse!("2");
 
 const ZX: &[Variant] = &[
     controls("cursor"),
