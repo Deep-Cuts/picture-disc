@@ -374,6 +374,11 @@ fn git(args: &[&str], cwd: &Path) -> Result<String, Failed> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Whether a failed fetch says the remote hasn't the commit, rather than that it couldn't be reached.
+fn no_such_commit(err: &str) -> bool {
+    ["not our ref", "couldn't find remote ref", "no such remote ref"].iter().any(|s| err.contains(s))
+}
+
 /// The first line `<name> --version` prints, None when it can't run or says nothing.
 fn compiler(name: &str) -> Option<String> {
     let out = std::process::Command::new(name).arg("--version").output().ok()?;
@@ -507,10 +512,11 @@ pub fn build(name: &str, pin: &Pin, paths: &Paths) -> Result<Value, Failed> {
     git(&["init", "-q"], &src)?;
     println!("{name}: fetching {} from {}", &pin.commit[..12], text("repo"));
     // Forges drop fetches now and then (codeberg answered 504 for hours on 2026-12-30), and one
-    // dropped fetch fails a whole image build on a place: try again with growing waits.
+    // dropped fetch fails a whole image build on a place: try again with growing waits. A forge
+    // that answers it hasn't the commit won't have it a minute later, so that stops at once.
     let mut wait = 15;
     while let Err(e) = git(&["fetch", "-q", "--depth", "1", &text("repo"), &pin.commit], &src) {
-        if wait > 240 {
+        if wait > 240 || no_such_commit(&e) {
             return Err(e);
         }
         eprintln!("{name}: fetch failed, again in {wait} s: {e}");

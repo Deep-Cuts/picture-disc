@@ -380,7 +380,10 @@ fn test_a_core_is_built_at_its_pin_with_its_patches() {
     // A pin that names another commit than the one fetched stops the build.
     let mut wrong = pin.clone();
     wrong.commit = "b".repeat(40);
+    // The remote saying it hasn't the commit stops at once, with no waits for a dropped fetch.
+    let started = std::time::Instant::now();
     assert!(cores::build("x", &wrong, &paths("nowhere")).is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
