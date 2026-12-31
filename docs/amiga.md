@@ -62,10 +62,15 @@ instead of 3 so the whole sequence comes round twice and the game has time to lo
 
 ## Disks asked for mid-game (2026-12-30)
 
-Many games stopped at "insert disk 2" in the first drive. On a dump with several disks the
-`mashed` line now puts the next one in (`d:2`, held 30 frames) about 40 s in and then every
-minute, and the presses after it answer "press space". A later disk's dump (`agony-2.adf`) is
-also no longer a game of its own: it isn't searched, listed or counted (`games::later_disks`).
+Many games stopped at "insert disk 2" in the first drive. A dump with several disks gets a
+`swapped` line as well as the `mashed` one: the next disk goes in (`d:2`, held 30 frames) about
+40 s in and then every minute, and the presses after it answer "press space". It is a line of
+its own because a disk pulled out under a game that didn't ask raises "You MUST replace volume"
+and ends the run. A later disk's dump (`agony-2.adf`) is no longer a game of its own: it isn't
+searched, listed or counted (`games::later_disks`).
+
+The joystick in port 1 (`puae_joyport_order` 2143), an A1200 and `puae_cpu_compatibility`
+exact found no new screen on 8 stuck games, so none is a search way (2026-12-31).
 
 Still not handled: Workbench windows whose game is an icon to open, and menus that answer
 neither pad nor this sequence (Airball's trainer), games

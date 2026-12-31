@@ -45,6 +45,7 @@ use retro::{Core, CoreError, Setup};
 mod bios;
 mod boot;
 mod cart;
+mod mashed;
 mod parent;
 mod sam;
 mod script;
@@ -1133,17 +1134,8 @@ pub fn picked(
         (None, None) => {
             let (mut result, mut lines) = pick::pad(&mut session, total, &screens)?;
             if let Some(mash) = system.mash {
-                session.power_on(lines.iter().find(|l| l.name == "boot"))?;
-                let (inputs, upto) = mash.presses(ran.av.fps, ran.disks);
-                let mut line = pick::Line::with_pressed("mashed", held(&inputs));
-                session.extend(&mut line, upto, None, None)?;
-                let frames = |seconds: f64| (seconds * ran.av.fps).round_ties_even() as u64;
-                pick::hand::offer(&mut session, &line, &mut result, frames(mash.from), frames(mash.shot))?;
-                // Where the presses led to play, play on from it: a crack intro, a trainer's
-                // menu or a disk prompt they got past is what the rules before didn't.
-                let (on, mut on_lines) = pick::played_on(&mut session, line, upto, frames(mash.from), &screens)?;
-                result.put_first(on);
-                lines.append(&mut on_lines);
+                let disks = ran.disks.map_or(1, <[Dump]>::len);
+                mashed::mashed(&mut session, &mash, ran.av.fps, disks, &mut result, &mut lines, &screens)?;
             }
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
             (result, lines, None, "play", inputs)

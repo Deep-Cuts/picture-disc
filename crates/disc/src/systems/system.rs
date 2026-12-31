@@ -19,8 +19,7 @@ pub struct Mash {
 
 impl Mash {
     /// The presses (frame, buttons, frames held) on a core of `fps`, and the line's last frame.
-    pub fn presses<T>(&self, fps: f64, disks: Option<&[T]>) -> (Vec<(u64, String, u64)>, u64) {
-        let disks = disks.map_or(1, <[T]>::len);
+    pub fn presses(&self, fps: f64, disks: usize) -> (Vec<(u64, String, u64)>, u64) {
         let frames = |seconds: f64| (seconds * fps).round_ties_even() as u64;
         let (end, step) = (frames(self.until), frames(self.every).max(1));
         let mut swaps = 0;
@@ -125,11 +124,12 @@ pub(super) const AMIGA_MASH: Mash = Mash {
     // Return or the right button, and answers "unlimited lives?" with N. A joystick's menu
     // has "start game" on its last line: up wraps to it, else six downs reach it. A mouse's
     // has it at the bottom: the pointer is taken there and clicked on the way up, so start
-    // comes before the lines above it are toggled. F1 and 1 pick a menu of players.
+    // comes before the lines above it are toggled. F1 and 1 pick a menu of players, and some
+    // trainers start on Escape alone, tried last since in a game it quits.
     cycle: &[
         "m:click", "b", "k:space", "b", "k:f10", "b", "k:return", "b", "k:n", "k:n", "k:n", "b", "m:rclick", "b", "up", "b", "down",
         "down", "down", "down", "down", "down", "b", "m:y40", "m:click", "m:y-6", "m:click", "m:y-6", "m:click", "b", "k:f1", "b", "k:1",
-        "b",
+        "b", "k:escape", "b",
     ],
 };
 
