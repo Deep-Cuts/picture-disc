@@ -108,7 +108,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends cmake nasm pkg-config libevdev-dev libgl-dev libegl-dev libudev-dev libxi-dev libxrandr-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# Preloaded for Flycast, whose memory the container's small /dev/shm can't hold.
+# Preloaded for Flycast and Dolphin, whose memory the container's small /dev/shm can't hold.
 FROM gcc:16.2.0-trixie AS shim
 COPY docker/flycast-shm.c /shim.c
 RUN gcc -O2 -Wall -Werror -shared -fPIC -o /flycast-shm.so /shim.c
