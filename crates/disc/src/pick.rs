@@ -1235,7 +1235,9 @@ impl<M: Machine> Session<M> {
         // Arcade takes are made again from power-on (formula::rebase), so how a restored state
         // drew one says nothing of what is kept: asked to repeat, Halley's Comet had no
         // picture at all (2026-12-27).
-        let repeats = self.system.id == "arcade"
+        // MAME's 3D boards are the arcade over again: Sega Rally 2's and Virtua Fighter 2's
+        // play was all turned down as unstable (2026-12-31).
+        let repeats = matches!(self.system.id, "arcade" | "model2" | "model3" | "aleck64")
             || self.system.straight
             || sig == line.samples[k].sig
             || (loose && differ(&sig, &line.samples[k].sig) <= 0.04)
