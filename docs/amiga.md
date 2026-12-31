@@ -60,14 +60,16 @@ weren't answered often enough or at all, so the `mashed` line now presses F10, R
 three times running, clicks up from the bottom of a mouse menu, and runs for 4 minutes
 instead of 3 so the whole sequence comes round twice and the game has time to load.
 
-## Disks asked for mid-game (2026-12-30)
+## Disks asked for mid-game (2026-12-31)
 
-Many games stopped at "insert disk 2" in the first drive. A dump with several disks gets a
-`swapped` line as well as the `mashed` one: the next disk goes in (`d:2`, held 30 frames) about
-40 s in and then every minute, and the presses after it answer "press space". It is a line of
-its own because a disk pulled out under a game that didn't ask raises "You MUST replace volume"
-and ends the run. A later disk's dump (`agony-2.adf`) is no longer a game of its own: it isn't
-searched, listed or counted (`games::later_disks`).
+Many games stop at "insert disk 2" in the first drive. A dump with several disks gets a
+`prompted` line as well as the `mashed` one: each time the screen stands still for 12 s under
+the presses, the next disk goes in (`d:2`, held 30 frames), then 3, and round to 1 again. It
+is a line of its own because a disk pulled out under a game that didn't ask raises "You MUST
+replace volume" and can end the run. Until 2026-12-31 the line swapped by the clock (40 s in,
+then every minute), which pulled disks out under games that hadn't asked and was rarely in
+time for the prompt. A later disk's dump (`agony-2.adf`) is no longer a game of its own: it
+isn't searched, listed or counted (`games::later_disks`).
 
 A set's disks may be numbered from 0 (`_Disk0`, the boot disk) and past 9 (`_Disk10`). Until
 2026-12-31 neither was read: the boot disk ran alone and the rest as a second game.
