@@ -815,7 +815,8 @@ static ALL: [System; 69] = [
         aspect: true,
         fullpath: true,
         search_seconds: 420.0,
-        memory_mb: 1536,
+        // AppleWin's address space grows past 1.5 GB on some disks and it aborts on an allocation.
+        memory_mb: 4096,
         ..BASE
     },
     ARCADE,
