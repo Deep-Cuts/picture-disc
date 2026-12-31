@@ -41,7 +41,7 @@ pub struct Way {
     pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 9] = [
+pub const WAYS: [Way; 11] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
@@ -76,6 +76,18 @@ pub const WAYS: [Way; 9] = [
         apart: 40,
         seconds: 540.0,
         held: Some("r2"),
+    },
+    // A CD game that loads between every page: presses a quick rhythm makes are eaten by the
+    // drive, so wait for each page and go on for longer.
+    Way { name: "patient", first: None, beats: &[Beat::Start, Beat::Confirm], apart: 200, seconds: 420.0, held: None },
+    // A menu whose first item is not the game (a demo, a tutorial, a film): go one down, then on.
+    Way {
+        name: "down",
+        first: None,
+        beats: &[Beat::Start, Beat::Key("down"), Beat::Confirm, Beat::Confirm, Beat::Confirm],
+        apart: 120,
+        seconds: 420.0,
+        held: None,
     },
 ];
 
@@ -340,10 +352,10 @@ mod tests {
     use crate::systems;
 
     #[test]
-    fn a_way_presses_no_direction_no_b_and_no_select() {
+    fn a_way_presses_no_direction_no_b_and_no_select_but_down() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in WAYS.iter().filter(|w| w.first.is_none() && !["keys", "answers"].contains(&w.name) && w.held.is_none()) {
+            for w in WAYS.iter().filter(|w| w.first.is_none() && !["keys", "answers", "down"].contains(&w.name) && w.held.is_none()) {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
                     assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);

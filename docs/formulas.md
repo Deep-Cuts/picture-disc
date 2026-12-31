@@ -113,8 +113,9 @@ and `formulas export` writes the final formula from the marks.
 
 A console or handheld game (every system with a pad policy that is searched, `System.search`) has
 one variant for each way of pressing through from power-on (pick/advance.rs). A way presses only
-Start and the buttons that accept, in a fixed rhythm for 180 s: never a direction, B where B goes
-back, or Select, so a name entry isn't typed into and an options screen isn't toggled round.
+Start and the buttons that accept, in a fixed rhythm for 180 s: never a direction (but for `down`,
+the last tried), B where B goes back, or Select, so a name entry isn't typed into and an options
+screen isn't toggled round.
 
 | Way | Presses, over and over | Frames apart | For |
 | --- | --- | --- | --- |
@@ -127,6 +128,8 @@ back, or Select, so a name entry isn't typed into and an options screen isn't to
 | `answers` | 1, Return, K, Space, T, Return, 2, 0, Space | 90 | questions asked one after another (keyboard or joystick) |
 | `pedal` | Start, R2, R2, then R2 held through the play that follows | 40 | arcade driving cabinets, which choose with the pedal (the Dreamcast, Triforce and 3D boards only) |
 | `long` | Start, confirm, R2, confirm, pressed for nine minutes, then R2 held through the play | 40 | boards that ask for a card or teach for minutes first |
+| `patient` | Start, confirm, for seven minutes | 200 | CD games that load between pages and eat a quick rhythm |
+| `down` | Start, Down, confirm, confirm, confirm, for seven minutes | 120 | a menu whose first item is a demo, a tutorial or a film |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
 where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it
