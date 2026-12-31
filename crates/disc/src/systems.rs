@@ -780,29 +780,21 @@ static ALL: [System; 69] = [
         options: &[
             ("applewin_machine", "Apple //e (enhanced)"),
             ("applewin_floppy_multidrive", "enabled"),
-            // Games save a character or a game before play; the disk written to is a copy.
+            // Games save before play, to a copy.
             ("applewin_floppy_write_protect", "disabled"),
-            // The keys an Apple II game waits on, on the pad: Return, Space, Y and N.
             ("applewin_joypad_start", "Enter"),
             ("applewin_joypad_select", "Space"),
             ("applewin_joypad_x", "Y"),
             ("applewin_joypad_y", "N"),
         ],
         lists: &["Apple - II"],
-        // Two minutes: the walk waits out DOS's loads and answers one prompt after another.
         seconds: 120.0,
         menus: true,
         search: true,
-        // Most games wait on the keyboard: a walk answers them (walk.rs), and screens it
-        // leaves without play are searched (pick/explore.rs).
         explore: true,
-        // Text adventures and turn games hold still until a key.
         waits: true,
         memory_maps: true,
-        // The joystick, then the keys games move by: the arrows, J and K, A and Z, I and M.
         pokes: &[("right", "left"), ("up", "down"), ("k:right", "k:left"), ("k:j", "k:k"), ("k:a", "k:z"), ("k:i", "k:m")],
-        // A key is pressed once and the game keeps moving on it, so a change counts only when
-        // it goes on after the key is up.
         goes_on: &[("k:right", "k:left"), ("k:j", "k:k"), ("k:a", "k:z"), ("k:i", "k:m")],
         hands: &[
             ["right", "left", "down", "up"],
@@ -817,7 +809,7 @@ static ALL: [System; 69] = [
         aspect: true,
         fullpath: true,
         search_seconds: 420.0,
-        // AppleWin's address space grows past 1.5 GB on some disks and it aborts on an allocation.
+        // 1.5 GB aborts some disks.
         memory_mb: 4096,
         ..BASE
     },
