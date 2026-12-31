@@ -212,10 +212,25 @@ const FDS: &[Variant] = &[
     Variant { script: FDS_FLIP40, ..way("flip40") },
     Variant { script: FDS_FLIP70, ..way("flip70") },
     Variant { script: FDS_FLIP100, ..way("flip100") },
+    Variant { script: FDS_CHOOSE, ..way("choose") },
+    Variant { script: FDS_REGISTER, ..way("register") },
+    Variant { script: FDS_WAIT, ..way("wait") },
 ];
 const FDS_FLIP40: &str = r#"{"seconds":140,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2400,"r",20],[2520,"l",20],[2640,"r",20],[4200,"a",8],[4440,"start",8],[4680,"a",8],[4920,"right",8],[5160,"a",8],[5400,"down",8],[5640,"a",8],[5880,"a",8],[6120,"a",8],[6360,"start",8],[6600,"a",8],[6840,"right",8],[7080,"a",8],[7320,"down",8],[7560,"a",8],[7800,"a",8],[8040,"a",8]],"snaps":[4680,5400,6120,6840,7560,8280]}"#;
 const FDS_FLIP70: &str = r#"{"seconds":170,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2520,"start",8],[3120,"start",8],[3720,"start",8],[4200,"r",20],[4320,"l",20],[4440,"r",20],[6000,"a",8],[6240,"start",8],[6480,"a",8],[6720,"right",8],[6960,"a",8],[7200,"down",8],[7440,"a",8],[7680,"a",8],[7920,"a",8],[8160,"start",8],[8400,"a",8],[8640,"right",8],[8880,"a",8],[9120,"down",8],[9360,"a",8],[9600,"a",8],[9840,"a",8]],"snaps":[6480,7200,7920,8640,9360,10080]}"#;
 const FDS_FLIP100: &str = r#"{"seconds":200,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2520,"start",8],[3120,"start",8],[3720,"start",8],[4320,"start",8],[4920,"start",8],[5520,"start",8],[6000,"r",20],[6120,"l",20],[6240,"r",20],[7800,"a",8],[8040,"start",8],[8280,"a",8],[8520,"right",8],[8760,"a",8],[9000,"down",8],[9240,"a",8],[9480,"a",8],[9720,"a",8],[9960,"start",8],[10200,"a",8],[10440,"right",8],[10680,"a",8],[10920,"down",8],[11160,"a",8],[11400,"a",8],[11640,"a",8]],"snaps":[8280,9000,9720,10440,11160,11880]}"#;
+
+/// A puzzle that asks for side B behind its title, then takes A, not Start (a pause), to choose
+/// its picture (Kineko).
+const FDS_CHOOSE: &str = r#"{"seconds":172,"inputs":[[1501,"start",6],[1819,"start",6],[2137,"a",6],[2455,"a",6],[3073,"right",6],[3087,"down",6],[3101,"a",6],[3415,"r",20],[3535,"l",20],[3655,"r",20],[5485,"a",6],[7303,"a",6],[7921,"start",6],[8539,"right",30],[8577,"a",6],[8892,"right",8],[9042,"a",8],[9192,"down",8],[9342,"a",8],[9492,"right",8],[9642,"a",8],[9792,"down",8],[9942,"a",8]],"snaps":[8592,9042,9342,9642,9942]}"#;
+
+/// A game that registers a name (Select moves its menu and fields, A takes) and saves it before
+/// it asks for side B (Topple Zip).
+const FDS_REGISTER: &str = r#"{"seconds":182,"inputs":[[1603,"start",6],[2521,"select",6],[2599,"a",6],[3013,"a",6],[3229,"a",6],[3283,"select",6],[3331,"right",6],[3367,"right",6],[3403,"right",6],[3439,"right",6],[3475,"a",6],[3511,"a",6],[3565,"down",6],[3601,"down",6],[3637,"down",6],[3673,"down",6],[3709,"down",6],[3745,"down",6],[3781,"down",6],[3817,"down",6],[3853,"right",6],[3889,"right",6],[3925,"right",6],[3961,"a",6],[4879,"a",6],[6997,"a",6],[7615,"start",6],[8533,"a",6],[9451,"r",20],[9571,"l",20],[9691,"r",20],[9771,"right",30],[9891,"a",30],[10011,"left",30],[10131,"a",30],[10251,"up",30],[10371,"a",30]],"snaps":[11496,11700,11898,12120,12396,12696]}"#;
+
+/// A title that asks for side B only once it is up, undone by presses before it: wait, turn,
+/// then start (Doremikko).
+const FDS_WAIT: &str = r#"{"seconds":118,"inputs":[[2400,"r",20],[2520,"l",20],[2640,"r",20],[5070,"start",8],[5694,"a",8],[6400,"a",8],[6460,"right",8],[6520,"a",8],[6580,"right",8],[6640,"a",8],[6700,"left",8],[6760,"a",8]],"snaps":[6204,6306,6420,6540,6660,6780]}"#;
 
 /// Many Intellivision games wait for both controllers to answer on their keypads (a player and
 /// a budget each, then Enter) before the match: Select swaps which one the pad and keys are.
