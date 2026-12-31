@@ -199,6 +199,10 @@ pub fn list(work: &Path) -> Result<HashMap<String, Machine>, String> {
     parse(Cursor::new(data)).map_err(bad)
 }
 
+/// A device's BIOS that a game's driver picks over the device's own default, which MAME's list
+/// doesn't say: the game's parent, the device and the BIOS.
+const DRIVER_BIOS: &[(&str, &str, &str)] = &[("daytona", "model1io", "epr14869c")];
+
 /// Every ROM a machine needs: its own (of its default BIOS alone), its BIOS set's and its
 /// devices', each with the machine that lists it.
 pub fn needed<'a>(all: &'a HashMap<String, Machine>, m: &'a Machine) -> Vec<(&'a str, &'a Rom)> {
@@ -227,7 +231,12 @@ pub fn needed<'a>(all: &'a HashMap<String, Machine>, m: &'a Machine) -> Vec<(&'a
     }
     for d in &m.devices {
         if let Some(d) = all.get(d).filter(|d| seen.insert(&d.name)) {
-            own(d, "", &mut out);
+            match DRIVER_BIOS.iter().find(|(game, device, _)| *game == m.parent() && *device == d.name) {
+                Some((.., bios)) => {
+                    out.extend(d.roms.iter().filter(|r| r.bios.is_empty() || r.bios == *bios).map(|r| (d.name.as_str(), r)))
+                }
+                None => own(d, "", &mut out),
+            }
         }
     }
     out
