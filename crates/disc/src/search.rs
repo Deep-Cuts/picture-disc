@@ -161,6 +161,8 @@ const MSX1: &[Variant] = &[
     Variant { only: &["dsk"], ..set("msx2-machine", &[("bluemsx_msxtype", "MSX2")]) },
     Variant { only: &["dsk"], ..set("msx2-ctrl", MSX2_CTRL) },
     Variant { only: &["dsk"], ..set("msx2-keys", MSX2_CTRL) },
+    Variant { only: &["dsk"], ..set("msx2-answers", MSX2_CTRL) },
+    Variant { only: &["dsk"], ..set("msx2-numbers", MSX2_CTRL) },
 ];
 
 /// Apple II: most wait on the keyboard, older ones run wrong on the enhanced //e (lower case,

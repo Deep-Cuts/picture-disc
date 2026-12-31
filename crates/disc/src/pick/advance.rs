@@ -111,7 +111,7 @@ pub const WAYS: [Way; 14] = [
         held: None,
     },
     // A computer's menu drawn in graphics, which no walk reads: "press space to start", then
-    // "1 to 5" with the game on the last, or "3 joystick, 4 keyboard".
+    // "1 to 5" with the game on the last, or "3 joystick, 4 keyboard", or "P = play".
     Way { name: "numbers", opening: &[], first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None },
     // A driving cabinet that wants its wheel and pedals turned to their ends before anything
     // ("please carry out adjustment of a handle and a brake"): sweep them, then Start.
@@ -146,7 +146,7 @@ pub const WAYS: [Way; 14] = [
     },
 ];
 
-const NUMBERS: [Beat; 9] = [
+const NUMBERS: [Beat; 10] = [
     Beat::Key("k:space"),
     Beat::Key("k:5"),
     Beat::Key("k:return"),
@@ -156,6 +156,7 @@ const NUMBERS: [Beat; 9] = [
     Beat::Key("k:1"),
     Beat::Key("k:return"),
     Beat::Key("k:y"),
+    Beat::Key("k:p"),
 ];
 
 const CAPS_KEYS: [Beat; 11] = [
