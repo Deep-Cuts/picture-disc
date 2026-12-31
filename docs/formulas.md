@@ -121,8 +121,7 @@ and `formulas export` writes the final formula from the marks.
 
 A console or handheld game (every system with a pad policy that is searched, `System.search`) has
 one variant for each way of pressing through from power-on (pick/advance.rs). A way presses only
-Start and the buttons that accept, in a fixed rhythm for 180 s: never a direction (but for `down`,
-the last tried), B where B goes back, or Select, so a name entry isn't typed into and an options
+Start and the buttons that accept, in a fixed rhythm for 180 s: never a direction (but for `down`), B where B goes back, or Select, so a name entry isn't typed into and an options
 screen isn't toggled round.
 
 | Way | Presses, over and over | Frames apart | For |
@@ -140,6 +139,7 @@ screen isn't toggled round.
 | `camera` | the test switch and the item button at power on, then Start, confirm, R2 | 90 | Mario Kart Arcade GP, which stops at a camera error (Triforce) |
 | `patient` | Start, confirm, for seven minutes | 200 | CD games that load between pages and eat a quick rhythm |
 | `down` | Start, Down, confirm, confirm, confirm, for seven minutes | 120 | a menu whose first item is a demo, a tutorial or a film |
+| `talk` | Start once, then confirm, for nine minutes | 100 | long openings of talk and cutscenes, where a later Start pauses |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
 where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it

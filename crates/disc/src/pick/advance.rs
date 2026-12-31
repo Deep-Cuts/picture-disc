@@ -43,7 +43,7 @@ pub struct Way {
     pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 14] = [
+pub const WAYS: [Way; 15] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way {
@@ -110,6 +110,9 @@ pub const WAYS: [Way; 14] = [
         seconds: 420.0,
         held: None,
     },
+    // A long opening of talk and cutscenes, where Start after the title pauses or skips back:
+    // Start once, then only confirm, for nine minutes.
+    Way { name: "talk", opening: &[], first: Some(Beat::Start), beats: &[Beat::Confirm], apart: 100, seconds: 540.0, held: None },
     // A computer's menu drawn in graphics, which no walk reads: "press space to start", then
     // "1 to 5" with the game on the last, or "3 joystick, 4 keyboard", or "P = play".
     Way { name: "numbers", opening: &[], first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None },

@@ -190,8 +190,8 @@ fn way_of(name: &str) -> Option<&'static pick::Way> {
 }
 
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
-const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("patient"), way("down")];
-const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down")];
+const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("patient"), way("down"), way("talk")];
+const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down"), way("talk")];
 /// A SNES or Mega Drive cartridge the system's core doesn't run (DSP-4, an unlicensed mapper, a
 /// hung state) often runs in its other core: the last two ways play it there.
 const SNES: &[Variant] = &[
