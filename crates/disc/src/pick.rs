@@ -151,6 +151,8 @@ pub trait Machine {
     /// The machine's main memory, in place, when the core shares it (the C64's walker
     /// reads the screen's text there).
     fn ram(&self) -> Option<&[u8]>;
+    /// Press the reset button.
+    fn reset(&mut self) {}
     /// Its auxiliary memory, when the core shares it too (an Apple IIe's).
     fn aux(&self) -> Option<&[u8]> {
         None
@@ -172,6 +174,10 @@ impl Machine for retro::Core {
 
     fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
         retro::Core::restore(self, state)
+    }
+
+    fn reset(&mut self) {
+        retro::Core::reset(self)
     }
 
     fn take_revived(&mut self) -> u64 {
@@ -662,7 +668,12 @@ impl<M: Machine> Session<M> {
         let zero = boot.and_then(|l| l.states.get(&0)).cloned();
         let (at, state) = match zero {
             Some(s) => (0, s),
-            None => (1, self.first.clone().ok_or_else(|| missing(0))?),
+            None => {
+                // That state doesn't hold everything a machine that has run on has changed
+                // (SameDuck played Trap & Turn from it as noise), so reset first.
+                self.core.reset();
+                (1, self.first.clone().ok_or_else(|| missing(0))?)
+            }
         };
         self.restore_state(&state)?;
         line.at = at;

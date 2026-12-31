@@ -945,6 +945,10 @@ impl pick::Machine for Timed {
         r
     }
 
+    fn reset(&mut self) {
+        self.core.reset();
+    }
+
     fn save(&mut self) -> Result<Vec<u8>, CoreError> {
         self.core.save()
     }

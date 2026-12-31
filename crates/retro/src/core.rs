@@ -631,6 +631,12 @@ impl Core {
         Some(unsafe { std::slice::from_raw_parts(data as *const u8, len) })
     }
 
+    /// Press the machine's reset button.
+    pub fn reset(&mut self) {
+        // SAFETY: libretro calls on a loaded game.
+        unsafe { (self.api.reset)() };
+    }
+
     /// Save a state. With the clock pinned, the line's frame count goes after the core's
     /// state, so the clock goes back with it (restore).
     pub fn save(&mut self) -> Result<Vec<u8>, CoreError> {
