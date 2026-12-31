@@ -46,9 +46,25 @@ pub struct Way {
 pub const WAYS: [Way; 14] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
-    Way { name: "mash", opening: &[], first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
+    Way {
+        name: "mash",
+        opening: &[],
+        first: None,
+        beats: &[Beat::Start, Beat::Confirm, Beat::Confirm],
+        apart: 40,
+        seconds: 180.0,
+        held: None,
+    },
     // Where the other button accepts and the first one goes back.
-    Way { name: "accept", opening: &[], first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0, held: None },
+    Way {
+        name: "accept",
+        opening: &[],
+        first: None,
+        beats: &[Beat::Start, Beat::Accept, Beat::Accept],
+        apart: 40,
+        seconds: 180.0,
+        held: None,
+    },
     // Where either goes back or changes an option, and Start goes on.
     Way { name: "start", opening: &[], first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None },
     // Where Start opens the options, or quits what A began.
