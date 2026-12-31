@@ -28,6 +28,9 @@ Most of the games that had "dead buttons" were being pressed too briefly. What w
 
 - **Hold presses 20 to 30 frames** (`b*30`, `m:click*30`, `k:return*20`). The default 6 frames
   often don't register.
+- **Put a mouse in the port** (`puae_joyport` `"mouse"`) when a menu takes no click from the
+  joystick's: Strip Poker Live deals only then. Use a short `click`; the search tries this as its
+  `mouse` variant.
 - **The mouse moves a menu's selection** even where no pointer is drawn and the joystick does
   nothing (Cubulus and Magic Serpent): `by:0,80`, then a held click.
 - **More memory.** Alien Breed Tower Assault needs 2 MB of chip memory (`puae_chipmem_size`

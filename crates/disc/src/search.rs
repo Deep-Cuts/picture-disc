@@ -115,10 +115,15 @@ const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("
 /// The Dreamcast and 3D arcade boards, some of them driving cabinets (docs/boards.md).
 const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal"), way("long")];
 
+/// A CDTV disc may answer only a mouse in the port, not the joystick's: its menu draws no
+/// pointer or takes no click until then (Strip Poker Live, docs/cdtv.md).
+const CDTV: &[Variant] = &[way("mash"), way("start"), way("confirm"), set("mouse", &[("puae_joyport", "mouse")])];
+
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
         "c64" => C64,
+        "cdtv" => CDTV,
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
