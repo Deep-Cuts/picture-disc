@@ -79,6 +79,15 @@ pub fn on_discs(system: &str) -> bool {
     systems::get(system).is_some_and(|s| s.disc)
 }
 
+/// The later disks of a floppy system's games, which the library's own file names show. Only
+/// the Amiga's: its disks boot from the first, while a C64 side may be a game of its own.
+pub fn later_disks(work: &Path, system: &str) -> HashSet<String> {
+    if system != "amiga" {
+        return HashSet::new();
+    }
+    library::Hashes::new(work).later_disks(system)
+}
+
 /// The folder a disc's game is in: its own, or the one above when each disc has a folder.
 pub fn disc_folder(path: &str) -> &str {
     let parent = |p: &str| p.rfind('/').unwrap_or(0);
@@ -96,7 +105,7 @@ pub fn disc_folder(path: &str) -> &str {
 /// play or pick over reports.
 pub fn later_reports(work: &Path, system: &str) -> HashSet<String> {
     if !on_discs(system) {
-        return HashSet::new();
+        return later_disks(work, system);
     }
     let mut names: Vec<(String, String)> = Vec::new();
     for folder in std::fs::read_dir(work.join("takes").join(system)).into_iter().flatten().flatten() {
@@ -330,7 +339,9 @@ pub fn one_a_game(reports: Vec<Value>, work: &Path) -> Result<Vec<Value>, String
     for system in systems {
         let (mine, rest): (Vec<Value>, Vec<Value>) = left.into_iter().partition(|r| r["system"] == system.as_str());
         left = rest;
-        let mine = first_discs(mine, &system);
+        let mut mine = first_discs(mine, &system);
+        let later = later_disks(work, &system);
+        mine.retain(|r| !later.contains(r["sha1"].as_str().unwrap_or("")));
         let list = list_path(work, &system);
         if !list.is_file() {
             out.extend(mine);

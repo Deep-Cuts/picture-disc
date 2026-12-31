@@ -479,6 +479,8 @@ impl ReviewCache {
         }
         entry.hashes_stamp = if hashes.is_some() { hashes_stamp } else { None };
 
+        let later = games::later_disks(work, system);
+        out.retain(|r| !later.contains(&r.sha1));
         out.sort_by_cached_key(|r| (r.name.to_lowercase(), r.system.clone(), r.sha1.clone()));
         entry.sorted = Arc::new(out);
         entry.failed = Arc::new(failed);

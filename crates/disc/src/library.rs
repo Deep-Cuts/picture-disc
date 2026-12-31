@@ -508,6 +508,25 @@ impl Hashes {
             self.files.iter().filter(|e| e.sha1.as_deref() == Some(sha1)).map(|e| &e.path).collect();
         paths.into_iter().cloned().collect()
     }
+
+    /// The dumps that are only ever a later disk of a game on several (`sets`), among the
+    /// files below `/library/<system>/`, however a place mounted the library.
+    pub fn later_disks(&self, system: &str) -> std::collections::HashSet<String> {
+        let below = format!("/library/{system}/");
+        let files: std::collections::BTreeMap<&str, &str> =
+            self.files.iter().filter_map(|f| Some((f.path.split_once(&below)?.1, f.sha1.as_deref()?))).collect();
+        let paths: Vec<String> = files.keys().map(|p| p.to_string()).collect();
+        let (mut first, mut later) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        for set in sets(&paths) {
+            for (i, disk) in set.iter().enumerate() {
+                if let Some(sha1) = disk.to_str().and_then(|p| files.get(p)) {
+                    if i == 0 { &mut first } else { &mut later }.insert(sha1.to_string());
+                }
+            }
+        }
+        later.retain(|sha1| !first.contains(sha1));
+        later
+    }
 }
 
 /// The sha1 of a dump without its copier header, where the lists also name dumps that way
@@ -930,6 +949,27 @@ pub fn playlist(disks: &[std::path::PathBuf], to: &Path) -> std::io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_later_disk_is_not_a_game_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("pd-later-disks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // One library mounted at two places, and a sequel in a folder of its own.
+        let lines: String = [
+            ("/mnt/a/library/amiga/Agony/agony-1.adf", "one"),
+            ("/mnt/a/library/amiga/Agony/agony-2.adf", "two"),
+            ("/volumes/b/library/amiga/Agony/agony-1.adf", "one"),
+            ("/volumes/b/library/amiga/Agony/agony-2.adf", "two"),
+            ("/mnt/a/library/amiga/Zork/Zork 1.adf", "zork"),
+            ("/mnt/a/library/amiga/Zork2/Zork 2.adf", "sequel"),
+        ]
+        .iter()
+        .map(|(path, sha1)| format!("{}\n", serde_json::json!({ "path": path, "sha1": sha1, "size": 1, "mtime": 0, "want": "" })))
+        .collect();
+        std::fs::write(dir.join("hashes.jsonl"), lines).unwrap();
+        assert_eq!(Hashes::new(&dir).later_disks("amiga"), ["two".to_string()].into());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn sides() {
