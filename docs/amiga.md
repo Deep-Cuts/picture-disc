@@ -82,6 +82,14 @@ Still not handled: Workbench windows whose game is an icon to open, and menus th
 neither pad nor this sequence (Airball's trainer), games
 that ask for a code from the manual, data disks asked for by name, and crashes of the core.
 
+## Mouse menus (2026-12-31)
+
+Menus worked by the mouse alone (language flags, "start simulation", "new game") stood still:
+the `mashed` line clicks where the pointer happens to be. Every Amiga game now gets a
+`clicked` line too (`System.sweep`): the pointer is taken to the top left, then over the screen
+row by row with a click at each stop and Return after each row, for a name asked for. Of 8
+blocked games tried, 7 gave a gameplay picture.
+
 ## The first games (2026-12-23)
 
 Seven games from rime's library on the desktop: Stunt Car Racer, Zeewolf,

@@ -1148,7 +1148,7 @@ pub fn picked(
             let (mut result, mut lines) = pick::pad(&mut session, total, &screens)?;
             if let Some(mash) = system.mash {
                 let disks = ran.disks.map_or(1, <[Dump]>::len);
-                mashed::mashed(&mut session, &mash, ran.av.fps, disks, &mut result, &mut lines, &screens)?;
+                mashed::mashed(&mut session, (&mash, system.sweep.as_ref()), ran.av.fps, disks, &mut result, &mut lines, &screens)?;
             }
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
             (result, lines, None, "play", inputs)

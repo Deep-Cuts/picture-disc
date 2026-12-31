@@ -13,10 +13,10 @@ const STILL: f64 = 0.02;
 /// Play the presses from power-on as the `mashed` line, offer its frames and play on from it.
 /// A game on several disks gets a `prompted` line too, with the next disk put in each time the
 /// screen stops changing, as at "insert disk 2": its own line, since a disk pulled out under a
-/// game that didn't ask can end it.
+/// game that didn't ask can end it. Mouse menus get a `clicked` line (System.sweep).
 pub(super) fn mashed<M: pick::Machine>(
     session: &mut pick::Session<M>,
-    mash: &Mash,
+    (mash, sweep): (&Mash, Option<&Mash>),
     fps: f64,
     disks: usize,
     result: &mut pick::Picked,
@@ -25,11 +25,13 @@ pub(super) fn mashed<M: pick::Machine>(
 ) -> Result<(), Failure> {
     let frames = |seconds: f64| (seconds * fps).round_ties_even() as u64;
     let prompted = (disks > 1 && mash.swap_still > 0.0).then_some("prompted");
-    for name in std::iter::once("mashed").chain(prompted) {
+    let clicked = sweep.map(|c| ("clicked", c));
+    let runs = std::iter::once(("mashed", mash)).chain(prompted.map(|p| (p, mash))).chain(clicked);
+    for (name, mash) in runs {
         let (inputs, upto) = mash.presses(fps);
         let mut line = pick::Line::with_pressed(name, super::held(&inputs));
         session.power_on(lines.iter().find(|l| l.name == "boot"), &mut line)?;
-        if name == "mashed" {
+        if name != "prompted" {
             session.extend(&mut line, upto, None, None)?;
         } else {
             // Disks 2, 3 ... then 1 again, so a wrong one is put right by the next.

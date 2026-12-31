@@ -114,6 +114,69 @@ pub(super) const AMIGA_MASH: Mash = Mash {
     ],
 };
 
+/// The Amiga's mouse menus (start buttons, language flags, "new game"): the pointer to the top
+/// left, then row by row across the screen with a click at each stop, and Return after a row for
+/// a name asked for. A held move of one frame counts, so 8 frames of 10 are 40 pixels of a low
+/// resolution screen down, and of 20 are 80 across.
+pub(super) const AMIGA_CLICKS: Mash = Mash {
+    from: 40.0,
+    every: 1.2,
+    hold: 8,
+    until: 240.0,
+    shot: 9.0,
+    swap_still: 0.0,
+    cycle: &[
+        "m:x-60+m:y-60",
+        "m:x-60+m:y-60",
+        "m:y10",
+        "m:x10",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "k:return",
+        "m:y10",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "k:return",
+        "m:y10",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "k:return",
+        "m:y10",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "m:x-20",
+        "m:click",
+        "k:return",
+        "m:y10",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "m:x20",
+        "m:click",
+        "k:return",
+    ],
+};
+
 #[derive(Clone, Debug)]
 pub struct System {
     pub id: &'static str,
@@ -241,6 +304,9 @@ pub struct System {
     /// What is pressed on one more line of its own after the rules' own (run.rs), whose frames are
     /// offered to whoever judges: for what waits on a button the pad rules never press.
     pub mash: Option<Mash>,
+    /// The mouse taken over the screen, clicking as it goes, on a further line: for menus worked
+    /// by the mouse whose buttons the presses above never reach.
+    pub sweep: Option<Mash>,
     /// Child RLIMIT_AS in MB.
     pub memory_mb: u64,
     /// Skip select rounds during search (for cores where Select is a non-state hotkey).
@@ -398,6 +464,7 @@ pub(super) const BASE: System = System {
     search_seconds: crate::run::SEARCH_SECONDS,
     search_frames: 150_000,
     mash: None,
+    sweep: None,
     memory_mb: crate::run::MEMORY_MB,
     no_select: false,
     bios: &[],
