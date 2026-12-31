@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 pub use names::*;
 pub use system::*;
-use system::{AMIGA_CLICKS, AMIGA_MASH, BASE, CDTV_MASH, FDS_MASH, INTV_MASH, MSX_WIRING, PICO_MASH};
+use system::{AMIGA_MASH, BASE, CDTV_MASH, FDS_MASH, INTV_MASH, MSX_WIRING, PICO_MASH};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -756,7 +756,6 @@ static ALL: [System; 69] = [
         // A crack intro waits on a mouse button, a trainer's menu on the other one or on N, and
         // neither is the joystick's fire, which the rules press (docs/amiga.md).
         mash: Some(AMIGA_MASH),
-        sweep: Some(AMIGA_CLICKS),
         // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
         // after some 900 restores of Accordion (2026-12-23).
         memory_mb: 3072,
