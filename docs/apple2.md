@@ -80,3 +80,10 @@ searched (`explore`, pick/explore.rs).
   beside a `(master disk)` one is captured with the playlist adventure, master and the
   script `eamon.json`: put the master in drive 1 (`d:2`), register a character, go on the
   adventure, put the adventure back (`d:1`), then walk about.
+
+## Searching and multi-disk games (2026-12-31)
+
+- `picture-disc search` tries Apple II games by the pad's ways, by keys (`keys`, `caps`, and
+  `numbers` for menus drawn in graphics), on an Apple II Plus, and with the other sides in.
+- A disk numbered "(Disk 2 of 3)" or later, with disk 1 in the same folder, is the same game: it
+  is not captured or counted on its own. C64 too.

@@ -60,6 +60,7 @@ const TAPE: &[&str] = &["tap", "tzx"];
 const C64: &[Variant] = &[
     controls("joystick1"),
     controls("keys"),
+    way("numbers"),
     set("ntsc", &[("vice_c64_model", "C64 NTSC auto")]),
     set("c64c", &[("vice_c64_model", "C64C PAL auto")]),
     Variant { only: DISK, ..set("true-drive", &[("vice_drive_true_emulation", "enabled")]) },
@@ -70,6 +71,7 @@ const ZX: &[Variant] = &[
     controls("cursor"),
     controls("sinclair1"),
     controls("keys"),
+    way("numbers"),
     set("128k", &[("fuse_machine", "Spectrum 128K"), ("fuse_auto_machine", "disabled")]),
     Variant { only: TAPE, ..set("plus2a", &[("fuse_machine", "Spectrum +2A"), ("fuse_auto_machine", "disabled")]) },
     Variant { only: &["dsk"], ..set("plus3", &[("fuse_machine", "Spectrum +3"), ("fuse_auto_machine", "disabled")]) },
@@ -103,6 +105,21 @@ const MSX1: &[Variant] = &[
     Variant { only: &["dsk"], ..set("msx2-keys", MSX2_CTRL) },
 ];
 
+/// Apple II: most wait on the keyboard, older ones run wrong on the enhanced //e (lower case,
+/// its ROM), and many keep the game itself on another side.
+const APPLE2: &[Variant] = &[
+    way("mash"),
+    way("keys"),
+    way("caps"),
+    way("answers"),
+    way("numbers"),
+    way("start"),
+    way("confirm"),
+    set("plus", &[("applewin_machine", "Apple II Plus")]),
+    set("plus-keys", &[("applewin_machine", "Apple II Plus")]),
+    Variant { sides: true, ..way("sides") },
+];
+
 /// The way of pressing through a variant runs, by its name's last word ("ctrl-keys"); none for
 /// one the rules play.
 fn way_of(name: &str) -> Option<&'static pick::Way> {
@@ -122,6 +139,7 @@ const CDTV: &[Variant] = &[way("mash"), way("start"), way("confirm"), set("mouse
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
+        "apple2" => APPLE2,
         "c64" => C64,
         "cdtv" => CDTV,
         "zx" => ZX,
