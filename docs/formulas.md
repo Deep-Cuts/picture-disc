@@ -83,6 +83,13 @@ and takes the dump again when the formula is newer than its report. `dev more` s
 formula's run for its seed take. `dev more --near` also keeps a frame of play that differs
 only a little from the ones kept (a moved piece or sprite), for games with one screen of play.
 
+`dev more --roam` is for games where two long runs end on a game over, a score table or a menu:
+it plays 12 attempts of 3 to 20 s from the seed, each a different random walk (a few on another
+joystick or key set), and keeps frames close to the seed's screen (no more than 35% of the grid
+apart), the attempts with the fewest pictures first. In a pilot of 60 Spectrum and C64 games that
+`--near` had left short, 42 reached four before the vision pass (2026-12-31). Ask for more than
+needed (`--want 6`) to give that pass something to turn down.
+
 ## The search
 
 Games short of pictures are tried every way a walk doesn't try by itself, with no agent:

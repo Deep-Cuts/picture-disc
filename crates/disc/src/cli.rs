@@ -426,6 +426,9 @@ enum Dev {
         /// keep any frame of play that isn't the same picture, for games with one screen of play
         #[arg(long)]
         near: bool,
+        /// play many short, varied attempts from the known frame, for games that die or end soon
+        #[arg(long)]
+        roam: bool,
     },
     /// generate deterministic suggestions.tsv from capture reports, substituting title/story screens when short of gameplay (suggest.rs)
     Suggest {
@@ -1330,7 +1333,7 @@ fn cmd_dev(d: Dev) -> i32 {
             let under = under.as_deref().and_then(|u| u.split_once('='));
             crate::intros::intros(&work, &core, &only, under, jobs, &mut std::io::stdout())
         }
-        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs, reviewed, near } => {
+        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs, reviewed, near, roam } => {
             let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
             match list.as_deref().map(std::fs::read_to_string).transpose() {
                 Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
@@ -1355,6 +1358,7 @@ fn cmd_dev(d: Dev) -> i32 {
                 jobs,
                 reviewed,
                 near,
+                roam,
             };
             crate::more::more(&opts, &mut std::io::stdout())
         }
