@@ -562,7 +562,8 @@ impl Search<'_> {
             let pins = (!v.options.is_empty()).then_some(script);
             return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, pins, self.screens.as_deref()));
         }
-        let seconds = if v.name == "slow-tape" { SLOW_TAPE } else { self.system.seconds };
+        // A script says how long it runs: a hand script's pictures may be far past the system's.
+        let seconds = if v.name == "slow-tape" { SLOW_TAPE } else { script.seconds.unwrap_or(self.system.seconds) };
         Ok(run::capture(
             &self.core,
             rom,
@@ -611,7 +612,9 @@ impl Search<'_> {
             }
             let png = format!("{take}.png");
             let Some(sig) = look(&out.join(&png), self.system, palette) else { continue };
-            if !new_to(&sig, refs, self.system.id == "c64") {
+            // A hand script's frames were chosen by eye: two boards or two maps that look alike
+            // are still two pictures. The same picture twice is the same take, added once.
+            if v.name != "hand" && !new_to(&sig, refs, self.system.id == "c64") {
                 continue;
             }
             let Some(recipe) = run::take_recipe(got, t) else { continue };
