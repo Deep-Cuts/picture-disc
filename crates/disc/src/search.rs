@@ -205,6 +205,8 @@ pub struct Options {
     /// Only these dumps; all with a report when empty.
     pub only: BTreeSet<String>,
     pub skip: BTreeSet<String>,
+    /// Only these variants; all the system's when empty.
+    pub variants: BTreeSet<String>,
     /// hashes.jsonl files saying where each dump is.
     pub hashes: Vec<PathBuf>,
     /// Paths below the first are below the second here.
@@ -414,6 +416,9 @@ impl Search<'_> {
         let stage = self.o.out.join("frames").join(&self.o.system).join(sha1);
         let mut found = Found { variants: Vec::new(), tried: Vec::new(), takes: Vec::new(), frames: Vec::new(), base: None };
         for v in variants(&self.o.system) {
+            if !self.o.variants.is_empty() && !self.o.variants.contains(v.name) {
+                continue;
+            }
             if !v.only.is_empty() && !v.only.contains(&ext.as_str()) {
                 continue;
             }

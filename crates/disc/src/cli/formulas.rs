@@ -102,6 +102,10 @@ pub struct SearchArgs {
     /// not these
     #[arg(long, value_name = "SHA1")]
     skip: Vec<String>,
+    /// only these ways of running a game (repeatable), as search-<system>.tsv names them:
+    /// after adding one, the games tried before need no other run
+    #[arg(long, value_name = "NAME")]
+    variant: Vec<String>,
     #[command(flatten)]
     files: Files,
 }
@@ -293,6 +297,7 @@ fn find(work: &Path, a: &SearchArgs) -> Result<(), String> {
         cores: cores_folder(a.files.cores.as_deref(), work),
         only,
         skip: a.skip.iter().cloned().collect(),
+        variants: a.variant.iter().cloned().collect(),
         hashes: a.files.hashes.clone(),
         under: a.files.under(),
         jobs: a.files.jobs,
