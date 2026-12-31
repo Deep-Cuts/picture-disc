@@ -429,6 +429,9 @@ enum Dev {
         /// play many short, varied attempts from the known frame, for games that die or end soon
         #[arg(long)]
         roam: bool,
+        /// with --roam, press differently from an earlier run that added nothing
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
     },
     /// generate deterministic suggestions.tsv from capture reports, substituting title/story screens when short of gameplay (suggest.rs)
     Suggest {
@@ -1343,7 +1346,7 @@ fn cmd_dev(d: Dev) -> i32 {
             let under = under.as_deref().and_then(|u| u.split_once('='));
             crate::intros::intros(&work, &core, &only, under, jobs, &mut std::io::stdout())
         }
-        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs, reviewed, near, roam } => {
+        Dev::More { sha1s, system, list, work, out, cores, hashes, sets, under, seconds, want, jobs, reviewed, near, roam, seed } => {
             let mut only: std::collections::BTreeSet<String> = sha1s.into_iter().collect();
             match list.as_deref().map(std::fs::read_to_string).transpose() {
                 Ok(t) => only.extend(t.unwrap_or_default().split_whitespace().map(String::from)),
@@ -1369,6 +1372,7 @@ fn cmd_dev(d: Dev) -> i32 {
                 reviewed,
                 near,
                 roam,
+                seed,
             };
             crate::more::more(&opts, &mut std::io::stdout())
         }

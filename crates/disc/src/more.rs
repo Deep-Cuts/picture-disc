@@ -112,6 +112,9 @@ pub struct Ask {
     /// Play many short, varied attempts from the seed instead of two long ones.
     #[serde(default)]
     pub roam: bool,
+    /// Changes what roam presses, so a game that gained nothing can be roamed again.
+    #[serde(default)]
+    pub seed: u64,
     /// Signatures of kept snaps made by other lines, for roam to stay away from.
     #[serde(default)]
     pub refs: Vec<Vec<u32>>,
@@ -505,7 +508,7 @@ pub fn child(
             from: ask.from,
             need: ask.need,
             prefix: &ask.prefix,
-            salt: roam::salt(&ask.existing),
+            salt: roam::salt(&ask.existing).wrapping_add(ask.seed.wrapping_mul(0xD6E8_FEB8_6659_FD93)),
             hand,
             mode,
             sig: &seed_sig,
@@ -758,6 +761,8 @@ pub struct Options {
     pub reviewed: bool,
     pub near: bool,
     pub roam: bool,
+    /// Picks another set of roam attempts.
+    pub seed: u64,
 }
 
 fn held_upto(inputs: &Value, frame: u64) -> BTreeMap<u64, BTreeSet<String>> {
@@ -1216,6 +1221,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             prefix,
                             near: opts.near,
                             roam: opts.roam,
+                            seed: opts.seed,
                             refs,
                         };
                         let replay_secs = from as f64 / 50.0;
