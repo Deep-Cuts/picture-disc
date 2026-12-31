@@ -19,6 +19,9 @@ use crate::walk::{self, Move};
 
 /// Finds followed at most, and the seconds each is played.
 const FINDS: usize = 4;
+/// What is typed on at an adventure's prompt after LOOK and N, for more of its pages: the things
+/// held, the other ways, and a look about.
+const COMMANDS: [&str; 6] = ["i\n", "s\n", "e\n", "w\n", "look\n", "examine\n"];
 const FOLLOW: u64 = 24;
 /// Looks at whether it plays on.
 const LOOKS: u64 = 4;
@@ -355,7 +358,7 @@ pub(super) static ASKED: std::sync::LazyLock<fancy_regex::Regex> = std::sync::La
 
 /// What an adventure says of a room, or to words it doesn't know.
 pub(super) static ROOM: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
-    let words = r"\b(?:YOU|I) (?:CAN|CAN ALSO) (?:SEE|GO)|\bYOU (?:ARE|AM) (?:IN|ON|AT|STANDING|BY|INSIDE|OUTSIDE)\b|\bYOU'RE (?:IN|ON|AT)\b|\b(?:I AM|I'M) (?:IN|ON|AT)\b|\bI (?:DON'T|DO NOT|CAN'T|CANNOT) (?:UNDERSTAND|KNOW|DO THAT)|\b(?:OBVIOUS|VISIBLE) (?:EXITS|ITEMS|OBJECTS)|\bEXITS? ?(?:ARE|:|LEAD)|\bWHAT (?:NOW|SHALL I|SHOULD I|WILL YOU) ?(?:DO)?";
+    let words = r"\b(?:YOU|I) (?:CAN|CAN ALSO) (?:SEE|GO)|\bYOU (?:ARE|AM) (?:IN|ON|AT|STANDING|BY|INSIDE|OUTSIDE)\b|\bYOU'RE (?:IN|ON|AT)\b|\b(?:I AM|I'M) (?:IN|ON|AT)\b|\bI (?:DON'T|DO NOT|CAN'T|CANNOT) (?:UNDERSTAND|KNOW|DO THAT)|\b(?:OBVIOUS|VISIBLE) (?:EXITS|ITEMS|OBJECTS)|\bEXITS? ?(?:ARE|:|LEAD)|\bWHAT (?:NOW|NEXT|SHALL I|SHOULD I|WILL YOU) ?(?:DO)?|\bTELL ME WHAT TO DO|\b(?:YOUR (?:ORDERS|COMMAND))\b|\b(?:ESTAS|ESTOY) (?:EN|ANTE|JUNTO)\b|\b(?:SALIDAS|QUE HAGO|TE ENCUENTRAS)\b|\b(?:DU BIST|ICH BIN) (?:IN|IM|AUF|AN|VOR)\b|\bAUSGAE?NGE\b|\b(?:TI TROVI|SEI IN|USCITE)\b";
     fancy_regex::Regex::new(words).expect("a pattern")
 });
 
@@ -973,7 +976,20 @@ impl<M: Machine> Session<M> {
         self.extend(&mut line, at.frame, None, None)?;
         let fps = self.fps as u64;
         let Some(hand) = hand else {
-            self.extend(&mut line, at.frame + 2 * fps, None, None)?;
+            // Only a page that speaks of a place has more behind other commands: a program that
+            // asks for a number echoes them and asks again.
+            self.back(&at.state)?;
+            self.step(&BTreeSet::new(), true)?;
+            let room = ROOM.is_match(&self.text().to_uppercase()).unwrap_or(false);
+            let mut upto = at.frame + 2 * fps;
+            for command in COMMANDS.iter().filter(|_| room) {
+                let presses = walk::typed(upto + 1, command);
+                for p in &presses {
+                    line.press(p.frame, &p.buttons, p.hold);
+                }
+                upto = presses.last().map_or(upto, |p| p.frame + p.hold) + 4 * fps;
+            }
+            self.extend(&mut line, upto, None, None)?;
             return Ok(Find { line, from: at.frame, share: 1.0 });
         };
         let mut stick = Stick::new(self.fps, at.frame + 1, &self.system.hands[hand], ways(self.system).fires[hand]);
@@ -1177,12 +1193,12 @@ pub(super) fn explored(
         }
         let mut walk = Walk::new(&lines, fps, screens, false);
         walk.asks = if typed || reach { Asks::Nothing } else { Asks::Play };
-        walk.most_snaps = found.len() + if typed { 1 } else { takes::PER_SOURCE };
+        walk.most_snaps = found.len() + takes::PER_SOURCE;
         walk.pokes = POKES;
         walk.sparse = !typed;
         walk.snaps = found;
         if typed {
-            walk.page(oracle, &line, &samples)?;
+            walk.pages(oracle, &line, &samples, from, 2 * fps as u64)?;
         } else {
             walk.snaps(oracle, &every)?;
             if !reach && !walk.snaps.iter().any(|t| t.line == line) {

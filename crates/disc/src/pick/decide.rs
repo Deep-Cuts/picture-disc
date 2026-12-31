@@ -83,6 +83,35 @@ pub type Searched = (String, Samples, u64, f64, bool);
 /// Lines by name, in the order they were made.
 pub type Lines = Vec<(String, Samples)>;
 
+/// Cells a flashing cursor changes: a screen that differs from another by no more is the same.
+const CURSOR: usize = 6;
+
+/// Whether two signatures are of the same picture, a flashing cursor aside.
+fn alike(a: &[u32], b: &[u32]) -> bool {
+    a.iter().zip(b).filter(|(x, y)| x != y).count() <= CURSOR
+}
+
+/// A sample of each stretch from `from` that held still for `stands` frames, latest first: the
+/// first that far into it, before anything more is typed. The line's last sample when none did.
+fn stood(samples: &[Sample], from: u64, stands: u64) -> Vec<usize> {
+    let mut out = Vec::new();
+    let (mut start, mut taken) = (0, false);
+    for (i, sample) in samples.iter().enumerate() {
+        if !alike(&samples[start].sig, &sample.sig) {
+            (start, taken) = (i, false);
+        }
+        if !taken && sample.frame >= from && sample.frame - samples[start].frame >= stands {
+            out.push(i);
+            taken = true;
+        }
+    }
+    out.reverse();
+    if out.is_empty() && !samples.is_empty() {
+        out.push(samples.len() - 1);
+    }
+    out
+}
+
 pub(super) fn line_of<'a>(lines: &'a Lines, name: &str) -> &'a Samples {
     &lines.iter().find(|(n, _)| n == name).expect("a line the pickers made").1
 }
@@ -334,13 +363,17 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The last frame of an adventure's line as a take: a page of words, so only what makes it no
-    /// page of this game's turns it down.
-    pub(super) fn page(&mut self, oracle: &mut dyn Oracle, line: &str, samples: &[Sample]) -> Result<(), Error> {
-        match samples.len() {
-            0 => Ok(()),
-            n => self.page_at(oracle, line, samples, n - 1),
+    /// The pages an adventure's line stood on from `from`, latest first, as takes: each is the
+    /// answer to a command, so only what makes it no page of this game's turns it down.
+    pub(super) fn pages(&mut self, oracle: &mut dyn Oracle, line: &str, samples: &[Sample], from: u64, stands: u64) -> Result<(), Error> {
+        let before = self.snaps.len();
+        for index in stood(samples, from, stands) {
+            if self.snaps.len() >= before + takes::PER_SOURCE {
+                break;
+            }
+            self.page_at(oracle, line, samples, index)?;
         }
+        Ok(())
     }
 
     /// The same of any frame.

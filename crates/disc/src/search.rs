@@ -76,6 +76,7 @@ const DISK: &[&str] = &["d64", "g64", "d71", "d81"];
 const TAPE: &[&str] = &["tap", "tzx"];
 
 const C64: &[Variant] = &[
+    way("type"),
     controls("joystick1"),
     controls("keys"),
     way("numbers"),
@@ -110,6 +111,7 @@ const C64_TOUR: &str = r#"{"seconds":168,"inputs":[[2550,"k:space",8],[2850,"b",
 [7350,"2:b",20]],"snaps":[2400,2700,3000,3300,3600,4050,4500,4950,5400,5850,6300,6750,6900,7200,7500,7650]}"#;
 
 const ZX: &[Variant] = &[
+    way("type"),
     controls("cursor"),
     controls("sinclair1"),
     controls("keys"),
@@ -168,6 +170,7 @@ const MSX1: &[Variant] = &[
 /// Apple II: most wait on the keyboard, older ones run wrong on the enhanced //e (lower case,
 /// its ROM), and many keep the game itself on another side.
 const APPLE2: &[Variant] = &[
+    way("type"),
     way("mash"),
     way("keys"),
     way("caps"),
@@ -416,6 +419,11 @@ impl Found {
     }
 }
 
+/// Whether a report holds a page of an adventure's (pick/explore.rs, `typed`).
+fn typed(report: &Value) -> bool {
+    ["takes", "rejects"].iter().flat_map(|k| report[*k].as_array().into_iter().flatten()).any(|t| t["facts"]["typed"] == true)
+}
+
 struct Search<'a> {
     o: &'a Options,
     system: &'static System,
@@ -446,6 +454,10 @@ impl Search<'_> {
                 continue;
             }
             if !v.only.is_empty() && !v.only.contains(&ext.as_str()) {
+                continue;
+            }
+            // Only an adventure the capture typed at before has more pages to type for.
+            if v.name == "type" && !live.is_some_and(typed) {
                 continue;
             }
             // Its sides are in already when its report's recipe names them.
