@@ -985,7 +985,34 @@ pub fn side_of(name: &str) -> Option<(String, u32)> {
 /// The games on several disks among these files: the files in one folder whose names mark
 /// the same game's sides, side 1 among them and no side twice, each set in side order.
 pub fn sets(paths: &[String]) -> Vec<Vec<std::path::PathBuf>> {
-    sets_by(paths, side_of)
+    let mut out = sets_by(paths, side_of);
+    out.extend(lettered_sets(paths));
+    out
+}
+
+/// Amiga disks named by a letter alone ("woda", "wodb"): all of a folder's floppies, none
+/// marked any other way, their names the same but for a last letter running from a.
+fn lettered_sets(paths: &[String]) -> Vec<Vec<std::path::PathBuf>> {
+    let mut folders: std::collections::BTreeMap<(&Path, String), Vec<(String, &Path)>> = Default::default();
+    for p in paths.iter().map(Path::new) {
+        let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { continue };
+        let ext = suffix(&name).to_string();
+        if ext == ".adf" || ext == ".adz" {
+            let stem = name[..name.len() - ext.len()].to_string();
+            folders.entry((p.parent().unwrap_or(Path::new("")), ext)).or_default().push((stem, p));
+        }
+    }
+    folders
+        .into_values()
+        .filter_map(|mut disks| {
+            disks.sort();
+            let first = disks[0].0.strip_suffix('a').filter(|p| !p.is_empty())?.to_string();
+            let lettered = disks.iter().zip('a'..).all(|((stem, path), letter)| {
+                stem.strip_suffix(letter) == Some(first.as_str()) && side_of(&path.to_string_lossy()).is_none()
+            });
+            (lettered && (2..=DISKS_MOST).contains(&disks.len())).then(|| disks.into_iter().map(|(_, p)| p.to_path_buf()).collect())
+        })
+        .collect()
 }
 
 /// `sets` for C64 disks too that only end on their number ("Tone1", "Borrowed Time 2"). Some
@@ -1143,5 +1170,14 @@ mod tests {
             names,
             vec![vec!["Mm1 (Side A).d64", "Mm1 (Side B).d64", "Mm1 (Side C).d64"], vec!["Viz (Side 1).d64", "Viz (Side 2).d64"]]
         );
+    }
+    #[test]
+    fn disks_named_by_a_letter_alone_are_a_set() {
+        let got = |names: &[&str]| sets(&names.iter().map(|n| format!("/l/G/{n}")).collect::<Vec<_>>()).concat().len();
+        assert_eq!(got(&["wodb.adf", "woda.adf"]), 2);
+        assert_eq!(got(&["zool2a.adf", "zool2b.adf", "zool2c.adf"]), 3);
+        // Other files beside them, or a gap: not one game's disks.
+        assert_eq!(got(&["myth a.adf", "myth b.adf", "demo.adf"]), 0);
+        assert_eq!(got(&["gola.adf", "golc.adf"]), 0);
     }
 }
