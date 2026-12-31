@@ -39,3 +39,10 @@ Most of the games that had "dead buttons" were being pressed too briefly. What w
   button, though its menus and its roulette replay. Its pictures are taken from screens that do.
   The likely cause, not proven: CD audio is still played by a host thread
   (`blkdev_cdimage.c`, `cdda_play_func`).
+
+## Some takes still differ from run to run (open, 2026-12-30)
+
+With the clock pinned, a few CDTV takes still come out different between two replays on one
+machine (one dump gave 5 of 5 takes, then 1 of 5). Of 196 takes on 46 formulas, 189 came out the
+same in one replay. The cause isn't found yet.
+

@@ -139,6 +139,10 @@ The clock is pinned too (`clock: "1990-01-01"`, 2026-12-30). Until then PUAE rea
 `time()`, and a game that seeds from the clock chip (excellentcards, Sunny Spells) drew a
 different picture on every run, straight or not.
 
+After the pin and `formulas straighten`, a replay of all 2,327 Amiga formulas gave 9,413 of 9,413
+takes the same (before: 8,407 of 9,542). A formula straightened with another build of the runner
+(or before a change to what the machine sees, as the clock was) has to be straightened again.
+
 ## Prompts and trainer menus aren't play (2026-12-29)
 
 At least 105 games' gameplay pictures, looked at by eye, were only crack intros, trainer menus,
