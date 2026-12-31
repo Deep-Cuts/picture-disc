@@ -35,6 +35,8 @@ mod roam;
 pub const DEFAULT_SECONDS: u64 = 60;
 /// Active play length for branch 2 when branch 1 stays short (seconds).
 const SECOND_SECONDS: u64 = 45;
+/// Roam holds every attempt's samples from power-on, which a long seed makes large.
+const ROAM_MEMORY_MB: u64 = 2048;
 /// Default number of gameplay takes desired per game.
 pub const DEFAULT_WANT: usize = takes::SNAPS;
 /// Minimum visual distance for the Pass 2 single-screen fallback.
@@ -1233,7 +1235,11 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             seconds: 1.0,
                             at: Vec::new(),
                             script: Some(script),
-                            memory_mb: crate::systems::get(&opts.system).map_or(run::MEMORY_MB, |s| s.memory_mb),
+                            memory_mb: crate::systems::get(&opts.system).map_or(run::MEMORY_MB, |s| s.memory_mb).max(if opts.roam {
+                                ROAM_MEMORY_MB
+                            } else {
+                                0
+                            }),
                             cpu_seconds,
                             programs: None,
                             parent: Some(retro::sys::pid()),
