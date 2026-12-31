@@ -22,7 +22,7 @@ fn only_the_heavy_systems_search_for_less() {
             ("model2", 12_000),
             ("model3", 12_000),
             ("aleck64", 12_000),
-            ("triforce", 8_000)
+            ("triforce", 14_000)
         ]
     );
 }
