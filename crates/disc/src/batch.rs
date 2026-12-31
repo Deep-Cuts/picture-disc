@@ -718,7 +718,10 @@ impl<'a> Batch<'a> {
                 pinned => {
                     let pinned = pinned.map(|p| p.expect("read"));
                     let seconds = pinned.as_ref().and_then(|s| s.seconds).unwrap_or(seconds);
-                    let core = self.core(&d.system);
+                    let core = match pinned.as_ref().and_then(|p| p.core.as_deref()) {
+                        Some(named) => crate::cli::core_path(&self.cores, system, Some(named)),
+                        None => self.core(&d.system),
+                    };
                     let path = Path::new(&d.path);
                     let walk = walked(script.as_deref(), &d.system);
                     let mut report = (self.capture)(

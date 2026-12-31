@@ -577,6 +577,8 @@ static ALL: [System; 69] = [
         id: "md",
         name: "Mega Drive",
         core: "blastem",
+        // PicoDrive runs cartridges BlastEm never gets past (unlicensed mappers, hung states).
+        alternates: &["picodrive"],
         extensions: &[".md", ".gen", ".smd"],
         options: &[],
         lists: &["Sega - Mega Drive - Genesis"],
@@ -618,6 +620,10 @@ static ALL: [System; 69] = [
         // Disable CPU affinity pinning so parallel batch workers do not contend on cores 0 and 1.
         options: &[("supafaust_thread_affinity_emu", "0x0"), ("supafaust_thread_affinity_ppu", "0x0")],
         lists: &["Nintendo - Super Nintendo Entertainment System"],
+        // Snes9x runs what Supafaust doesn't (DSP-4, SPC7110) and takes a mouse in port 1 or a
+        // Super Scope in port 2, which Supafaust's libretro port has not.
+        alternates: &["snes9x"],
+        plugs: &[("mouse", retro::DEVICE_MOUSE), ("superscope", (1 << 8) | retro::DEVICE_LIGHTGUN)],
         menus: true,
         title_first: true,
         search: true,

@@ -49,6 +49,16 @@ script's presses under `lines.script`, and each named take says `by hand`.
 the takes the game already has, for `search --apply` to take in: a capture with the script
 would take their place.
 
+## Another core
+
+A cartridge the system's core can't run may run in an alternate: SNES games in Snes9x (DSP-4,
+SPC7110, and titles stuck in Supafaust), Mega Drive games in PicoDrive (unlicensed mappers, carts
+BlastEm hangs or crashes on; its MD A button is `y`, C is `a`). `dev play --core snes9x` plays it
+there, and the script's `"core": "snes9x"` makes every replay use it. The search's `snes9x-*` and
+`picodrive-*` ways try the rules in them. Snes9x also takes `"plug": "mouse"` (`click`,
+`by:X,Y`) and `"plug": "superscope"`. Its mouse position isn't kept in save states, so a frame
+taken between mouse moves may be turned down as `unstable`: give several.
+
 ## A light gun or a mat
 
 Some NES games can't be started with a pad. A script's `plug` puts something else in port 1:

@@ -192,6 +192,30 @@ fn way_of(name: &str) -> Option<&'static pick::Way> {
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
 const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("patient"), way("down")];
 const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down")];
+/// A SNES or Mega Drive cartridge the system's core doesn't run (DSP-4, an unlicensed mapper, a
+/// hung state) often runs in its other core: the last two ways play it there.
+const SNES: &[Variant] = &[
+    way("mash"),
+    way("accept"),
+    way("start"),
+    way("confirm"),
+    way("patient"),
+    way("down"),
+    Variant { script: SNES9X, ..way("snes9x-mash") },
+    Variant { script: SNES9X, ..way("snes9x-start") },
+];
+const MEGA_DRIVE: &[Variant] = &[
+    way("mash"),
+    way("accept"),
+    way("start"),
+    way("confirm"),
+    way("patient"),
+    way("down"),
+    Variant { script: PICODRIVE, ..way("picodrive-mash") },
+    Variant { script: PICODRIVE, ..way("picodrive-start") },
+];
+const SNES9X: &str = r#"{"core":"snes9x"}"#;
+const PICODRIVE: &str = r#"{"core":"picodrive"}"#;
 /// The Dreamcast and 3D arcade boards, some of them driving cabinets (docs/boards.md).
 const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal"), way("long")];
 const TRIFORCE: &[Variant] = &[way("calibrate"), way("camera"), way("mash"), way("start"), way("confirm"), way("pedal")];
@@ -269,6 +293,8 @@ pub fn variants(system: &str) -> &'static [Variant] {
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
+        "snes" => SNES,
+        "md" => MEGA_DRIVE,
         "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" => BOARD,
         "triforce" => TRIFORCE,
         _ => match systems::get(system) {
@@ -557,15 +583,20 @@ impl Search<'_> {
             script["controls"] = c.into();
         }
         let script = run::read_script(&script)?;
+        let core = match script.core.as_deref() {
+            Some(named) if self.system.alternates.contains(&named) => self.o.cores.join(format!("{named}_libretro.so")),
+            Some(named) => return Err(format!("no {} runs {named}", self.system.name)),
+            None => self.core.clone(),
+        };
         // A variant with controls is a script's run, whatever its name ("keys" is both).
         if let Some(way) = way_of(v.name).filter(|_| v.controls.is_none()) {
-            let pins = (!v.options.is_empty()).then_some(script);
-            return Ok(pick::advance_capture(&self.core, rom, out, self.system, way, pins, self.screens.as_deref()));
+            let pins = (!v.options.is_empty() || !v.script.is_empty()).then_some(script);
+            return Ok(pick::advance_capture(&core, rom, out, self.system, way, pins, self.screens.as_deref()));
         }
         // A script says how long it runs: a hand script's pictures may be far past the system's.
         let seconds = if v.name == "slow-tape" { SLOW_TAPE } else { script.seconds.unwrap_or(self.system.seconds) };
         Ok(run::capture(
-            &self.core,
+            &core,
             rom,
             out,
             Some(self.system.id),

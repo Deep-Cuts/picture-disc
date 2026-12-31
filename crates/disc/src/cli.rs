@@ -497,6 +497,9 @@ enum Dev {
         /// the script to start from
         #[arg(long, value_name = "FILE")]
         script: Option<PathBuf>,
+        /// run a system's alternate core instead of its own, as capture's --core
+        #[arg(long)]
+        core: Option<String>,
         /// work folder (or PICTURE_DISC_WORK), for its list of DOS programs
         #[arg(long, value_name = "DIR")]
         work: Option<PathBuf>,
@@ -645,9 +648,10 @@ pub fn capture_one(
     };
     let (sid, sha1) = (sys.id, dump.sha1.clone());
     drop(dump);
-    let named_core = core;
-    let core = core_path(cores, sys, core);
     let pinned = script.map(run::read_script_file).transpose();
+    let scripted = pinned.as_ref().ok().and_then(|p| p.as_ref()).and_then(|p| p.core.clone());
+    let named_core = core.or(scripted.as_deref());
+    let core = core_path(cores, sys, named_core);
     let rules = crate::walk::walk_of(sid);
     let mut report = match pinned {
         Err(e) => json!({"ok": false, "error": "script", "detail": e}),
@@ -1306,7 +1310,7 @@ fn cmd_dev(d: Dev) -> i32 {
             let (a, b) = (core_path(&cores, sys, core.as_deref()), core_path(&with, sys, core.as_deref()));
             purity::purity([&a, &b], &files, Some(&system), frames, script.as_ref(), jobs)
         }
-        Dev::Play { dir, file, system, cores, script, work } => {
+        Dev::Play { dir, file, system, cores, script, core, work } => {
             let script = match script.as_deref().map(run::read_script_file).transpose() {
                 Ok(s) => s,
                 Err(e) => {
@@ -1316,7 +1320,13 @@ fn cmd_dev(d: Dev) -> i32 {
             };
             let sys = systems::get(&system).expect("a system's name");
             let work = work_folder(work.as_deref());
-            let core = core_path(&cores_folder(cores.as_deref(), &work), sys, None);
+            let core = match alternate(core.as_deref(), Some(&system)) {
+                Ok(c) => core_path(&cores_folder(cores.as_deref(), &work), sys, c.as_deref()),
+                Err(e) => {
+                    eprintln!("dev play: {e}");
+                    return 2;
+                }
+            };
             dev::play_game(&dir, &file, sys, &core, script, crate::lists::program_list(&work, &system))
         }
         Dev::Intros { sha1s, list, work, cores, under, jobs } => {

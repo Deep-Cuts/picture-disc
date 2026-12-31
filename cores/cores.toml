@@ -524,7 +524,7 @@ output = "platform/libretro/potator_libretro.so"
 note = "The repository's LICENSE is the Unlicense, but its common/m6502 forbids commercial distribution: capture only. The sv system (docs/supervision.md)."
 
 [picodrive]
-systems = ["pico"]
+systems = ["pico", "md"]
 repo = "https://github.com/libretro/picodrive"
 commit = "dbdec263599e9aed2a845899ee7e2c32ee74ef0c"
 committed = "2026-12-16"
@@ -536,7 +536,7 @@ output = "picodrive_libretro.so"
 note = "Non-commercial, capture only. The pico system (docs/pico.md)."
 
 [snes9x]
-systems = ["bsx", "sufami"]
+systems = ["bsx", "sufami", "snes"]
 repo = "https://github.com/libretro/snes9x"
 commit = "af870e0e46e02c64818d02db221040cc06d4aafc"
 committed = "2026-12-13"
