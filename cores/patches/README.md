@@ -11,7 +11,8 @@ licence, not this repository's MIT licence: everything under `vice/` is
 GPL-2.0-or-later, as VICE is, under `fuse/` too, as Fuse is, and under
 `jgenesis/` GPL-3.0-only, as jgenesis is, and under
 `scummvm/` GPL-3.0-or-later, as ScummVM is, and under `sameboy/` MIT (Expat),
-as SameBoy is, and under `blastem/` GPL-3.0-only, as BlastEm is. Keeping them
+as SameBoy is, and under `blastem/` GPL-3.0-only, as BlastEm is, and under
+`stella2014/` GPL-2.0-or-later, as Stella is. Keeping them
 here, in the open, is what lets a core built with them be handed on with its
 source.
 
@@ -99,6 +100,12 @@ and what it saves.
   status interrupts came when the host got to them. For a CDTV the thread now
   runs only while the emulated thread waits for it, sleeping in scanlines. It
   changes a CDTV's frames; an Amiga's are the same.
+- `stella2014/0001-keypad-console-switches.patch`: with a keypad in the left
+  port the libretro port sent only the 12 keys, so the console's Reset and
+  Select were never pressed and Alpha Beam, Big Bird's Egg Catch and Cookie
+  Monster Munch couldn't be started. L3 and R3, which the keypad leaves free,
+  press them now; a run that presses neither draws the same frames.
+  GPL-2.0-or-later, as Stella is.
 - `ppsspp/0001-wait-for-boot.patch`: PPSSPP loads a game on a thread of its own
   and gave black frames until it was done, so frames run faster than 60 Hz never
   saw the game. `retro_run` now waits for the load. It changes frames: without it

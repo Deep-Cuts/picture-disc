@@ -253,6 +253,9 @@ licence = "GPL-2.0-or-later"
 licence_file = "stella/license.txt"
 make = ["make"]
 output = "stella2014_libretro.so"
+patches = [
+  { file = "stella2014/0001-keypad-console-switches.patch", sha256 = "e8c532cf6605ede27cb172330cdbf895298b4472c93a0c6bec091a61188335fc", changes_frames = false },
+]
 
 [blastem]
 systems = ["md"]

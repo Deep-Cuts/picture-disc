@@ -275,6 +275,13 @@ const INTV_MATCH: &str = r#"{"seconds":170,"inputs":[[600,"k:1",20],[800,"k:2",2
 const INTV_SIDES: &str = r#"{"seconds":122,"inputs":[[600,"k:1",20],[690,"k:1",20],[780,"r2",10],[870,"select",10],[960,"k:1",20],[1050,"k:1",20],[1140,"r2",10],[1230,"select",10],[1320,"k:2",20],[1410,"r2",10],[1500,"r2",10],[1590,"select",10],[1680,"r2",10],[1770,"select",10],[1860,"k:1",20],[1950,"r2",10],[2340,"right",60],[2460,"a",10],[2580,"down",60],[2700,"b",10],[2820,"left",60],[2940,"y",10],[3060,"up",60],[3180,"a",10],[3300,"right",60],[3420,"a",10],[3540,"down",60],[3660,"b",10],[3780,"left",60],[3900,"y",10],[4020,"up",60],[4140,"a",10],[4260,"right",60],[4380,"a",10],[4500,"down",60],[4620,"b",10],[4740,"left",60],[4860,"y",10],[4980,"up",60],[5100,"a",10],[5220,"right",60],[5340,"a",10],[5460,"down",60],[5580,"b",10],[5700,"left",60],[5820,"y",10],[5940,"up",60],[6060,"a",10],[6180,"right",60],[6300,"a",10],[6420,"down",60],[6540,"b",10],[6660,"left",60],[6780,"y",10],[6900,"up",60],[7020,"a",10]],"snaps":[2940,3540,4140,4740,5340,5940,6540,7140]}"#;
 const INTV_SWAP: &str = r#"{"seconds":123,"inputs":[[600,"select",10],[690,"k:1",20],[780,"k:1",20],[870,"r2",10],[960,"select",10],[1050,"k:1",20],[1140,"k:1",20],[1230,"r2",10],[1320,"select",10],[1410,"k:2",20],[1500,"r2",10],[1590,"r2",10],[1680,"select",10],[1770,"r2",10],[1860,"select",10],[1950,"k:1",20],[2040,"r2",10],[2430,"right",60],[2550,"a",10],[2670,"down",60],[2790,"b",10],[2910,"left",60],[3030,"y",10],[3150,"up",60],[3270,"a",10],[3390,"right",60],[3510,"a",10],[3630,"down",60],[3750,"b",10],[3870,"left",60],[3990,"y",10],[4110,"up",60],[4230,"a",10],[4350,"right",60],[4470,"a",10],[4590,"down",60],[4710,"b",10],[4830,"left",60],[4950,"y",10],[5070,"up",60],[5190,"a",10],[5310,"right",60],[5430,"a",10],[5550,"down",60],[5670,"b",10],[5790,"left",60],[5910,"y",10],[6030,"up",60],[6150,"a",10],[6270,"right",60],[6390,"a",10],[6510,"down",60],[6630,"b",10],[6750,"left",60],[6870,"y",10],[6990,"up",60],[7110,"a",10]],"snaps":[3030,3630,4230,4830,5430,6030,6630,7230]}"#;
 
+/// An Atari 2600 cart for the keypad (Alpha Beam, Cookie Monster Munch) starts only on the
+/// console's Reset, which is on L3 while a keypad is in the port (cores/patches/stella2014), and
+/// then moves by its keys. On a joystick cart L3 is the colour switch, already on colour.
+const A2600: &[Variant] =
+    &[way("mash"), way("start"), way("confirm"), way("patient"), way("down"), Variant { script: A2600_KEYPAD, ..way("keypad") }];
+const A2600_KEYPAD: &str = r#"{"seconds":75,"inputs":[[240,"l3",10],[420,"x",30],[570,"r",30],[720,"down",30],[870,"up",30],[1020,"y",30],[1170,"right",30],[1320,"l",30],[1470,"left",30],[1620,"b",30],[1770,"x",30],[1920,"r",30],[2070,"down",30],[2220,"up",30],[2370,"y",30],[2520,"right",30],[2670,"l",30],[2820,"left",30],[2970,"b",30],[3120,"x",30],[3270,"r",30],[3420,"down",30],[3570,"up",30],[3720,"y",30],[3870,"right",30],[4020,"l",30],[4170,"left",30],[4320,"b",30]],"snaps":[600,1200,1800,2400,3000,3600,4200]}"#;
+
 /// Some Videopac+ cartridges first ask for the language and a game number on the keyboard
 /// ("M/J ?", then "0-4/9 ?"), then move on the joystick (Verkehrsspiele).
 const VIDEOPAC: &[Variant] =
@@ -284,6 +291,7 @@ const VIDEOPAC_ASKS: &str = r#"{"seconds":63,"inputs":[[420,"k:j",20],[640,"k:1"
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
+        "a2600" => A2600,
         "apple2" => APPLE2,
         "c64" => C64,
         "cdtv" => CDTV,

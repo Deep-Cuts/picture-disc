@@ -1,0 +1,16 @@
+diff --git a/libretro.cxx b/libretro.cxx
+index c1eebc5..a1be0d1 100644
+--- a/libretro.cxx
++++ b/libretro.cxx
+@@ -965,6 +965,11 @@ static void update_input()
+             {
+                /* Left player's keyboard/keypad controller */
+                set_keypad_events(ev, Event::KeyboardZero1, joy_bits);
++               /* The console's switches are no key, and such a cart can't be
++                * started without them. L3 and R3, which the keypad leaves
++                * free, press Reset and Select. */
++               ev.set(Event::Type(Event::ConsoleSelect), joy_bits & (1 << RETRO_DEVICE_ID_JOYPAD_R3));
++               ev.set(Event::Type(Event::ConsoleReset),  joy_bits & (1 << RETRO_DEVICE_ID_JOYPAD_L3));
+             }
+             else
+             {
