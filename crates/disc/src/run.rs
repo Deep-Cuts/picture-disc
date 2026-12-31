@@ -1099,8 +1099,8 @@ pub fn picked(
             let boot = ((system.seconds * ran.av.fps).round_ties_even() as u64).max(1);
             let (mut result, mut lines) = pick::pad(&mut session, boot, &screens)?;
             let inputs = lines.iter().find(|l| l.name == "played").map_or(Vec::new(), pick::Line::inputs);
-            session.power_on(lines.iter().find(|l| l.name == "boot"))?;
             let mut line = pick::Line::with_pressed("script", held(&s.inputs));
+            session.power_on(lines.iter().find(|l| l.name == "boot"), &mut line)?;
             session.extend(&mut line, total, None, None)?;
             for (kind, frames) in [("title", &s.title), ("snap", &s.snaps)] {
                 pick::hand::choose(&mut session, &line, &mut result, kind, frames.as_deref().unwrap_or(&[]), true)?;

@@ -374,6 +374,9 @@ pub struct Session<M: Machine> {
     palette: Palette,
     pub pixels: HashMap<(String, u64), Render>,
     spill: Spill,
+    /// The state after the first frame, before any press, of a core that can't save one
+    /// before it (SameDuck): what `power_on` restores instead.
+    first: Option<State>,
     sampler: Sampler,
     /// Frames emulated so far by what they were for (`phase`): the report's `cpu.frames`.
     pub spent: BTreeMap<&'static str, u64>,
@@ -397,6 +400,7 @@ impl<M: Machine> Session<M> {
             palette: Palette::default(),
             pixels: HashMap::new(),
             spill,
+            first: None,
             sampler: Sampler::default(),
             spent: BTreeMap::new(),
             phase: "line",
@@ -586,6 +590,12 @@ impl<M: Machine> Session<M> {
             // refused it (some GameCube discs).
             let sample = f % SAMPLE == 0 && !line.states.is_empty();
             self.run_at(&line.pressed, f, sample || watched)?;
+            let powering = f == 1 && self.system.boot_state && !line.states.contains_key(&0);
+            if powering && line.pressed.range(..=f).next().is_none() {
+                if let Ok(s) = self.core.save() {
+                    self.first = Some(self.keep(s)?);
+                }
+            }
             if let Some(w) = watch.as_deref_mut().filter(|_| watched) {
                 if self.core.with_frame(|fr| w.look(fr)).is_some() {
                     w.keep(f, self.core.save().ok());
@@ -646,10 +656,18 @@ impl<M: Machine> Session<M> {
         kept.map_err(|e| Error::Other(format!("OSError: {e}")))
     }
 
-    /// The machine as it was before its first frame, as `boot`, a line from there, saved it.
-    pub fn power_on(&mut self, boot: Option<&Line>) -> Result<(), Error> {
-        let state = boot.and_then(|l| l.states.get(&0)).ok_or_else(|| missing(0))?;
-        self.restore_state(state)
+    /// The machine as it was before its first frame, as `boot`, a line from there, saved it,
+    /// and `line`, a new one, set to go on from there.
+    pub fn power_on(&mut self, boot: Option<&Line>, line: &mut Line) -> Result<(), Error> {
+        let zero = boot.and_then(|l| l.states.get(&0)).cloned();
+        let (at, state) = match zero {
+            Some(s) => (0, s),
+            None => (1, self.first.clone().ok_or_else(|| missing(0))?),
+        };
+        self.restore_state(&state)?;
+        line.at = at;
+        line.states.insert(at, state);
+        Ok(())
     }
 
     /// A line that shares `line`'s frames up to `frame` and has one sample, on `frame`, which

@@ -836,3 +836,47 @@ fn a_core_that_refuses_its_first_states_gives_no_sample_before_one() {
     let first = line.samples.first().expect("samples").frame;
     session.goto(&line, first).expect("the first sample can be made again");
 }
+
+/// SameDuck can't save a state before its first frame.
+struct Late(Game, bool);
+
+impl pick::Machine for Late {
+    fn run(&mut self, frames: u32, pressed: &BTreeSet<String>) -> Result<(), CoreError> {
+        self.1 = true;
+        self.0.run(frames, pressed)
+    }
+
+    fn save(&mut self) -> Result<Vec<u8>, CoreError> {
+        if !self.1 {
+            return Err(CoreError("not yet".into()));
+        }
+        self.0.save()
+    }
+
+    fn restore(&mut self, state: &[u8]) -> Result<(), CoreError> {
+        self.0.restore(state)
+    }
+
+    fn with_frame<R>(&self, f: impl FnOnce(&retro::Frame) -> R) -> Option<R> {
+        self.0.with_frame(f)
+    }
+
+    fn ram(&self) -> Option<&[u8]> {
+        None
+    }
+}
+
+#[test]
+fn a_line_powers_on_where_the_core_saves_no_state_before_its_first_frame() {
+    let system = disc::systems::get("megaduck").expect("a system");
+    let mut session = pick::Session::new(Late(Game::new(true, true), false), 60.0, system, None, retro::Spill::new(std::env::temp_dir()));
+    let mut boot = pick::Line::new("boot");
+    session.extend(&mut boot, 120, None, None).expect("boot");
+    let mut line = pick::Line::new("script");
+    session.power_on(Some(&boot), &mut line).expect("power on");
+    session.extend(&mut line, 120, None, None).expect("script");
+    let sigs = |l: &pick::Line| l.samples.iter().map(|s| (s.frame, s.sig.clone())).collect::<Vec<_>>();
+    let (ran, again) = (sigs(&boot), sigs(&line));
+    assert!(!ran.is_empty());
+    assert_eq!(again[again.len() - ran.len()..], ran[..]);
+}

@@ -19,9 +19,9 @@ pub(super) fn mashed<M: pick::Machine>(
     let frames = |seconds: f64| (seconds * fps).round_ties_even() as u64;
     let swapped = (disks > 1 && mash.swap_every > 0).then_some(("swapped", disks));
     for (name, disks) in std::iter::once(("mashed", 1)).chain(swapped) {
-        session.power_on(lines.iter().find(|l| l.name == "boot"))?;
         let (inputs, upto) = mash.presses(fps, disks);
         let mut line = pick::Line::with_pressed(name, super::held(&inputs));
+        session.power_on(lines.iter().find(|l| l.name == "boot"), &mut line)?;
         session.extend(&mut line, upto, None, None)?;
         pick::hand::offer(session, &line, result, frames(mash.from), frames(mash.shot))?;
         // Where the presses led to play, play on from it: a crack intro, a trainer's menu or a
