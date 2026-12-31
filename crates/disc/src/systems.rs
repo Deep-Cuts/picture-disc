@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 pub use names::*;
 pub use system::*;
-use system::{AMIGA_MASH, BASE, FDS_MASH, INTV_MASH, MSX_WIRING};
+use system::{AMIGA_MASH, BASE, CDTV_MASH, FDS_MASH, INTV_MASH, MSX_WIRING, PICO_MASH};
 
 const GAMBATTE: &[(&str, &str)] =
     &[("gambatte_gb_colorization", "disabled"), ("gambatte_gb_hwmode", "Auto"), ("gambatte_gb_bootloader", "disabled")];
@@ -1274,14 +1274,7 @@ static ALL: [System; 69] = [
         alt_buttons: &["a", "r"],
         no_select: true,
         aspect: true,
-        mash: Some(Mash {
-            from: 12.0,
-            every: 3.0,
-            hold: 8,
-            until: 150.0,
-            shot: 8.0,
-            cycle: &["b", "a", "b", "right", "a", "r", "b", "down", "a"],
-        }),
+        mash: Some(PICO_MASH),
         ..BASE
     },
     System {
@@ -1346,15 +1339,7 @@ static ALL: [System; 69] = [
         aspect: true,
         search_seconds: 1200.0,
         search_frames: 60_000,
-        // Most discs are menus worked by the mouse: move, click, fire and Return in turn.
-        mash: Some(Mash {
-            from: 30.0,
-            every: 4.0,
-            hold: 8,
-            until: 210.0,
-            shot: 9.0,
-            cycle: &["m:click", "b", "k:return", "down", "m:click", "right", "b", "k:space"],
-        }),
+        mash: Some(CDTV_MASH),
         // A state holds the machine's memory: 3 GB ran out in the search.
         memory_mb: 6144,
         bios: &[

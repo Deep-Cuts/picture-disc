@@ -60,6 +60,13 @@ weren't answered often enough or at all, so the `mashed` line now presses F10, R
 three times running, clicks up from the bottom of a mouse menu, and runs for 4 minutes
 instead of 3 so the whole sequence comes round twice and the game has time to load.
 
+## Disks asked for mid-game (2026-12-30)
+
+Many games stopped at "insert disk 2" in the first drive. On a dump with several disks the
+`mashed` line now puts the next one in (`d:2`, held 30 frames) about 40 s in and then every
+minute, and the presses after it answer "press space". A later disk's dump (`agony-2.adf`) is
+also no longer a game of its own: it isn't searched, listed or counted (`games::later_disks`).
+
 Still not handled: Workbench windows whose game is an icon to open, and menus that answer
 neither pad nor this sequence (Airball's trainer), games
 that ask for a code from the manual, data disks asked for by name, and crashes of the core.

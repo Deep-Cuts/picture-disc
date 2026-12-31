@@ -1134,7 +1134,7 @@ pub fn picked(
             let (mut result, mut lines) = pick::pad(&mut session, total, &screens)?;
             if let Some(mash) = system.mash {
                 session.power_on(lines.iter().find(|l| l.name == "boot"))?;
-                let (inputs, upto) = mash.presses(ran.av.fps);
+                let (inputs, upto) = mash.presses(ran.av.fps, ran.disks);
                 let mut line = pick::Line::with_pressed("mashed", held(&inputs));
                 session.extend(&mut line, upto, None, None)?;
                 let frames = |seconds: f64| (seconds * ran.av.fps).round_ties_even() as u64;
