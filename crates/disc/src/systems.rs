@@ -747,8 +747,8 @@ static ALL: [System; 69] = [
         aspect: true,
         fullpath: true,
         // Only the CPU limit: the search runs its frames either way. A game takes 300 to 500 s on
-        // the desktop and 1.6 to 3 times that on a place; 360 killed most of hoarfrost's first 54.
-        search_seconds: 1200.0,
+        // the desktop, 1.6 to 3 times that on a place, and more once its disks are swapped.
+        search_seconds: 2400.0,
         // The search was 91% of a capture's frames. 60,000 of them kept the gameplay of 26 of 30
         // games whose picture came from it, for about half the CPU of 150,000 (docs/amiga.md).
         search_frames: 60_000,
