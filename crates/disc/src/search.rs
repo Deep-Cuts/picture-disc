@@ -171,6 +171,7 @@ const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("patien
 const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down")];
 /// The Dreamcast and 3D arcade boards, some of them driving cabinets (docs/boards.md).
 const BOARD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("pedal"), way("long")];
+const TRIFORCE: &[Variant] = &[way("calibrate"), way("camera"), way("mash"), way("start"), way("confirm"), way("pedal")];
 
 /// A CDTV disc may answer only a mouse in the port, not the joystick's: its menu draws no
 /// pointer or takes no click until then (Strip Poker Live, docs/cdtv.md).
@@ -185,7 +186,8 @@ pub fn variants(system: &str) -> &'static [Variant] {
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
-        "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" | "triforce" => BOARD,
+        "naomi" | "naomi2" | "atomiswave" | "systemsp" | "model2" | "model3" | "aleck64" => BOARD,
+        "triforce" => TRIFORCE,
         _ => match systems::get(system) {
             Some(s) if s.search && s.accept_button.is_some() => PAD_ACCEPT,
             Some(s) if s.search => PAD,

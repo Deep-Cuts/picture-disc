@@ -128,6 +128,8 @@ screen isn't toggled round.
 | `answers` | 1, Return, K, Space, T, Return, 2, 0, Space | 90 | questions asked one after another (keyboard or joystick) |
 | `pedal` | Start, R2, R2, then R2 held through the play that follows | 40 | arcade driving cabinets, which choose with the pedal (the Dreamcast, Triforce and 3D boards only) |
 | `long` | Start, confirm, R2, confirm, pressed for nine minutes, then R2 held through the play | 40 | boards that ask for a card or teach for minutes first |
+| `calibrate` | both ends of the wheel and pedals, Start, R2, then R2 held through the play | 90 | driving cabinets that calibrate at power on (Triforce) |
+| `camera` | the test switch and the item button at power on, then Start, confirm, R2 | 90 | Mario Kart Arcade GP, which stops at a camera error (Triforce) |
 | `patient` | Start, confirm, for seven minutes | 200 | CD games that load between pages and eat a quick rhythm |
 | `down` | Start, Down, confirm, confirm, confirm, for seven minutes | 120 | a menu whose first item is a demo, a tutorial or a film |
 

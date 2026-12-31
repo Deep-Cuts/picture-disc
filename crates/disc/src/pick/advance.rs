@@ -28,6 +28,8 @@ pub enum Beat {
 #[derive(Debug, PartialEq)]
 pub struct Way {
     pub name: &'static str,
+    /// Pressed at these frames, before anything else: screens a cabinet shows only at power on.
+    pub opening: &'static [(u64, Beat)],
     /// Pressed once, before the rhythm,
     pub first: Option<Beat>,
     /// pressed in turn, over and over,
@@ -41,26 +43,27 @@ pub struct Way {
     pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 12] = [
+pub const WAYS: [Way; 14] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
-    Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
+    Way { name: "mash", opening: &[], first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
     // Where the other button accepts and the first one goes back.
-    Way { name: "accept", first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0, held: None },
+    Way { name: "accept", opening: &[], first: None, beats: &[Beat::Start, Beat::Accept, Beat::Accept], apart: 40, seconds: 180.0, held: None },
     // Where either goes back or changes an option, and Start goes on.
-    Way { name: "start", first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None },
+    Way { name: "start", opening: &[], first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None },
     // Where Start opens the options, or quits what A began.
-    Way { name: "confirm", first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0, held: None },
+    Way { name: "confirm", opening: &[], first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0, held: None },
     // A computer's text menus: a numbered choice, a level, "press space", "instructions (Y/N)?".
-    Way { name: "keys", first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None },
+    Way { name: "keys", opening: &[], first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None },
     // Menus that compare against capitals ("please engage CAPS LOCK"), and ask for other letters.
-    Way { name: "caps", first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0, held: None },
+    Way { name: "caps", opening: &[], first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0, held: None },
     // Questions asked one after another: a number, "keyboard or joystick (K/J, T/J)?", then 0
     // to play.
-    Way { name: "answers", first: None, beats: &ANSWERS, apart: 90, seconds: 180.0, held: None },
+    Way { name: "answers", opening: &[], first: None, beats: &ANSWERS, apart: 90, seconds: 180.0, held: None },
     // An arcade driving cabinet: a selection is made with the accelerator, and held it drives.
     Way {
         name: "pedal",
+        opening: &[],
         first: None,
         beats: &[Beat::Start, Beat::Key("r2"), Beat::Key("r2")],
         apart: 40,
@@ -71,6 +74,7 @@ pub const WAYS: [Way; 12] = [
     // the first round: press on much longer.
     Way {
         name: "long",
+        opening: &[],
         first: None,
         beats: &[Beat::Start, Beat::Confirm, Beat::Key("r2"), Beat::Confirm],
         apart: 40,
@@ -79,10 +83,11 @@ pub const WAYS: [Way; 12] = [
     },
     // A CD game that loads between every page: presses a quick rhythm makes are eaten by the
     // drive, so wait for each page and go on for longer.
-    Way { name: "patient", first: None, beats: &[Beat::Start, Beat::Confirm], apart: 200, seconds: 420.0, held: None },
+    Way { name: "patient", opening: &[], first: None, beats: &[Beat::Start, Beat::Confirm], apart: 200, seconds: 420.0, held: None },
     // A menu whose first item is not the game (a demo, a tutorial, a film): go one down, then on.
     Way {
         name: "down",
+        opening: &[],
         first: None,
         beats: &[Beat::Start, Beat::Key("down"), Beat::Confirm, Beat::Confirm, Beat::Confirm],
         apart: 120,
@@ -91,7 +96,38 @@ pub const WAYS: [Way; 12] = [
     },
     // A computer's menu drawn in graphics, which no walk reads: "press space to start", then
     // "1 to 5" with the game on the last, or "3 joystick, 4 keyboard".
-    Way { name: "numbers", first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None },
+    Way { name: "numbers", opening: &[], first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None },
+    // A driving cabinet that wants its wheel and pedals turned to their ends before anything
+    // ("please carry out adjustment of a handle and a brake"): sweep them, then Start.
+    Way {
+        name: "calibrate",
+        opening: &[],
+        first: None,
+        beats: &[
+            Beat::Key("ls:right"),
+            Beat::Key("ls:left"),
+            Beat::Key("ls:up"),
+            Beat::Key("ls:down"),
+            Beat::Key("r2"),
+            Beat::Key("l2"),
+            Beat::Start,
+            Beat::Key("r2"),
+        ],
+        apart: 90,
+        seconds: 360.0,
+        held: Some("r2"),
+    },
+    // Mario Kart Arcade GP stops at a camera error with no camera: the test switch once turns the
+    // camera off, and the item button goes on.
+    Way {
+        name: "camera",
+        opening: &[(2040, Beat::Key("l")), (2340, Beat::Confirm)],
+        first: None,
+        beats: &[Beat::Start, Beat::Confirm, Beat::Key("r2")],
+        apart: 90,
+        seconds: 360.0,
+        held: Some("r2"),
+    },
 ];
 
 const NUMBERS: [Beat; 9] = [
@@ -172,11 +208,12 @@ fn button(system: &System, beat: Beat) -> &'static str {
 /// A way's presses on a system, up to `upto`.
 pub fn presses(way: &Way, system: &System, upto: u64) -> Vec<Press> {
     let beats = (0..).map(|k: u64| way.beats[(k % way.beats.len() as u64) as usize]);
-    way.first
-        .into_iter()
-        .chain(beats)
-        .zip(0u64..)
-        .map(|(beat, k)| (FIRST_PRESS + k * way.apart, beat))
+    let from = way.opening.last().map_or(FIRST_PRESS, |&(frame, _)| frame + way.apart);
+    let rhythm = way.first.into_iter().chain(beats).zip(0u64..).map(|(beat, k)| (from + k * way.apart, beat));
+    way.opening
+        .iter()
+        .copied()
+        .chain(rhythm)
         .take_while(|&(frame, _)| frame <= upto)
         .map(|(frame, beat)| Press::new(frame, button(system, beat), HOLD))
         .collect()
