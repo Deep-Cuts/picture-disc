@@ -272,6 +272,20 @@ pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io:
             out[index[&key(f)]].state = "side";
         }
     }
+    // An Eamon adventure disk starts only from the master disk (docs/apple2.md): it is captured
+    // with the master beside it, by one script for them all.
+    for d in out.iter_mut().filter(|d| d.system == "apple2" && d.state != "excluded") {
+        let Some(master) = eamon_master(Path::new(&d.path)) else { continue };
+        let m3u = work.join("sets").join(&d.system).join(format!("{}.m3u", d.sha1));
+        std::fs::create_dir_all(m3u.parent().expect("a folder"))?;
+        library::playlist(&[PathBuf::from(&d.path), master], &m3u)?;
+        d.path = m3u.to_string_lossy().into_owned();
+        let script = script_path(work, &d.system, &d.sha1);
+        if !script.is_file() {
+            std::fs::create_dir_all(script.parent().expect("a folder"))?;
+            std::fs::write(script, EAMON)?;
+        }
+    }
     // A disc game is its first disc: the later ones are sides too, wherever they lie.
     let discs = by_path.iter().filter_map(|f| {
         let system = f.system.as_deref().filter(|s| crate::games::on_discs(s))?;
@@ -283,6 +297,20 @@ pub fn plan(found: &[File], work: &Path, kept: &mut Lists, now: f64) -> std::io:
         out[i].state = "side";
     }
     Ok(out)
+}
+
+/// The Eamon path: the master's Main Hall registers a character, goes on the adventure, swaps
+/// the adventure's disk into drive 1 and tries the moving and looking commands.
+const EAMON: &str = include_str!("eamon.json");
+
+/// The Eamon master disk beside this file, when the file is one of its adventures.
+fn eamon_master(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?;
+    if !name.starts_with("Eamon ") || name.contains("(master disk)") {
+        return None;
+    }
+    let there = std::fs::read_dir(path.parent()?).ok()?;
+    there.flatten().map(|f| f.path()).find(|p| p.to_string_lossy().contains("(master disk)"))
 }
 
 /// The dumps to capture now, listed ones first, then by path.

@@ -780,6 +780,8 @@ static ALL: [System; 69] = [
         options: &[
             ("applewin_machine", "Apple //e (enhanced)"),
             ("applewin_floppy_multidrive", "enabled"),
+            // Games save a character or a game before play; the disk written to is a copy.
+            ("applewin_floppy_write_protect", "disabled"),
             // The keys an Apple II game waits on, on the pad: Return, Space, Y and N.
             ("applewin_joypad_start", "Enter"),
             ("applewin_joypad_select", "Space"),

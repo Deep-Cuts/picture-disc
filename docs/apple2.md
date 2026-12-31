@@ -71,3 +71,12 @@ searched (`explore`, pick/explore.rs).
   rendered again from a state, may show the other phase and be turned down as
   `unstable`. A core patch that saves the counter would fix it.
 
+
+## Disks that save, and Eamon (2026-12-30)
+
+- **The floppies are writable** (`applewin_floppy_write_protect`): games that save a
+  character before play stopped with `WRITE PROTECTED`. The core is handed a copy.
+- **An Eamon adventure disk starts only from the master disk.** A file named `Eamon ...`
+  beside a `(master disk)` one is captured with the playlist adventure, master and the
+  script `eamon.json`: put the master in drive 1 (`d:2`), register a character, go on the
+  adventure, put the adventure back (`d:1`), then walk about.
