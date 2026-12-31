@@ -41,7 +41,7 @@ pub struct Way {
     pub held: Option<&'static str>,
 }
 
-pub const WAYS: [Way; 8] = [
+pub const WAYS: [Way; 9] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way { name: "mash", first: None, beats: &[Beat::Start, Beat::Confirm, Beat::Confirm], apart: 40, seconds: 180.0, held: None },
@@ -55,6 +55,9 @@ pub const WAYS: [Way; 8] = [
     Way { name: "keys", first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None },
     // Menus that compare against capitals ("please engage CAPS LOCK"), and ask for other letters.
     Way { name: "caps", first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0, held: None },
+    // Questions asked one after another: a number, "keyboard or joystick (K/J, T/J)?", then 0
+    // to play.
+    Way { name: "answers", first: None, beats: &ANSWERS, apart: 90, seconds: 180.0, held: None },
     // An arcade driving cabinet: a selection is made with the accelerator, and held it drives.
     Way {
         name: "pedal",
@@ -87,6 +90,18 @@ const CAPS_KEYS: [Beat; 11] = [
     Beat::Key("k:0"),
     Beat::Key("k:g"),
     Beat::Key("k:y"),
+    Beat::Key("k:space"),
+];
+
+const ANSWERS: [Beat; 9] = [
+    Beat::Key("k:1"),
+    Beat::Key("k:return"),
+    Beat::Key("k:k"),
+    Beat::Key("k:space"),
+    Beat::Key("k:t"),
+    Beat::Key("k:return"),
+    Beat::Key("k:2"),
+    Beat::Key("k:0"),
     Beat::Key("k:space"),
 ];
 
@@ -328,7 +343,7 @@ mod tests {
     fn a_way_presses_no_direction_no_b_and_no_select() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in WAYS.iter().filter(|w| w.first.is_none() && w.name != "keys" && w.held.is_none()) {
+            for w in WAYS.iter().filter(|w| w.first.is_none() && !["keys", "answers"].contains(&w.name) && w.held.is_none()) {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];
                     assert!(ok.contains(&p.buttons.as_str()), "{id} {} {}", w.name, p.buttons);

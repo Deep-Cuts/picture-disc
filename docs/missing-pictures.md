@@ -668,6 +668,10 @@ capital and ignore every key `keys` types, since a key typed with Caps Lock off 
 lower case. The `caps` way presses Caps Lock once, then the same keys and Y, J, K and G
 (Hunter Killer started on N only after it).
 
+Other programs ask several things in a row (a number, "keyboard or joystick (K/J, T/J)?",
+then 0 to play). The `answers` way types them in that order: 1, Return, K, Space, T, Return,
+2, 0, Space (Trashman reached play only with it).
+
 ## Intellivision: titles that wait for the keypad
 
 Most Intellivision games hold their title or a menu until the keypad answers (how many players,
