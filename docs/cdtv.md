@@ -35,14 +35,15 @@ Most of the games that had "dead buttons" were being pressed too briefly. What w
   formula keeps both options.
 - A game that draws the same screen with more memory, without the delayed disc insert and with
   every button is recorded in the work folder's `reasons.tsv`.
-- Casino Games (Full House) still deals differently from one run to the next after the deal
-  button, though its menus and its roulette replay. Its pictures are taken from screens that do.
-  The likely cause, not proven: CD audio is still played by a host thread
-  (`blkdev_cdimage.c`, `cdda_play_func`).
 
-## Some takes still differ from run to run (open, 2026-12-30)
+## Why takes differed from run to run (fixed, 2026-12-30)
 
-With the clock pinned, a few CDTV takes still come out different between two replays on one
-machine (one dump gave 5 of 5 takes, then 1 of 5). Of 196 takes on 46 formulas, 189 came out the
-same in one replay. The cause isn't found yet.
+CD audio played on a host thread (`blkdev_cdimage.c`, `cdda_play_func`) that slept on the
+host's clock while the machine ran on. A track's position, subcode and status interrupts came
+whenever the host got to them, so a game playing CD audio could draw another frame, or deal
+another hand, on every run. `cores/patches/puae` 0004 runs that thread only while the emulated
+thread waits for it, sleeping in scanlines. Two replays of all 46 formulas then gave the same
+frame for every take.
 
+CDTV takes are also made by runs from power-on that save no state (`replayed`, `straight`), as
+the Amiga's are: a restored state doesn't carry the drive over.

@@ -1,0 +1,206 @@
+diff --git a/sources/src/blkdev_cdimage.c b/sources/src/blkdev_cdimage.c
+index d602a89c..b6b7e2e6 100644
+--- a/sources/src/blkdev_cdimage.c
++++ b/sources/src/blkdev_cdimage.c
+@@ -109,6 +109,10 @@ struct cdunit {
+ 	play_status_callback cdda_statusfunc;
+ 	int cdda_delay, cdda_delay_frames;
+ 	bool thread_active;
++	/* CDTV: the CD audio thread is a coroutine of the emulated machine's thread */
++	bool stepped;
++	int step_lines;
++	uae_sem_t step_run, step_yield;
+ 
+ 	TCHAR imgname_in[MAX_DPATH];
+ 	TCHAR imgname_out[MAX_DPATH];
+@@ -469,6 +473,46 @@ static void audio_unpack(struct cdunit *cdu, struct cdtoc *t)
+ 		sleep_millis(10);
+ }
+ 
++/* The CD audio thread slept on the host's clock while the machine ran on, so where a
++ * track had got to (position, subcode, status interrupts) differed from run to run. For a
++ * CDTV it runs only while the emulated thread waits for it, and sleeps in scanlines. */
++static void cdda_sleep (struct cdunit *cdu, int ms)
++{
++	if (!cdu->stepped) {
++		sleep_millis (ms);
++		return;
++	}
++	cdu->step_lines = ms * 15625 / 1000;
++	uae_sem_post (&cdu->step_yield);
++	uae_sem_wait (&cdu->step_run);
++}
++
++/* Run the coroutine to its next sleep, or to its end. */
++static void cdda_step (struct cdunit *cdu)
++{
++	uae_sem_post (&cdu->step_run);
++	uae_sem_wait (&cdu->step_yield);
++}
++
++/* Wait, from the emulated thread, for the CD audio thread to get on. */
++static void cdda_wait (struct cdunit *cdu)
++{
++	if (cdu->stepped)
++		cdda_step (cdu);
++	else
++		sleep_millis (10);
++}
++
++/* Once a scanline. */
++void cdimage_cdda_pump (void)
++{
++	for (int i = 0; i < MAX_TOTAL_SCSI_DEVICES; i++) {
++		struct cdunit *cdu = &cdunits[i];
++		if (cdu->stepped && cdu->thread_active && --cdu->step_lines <= 0)
++			cdda_step (cdu);
++	}
++}
++
+ static void next_cd_audio_buffer_callback(int bufnum, void *params)
+ {
+ 	struct cdunit *cdu = (struct cdunit*)params;
+@@ -507,7 +551,7 @@ static bool cdda_play_func2 (struct cdunit *cdu, int *outpos)
+ 	memset(&cdu->cas, 0, sizeof(struct cd_audio_state));
+ 
+ 	while (cdu->cdda_play == 0)
+-		sleep_millis(10);
++		cdda_sleep(cdu, 10);
+ 	oldplay = -1;
+ 
+ 	cdu->cda_bufon[0] = cdu->cda_bufon[1] = 0;
+@@ -559,7 +603,7 @@ static bool cdda_play_func2 (struct cdunit *cdu, int *outpos)
+ 			}
+ 			idleframes = cdu->cdda_delay_frames;
+ 			while (cdu->cdda_paused && cdu->cdda_play > 0) {
+-				sleep_millis(10);
++				cdda_sleep(cdu, 10);
+ 				idleframes = -1;
+ 			}
+ 
+@@ -599,9 +643,12 @@ static bool cdda_play_func2 (struct cdunit *cdu, int *outpos)
+ 				_ftime (&tb2);
+ 				diff = (int)((tb2.time * (uae_s64)1000 + tb2.millitm) - (tb1.time * (uae_s64)1000 + tb1.millitm));
+ #endif
++				/* what the host took to get here is not the machine's time */
++				if (cdu->stepped)
++					diff = 0;
+ 				diff -= cdu->cdda_delay;
+ 				if (idleframes >= 0 && diff < 0 && cdu->cdda_play > 0)
+-					sleep_millis(-diff);
++					cdda_sleep(cdu, -diff);
+ 				cdu_setstate (cdu, AUDIO_STATUS_IN_PROGRESS, cdda_pos);
+ 			}
+ 
+@@ -625,7 +672,7 @@ static bool cdda_play_func2 (struct cdunit *cdu, int *outpos)
+ 				restart = true;
+ 				goto end;
+ 			}
+-			sleep_millis(10);
++			cdda_sleep(cdu, 10);
+ 		}
+ 
+ 		cdu->cda_bufon[bufnum] = 0;
+@@ -756,7 +803,7 @@ static bool cdda_play_func2 (struct cdunit *cdu, int *outpos)
+ 
+ 		if (cdu->cda_bufon[0] == 0 && cdu->cda_bufon[1] == 0) {
+ 			while (cdu->cdda_paused && cdu->cdda_play == oldplay)
+-				sleep_millis(10);
++				cdda_sleep(cdu, 10);
+ 		}
+ 
+ 		if (cd_audio_mode_changed) {
+@@ -791,6 +838,8 @@ static void cdda_play_func (void *v)
+ {
+ 	int outpos = -1;
+ 	struct cdunit *cdu = (struct cdunit*)v;
++	if (cdu->stepped)
++		uae_sem_wait (&cdu->step_run);
+ 	cd_audio_mode_changed = false;
+ 	for (;;) {
+ 		if (!cdda_play_func2(cdu, &outpos)) {
+@@ -807,6 +856,8 @@ static void cdda_play_func (void *v)
+ 		cdu->cdda_play = 1;
+ 	}
+ 	cdu->thread_active = false;
++	if (cdu->stepped)
++		uae_sem_post (&cdu->step_yield);
+ }
+ 
+ static void cdda_stop (struct cdunit *cdu)
+@@ -814,7 +865,7 @@ static void cdda_stop (struct cdunit *cdu)
+ 	if (cdu->cdda_play != 0) {
+ 		cdu->cdda_play = -1;
+ 		while (cdu->cdda_play && cdu->thread_active) {
+-			sleep_millis(10);
++			cdda_wait (cdu);
+ 		}
+ 		cdu->cdda_play = 0;
+ 	}
+@@ -851,7 +902,7 @@ static int command_play (int unitnum, int startlsn, int endlsn, int scan, play_s
+ 	if (cdu->cdda_play) {
+ 		cdu->cdda_play = -1;
+ 		while (cdu->thread_active)
+-			sleep_millis (10);
++			cdda_wait (cdu);
+ 		cdu->cdda_play = 0;
+ 	}
+ 	cdu->cd_last_pos = startlsn;
+@@ -868,9 +919,21 @@ static int command_play (int unitnum, int startlsn, int endlsn, int scan, play_s
+ 		return 0;
+ 	}
+ 	if (!cdu->thread_active) {
+-		uae_start_thread (_T("cdimage_cdda_play"), cdda_play_func, cdu, NULL);
+-		while (!cdu->thread_active)
+-			sleep_millis (10);
++		cdu->stepped = currprefs.cs_cdtvcd;
++		if (cdu->stepped) {
++			if (!cdu->step_run.sem) {
++				uae_sem_init (&cdu->step_run, 0, 0);
++				uae_sem_init (&cdu->step_yield, 0, 0);
++			}
++			/* it runs to its first sleep before this goes on */
++			cdu->thread_active = true;
++			uae_start_thread (_T("cdimage_cdda_play"), cdda_play_func, cdu, NULL);
++			cdda_step (cdu);
++		} else {
++			uae_start_thread (_T("cdimage_cdda_play"), cdda_play_func, cdu, NULL);
++			while (!cdu->thread_active)
++				sleep_millis (10);
++		}
+ 	}
+ 	cdu->cdda_play++;
+ 	return 1;
+diff --git a/sources/src/cdtv.c b/sources/src/cdtv.c
+index d6a72fd1..fbe78663 100644
+--- a/sources/src/cdtv.c
++++ b/sources/src/cdtv.c
+@@ -751,6 +751,8 @@ static void cdtv_request (uae_u32 b)
+ 	}
+ }
+ 
++extern void cdimage_cdda_pump (void);
++
+ static void cdtv_pump (void)
+ {
+ 	if (!thread_alive)
+@@ -1130,6 +1132,8 @@ static void CDTV_hsync_handler (void)
+ 	static int subqcnt;
+ 
+ 	cdtv_pump ();
++	if (currprefs.cs_cdtvcd)
++		cdimage_cdda_pump ();
+ 	if (!currprefs.cs_cdtvcd || configured <= 0 || currprefs.cs_cdtvcr)
+ 		return;
+ 
+@@ -1960,7 +1964,9 @@ void restore_cdtv_final(void)
+ 			write_comm_pipe_u32(&requests, 0x0105, 1); // paused
+ 		} else {
+ 			cdtv_pump ();
+-			uae_sem_wait(&cda_sem);
++			/* the first buffer is filled only as the CD audio is stepped */
++			while (uae_sem_trywait (&cda_sem))
++				cdimage_cdda_pump ();
+ 		}
+ 	}
+ }

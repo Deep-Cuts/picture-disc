@@ -345,6 +345,7 @@ patches = [
   { file = "puae/0001-detach-unjoinable-threads.patch", sha256 = "4558a8adf9a4e96367c5633b586f2fcb57f1634ebb60607f4fabf7c11ca71b5b", changes_frames = false },
   { file = "puae/0002-chd-reopen.patch", sha256 = "8c7434ee73f22dd68f9332ee0f1defd494c312c9a284563be79631e5dd968ac8", changes_frames = false },
   { file = "puae/0003-cdtv-drive-on-the-emulated-clock.patch", sha256 = "4767d02fab1ffeb85d68f82e2d0cb03e50313724857615654c869c78b9e17d64", changes_frames = true, systems = ["cdtv"] },
+  { file = "puae/0004-cdtv-cd-audio-on-the-emulated-clock.patch", sha256 = "67c93e1904e125705258b6d93cb43ce46e08d75783e8c602747387e497b15eb6", changes_frames = true, systems = ["cdtv"] },
 ]
 note = "Its makefile links no libm on Linux (RetroArch carries one); LDFLAGS adds it. Requires the Kickstarts kick34005.A500 (1.3) and kick40068.A1200 (3.1), or their RetroBIOS names, via PICTURE_DISC_BIOS. The amiga system (docs/amiga.md)."
 
