@@ -529,7 +529,8 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         let Some((_, device)) = system.plugs.iter().find(|p| p.0 == plug) else {
             return Err(Failure::Other(format!("ValueError: no {plug} to plug into {}", system.name)));
         };
-        devices.insert(1, *device);
+        // A mouse goes where the m: inputs are, port 0; a gun or a mat in port 1.
+        devices.insert(if *device & 0xff == retro::DEVICE_MOUSE { 0 } else { 1 }, *device);
     }
     for (name, text) in system.files {
         std::fs::write(here.join(name), text).map_err(Failure::io)?;
@@ -817,7 +818,7 @@ pub fn boot(job: &Job) -> Result<Value, Failure> {
         &dump.name,
         start.as_ref(),
         core.clock().is_some(),
-        core.plugged(1),
+        core.plugged(1).or_else(|| core.plugged(0)),
         dump.disks.as_deref(),
         scheme.map(|s| s.name),
     ));
@@ -1006,7 +1007,7 @@ fn recipe_of(job: &Job, core: &Core, ran: &Ran, policy: &str, frames: u64, input
         ("bios".into(), bios_value(ran.bios)),
     ];
     recipe.extend(crate::cores::recipe_patches(&job.core, &core_sha256).map(|p| ("core_patches".into(), p)));
-    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1), ran.disks, ran.controls));
+    recipe.extend(wiring(ran.system, ran.name, ran.start.as_ref(), core.clock().is_some(), core.plugged(1).or_else(|| core.plugged(0)), ran.disks, ran.controls));
     recipe.extend(cart_of(ran.system, ran.sha1).map(|c| ("cart".to_string(), Value::from(c.1))));
     if let Some(i) = inputs {
         recipe.push(("inputs".into(), i));

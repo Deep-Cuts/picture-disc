@@ -189,6 +189,7 @@ static ALL: [System; 69] = [
         // reads. Not the cursor (port 0) or Sinclair joysticks: they are number keys, and a
         // menu's "skill level 1 to 9" answered a poke as play (Snake, 2026-12-15). Fuse picks a
         // 128K for a tape whose name says "(128K)": the name stays out of it.
+        plugs: &[("mouse", retro::DEVICE_MOUSE | 1 << 8)],
         pads: &[1],
         wiring: &[("right", &["k:p", "k:d"]), ("left", &["k:o", "k:a"]), ("up", &["k:q", "k:w"]), ("down", &["k:a", "k:s"])],
         // A snake ignores Right and Left while it heads right: then Up and Down. Then the

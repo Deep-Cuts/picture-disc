@@ -40,10 +40,12 @@ pub struct Variant {
     pub only: &'static [&'static str],
     /// Run with the game's other disks or tape sides in.
     pub sides: bool,
+    /// A script (JSON) run in place of the rules: its presses and the frames to take.
+    pub script: &'static str,
 }
 
 const fn way(name: &'static str) -> Variant {
-    Variant { name, controls: None, options: &[], only: &[], sides: false }
+    Variant { name, controls: None, options: &[], only: &[], sides: false, script: "" }
 }
 
 const fn controls(name: &'static str) -> Variant {
@@ -78,7 +80,18 @@ const ZX: &[Variant] = &[
     Variant { only: &["trd", "scl"], ..set("pentagon", &[("fuse_machine", "Pentagon 128K"), ("fuse_auto_machine", "disabled")]) },
     Variant { only: TAPE, ..set("slow-tape", &[("fuse_fast_load", "disabled")]) },
     Variant { sides: true, ..way("sides") },
+    Variant { script: ZX_MOUSE, ..way("mouse") },
 ];
+
+/// A game played with a Kempston mouse (Minesweeper, Hexagonia, Supaplex): fire past the title,
+/// then click about the screen from the pointer's start in the middle, a picture after each.
+const ZX_MOUSE: &str = r#"{"plug": "mouse", "seconds": 100, "inputs": [
+    [1500, "k:space", 8], [1700, "m:click", 8], [1900, "k:return", 8], [2100, "m:click", 8],
+    [2300, "m:x-4", 16], [2340, "m:click", 8], [2600, "m:y4", 16], [2640, "m:click", 8],
+    [2900, "m:x8", 16], [2940, "m:click", 8], [3200, "m:y-8", 16], [3240, "m:click", 8],
+    [3500, "m:x-4", 16], [3540, "m:click", 8], [3800, "m:y4", 16], [3840, "m:click", 8],
+    [4100, "k:1", 8], [4200, "m:click", 8], [4400, "m:x-12", 16], [4440, "m:click", 8]
+], "snaps": [2202, 2502, 3102, 3702, 4302, 4902]}"#;
 
 /// MSX: the pad's ways and the keys its text menus ask for; then CTRL down through boot, for a
 /// disk that only loads with the second drive off (most say so in their name, run.rs's
@@ -401,7 +414,10 @@ impl Search<'_> {
 
     fn walk(&self, v: &Variant, rom: &Path, out: &Path) -> Result<Value, String> {
         let options: serde_json::Map<String, Value> = v.options.iter().map(|&(k, x)| (k.to_string(), x.into())).collect();
-        let mut script = json!({"options": options});
+        let mut script = match v.script {
+            "" => json!({"options": options}),
+            text => serde_json::from_str(text).map_err(|e| e.to_string())?,
+        };
         if let Some(c) = v.controls {
             script["controls"] = c.into();
         }
@@ -419,7 +435,7 @@ impl Search<'_> {
             seconds,
             &[],
             Some(&script),
-            walk::walk_of(self.system.id).is_some(),
+            v.script.is_empty() && walk::walk_of(self.system.id).is_some(),
             None,
             self.screens.as_deref(),
             None,
