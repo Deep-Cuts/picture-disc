@@ -737,6 +737,7 @@ static ALL: [System; 69] = [
         search: true,
         replayed: true,
         straight: true,
+        clock: "1990-01-01",
         sides: true,
         // PUAE's RetroPad B is the joystick's fire button; most games start on fire.
         start_button: "b",

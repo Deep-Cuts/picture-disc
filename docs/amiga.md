@@ -135,6 +135,10 @@ folder as it is.
 
 The same rules can't tell every menu from play, so look at pictures that changed.
 
+The clock is pinned too (`clock: "1990-01-01"`, 2026-12-30). Until then PUAE read the wall's
+`time()`, and a game that seeds from the clock chip (excellentcards, Sunny Spells) drew a
+different picture on every run, straight or not.
+
 ## Prompts and trainer menus aren't play (2026-12-29)
 
 At least 105 games' gameplay pictures, looked at by eye, were only crack intros, trainer menus,

@@ -211,6 +211,8 @@ mod tests {
     fn a_take_the_straight_run_drew_blank_moves_to_a_frame_that_plays() {
         let amiga = systems::get("amiga").unwrap();
         assert!(amiga.straight && amiga.replayed);
+        // A replayed system on the wall clock draws a game that reads the time differently each run.
+        assert!(!amiga.clock.is_empty());
         let sample = |f: i64, bg: f64, colours: u64| json!([f, bg, 0.5, colours, 0.1]);
         let row = |f: i64, take: &str| json!({"frame": f, "take": take, "file": format!("{take}.png")});
         let report = json!({"av": {"fps": 50.0}, "cpu": {"total": 0.0},
