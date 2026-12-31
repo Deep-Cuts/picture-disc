@@ -883,6 +883,56 @@ fn trailing_disk(stem: &[char]) -> Option<(usize, usize, u32)> {
     (last > 0).then_some((start, stem.len(), last))
 }
 
+/// A mark in brackets that says more than the number: "(Disk 1 of 4 Boot)", "(Side B Scenario
+/// Disk)", "(Disk 2 of 2 Side A Dungeon 1)", "(Tape 1 of 2 Side B)". The brackets' start and end,
+/// and the place in the set: a disk's number, or with a side too, 16 places a disk.
+fn labelled_mark(s: &[char]) -> Option<(usize, usize, u32, bool)> {
+    let open = s.iter().enumerate().filter(|(_, &c)| c == '(');
+    let mut found = None;
+    for (start, _) in open {
+        let Some(end) = s[start..].iter().position(|&c| c == ')').map(|n| start + n + 1) else { continue };
+        let inside: String = s[start + 1..end - 1].iter().collect::<String>().to_ascii_lowercase();
+        let Some(place) = place_in_set(&inside.split_whitespace().collect::<Vec<_>>()) else { continue };
+        // Numbered tapes are their own set: a library may name the same sides "Side 1" to
+        // "Side 4" beside them.
+        if found.replace((start, end, place, inside.starts_with("tape"))).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+/// The place a bracket's words name: a disk or tape, "of" how many, and a side, then any label.
+fn place_in_set(words: &[&str]) -> Option<u32> {
+    let number = |w: &str| {
+        let w = w.strip_prefix('#').unwrap_or(w);
+        match w.as_bytes() {
+            [c @ b'a'..=b'i'] => Some(u32::from(c - b'a') + 1),
+            _ if w.len() <= 2 => w.parse().ok(),
+            _ => None,
+        }
+    };
+    let (&kind, rest) = words.split_first()?;
+    if !["disk", "disc", "side", "tape"].contains(&kind) {
+        return None;
+    }
+    let (&n, mut rest) = rest.split_first()?;
+    let n: u32 = number(n)?;
+    if let ["of", of, after @ ..] = rest {
+        // "of 23" isn't a game's own disks: left to the plain mark.
+        if !matches!(of.as_bytes(), [b'1'..=b'9']) {
+            return None;
+        }
+        rest = after;
+    }
+    match rest {
+        ["side", side, ..] if kind != "side" => Some(n.checked_sub(1)? * 16 + number(side)?),
+        // A tape with no side is a tape's number alone, which names no disk.
+        _ if kind == "tape" => None,
+        _ => Some(n),
+    }
+}
+
 /// A file name's game and which of its disks or sides it is, from its mark: "(Side 2)", "(Disk 1
 /// of 2)", "(Side B)", "Side2", "-side2 ", "Side II". Words that only contain one (Darkside,
 /// Inside Out, Disk97a, a compilation's "Disk 847") aren't marks. "Street Rod (Side 2).d64" is
@@ -912,15 +962,23 @@ pub fn side_of(name: &str) -> Option<(String, u32)> {
             None => i += 1,
         }
     }
-    let (start, end, side) = match marks[..] {
-        [one] => one,
+    let mut tapes = false;
+    let (start, end, side) = match (labelled_mark(&stem), &marks[..]) {
+        (Some((start, end, place, tape)), _) => {
+            tapes = tape;
+            (start, end, place)
+        }
+        (None, &[one]) => one,
         // An Amiga's disks are mostly numbered with no word: "hrtchi-1", "Apidya2", "Zool (1)".
-        [] if ext.eq_ignore_ascii_case(".adf") || ext.eq_ignore_ascii_case(".adz") => trailing_disk(&stem)?,
+        (None, []) if ext.eq_ignore_ascii_case(".adf") || ext.eq_ignore_ascii_case(".adz") => trailing_disk(&stem)?,
         _ => return None,
     };
     let joined: String = stem[..start].iter().chain([' '].iter()).chain(stem[end..].iter()).collect::<String>().to_lowercase();
     let cleaned: String = joined.chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() { c } else { ' ' }).collect();
-    let title = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut title = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if tapes {
+        title.push_str(" tapes");
+    }
     title.chars().any(|c| c.is_ascii_lowercase()).then_some((title, side))
 }
 
@@ -1044,6 +1102,16 @@ mod tests {
             ("Kickoff 90.adf", None),
             ("Utopia.adf", None),
             ("1.adf", None),
+            // A label after the number, and a side after the disk.
+            ("The Bard's Tale (Disk 1 of 4 Boot).dsk", Some(("the bard s tale", 1))),
+            ("The Bard's Tale (Disk 2 of 4 Character).dsk", Some(("the bard s tale", 2))),
+            ("Bard II (Disk 1 of 2 Side A Boot).dsk", Some(("bard ii", 1))),
+            ("Bard II (Disk 1 of 2 Side B Character).dsk", Some(("bard ii", 2))),
+            ("Bard II (Disk 2 of 2 Side A Dungeon 1).dsk", Some(("bard ii", 17))),
+            ("Tangled Tales (Disk 1 of 2 Side B Adventure 3).nib", Some(("tangled tales", 2))),
+            ("Game (Side A Master Disk).dsk", Some(("game", 1))),
+            ("Game (Tape 2 of 2 Side B).tzx", Some(("game tapes", 18))),
+            ("Game (Disk 847).d64", None),
         ];
         for (name, want) in cases {
             assert_eq!(side_of(name), want.map(|(t, n)| (t.to_string(), n)), "{name}");
