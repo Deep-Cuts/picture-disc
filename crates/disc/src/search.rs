@@ -87,12 +87,27 @@ const C64: &[Variant] = &[
     Variant { sides: true, ..way("sides") },
     Variant { script: C64_MOUSE1, ..way("mouse1") },
     Variant { script: C64_MOUSE2, ..way("mouse2") },
+    Variant { script: C64_TOUR, ..way("tour") },
 ];
 
 /// A game whose pointer is a 1351 mouse, in port 1 or 2: fire and Space past the title once it
 /// has loaded, then clicks about the screen as ZX_MOUSE's.
 const C64_MOUSE1: &str = c64_mouse!("1");
 const C64_MOUSE2: &str = c64_mouse!("2");
+
+/// The presses menus and prompts answer, in turn, a picture between: what a game's one way
+/// in often is ("1 keyboard", "0 start", "S to play", fire held on a team, a second load).
+const ZX_TOUR: &str = r#"{"seconds":98,"inputs":[[500,"k:space",8],[700,"k:1",8],[800,"k:return",8],[1000,"k:0",8],[1100,"k:s",8],[1300,"b",8],
+[1500,"k:2",8],[1600,"k:0",8],[1700,"b",8],[1900,"k:y",8],[2000,"k:n",8],[2100,"k:return",8],[2300,"k:3",8],
+[2400,"k:4",8],[2500,"k:5",8],[2600,"k:p",8],[2800,"down",8],[2900,"b",40],[3100,"right",60],[3200,"b",40],
+[3400,"k:m",8],[3500,"k:z",8],[3600,"k:space",8],[3900,"k:s",8],
+[4000,"b",8]],"snaps":[396,600,900,1200,1398,1800,2196,2700,3000,3300,3696,3798,4098,4200]}"#;
+
+/// ZX_TOUR for the C64, once it has loaded: fire in either port, the function keys, numbers.
+const C64_TOUR: &str = r#"{"seconds":168,"inputs":[[2550,"k:space",8],[2850,"b",20],[3150,"2:b",20],[3450,"k:f1",8],[3750,"k:f3",8],
+[3900,"k:return",8],[4200,"k:1",8],[4350,"k:return",8],[4650,"k:n",8],[4800,"k:y",8],[5100,"k:f7",8],[5250,"k:space",8],
+[5550,"down",8],[5700,"b",20],[6000,"right",60],[6150,"b",40],[6450,"2:down",8],[6600,"2:b",20],[7050,"b",20],
+[7350,"2:b",20]],"snaps":[2400,2700,3000,3300,3600,4050,4500,4950,5400,5850,6300,6750,6900,7200,7500,7650]}"#;
 
 const ZX: &[Variant] = &[
     controls("cursor"),
@@ -108,6 +123,7 @@ const ZX: &[Variant] = &[
     Variant { only: TAPE, ..set("slow-tape", &[("fuse_fast_load", "disabled")]) },
     Variant { sides: true, ..way("sides") },
     Variant { script: ZX_MOUSE, ..way("mouse") },
+    Variant { script: ZX_TOUR, ..way("tour") },
 ];
 
 /// A game played with a Kempston mouse (Minesweeper, Hexagonia, Supaplex): fire past the title,
