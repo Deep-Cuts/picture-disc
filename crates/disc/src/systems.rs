@@ -808,7 +808,7 @@ static ALL: [System; 69] = [
         alt_buttons: &["select", "b"],
         aspect: true,
         fullpath: true,
-        search_seconds: 420.0,
+        search_seconds: 900.0,
         // 1.5 GB aborts some disks.
         memory_mb: 4096,
         ..BASE
