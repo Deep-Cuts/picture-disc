@@ -236,7 +236,8 @@ fn library_of(o: &Options) -> Result<Library, String> {
     let at: HashMap<&str, &String> = paths.iter().map(|(s, p)| (p.as_str(), s)).collect();
     let mut all: Vec<String> = paths.values().cloned().collect();
     all.sort();
-    for set in library::sets(&all) {
+    let numbered = if o.system == "c64" { library::numbered_sets(&all) } else { Vec::new() };
+    for set in numbered.into_iter().chain(library::sets(&all)) {
         let disks: Vec<String> = set.iter().filter_map(|p| at.get(p.to_str()?).map(|s| (*s).clone())).collect();
         if disks.len() == set.len() && disks.len() > 1 {
             sides.insert(disks[0].clone(), disks);

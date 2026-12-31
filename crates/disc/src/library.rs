@@ -923,12 +923,27 @@ pub fn side_of(name: &str) -> Option<(String, u32)> {
 /// The games on several disks among these files: the files in one folder whose names mark
 /// the same game's sides, side 1 among them and no side twice, each set in side order.
 pub fn sets(paths: &[String]) -> Vec<Vec<std::path::PathBuf>> {
+    sets_by(paths, side_of)
+}
+
+/// `sets` for C64 disks too that only end on their number ("Tone1", "Borrowed Time 2"). Some
+/// are sequels of one another: for a run that may try a pairing and see, not for saying which
+/// files are one game.
+pub fn numbered_sets(paths: &[String]) -> Vec<Vec<std::path::PathBuf>> {
+    sets_by(paths, |name| {
+        let (stem, ext) = name.rsplit_once('.')?;
+        // trailing_disk takes an Amiga's extension as its word that a number alone counts.
+        ["d64", "g64"].contains(&ext.to_ascii_lowercase().as_str()).then(|| side_of(name).or_else(|| side_of(&format!("{stem}.adf"))))?
+    })
+}
+
+fn sets_by(paths: &[String], side: impl Fn(&str) -> Option<(String, u32)>) -> Vec<Vec<std::path::PathBuf>> {
     type Key = (String, String, String);
     let mut found: std::collections::BTreeMap<Key, std::collections::BTreeMap<u32, Vec<std::path::PathBuf>>> = Default::default();
     for p in paths {
         let p = Path::new(p);
         let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        if let Some((title, side)) = side_of(&name) {
+        if let Some((title, side)) = side(&name) {
             let parent = p.parent().map_or(String::new(), |d| d.to_string_lossy().into_owned());
             found.entry((parent, suffix(&name).to_lowercase(), title)).or_default().entry(side).or_default().push(p.to_path_buf());
         }
