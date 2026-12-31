@@ -200,12 +200,30 @@ const TRIFORCE: &[Variant] = &[way("calibrate"), way("camera"), way("mash"), way
 /// pointer or takes no click until then (Strip Poker Live, docs/cdtv.md).
 const CDTV: &[Variant] = &[way("mash"), way("start"), way("confirm"), set("mouse", &[("puae_joyport", "mouse")])];
 
+/// A Famicom Disk System game waits at "set side B" until the disk is taken out, turned and put
+/// back (R, L, R, each held 20 frames), and turns it back if done again: one turn, at three
+/// moments, as loading takes most of a minute. Start past the title before, then play.
+const FDS: &[Variant] = &[
+    way("mash"),
+    way("start"),
+    way("confirm"),
+    way("patient"),
+    way("down"),
+    Variant { script: FDS_FLIP40, ..way("flip40") },
+    Variant { script: FDS_FLIP70, ..way("flip70") },
+    Variant { script: FDS_FLIP100, ..way("flip100") },
+];
+const FDS_FLIP40: &str = r#"{"seconds":140,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2400,"r",20],[2520,"l",20],[2640,"r",20],[4200,"a",8],[4440,"start",8],[4680,"a",8],[4920,"right",8],[5160,"a",8],[5400,"down",8],[5640,"a",8],[5880,"a",8],[6120,"a",8],[6360,"start",8],[6600,"a",8],[6840,"right",8],[7080,"a",8],[7320,"down",8],[7560,"a",8],[7800,"a",8],[8040,"a",8]],"snaps":[4680,5400,6120,6840,7560,8280]}"#;
+const FDS_FLIP70: &str = r#"{"seconds":170,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2520,"start",8],[3120,"start",8],[3720,"start",8],[4200,"r",20],[4320,"l",20],[4440,"r",20],[6000,"a",8],[6240,"start",8],[6480,"a",8],[6720,"right",8],[6960,"a",8],[7200,"down",8],[7440,"a",8],[7680,"a",8],[7920,"a",8],[8160,"start",8],[8400,"a",8],[8640,"right",8],[8880,"a",8],[9120,"down",8],[9360,"a",8],[9600,"a",8],[9840,"a",8]],"snaps":[6480,7200,7920,8640,9360,10080]}"#;
+const FDS_FLIP100: &str = r#"{"seconds":200,"inputs":[[720,"start",8],[1320,"start",8],[1920,"start",8],[2520,"start",8],[3120,"start",8],[3720,"start",8],[4320,"start",8],[4920,"start",8],[5520,"start",8],[6000,"r",20],[6120,"l",20],[6240,"r",20],[7800,"a",8],[8040,"start",8],[8280,"a",8],[8520,"right",8],[8760,"a",8],[9000,"down",8],[9240,"a",8],[9480,"a",8],[9720,"a",8],[9960,"start",8],[10200,"a",8],[10440,"right",8],[10680,"a",8],[10920,"down",8],[11160,"a",8],[11400,"a",8],[11640,"a",8]],"snaps":[8280,9000,9720,10440,11160,11880]}"#;
+
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
         "apple2" => APPLE2,
         "c64" => C64,
         "cdtv" => CDTV,
+        "fds" => FDS,
         "zx" => ZX,
         "msx" => MSX1,
         "msx2" | "msx2p" | "msxtr" => MSX,
