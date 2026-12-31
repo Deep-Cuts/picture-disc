@@ -30,7 +30,7 @@ fn only_the_heavy_systems_search_for_less() {
 #[test]
 fn a_mash_presses_its_buttons_in_turn() {
     let mash = get("amiga").unwrap().mash.unwrap();
-    let (inputs, end) = mash.presses(50.0);
+    let (inputs, end) = mash.presses(50.0, 1);
     assert_eq!(end, 12_000);
     assert_eq!(inputs[..3], [(900, "m:click".into(), 8), (1000, "b".into(), 8), (1100, "k:space".into(), 8)]);
     assert_eq!(inputs[mash.cycle.len()].1, "m:click");
@@ -39,6 +39,18 @@ fn a_mash_presses_its_buttons_in_turn() {
     for skip in ["b", "m:click", "m:rclick", "k:n", "k:f10", "k:return", "k:space"] {
         assert!(inputs.iter().filter(|(_, b, _)| b == skip).count() >= 2, "{skip}");
     }
+}
+
+#[test]
+fn a_mash_on_several_disks_swaps_them() {
+    let mash = get("amiga").unwrap().mash.unwrap();
+    let swaps = |disks| {
+        let (inputs, _) = mash.presses(50.0, disks);
+        inputs.into_iter().filter(|(_, b, _)| b.starts_with("d:")).map(|(_, b, _)| b).collect::<Vec<_>>()
+    };
+    assert!(swaps(1).is_empty());
+    assert_eq!(swaps(2)[..2], ["d:2", "d:1"]);
+    assert_eq!(swaps(3)[..3], ["d:2", "d:3", "d:1"]);
 }
 
 #[test]

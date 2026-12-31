@@ -11,24 +11,38 @@ pub struct Mash {
     pub until: f64,
     pub shot: f64,
     pub cycle: &'static [&'static str],
-    /// On a game on several disks, the seconds a screen stands still under the presses before
-    /// the next disk goes in the first drive (0 for never).
-    pub swap_still: f64,
+    /// On a game on several disks, every this many presses the next disk goes in the first
+    /// drive, from the `swap_from`th on (0 for never).
+    pub swap_every: usize,
+    pub swap_from: usize,
 }
 
 impl Mash {
     /// The presses (frame, buttons, frames held) on a core of `fps`, and the line's last frame.
-    pub fn presses(&self, fps: f64) -> (Vec<(u64, String, u64)>, u64) {
+    pub fn presses(&self, fps: f64, disks: usize) -> (Vec<(u64, String, u64)>, u64) {
         let frames = |seconds: f64| (seconds * fps).round_ties_even() as u64;
         let (end, step) = (frames(self.until), frames(self.every).max(1));
+        let mut swaps = 0;
         let inputs = (frames(self.from).max(1)..end)
             .step_by(step as usize)
             .zip(self.cycle.iter().cycle())
-            .map(|(frame, button)| (frame, button.to_string(), self.hold))
+            .enumerate()
+            .map(|(i, (frame, button))| {
+                let swap = disks > 1 && self.swap_every > 0 && i >= self.swap_from && (i - self.swap_from).is_multiple_of(self.swap_every);
+                if !swap {
+                    return (frame, button.to_string(), self.hold);
+                }
+                // Disks 2, 3 ... then 1 again, out long enough for the game to see it gone.
+                swaps += 1;
+                (frame, format!("d:{}", swaps % disks + 1), SWAP_HOLD)
+            })
             .collect();
         (inputs, end)
     }
 }
+
+/// Frames a swapped disk stays out before it goes in.
+const SWAP_HOLD: u64 = 30;
 
 /// MSX games read either Joystick 1 or the keyboard (cursor keys + Space/Return/F1/1/GRAPH),
 /// while blueMSX's RetroPad Start is unused on MSX and Select toggles its on-screen keyboard.
@@ -55,7 +69,8 @@ pub(super) const FDS_MASH: Mash = Mash {
     until: 150.0,
     shot: 7.0,
     cycle: &["r", "l", "r", "start", "a", "start", "a", "right", "a", "a", "start", "a"],
-    swap_still: 0.0,
+    swap_from: 0,
+    swap_every: 0,
 };
 
 /// The Intellivision's presses past a title: many wait for the keypad (1 player, then ENTER
@@ -67,7 +82,8 @@ pub(super) const INTV_MASH: Mash = Mash {
     until: 90.0,
     shot: 6.0,
     cycle: &["r2", "l", "r2", "b", "right", "l", "r2", "a"],
-    swap_still: 0.0,
+    swap_from: 0,
+    swap_every: 0,
 };
 
 /// The Pico's presses past a title.
@@ -78,7 +94,8 @@ pub(super) const PICO_MASH: Mash = Mash {
     until: 150.0,
     shot: 8.0,
     cycle: &["b", "a", "b", "right", "a", "r", "b", "down", "a"],
-    swap_still: 0.0,
+    swap_from: 0,
+    swap_every: 0,
 };
 
 /// The CDTV's: most discs are menus worked by the mouse, so move, click, fire and Return in turn.
@@ -89,7 +106,8 @@ pub(super) const CDTV_MASH: Mash = Mash {
     until: 210.0,
     shot: 9.0,
     cycle: &["m:click", "b", "k:return", "down", "m:click", "right", "b", "k:space"],
-    swap_still: 0.0,
+    swap_from: 0,
+    swap_every: 0,
 };
 
 /// The Amiga's presses past crack intros, trainer menus and prompts (docs/amiga.md).
@@ -99,8 +117,9 @@ pub(super) const AMIGA_MASH: Mash = Mash {
     hold: 8,
     until: 240.0,
     shot: 9.0,
-    // An "insert disk 2" prompt stands still whatever is pressed, when ever the game asks.
-    swap_still: 12.0,
+    // "Insert disk 2" comes after the intro and the trainer: about 40 s in, then every minute.
+    swap_from: 11,
+    swap_every: 30,
     // The mouse, fire and Space for an intro. A trainer's menu starts without cheats on F10,
     // Return or the right button, and answers "unlimited lives?" with N. A joystick's menu
     // has "start game" on its last line: up wraps to it, else six downs reach it. A mouse's
