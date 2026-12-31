@@ -46,7 +46,7 @@ core's commit and the sha256 of its `.so`.
 | NES (`nes`) | fceumm | `fb919fb` (2026-11-22) | GPL-2.0-or-later | https://github.com/libretro/libretro-fceumm |
 | C64 (`c64`) | vice_x64sc | `cd72607` (2026-12-14) | GPL-2.0-or-later | https://github.com/libretro/vice-libretro |
 | ZX Spectrum (`zx`) | fuse | `17dc553` (2026-12-02) | GPL-3.0-only | https://github.com/libretro/fuse-libretro |
-| DOS (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://codeberg.org/schelling/dosbox-pure |
+| DOS (`dos`) | dosbox_pure | `3436241` (2026-12-05) | GPL-2.0-or-later | https://github.com/schellingb/dosbox-pure (the author's GitHub mirror: codeberg answered 504 for hours on 2026-12-30) |
 | 32X (`32x`) | jgenesis, with a patch | `0c8b052` (2026-12-24) | GPL-3.0-only | https://github.com/jsgroth/jgenesis |
 
 `vice_x64`, VICE's fast C64 built from the same commit (`make EMUTYPE=x64`), is

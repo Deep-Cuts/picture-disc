@@ -133,7 +133,7 @@ note = "The libretro glue is GPL-3.0 (its README); the Fuse and libspectrum sour
 
 [dosbox_pure]
 systems = ["dos"]
-repo = "https://codeberg.org/schelling/dosbox-pure"
+repo = "https://github.com/schellingb/dosbox-pure"
 commit = "34362414999c5cf55e1481d93c3332d460df539d"
 committed = "2026-12-05"
 licence = "GPL-2.0-or-later"
