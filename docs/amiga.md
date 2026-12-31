@@ -69,6 +69,9 @@ its own because a disk pulled out under a game that didn't ask raises "You MUST 
 and ends the run. A later disk's dump (`agony-2.adf`) is no longer a game of its own: it isn't
 searched, listed or counted (`games::later_disks`).
 
+A set's disks may be numbered from 0 (`_Disk0`, the boot disk) and past 9 (`_Disk10`). Until
+2026-12-31 neither was read: the boot disk ran alone and the rest as a second game.
+
 The joystick in port 1 (`puae_joyport_order` 2143), an A1200 and `puae_cpu_compatibility`
 exact found no new screen on 8 stuck games, so none is a search way (2026-12-31).
 

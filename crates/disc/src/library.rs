@@ -781,7 +781,7 @@ fn side_mark_at(s: &[char], i: usize) -> Option<(usize, u32)> {
     let rest: Vec<char> = s[k..].iter().map(char::to_ascii_lowercase).collect();
     let not_word_at = |at: usize| at >= s.len() || !s[at].is_ascii_alphanumeric();
     let alternatives: [(&str, Option<u32>); 10] = [
-        ("#", None), // [1-9]
+        ("#", None), // [0-9][0-9]?
         ("@", None), // [a-d]
         ("one", Some(1)),
         ("two", Some(2)),
@@ -794,10 +794,14 @@ fn side_mark_at(s: &[char], i: usize) -> Option<(usize, u32)> {
     ];
     for (alt, value) in alternatives {
         let (len, side) = match alt {
-            "#" => match rest.first() {
-                Some(c @ '1'..='9') => (1, c.to_digit(10).expect("a digit")),
-                _ => continue,
-            },
+            // Amiga games number their disks from 0 as often as from 1, and past 9.
+            "#" => {
+                let digits: String = rest.iter().take(2).take_while(|c| c.is_ascii_digit()).collect();
+                match digits.parse() {
+                    Ok(n) => (digits.len(), n),
+                    Err(_) => continue,
+                }
+            }
             "@" => match rest.first() {
                 Some(c @ 'a'..='d') => (1, *c as u32 - 'a' as u32 + 1),
                 _ => continue,
@@ -992,6 +996,8 @@ mod tests {
         let cases: &[(&str, Option<(&str, u32)>)] = &[
             ("Street Rod (Side 2).d64", Some(("street rod", 2))),
             ("Street Rod (Side 1).d64", Some(("street rod", 1))),
+            ("Joe & Mac_Disk0.adf", Some(("joe mac", 0))),
+            ("Jonathan_Disk10.adf", Some(("jonathan", 10))),
             ("Game (Disk 1 of 2).d64", Some(("game", 1))),
             ("Game (Side B).d64", Some(("game", 2))),
             ("GameSide2.d64", None),
