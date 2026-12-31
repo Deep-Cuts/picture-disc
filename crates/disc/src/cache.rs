@@ -430,6 +430,7 @@ impl ReviewCache {
         let mut out: Vec<SlimReport> = Vec::with_capacity(paths.len());
         let mut at: HashMap<(String, String), usize> = HashMap::with_capacity(paths.len());
         let mut failed: BTreeMap<String, u64> = BTreeMap::new();
+        let later = games::later_disks(work, system);
         for p in paths {
             match &entry.takes[p].1 {
                 CachedTake::Report(r) => {
@@ -442,6 +443,8 @@ impl ReviewCache {
                         }
                     }
                 }
+                // A later disk run on its own isn't a game that failed.
+                CachedTake::Failed(_) if p.file_stem().and_then(|s| s.to_str()).is_some_and(|sha1| later.contains(sha1)) => {}
                 CachedTake::Failed(err) => {
                     *failed.entry(err.clone()).or_insert(0) += 1;
                 }
@@ -479,7 +482,6 @@ impl ReviewCache {
         }
         entry.hashes_stamp = if hashes.is_some() { hashes_stamp } else { None };
 
-        let later = games::later_disks(work, system);
         out.retain(|r| !later.contains(&r.sha1));
         out.sort_by_cached_key(|r| (r.name.to_lowercase(), r.system.clone(), r.sha1.clone()));
         entry.sorted = Arc::new(out);
