@@ -301,10 +301,16 @@ const ARCADE: &[Variant] = &[
 ];
 const ARCADE_MAHJONG: &str = r#"{"seconds":128,"inputs":[[300,"select",6],[360,"select",6],[460,"start",6],[600,"k:a",6],[650,"k:b",6],[700,"k:c",6],[750,"k:d",6],[800,"k:e",6],[850,"k:f",6],[900,"k:g",6],[950,"k:h",6],[1000,"k:i",6],[1050,"k:j",6],[1100,"k:k",6],[1150,"k:l",6],[1200,"k:m",6],[1250,"k:n",6],[1300,"select",6],[1320,"start",6],[1360,"k:a",6],[1410,"k:b",6],[1460,"k:c",6],[1510,"k:d",6],[1560,"k:e",6],[1610,"k:f",6],[1660,"k:g",6],[1710,"k:h",6],[1760,"k:i",6],[1810,"k:j",6],[1860,"k:k",6],[1910,"k:l",6],[1960,"k:m",6],[2010,"k:n",6],[2060,"select",6],[2080,"start",6],[2120,"k:a",6],[2170,"k:b",6],[2220,"k:c",6],[2270,"k:d",6],[2320,"k:e",6],[2370,"k:f",6],[2420,"k:g",6],[2470,"k:h",6],[2520,"k:i",6],[2570,"k:j",6],[2620,"k:k",6],[2670,"k:l",6],[2720,"k:m",6],[2770,"k:n",6],[2820,"select",6],[2840,"start",6],[2880,"k:a",6],[2930,"k:b",6],[2980,"k:c",6],[3030,"k:d",6],[3080,"k:e",6],[3130,"k:f",6],[3180,"k:g",6],[3230,"k:h",6],[3280,"k:i",6],[3330,"k:j",6],[3380,"k:k",6],[3430,"k:l",6],[3480,"k:m",6],[3530,"k:n",6],[3580,"select",6],[3600,"start",6],[3640,"k:a",6],[3690,"k:b",6],[3740,"k:c",6],[3790,"k:d",6],[3840,"k:e",6],[3890,"k:f",6],[3940,"k:g",6],[3990,"k:h",6],[4040,"k:i",6],[4090,"k:j",6],[4140,"k:k",6],[4190,"k:l",6],[4240,"k:m",6],[4290,"k:n",6],[4340,"select",6],[4360,"start",6],[4400,"k:a",6],[4450,"k:b",6],[4500,"k:c",6],[4550,"k:d",6],[4600,"k:e",6],[4650,"k:f",6],[4700,"k:g",6],[4750,"k:h",6],[4800,"k:i",6],[4850,"k:j",6],[4900,"k:k",6],[4950,"k:l",6],[5000,"k:m",6],[5050,"k:n",6],[5100,"select",6],[5120,"start",6],[5160,"k:a",6],[5210,"k:b",6],[5260,"k:c",6],[5310,"k:d",6],[5360,"k:e",6],[5410,"k:f",6],[5460,"k:g",6],[5510,"k:h",6],[5560,"k:i",6],[5610,"k:j",6],[5660,"k:k",6],[5710,"k:l",6],[5760,"k:m",6],[5810,"k:n",6],[5860,"select",6],[5880,"start",6],[5920,"k:a",6],[5970,"k:b",6],[6020,"k:c",6],[6070,"k:d",6],[6120,"k:e",6],[6170,"k:f",6],[6220,"k:g",6],[6270,"k:h",6],[6320,"k:i",6],[6370,"k:j",6],[6420,"k:k",6],[6470,"k:l",6],[6520,"k:m",6],[6570,"k:n",6],[6620,"select",6],[6640,"start",6],[6680,"k:a",6],[6730,"k:b",6],[6780,"k:c",6],[6830,"k:d",6],[6880,"k:e",6],[6930,"k:f",6],[6980,"k:g",6],[7030,"k:h",6],[7080,"k:i",6],[7130,"k:j",6],[7180,"k:k",6],[7230,"k:l",6],[7280,"k:m",6],[7330,"k:n",6],[7380,"select",6],[7400,"start",6]],"snaps":[1800,2700,3600,4500,5400,6300,7200]}"#;
 
+/// An Amiga game is captured on an A500 with 512 KB of chip RAM. Many later ones want 1 MB or
+/// more and stop at their crack intro or say so (Rise of the Robots): the rules and the presses
+/// again with 2 MB.
+const AMIGA: &[Variant] = &[set("chip", &[("puae_chipmem_size", "4")])];
+
 /// The ways tried for a system, in order; none for a system without any.
 pub fn variants(system: &str) -> &'static [Variant] {
     match system {
         "a2600" => A2600,
+        "amiga" => AMIGA,
         "apple2" => APPLE2,
         "arcade" => ARCADE,
         "c64" => C64,
@@ -575,7 +581,8 @@ impl Search<'_> {
             found.tried.push(v.name);
             // A script that swaps disks ("d:2") has them all in.
             let swaps = text.is_some_and(|t| t.contains("\"d:"));
-            let rom = match sides.filter(|_| v.sides || swaps) {
+            // An Amiga game's other disks are in on every way, as in its capture.
+            let rom = match sides.filter(|_| v.sides || swaps || self.system.id == "amiga") {
                 Some(disks) => self.playlist(sha1, disks)?,
                 None => PathBuf::from(path),
             };

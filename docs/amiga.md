@@ -123,6 +123,15 @@ The Amiga's budget is 60,000 (`System.search_frames`). Counting the games whose 
 search, that keeps about 93% of games with gameplay at 1.85 times the games an hour.
 
 
+## 2 MB of chip RAM (2027-01-01)
+
+`puae_model` `auto` gives a floppy an A500 with 512 KB of chip RAM and 512 KB of slow RAM. Many
+later games want 1 MB of chip RAM: Rise of the Robots says so past its crack intro, and with 2 MB
+(`puae_chipmem_size` 4) it goes on to its menu. So the search has a `chip` way for the Amiga
+(`picture-disc search --system amiga --variant chip`): the capture's rules and presses again with
+2 MB, with the game's other disks in. It is a way of the search and not the default, since some
+games run only on the smaller machine (Psyborg goes black past its intro with 2 MB).
+
 ## States are not exact, and saving one changes the run (2026-12-30)
 
 A capture picked each Amiga take by restoring a saved state and playing to its frame, and a
