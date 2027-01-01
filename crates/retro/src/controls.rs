@@ -9,6 +9,9 @@ pub const DEVICE_ANALOG: u32 = 5;
 /// image (from 1, as sides are counted) while held, and puts it in on the first frame
 /// it isn't (Core::run). Not a libretro device: the core is never asked for it.
 pub const DEVICE_DISK: u32 = 0x100;
+/// A modifier for key events ("mod:ctrl"), which the core is never asked for; its id is
+/// libretro's RETROKMOD bit.
+pub const DEVICE_MODIFIER: u32 = 0x101;
 
 pub const JOYPAD_MASK: u32 = 256;
 pub const MOUSE_X: u32 = 0;
@@ -43,10 +46,15 @@ pub const BUTTONS: [(&str, u32); 16] = [
 /// Keyboard keys by name that aren't a letter or digit (a letter or digit is its own
 /// ASCII code), as libretro's RETROK codes: the left shift and control are a Spectrum's
 /// Caps Shift and Symbol Shift in Fuse.
-pub const KEYS: [(&str, u32); 49] = [
+pub const KEYS: [(&str, u32); 53] = [
     ("return", 13),
     ("space", 32),
     ("comma", 44),
+    // Characters a US keyboard shifts for, which AppleWin takes by their own code.
+    ("asterisk", 42),
+    ("plus", 43),
+    ("colon", 58),
+    ("question", 63),
     ("leftbracket", 91),
     ("rightbracket", 93),
     ("caret", 94),
@@ -122,7 +130,9 @@ fn key(name: &str) -> Option<u32> {
 }
 
 /// What a held name stands for: a RetroPad button is pad 1's ("b"); "2:b" is pad 2's;
-/// "k:s" the keyboard's S key; "m:click" and "m:rclick" the mouse's buttons; "m:x12" and
+/// "k:s" the keyboard's S key; "mod:ctrl" and "mod:shift" mark the keys pressed with them
+/// as pressed with Ctrl or Shift (AppleWin reads these from the key event alone; "k:ctrl"
+/// stays a key of its own, so that takes made before don't change); "m:click" and "m:rclick" the mouse's buttons; "m:x12" and
 /// "m:y-8" move the mouse that far each frame they are held, and stand for its X or Y
 /// axis; "g:120,80" aims the light gun in port 1 at that pixel of the picture and "g:fire"
 /// pulls its trigger; "d:2" swaps in the second disk image; "ls:up" and "rs:left" push pad
@@ -151,6 +161,17 @@ pub fn control(name: &str) -> Option<Control> {
     }
     if let Some(b) = name.strip_prefix("2:") {
         return c(1, DEVICE_JOYPAD, button(b)?);
+    }
+    if let Some(m) = name.strip_prefix("mod:") {
+        return c(
+            0,
+            DEVICE_MODIFIER,
+            match m {
+                "shift" => 1,
+                "ctrl" => 2,
+                _ => return None,
+            },
+        );
     }
     if let Some(d) = name.strip_prefix("d:") {
         let b = d.as_bytes();
@@ -197,6 +218,8 @@ mod tests {
         assert_eq!(control("k:f1").map(|c| c.id), Some(282));
         assert_eq!(control("k:shift").map(|c| c.id), Some(304));
         assert_eq!(control("k:rshift").map(|c| c.id), Some(303));
+        assert_eq!(control("k:plus").map(|c| c.id), Some(43));
+        assert_eq!(control("mod:ctrl").map(|c| (c.device, c.id)), Some((DEVICE_MODIFIER, 2)));
         assert_eq!(control("k:leftbracket").map(|c| c.id), Some(91));
         assert_eq!(control("k:caret").map(|c| c.id), Some(94));
         assert_eq!(control("k:backquote").map(|c| c.id), Some(96));

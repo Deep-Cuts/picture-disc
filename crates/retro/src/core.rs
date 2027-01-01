@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use crate::clock;
 use crate::controls::{
-    aim, control, moves, Control, DEVICE_ANALOG, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MOUSE, GUN_TRIGGER,
+    aim, control, moves, Control, DEVICE_ANALOG, DEVICE_DISK, DEVICE_JOYPAD, DEVICE_KEYBOARD, DEVICE_LIGHTGUN, DEVICE_MODIFIER,
+    DEVICE_MOUSE, GUN_TRIGGER,
 };
 use crate::ffi::*;
 use crate::host::{self, host, NOW, PORTS};
@@ -449,6 +450,9 @@ impl Core {
             held.insert(control(n).ok_or_else(|| CoreError(format!("KeyError: '{n}'")))?);
         }
         self.swap(&mut held);
+        // The bits a key event carries with it, never asked for as a button.
+        let modifiers = held.iter().filter(|c| c.device == DEVICE_MODIFIER).fold(0, |m, c| m | c.id as u16);
+        held.retain(|c| c.device != DEVICE_MODIFIER);
         let (mut dx, mut dy) = (0i64, 0i64);
         for n in &names {
             if n.starts_with("m:x") || n.starts_with("m:y") {
@@ -497,10 +501,10 @@ impl Core {
             // SAFETY: the core's own key event callback.
             unsafe {
                 for &k in self.down.difference(&keys) {
-                    kb(false, k, 0, 0);
+                    kb(false, k, 0, modifiers);
                 }
                 for &k in keys.difference(&self.down) {
-                    kb(true, k, if k < 128 { k } else { 0 }, 0);
+                    kb(true, k, if k < 128 { k } else { 0 }, modifiers);
                 }
             }
             self.down = keys;
