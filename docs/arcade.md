@@ -72,6 +72,10 @@ shows as `child ended by SIGABRT` with `memory allocation of N bytes failed` in 
 - **DECO cassette games** and Fax count down or load for about 5 minutes: `capture --seconds 480`
   reaches their play.
 
+- **Mahjong boards** take no joystick: the panel is keys A to N, one a tile, which also choose the
+  opponent (`A~E`). `search`'s arcade way `mahjong` coins up, starts and presses each key in turn;
+  Hana no Momoko gumi and Satsujin Jiken showed only title and story without it (2027-01-01).
+
 ## Installs that take play time (2026-12-29)
 
 A script redoes each of these from power-on, so nothing saved from one run is needed. The core
