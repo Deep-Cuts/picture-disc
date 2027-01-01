@@ -67,6 +67,11 @@ searched (`explore`, pick/explore.rs).
 - **Keys during play**: besides the joystick, the arrows, J and K, A and Z, and
   I and M are tried as pairs, and count only when what they changed goes on
   changing after the key is up (AppleWin does not repeat a held key).
+- **Typing by hand**: a plain letter reaches AppleWin in upper case. `mod:ctrl` or
+  `mod:shift` held on the same frame as a key sends it with that modifier (Ctrl-C
+  drops some disk menus to BASIC; Shift with a letter gives lower case). `k:ctrl`
+  and `k:shift` are only keys, and AppleWin takes no modifier from them. The shifted
+  symbols are their own keys: `k:plus`, `k:asterisk`, `k:colon`, `k:question`.
 - **Screens with nothing to capture**: BASIC's or the monitor's prompt, and a
   disk that says it will not start, are rejected as the machine's own.
 - **Flashing cursors can cost a take**: AppleWin counts frames for its flash in
