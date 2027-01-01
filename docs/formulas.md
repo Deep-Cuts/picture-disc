@@ -35,6 +35,9 @@ whether the walk found it, a player scripted it by hand or a search hit on it.
   `controls` names a scheme (below). `inputs` are `[frame, buttons, hold]`.
 - `disks` are the dump's other disks or tape sides, the dump first. Disks go in the drive as a
   playlist; tapes are joined into one (a TZX after its first loses its header).
+- `bios` is each BIOS file the run was made with and its sha256. A take that drifts where one of
+  them is missing or different has them named in the report's `missing_bios` and beside its
+  `formulas replay` line: Fuse without the Pentagon's ROMs leaves a Pentagon snapshot at BASIC.
 - `takes` are the pictures to keep, by frame, and the take id each must come out as. A take whose
   id differs is left out and named in the report's `drifted`; `formulas replay` also writes
   `<out>/<system>/<sha1>.json`, what each such take's frame gives now.

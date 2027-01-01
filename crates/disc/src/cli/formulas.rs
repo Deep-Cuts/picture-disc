@@ -247,16 +247,22 @@ fn replay(work: &Path, system: &str, out: &Path, sha1s: Vec<String>, every: usiz
                             let beside = out.join(system).join(format!("{sha1}.json"));
                             std::fs::write(&beside, format!("{redone}\n")).map_err(|e| format!("{}: {e}", beside.display()))?;
                         }
-                        Ok((named, report["drifted"].as_array().map_or(0, Vec::len)))
+                        let lacked: Vec<&str> =
+                            report["missing_bios"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect();
+                        let note = match lacked.is_empty() {
+                            true => String::new(),
+                            false => format!("\tcaptured with other BIOS, set PICTURE_DISC_BIOS: {}", lacked.join(", ")),
+                        };
+                        Ok((named, report["drifted"].as_array().map_or(0, Vec::len), note))
                     });
                     let mut t = totals.lock().unwrap_or_else(|e| e.into_inner());
                     t[0] += 1;
                     match result {
-                        Ok((named, drifted)) => {
+                        Ok((named, drifted, note)) => {
                             t[1] += usize::from(drifted == 0);
                             t[2] += named - drifted;
                             t[3] += named;
-                            println!("{sha1}\t{}/{named}", named - drifted);
+                            println!("{sha1}\t{}/{named}{note}", named - drifted);
                         }
                         Err(e) => println!("{sha1}\terror: {e}"),
                     }

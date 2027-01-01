@@ -89,6 +89,9 @@ pub struct Run {
     /// The sha1s of the other disks or tape sides in the drive with the dump, the dump's first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<String>,
+    /// The BIOS files the run was made with, each one's sha256 (`lacking`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bios: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub takes: Vec<Pick>,
 }
@@ -170,6 +173,24 @@ fn disks_of(recipe: &Value) -> Vec<String> {
     recipe.get("disks").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect()
 }
 
+fn bios_of(recipe: &Value) -> BTreeMap<String, String> {
+    recipe
+        .get("bios")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+        .collect()
+}
+
+/// The BIOS files a run was made with that a replay's recipe lacks, or has different. A core
+/// that needs one runs on without it: Fuse without the Pentagon's ROMs leaves a Pentagon
+/// snapshot at BASIC, and the take only looks drifted.
+fn lacking<'a>(run: &'a Run, recipe: &Value) -> impl Iterator<Item = &'a String> {
+    let has = bios_of(recipe);
+    run.bios.iter().filter(move |(name, sha256)| has.get(*name) != Some(*sha256)).map(|(name, _)| name)
+}
+
 /// The take's row anywhere in a report: kept, rejected or contributed.
 fn row_of<'a>(report: &'a Value, take: &str) -> Option<&'a Value> {
     ["takes", "rejects", "contributed"]
@@ -221,6 +242,7 @@ pub fn export(system: &System, sha1: &str, sources: &[Value], picks: &[(String, 
                     core_commit: recipe.get("core_commit").and_then(Value::as_str).map(String::from),
                     script,
                     disks,
+                    bios: bios_of(&recipe),
                     takes: vec![pick],
                 },
             )),
@@ -378,6 +400,7 @@ impl Replay<'_> {
         let mut frames = Vec::new();
         let mut drifted = Vec::new();
         let mut redone = Vec::new();
+        let mut missing: BTreeSet<&String> = BTreeSet::new();
         for r in &f.runs {
             let got = match self.run(f, r, out, tmp) {
                 Ok(v) => v,
@@ -391,6 +414,7 @@ impl Replay<'_> {
             }
             let recipe = got["recipe"].clone();
             let rows = got["frames"].as_array().cloned().unwrap_or_default();
+            let before = drifted.len();
             for t in &r.takes {
                 let Some(row) = rows.iter().find(|x| x["frame"].as_u64() == Some(t.frame)) else {
                     drifted.push(t.take.clone());
@@ -409,6 +433,9 @@ impl Replay<'_> {
                 row["rank"] = rank.into();
                 frames.push(row);
             }
+            if drifted.len() > before {
+                missing.extend(lacking(r, &recipe));
+            }
             report.get_or_insert(got);
         }
         let Some(mut report) = report else { return json!({"ok": false, "error": "core", "detail": "formula: no runs"}) };
@@ -419,6 +446,9 @@ impl Replay<'_> {
         if !drifted.is_empty() {
             report["drifted"] = drifted.into();
             report["redone"] = redone.into();
+        }
+        if !missing.is_empty() {
+            report["missing_bios"] = json!(missing);
         }
         report
     }
@@ -508,6 +538,19 @@ mod tests {
         let text = serde_json::to_string(&f).unwrap();
         assert_eq!(parse(&text).unwrap(), f);
         assert!(parse(&text.replace("\"formula\":1", "\"formula\":2")).is_err());
+    }
+
+    // Where's Woody, a Pentagon snapshot, replayed at BASIC where the Pentagon's ROMs were
+    // missing and read as drift (2027-01-01).
+    #[test]
+    fn a_formula_names_the_bios_a_replay_lacks() {
+        let zx = systems::get("zx").unwrap();
+        let bios = json!({"fuse/128p-0.rom": "aa", "fuse/trdos.rom": "bb"});
+        let recipe = json!({"core": "fuse", "policy": "script", "options": {}, "inputs": [], "bios": bios});
+        let (f, _) = export(zx, &"a".repeat(40), &[report(recipe)], &[("snap".into(), "s1".into())], "2027-01-01");
+        let run = &f.unwrap().runs[0];
+        assert_eq!(lacking(run, &json!({"bios": {"fuse/128p-0.rom": "aa"}})).collect::<Vec<_>>(), ["fuse/trdos.rom"]);
+        assert_eq!(lacking(run, &json!({"bios": {"fuse/128p-0.rom": "aa", "fuse/trdos.rom": "bb"}})).count(), 0);
     }
 
     // Night Driver was captured with stella2014_mix_frames and its formula dropped it, so
