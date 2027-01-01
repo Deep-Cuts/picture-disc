@@ -144,12 +144,19 @@ screen isn't toggled round.
 | `patient` | Start, confirm, for seven minutes | 200 | CD games that load between pages and eat a quick rhythm |
 | `down` | Start, Down, confirm, confirm, confirm, for seven minutes | 120 | a menu whose first item is a demo, a tutorial or a film |
 | `talk` | Start once, then confirm, for nine minutes | 100 | long openings of talk and cutscenes, where a later Start pauses |
+| `roam` | Start once, then confirm for four minutes, then the pad roams for seven | 100 | games no fork takes for play: pitches, reels, boards, rooms to walk |
+| `roam-down` | confirm, Down, confirm, Start for four minutes, then the pad roams | 90 | the same, where the first menu item is not the game |
 
 "confirm" is the system's own confirm button (`System.confirm_button`), `accept` the other one
 where the pad has one (`System.accept_button`). Every five seconds the screen is asked whether it
 plays (the same question a search asks: does a held direction go on moving something), and from one
 that does the pad policy plays 30 s. The takes must answer the pad as play does, pages of words are
 turned down, and the rest is the usual rules.
+
+The two `roam` ways are the exception. From frame 15,000 they hold a direction each second and tap the
+confirm and accept buttons, and the way's own line is looked through for takes too: its frames need
+only differ from the ones with nothing pressed, not answer the pad as play does. They come last, and
+more of what they give is menus, so look before marking.
 
 On a machine that takes coins, every Start of a way has a coin ahead of it.
 

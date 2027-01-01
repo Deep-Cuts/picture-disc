@@ -41,9 +41,13 @@ pub struct Way {
     /// Held down while play is followed: an accelerator pedal, without which a driving game
     /// sits at its start line.
     pub held: Option<&'static str>,
+    /// From this frame the rhythm stops and the pad roams (a direction held each second, the
+    /// confirm and accept buttons tapped), and the way's own line is looked through for takes
+    /// too: play that no fork answers as play. 0 never.
+    pub roam: u64,
 }
 
-pub const WAYS: [Way; 15] = [
+pub const WAYS: [Way; 17] = [
     // Start jumps to a name entry's END and leaves most pages; the button that confirms does the
     // rest.
     Way {
@@ -54,6 +58,7 @@ pub const WAYS: [Way; 15] = [
         apart: 40,
         seconds: 180.0,
         held: None,
+        roam: 0,
     },
     // Where the other button accepts and the first one goes back.
     Way {
@@ -64,18 +69,28 @@ pub const WAYS: [Way; 15] = [
         apart: 40,
         seconds: 180.0,
         held: None,
+        roam: 0,
     },
     // Where either goes back or changes an option, and Start goes on.
-    Way { name: "start", opening: &[], first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None },
+    Way { name: "start", opening: &[], first: None, beats: &[Beat::Start], apart: 90, seconds: 180.0, held: None, roam: 0 },
     // Where Start opens the options, or quits what A began.
-    Way { name: "confirm", opening: &[], first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0, held: None },
+    Way { name: "confirm", opening: &[], first: None, beats: &[Beat::Confirm], apart: 30, seconds: 180.0, held: None, roam: 0 },
     // A computer's text menus: a numbered choice, a level, "press space", "instructions (Y/N)?".
-    Way { name: "keys", opening: &[], first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None },
+    Way { name: "keys", opening: &[], first: None, beats: &KEYS, apart: 60, seconds: 180.0, held: None, roam: 0 },
     // Menus that compare against capitals ("please engage CAPS LOCK"), and ask for other letters.
-    Way { name: "caps", opening: &[], first: Some(Beat::Key("k:capslock")), beats: &CAPS_KEYS, apart: 60, seconds: 180.0, held: None },
+    Way {
+        name: "caps",
+        opening: &[],
+        first: Some(Beat::Key("k:capslock")),
+        beats: &CAPS_KEYS,
+        apart: 60,
+        seconds: 180.0,
+        held: None,
+        roam: 0,
+    },
     // Questions asked one after another: a number, "keyboard or joystick (K/J, T/J)?", then 0
     // to play.
-    Way { name: "answers", opening: &[], first: None, beats: &ANSWERS, apart: 90, seconds: 180.0, held: None },
+    Way { name: "answers", opening: &[], first: None, beats: &ANSWERS, apart: 90, seconds: 180.0, held: None, roam: 0 },
     // An arcade driving cabinet: a selection is made with the accelerator, and held it drives.
     Way {
         name: "pedal",
@@ -85,6 +100,7 @@ pub const WAYS: [Way; 15] = [
         apart: 40,
         seconds: 180.0,
         held: Some("r2"),
+        roam: 0,
     },
     // A board that asks for a card, then walks a player through minutes of how to play, before
     // the first round: press on much longer.
@@ -96,10 +112,20 @@ pub const WAYS: [Way; 15] = [
         apart: 40,
         seconds: 540.0,
         held: Some("r2"),
+        roam: 0,
     },
     // A CD game that loads between every page: presses a quick rhythm makes are eaten by the
     // drive, so wait for each page and go on for longer.
-    Way { name: "patient", opening: &[], first: None, beats: &[Beat::Start, Beat::Confirm], apart: 200, seconds: 420.0, held: None },
+    Way {
+        name: "patient",
+        opening: &[],
+        first: None,
+        beats: &[Beat::Start, Beat::Confirm],
+        apart: 200,
+        seconds: 420.0,
+        held: None,
+        roam: 0,
+    },
     // A menu whose first item is not the game (a demo, a tutorial, a film): go one down, then on.
     Way {
         name: "down",
@@ -109,13 +135,14 @@ pub const WAYS: [Way; 15] = [
         apart: 120,
         seconds: 420.0,
         held: None,
+        roam: 0,
     },
     // A long opening of talk and cutscenes, where Start after the title pauses or skips back:
     // Start once, then only confirm, for nine minutes.
-    Way { name: "talk", opening: &[], first: Some(Beat::Start), beats: &[Beat::Confirm], apart: 100, seconds: 540.0, held: None },
+    Way { name: "talk", opening: &[], first: Some(Beat::Start), beats: &[Beat::Confirm], apart: 100, seconds: 540.0, held: None, roam: 0 },
     // A computer's menu drawn in graphics, which no walk reads: "press space to start", then
     // "1 to 5" with the game on the last, or "3 joystick, 4 keyboard", or "P = play".
-    Way { name: "numbers", opening: &[], first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None },
+    Way { name: "numbers", opening: &[], first: None, beats: &NUMBERS, apart: 90, seconds: 180.0, held: None, roam: 0 },
     // A driving cabinet that wants its wheel and pedals turned to their ends before anything
     // ("please carry out adjustment of a handle and a brake"): sweep them, then Start.
     Way {
@@ -135,6 +162,7 @@ pub const WAYS: [Way; 15] = [
         apart: 90,
         seconds: 360.0,
         held: Some("r2"),
+        roam: 0,
     },
     // Mario Kart Arcade GP stops at a camera error with no camera: the test switch once turns the
     // camera off, and the item button goes on.
@@ -146,6 +174,30 @@ pub const WAYS: [Way; 15] = [
         apart: 90,
         seconds: 360.0,
         held: Some("r2"),
+        roam: 0,
+    },
+    // Games no fork takes for play (pitches, reels, boards, rooms to walk): talk on for four
+    // minutes, then walk about for seven, taking what the line itself shows.
+    Way {
+        name: "roam",
+        opening: &[],
+        first: Some(Beat::Start),
+        beats: &[Beat::Confirm],
+        apart: 100,
+        seconds: 670.0,
+        held: None,
+        roam: 15000,
+    },
+    // The same where the first menu item is not the game.
+    Way {
+        name: "roam-down",
+        opening: &[],
+        first: None,
+        beats: &[Beat::Confirm, Beat::Key("down"), Beat::Confirm, Beat::Start],
+        apart: 90,
+        seconds: 670.0,
+        held: None,
+        roam: 15000,
     },
 ];
 
@@ -202,6 +254,8 @@ const KEYS: [Beat; 7] = [
 const FIRST_PRESS: u64 = 120;
 /// Frames a button is held.
 const HOLD: u64 = 6;
+/// A roaming pad's second, in frames.
+const ROAM_SECOND: u64 = 60;
 /// State intervals (Session.every, a second) between looks at whether the screen plays: not a
 /// multiple of any way's round, so a look doesn't always come after the same button.
 const CHECK: u64 = 5;
@@ -230,13 +284,34 @@ pub fn presses(way: &Way, system: &System, upto: u64) -> Vec<Press> {
     let beats = (0..).map(|k: u64| way.beats[(k % way.beats.len() as u64) as usize]);
     let from = way.opening.last().map_or(FIRST_PRESS, |&(frame, _)| frame + way.apart);
     let rhythm = way.first.into_iter().chain(beats).zip(0u64..).map(|(beat, k)| (from + k * way.apart, beat));
-    way.opening
+    let end = if way.roam == 0 { upto } else { upto.min(way.roam - 1) };
+    let mut out: Vec<Press> = way
+        .opening
         .iter()
         .copied()
         .chain(rhythm)
-        .take_while(|&(frame, _)| frame <= upto)
+        .take_while(|&(frame, _)| frame <= end)
         .map(|(frame, beat)| Press::new(frame, button(system, beat), HOLD))
-        .collect()
+        .collect();
+    if way.roam != 0 {
+        roaming(system, way.roam, upto, &mut out);
+    }
+    out
+}
+
+/// The roaming pad's presses: each second one of these is held, while confirm is tapped twice and
+/// accept every third second.
+fn roaming(system: &System, from: u64, upto: u64, out: &mut Vec<Press>) {
+    const ROUND: [&str; 8] = ["right", "up", "right", "left", "up", "right", "down", "left"];
+    for (i, at) in (from..=upto).step_by(ROAM_SECOND as usize).enumerate() {
+        out.push(Press::new(at, ROUND[i % ROUND.len()], ROAM_SECOND - 2));
+        for tap in [8, ROAM_SECOND / 2 + 8] {
+            out.push(Press::new(at + tap, system.confirm_button, HOLD));
+        }
+        if i % 3 == 2 {
+            out.push(Press::new(at + 20, button(system, Beat::Accept), HOLD));
+        }
+    }
 }
 
 /// Press through a way for `upto` frames, then play on from the screens that answer the pad.
@@ -253,7 +328,7 @@ pub fn advance<M: Machine>(
         coined(system, &mut line, p.frame, &p.buttons, p.hold);
     }
     session.extend(&mut line, upto, None, None)?;
-    held_on(session, line, upto, EARLY * CHECK * session.every, way.held, screens)
+    held_on(session, line, upto, EARLY * CHECK * session.every, way.held, way.roam, screens)
 }
 
 /// Play on from the screens of a line of presses (already run to `upto`) that answer the pad,
@@ -266,7 +341,7 @@ pub fn played_on<M: Machine>(
     from: u64,
     screens: &[(String, String)],
 ) -> Result<(Picked, Vec<Line>), Error> {
-    held_on(session, line, upto, from, None, screens)
+    held_on(session, line, upto, from, None, 0, screens)
 }
 
 /// `played_on` with a button held down all through each screen's play (Way.held).
@@ -276,6 +351,7 @@ fn held_on<M: Machine>(
     upto: u64,
     from: u64,
     held: Option<&str>,
+    roam: u64,
     screens: &[(String, String)],
 ) -> Result<(Picked, Vec<Line>), Error> {
     let main = line.name.clone();
@@ -311,7 +387,11 @@ fn held_on<M: Machine>(
     }
     session.phase(was);
 
-    let samples: Lines = lines.iter().map(|l| (l.name.clone(), l.samples.clone())).collect();
+    let mut samples: Lines = lines.iter().map(|l| (l.name.clone(), l.samples.clone())).collect();
+    if roam != 0 {
+        samples.push((main.clone(), line.samples.clone()));
+        after.insert(main.clone(), roam);
+    }
     let judged = {
         let of: Vec<(&str, &[takes::Sample])> = samples.iter().map(|(n, s)| (n.as_str(), s.as_slice())).collect();
         takes::judged(None, &[], &of, session.fps, &after)
@@ -322,7 +402,8 @@ fn held_on<M: Machine>(
         let fps = session.fps;
         let mut live = Live { session, lines: all, main, hunt: None, quest: Quest::default() };
         let mut walk = Walk::new(&samples, fps, screens, false);
-        walk.asks = Asks::Play;
+        // A roaming line's frames need only differ from the ones with nothing pressed.
+        walk.asks = if roam != 0 { Asks::Differ } else { Asks::Play };
         // Room for those turned down below.
         walk.most_snaps = 2 * takes::SNAPS;
         live.phase("poke");
@@ -333,7 +414,7 @@ fn held_on<M: Machine>(
         walk.snaps = play;
         walk.rejects.extend(words.into_iter().map(|t| Take { reasons: vec!["text".into()], ..t }));
         for t in &mut walk.snaps {
-            t.facts.insert("plays_on".into(), float(round(shares[&t.line], 2)));
+            t.facts.insert("plays_on".into(), float(round(shares.get(&t.line).copied().unwrap_or(0.0), 2)));
             if let Some(moved) = live.answer(&t.line, t.frame)? {
                 t.facts.insert("moved".into(), moved);
             }
@@ -427,8 +508,9 @@ mod tests {
     fn a_way_presses_no_direction_no_b_and_no_select_but_down() {
         for id in ["snes", "gba", "md", "n64", "psx", "gb", "nes"] {
             let system = systems::get(id).unwrap();
-            for w in
-                WAYS.iter().filter(|w| w.first.is_none() && !["keys", "answers", "down", "numbers"].contains(&w.name) && w.held.is_none())
+            for w in WAYS
+                .iter()
+                .filter(|w| w.first.is_none() && !["keys", "answers", "down", "numbers", "roam-down"].contains(&w.name) && w.held.is_none())
             {
                 for p in presses(w, system, 3600) {
                     let ok = [system.start_button, system.confirm_button, system.accept_button.unwrap_or("start")];

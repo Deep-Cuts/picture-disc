@@ -190,8 +190,10 @@ fn way_of(name: &str) -> Option<&'static pick::Way> {
 }
 
 /// A pad game's ways of pressing through (pick/advance.rs), by name.
-const PAD: &[Variant] = &[way("mash"), way("start"), way("confirm"), way("patient"), way("down"), way("talk")];
-const PAD_ACCEPT: &[Variant] = &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down"), way("talk")];
+const PAD: &[Variant] =
+    &[way("mash"), way("start"), way("confirm"), way("patient"), way("down"), way("talk"), way("roam"), way("roam-down")];
+const PAD_ACCEPT: &[Variant] =
+    &[way("mash"), way("accept"), way("start"), way("confirm"), way("patient"), way("down"), way("talk"), way("roam"), way("roam-down")];
 /// A SNES or Mega Drive cartridge the system's core doesn't run (DSP-4, an unlicensed mapper, a
 /// hung state) often runs in its other core: the last two ways play it there.
 const SNES: &[Variant] = &[
@@ -222,7 +224,7 @@ const TRIFORCE: &[Variant] = &[way("calibrate"), way("camera"), way("mash"), way
 
 /// A CDTV disc may answer only a mouse in the port, not the joystick's: its menu draws no
 /// pointer or takes no click until then (Strip Poker Live, docs/cdtv.md).
-const CDTV: &[Variant] = &[way("mash"), way("start"), way("confirm"), set("mouse", &[("puae_joyport", "mouse")])];
+const CDTV: &[Variant] = &[way("mash"), way("start"), way("confirm"), set("mouse", &[("puae_joyport", "mouse")]), way("roam")];
 
 /// A Famicom Disk System game waits at "set side B" until the disk is taken out, turned and put
 /// back (R, L, R, each held 20 frames), and turns it back if done again: one turn, at three
