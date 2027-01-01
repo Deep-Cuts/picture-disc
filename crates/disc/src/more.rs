@@ -49,6 +49,8 @@ const MAX_CHECKS_PASS1: usize = 18;
 const MAX_CHECKS_PASS2: usize = 12;
 /// Frames to let go before checking whether a candidate responds to controls.
 const LET_GO: u64 = 6;
+/// Systems whose games (often BASIC) draw a screen slowly enough to be caught half way.
+const DRAWN_SLOWLY: [&str; 5] = ["zx", "c64", "msx", "msx2", "apple2"];
 /// Minimum time gap on the same line for the near pass (seconds).
 const NEAR_GAP: u64 = 2;
 /// Maximum live gameplay checks in the near pass.
@@ -385,6 +387,11 @@ fn verify_candidate<M: Machine>(
         if !text.is_empty() && (is_end_screen_text(&text) || (session.system.font == "rom" && pick::spectrum_front(&text))) {
             return Ok((None, false));
         }
+    }
+    // A computer's screen drawn over several seconds passes the sample rules half drawn: a later
+    // frame of the line has it whole.
+    if DRAWN_SLOWLY.contains(&session.system.id) && session.drawing(line, frame)? {
+        return Ok((None, true));
     }
     // Live gameplay check: consume a check-budget slot.
     session.goto(line, frame)?;

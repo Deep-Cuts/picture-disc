@@ -117,6 +117,15 @@ known screen and a made-up render. CPU went
 up by 0 to 2 s a game for the extra pokes and renders (Nova 6.6 s, Thwaite
 4.8 s).
 
+## Changed 2026-12-31
+
+Roam and the extra takes of `dev more` turn down a ZX, C64, MSX or Apple II frame the game is still
+drawing (`Session::drawing`): with nothing held, the next 3 s change 3% or more of its pixels and no
+more than a tenth of those twice. BASIC games draw a screen over several seconds, and the sample
+rules passed them half drawn. A later frame of the same attempt has the screen whole. Measured on 32
+ZX and 16 C64 games with the same seed: four games gave play in place of half-drawn screens; very
+slow fills (under 3% in 3 s) still pass.
+
 ## Changed 2026-12-29
 
 On the Amiga only, `text` also turns down AmigaDOS prompts and trainer menus that answer the pad

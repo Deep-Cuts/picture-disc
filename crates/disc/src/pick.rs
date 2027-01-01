@@ -221,6 +221,36 @@ impl Shot {
     }
 }
 
+/// The pixels of a run of screens that changed, and that changed again. A screen being drawn
+/// changes each pixel once; play puts back what it moved over.
+struct Drawing {
+    last: Vec<u32>,
+    changes: Vec<u8>,
+}
+
+impl Drawing {
+    fn new(first: Vec<u32>) -> Drawing {
+        Drawing { changes: vec![0; first.len()], last: first }
+    }
+
+    fn add(&mut self, next: Vec<u32>) {
+        if next.len() != self.last.len() {
+            return;
+        }
+        for (n, (a, b)) in self.changes.iter_mut().zip(self.last.iter().zip(&next)) {
+            *n += u8::from(a != b && *n < 2);
+        }
+        self.last = next;
+    }
+
+    /// At least 3% of the screen changed, and no more than a tenth of that twice.
+    fn drawing(&self) -> bool {
+        let changed = self.changes.iter().filter(|&&n| n > 0).count();
+        let again = self.changes.iter().filter(|&&n| n > 1).count();
+        changed * 100 >= self.changes.len() * 3 && again * 10 <= changed
+    }
+}
+
 // -- lines ------------------------------------------------------------------------------
 
 /// One of the rules' own presses on a line: on a machine that takes coins, a Start has a coin
@@ -485,6 +515,19 @@ impl<M: Machine> Session<M> {
             self.run_at(&line.pressed, f, f == frame)?;
         }
         Ok(())
+    }
+
+    /// Whether the screen at `frame` is still being drawn: with nothing held, the next three
+    /// seconds paint it over once (`Drawing`). The session is left somewhere after `frame`.
+    pub fn drawing(&mut self, line: &Line, frame: u64) -> Result<bool, Error> {
+        self.goto(line, frame)?;
+        let mut seen = Drawing::new(self.shot()?.rgb(1)?);
+        let none = BTreeSet::new();
+        for _ in 0..6 {
+            self.run(u64::from(self.fps) / 2, &none)?;
+            seen.add(self.shot()?.rgb(1)?);
+        }
+        Ok(seen.drawing())
     }
 
     fn shot(&self) -> Result<Shot, Error> {
