@@ -1231,7 +1231,9 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             (opts.seconds + SECOND_SECONDS) as f64
                         };
                         let total_secs = replay_secs + played + 30.0;
-                        let (cpu_seconds, wall) = run::limits(total_secs * 1.5);
+                        // A 3D core costs several CPU seconds a machine second across its threads: with
+                        // 1.5 a third of the N64 roams died on SIGXCPU.
+                        let (cpu_seconds, wall) = run::limits(total_secs * if opts.roam { 6.0 } else { 1.5 });
                         let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
                         let job = Job {
                             core: abs(&core),
