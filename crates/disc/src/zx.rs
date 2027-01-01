@@ -524,6 +524,13 @@ pub fn read(pixels: &[u32], width: usize, height: usize) -> String {
 /// loader's lines ("Program: name"), the machine's copyright line, a listing's lines.
 pub const BASIC_SAID: &str = r"^[0-9A-R] [A-Z][A-Z ,=]+, ?\d+:\d+|R TAPE LOADING|^\s?(?:PROGRAM|BYTES|NUMBER ARRAY|CHARACTER ARRAY): |1982 (?:SINCLAIR RESEARCH|AMSTRAD)|^\s{0,3}\d{1,4}[ >]\s?(?:REM|LET|PRINT|GO|IF|FOR|INPUT|POKE|BORDER|DATA|DIM|CLEAR|LOAD|RANDOMIZE|NEXT|PAPER|INK|CLS|PAUSE|READ|DEF|STOP|RETURN|PLOT|DRAW|BEEP|SAVE|RUN|OVER|BRIGHT|FLASH|RESTORE)\b";
 
+/// Whether a screen's text holds BASIC's report that the program stopped on an error ("2
+/// Variable not found, 3200:1"). The game's picture stays above it, so it doesn't read as the
+/// machine's own screen.
+pub fn crashed(text: &str) -> bool {
+    crate::walk::machine_text(text, r"^[1-9A-R] [A-Z][A-Z ]+, ?\d+:\d+")
+}
+
 /// Whether a screen's text holds any of BASIC_SAID, or next to nothing (a prompt's cursor).
 pub fn basic_says(text: &str) -> bool {
     text.chars().filter(|c| !c.is_whitespace()).count() < 6 || crate::walk::machine_text(text, BASIC_SAID)
@@ -784,6 +791,14 @@ pub fn cursor(a: &[u32], b: &[u32], width: usize, height: usize) -> Option<(char
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_basic_error_under_a_game_is_a_crash() {
+        assert!(crashed("SCORE 10\n2 Variable not found, 3200:1"));
+        assert!(crashed("C Nonsense in BASIC, 440:2"));
+        assert!(!crashed("0 OK, 30:1"));
+        assert!(!crashed("1 PLAYER, 2 PLAYERS"));
+    }
 
     #[test]
     fn basic_listing_and_typing_detect_non_default_paper_and_prompt() {

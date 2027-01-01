@@ -382,6 +382,9 @@ fn verify_candidate<M: Machine>(
     if sample.colours <= 2 && sample.bg >= 0.90 && sample.detail < 0.01 && takes::num(&looked, "filled").unwrap_or(0.0) == 0.0 {
         return Ok((None, false));
     }
+    if session.system.font == "rom" && crate::zx::crashed(&session.screen_text_now()) {
+        return Ok((None, false));
+    }
     if !seed_wordy {
         let text = session.screen_text_now();
         if !text.is_empty() && (is_end_screen_text(&text) || (session.system.font == "rom" && pick::spectrum_front(&text))) {

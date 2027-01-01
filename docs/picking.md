@@ -126,6 +126,9 @@ rules passed them half drawn. A later frame of the same attempt has the screen w
 ZX and 16 C64 games with the same seed: four games gave play in place of half-drawn screens; very
 slow fills (under 3% in 3 s) still pass.
 
+The same attempts turn down a Spectrum screen with BASIC's error report under the game's picture
+(`zx::crashed`): roam's keys often stop a BASIC game on one.
+
 ## Changed 2026-12-29
 
 On the Amiga only, `text` also turns down AmigaDOS prompts and trainer menus that answer the pad
