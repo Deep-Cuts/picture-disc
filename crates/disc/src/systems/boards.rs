@@ -28,7 +28,8 @@ const FLYCAST_BOARD: System = System {
     coin: "select",
     no_select: true,
     aspect: true,
-    search_seconds: 3000.0,
+    // Only the CPU limit: 18 Wheeler and Virtua Striker 3 passed 3,090 s (2026-12-31).
+    search_seconds: 6000.0,
     search_frames: 12_000,
     memory_mb: 6144,
     ..BASE

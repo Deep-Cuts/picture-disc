@@ -65,7 +65,7 @@ const ARCADE: System = System {
     boot_state: false,
     // Only the CPU limit: a late 2D or early 3D board takes over 600 s of it on the desktop.
     replayed: true,
-    search_seconds: 1800.0,
+    search_seconds: 3600.0,
     // A coin and Start reach play without much searching; a board that needs more is a hand's.
     search_frames: 60_000,
     // docs/arcade.md: some boards pass 8 GB.
@@ -1128,7 +1128,7 @@ static ALL: [System; 69] = [
         confirm_button: "a",
         alt_buttons: &["x", "y", "b", "l", "r"],
         no_select: true,
-        search_seconds: 420.0,
+        search_seconds: 1800.0,
         memory_mb: 1536,
         bios_dirs: &["Machines", "Databases"],
         ..BASE
