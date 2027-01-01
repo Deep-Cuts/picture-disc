@@ -28,8 +28,8 @@ The player and the capture can differ, so look at what a capture kept before it 
 - **Check which file was played.** A script is saved under a dump's sha1, and two files may share a
   name: `c64/Stealth.d64` is a shooter, `c64/CommodoreGames.com/Stealth.d64` is Project Stealth
   Fighter, whose capture of the shooter's script drew only black (2027-01-01).
-- **A long script needs more memory**, which the capture gives it by its `seconds` (the player has no
-  cap). Carmen Sandiego in Europe's 1,137 s script aborted at "memory allocation failed" under 768 MB.
+- **A long script needs more memory**, which the capture gives it by its `seconds` and its search's (the
+  player has no cap). Carmen Sandiego in Europe's 1,137 s script aborted at "memory allocation failed" under 768 MB.
 
 - **A named frame may be turned down as `unstable`**: it didn't render the same a second time. The frame 6 to 18 earlier
   or later often does. On a game where everything moves (Operation Wolf, ZZT) it doesn't, and fifteen or so frames

@@ -3,9 +3,10 @@
 
 use super::*;
 
-/// A child's memory cap for `seconds` of a machine's time: `base` for up to two minutes, and half
-/// a MB for each second more, as the picker keeps a signature every sample and a grid every state
-/// (some 300 KB a second on the C64). A hand script of 1,137 s ran out under 768 MB.
+/// A child's memory cap for `seconds` of a machine's time, a search's included: `base` for up to
+/// two minutes, and half a MB for each second more, as the picker keeps a signature every sample
+/// and a grid every state (some 300 KB a second on the C64). A hand script of 1,137 s ran out
+/// under 768 MB.
 fn memory(base: u64, seconds: f64) -> u64 {
     base + ((seconds - CPU_SECONDS as f64).max(0.0) / 2.0).ceil() as u64
 }
@@ -233,7 +234,7 @@ pub fn capture(
         seconds,
         at: at.to_vec(),
         script: script.cloned(),
-        memory_mb: memory(system.and_then(crate::systems::get).map_or(MEMORY_MB, |s| s.memory_mb), seconds + beside),
+        memory_mb: memory(system.and_then(crate::systems::get).map_or(MEMORY_MB, |s| s.memory_mb), long),
         cpu_seconds,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
