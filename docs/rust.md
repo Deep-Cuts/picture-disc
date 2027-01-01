@@ -320,7 +320,7 @@ callbacks, `retro_init`, `retro_get_system_info`, the load and the ports, in
   (`--pace`). No async runtime.
 - **A child** is `picture-disc child`, given its job as JSON on stdin. Before
   `exec` it gets its own session (`setsid`), `PR_SET_PDEATHSIG` so it dies
-  with the parent, `SCHED_IDLE` and nice 19, `RLIMIT_AS` 768 MB and
+  with the parent, `SCHED_IDLE` and nice 19, `RLIMIT_AS` 1536 MB or the system's own and
   `RLIMIT_CPU` 120 s; the parent kills it at 180 s wall. A signal it dies of
   is classified as today (`crashed`, `cpu limit`, `killed`, `timed out`).
   Ctrl-C or SIGTERM kills every child's group and keeps no half report.

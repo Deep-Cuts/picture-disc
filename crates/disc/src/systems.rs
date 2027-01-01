@@ -763,8 +763,9 @@ static ALL: [System; 69] = [
         // neither is the joystick's fire, which the rules press (docs/amiga.md).
         mash: Some(AMIGA_MASH),
         // A state is about 1.2 MB and the search keeps many: 1536 ran out of room for one more
-        // after some 900 restores of Accordion (2026-12-23).
-        memory_mb: 3072,
+        // after some 900 restores of Accordion (2026-12-23). Voyager's search held 4.0 GB
+        // (2026-12-31).
+        memory_mb: 6144,
         bios: &[
             (
                 "kick34005.A500",
@@ -1034,6 +1035,8 @@ static ALL: [System; 69] = [
         no_select: true,
         fullpath: true,
         bios: &[("exec.bin", &["exec.bin", "INTV_EROM.bin"]), ("grom.bin", &["grom.bin", "INTV_GROM.bin"])],
+        // Mind Strike's search held 1.8 GB (2026-12-31).
+        memory_mb: 3072,
         ..BASE
     },
     System {

@@ -20,7 +20,7 @@ showed.
   (`applewin_floppy_multidrive`).
 - **The pad is the keys a game waits on**: Start is Return, Select Space,
   X Y and Y N; A and B are the joystick's buttons. AppleWin needs more than
-  the default 768 MB of address space (`memory_mb` 1536): it aborted on an
+  768 MB of address space (`memory_mb` 1536): it aborted on an
   allocation at 768.
 - **Takes are made again from power-on** (`System.replayed`): AppleWin's states leave out the
   speed feedback from its sound buffer, so a run restored from one can drift by a few cycles a

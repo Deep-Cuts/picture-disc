@@ -64,7 +64,7 @@ pub const RUNNER: i64 = 1;
 pub const SAMPLE: u64 = 6;
 pub const BOOT_SECONDS: f64 = 40.0;
 /// RLIMIT_AS of the child.
-pub const MEMORY_MB: u64 = 768;
+pub const MEMORY_MB: u64 = 1536;
 /// RLIMIT_CPU of the child; SIGXCPU past it.
 pub const CPU_SECONDS: u64 = 120;
 /// The parent's timeout, then SIGKILL.

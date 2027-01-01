@@ -131,7 +131,7 @@ track, a floppy and two confs, and boots a floppy whose boot sector prints
 BOOTED, all made by `crates/disc/tests/diskimages`.
 
 A CD image is most often bigger than the 64 MB read into memory, and the
-capture child may hold 768 MB at most (`run.MEMORY_MB`). So a big image is
+capture child may hold 1536 MB at most (`run::MEMORY_MB`, 768 until 2026-12-31). So a big image is
 never read whole (2026-12-16, 845c0baf): its hash is taken a piece at a time,
 its ISO 9660 directories are read from it, a big file on it (a film, a sound
 bank) is left there too (`images.Part`, or an `OnDisk` of its own on an
