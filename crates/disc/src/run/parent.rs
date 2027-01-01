@@ -3,6 +3,13 @@
 
 use super::*;
 
+/// A child's memory cap for `seconds` of a machine's time: `base` for up to two minutes, and half
+/// a MB for each second more, as the picker keeps a signature every sample and a grid every state
+/// (some 300 KB a second on the C64). A hand script of 1,137 s ran out under 768 MB.
+fn memory(base: u64, seconds: f64) -> u64 {
+    base + ((seconds - CPU_SECONDS as f64).max(0.0) / 2.0).ceil() as u64
+}
+
 /// How a child ended by a signal is reported.
 fn fatal(signal: i32) -> &'static str {
     match signal {
@@ -226,7 +233,7 @@ pub fn capture(
         seconds,
         at: at.to_vec(),
         script: script.cloned(),
-        memory_mb: system.and_then(crate::systems::get).map_or(MEMORY_MB, |s| s.memory_mb),
+        memory_mb: memory(system.and_then(crate::systems::get).map_or(MEMORY_MB, |s| s.memory_mb), seconds + beside),
         cpu_seconds,
         programs: programs.map(abs),
         parent: Some(retro::sys::pid()),
@@ -369,4 +376,14 @@ pub fn again(mut first: Value, replay: &dyn Fn(&Script, f64, &[i64]) -> Value) -
         }
     }
     first
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_long_hand_script_gets_more_memory() {
+        assert_eq!(super::memory(768, 120.0), 768);
+        // Carmen Sandiego in Europe's 1,137 s script ran out under 768 MB.
+        assert!(super::memory(768, 1137.0) >= 1200);
+    }
 }
