@@ -22,6 +22,9 @@ showed.
   X Y and Y N; A and B are the joystick's buttons. AppleWin needs more than
   the default 768 MB of address space (`memory_mb` 1536): it aborted on an
   allocation at 768.
+- **Takes are made again from power-on** (`System.replayed`): AppleWin's states leave out the
+  speed feedback from its sound buffer, so a run restored from one can drift by a few cycles a
+  frame (2 of 5 roam takes of Times of Lore, 2026-12-31).
 - **4:3** (`aspect`).
 
 ## The first games (2026-12-23)

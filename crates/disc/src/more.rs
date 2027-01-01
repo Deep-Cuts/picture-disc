@@ -1303,7 +1303,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                         lines.extend(r["lines"].as_object().cloned().unwrap_or_default());
                         let mut r = r;
                         own_recipes(&mut r["takes"], &lines, &report, &seed_recipe);
-                        let mut r = if sys.straight {
+                        let mut r = if sys.replayed {
                             let found = json!({"ok": true, "system": opts.system, "recipe": report["recipe"], "av": report["av"],
                                                "cpu": r["cpu"], "lines": lines, "new_lines": r["lines"], "takes": r["takes"], "rejects": [],
                                                "frames": r["frames"], "mode": r["mode"], "hand": r["hand"]});
@@ -1315,7 +1315,7 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                             let _ = std::fs::remove_dir_all(&child_out);
                             return Err(format!("{} ({})", r["error"].as_str().unwrap_or("?"), r["detail"].as_str().unwrap_or("")));
                         }
-                        if sys.straight {
+                        if sys.replayed {
                             r["lines"] = r["new_lines"].take();
                         }
                         let mut new_takes = r["takes"].as_array().cloned().unwrap_or_default();

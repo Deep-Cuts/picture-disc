@@ -783,6 +783,9 @@ static ALL: [System; 69] = [
         id: "apple2",
         name: "Apple II",
         core: "applewin",
+        // AppleWin's states leave out the speaker's speed feedback (g_nCpuCyclesFeedback), so a
+        // restored run can drift by a few cycles a frame; takes are made again from power-on.
+        replayed: true,
         extensions: &[".dsk", ".do", ".po", ".nib", ".woz"],
         options: &[
             ("applewin_machine", "Apple //e (enhanced)"),
