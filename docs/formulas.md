@@ -80,7 +80,8 @@ elsewhere (a star field's twinkle), so it has another take id.
 
 `batch` reads a dump's formula when there is one: it makes the formula's takes instead of walking,
 and takes the dump again when the formula is newer than its report. `dev more` starts from the
-formula's run for its seed take. `dev more --near` also keeps a frame of play that differs
+formula's run for its seed take, and each take it adds carries that run's recipe (its options,
+joystick port or machine), not the report's, with its own line's presses. `dev more --near` also keeps a frame of play that differs
 only a little from the ones kept (a moved piece or sprite), for games with one screen of play.
 
 `dev more --roam` is for games where two long runs end on a game over, a score table or a menu:

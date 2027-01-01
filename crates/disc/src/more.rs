@@ -984,6 +984,38 @@ fn made_by(report: &Value, take: &Value, formula: Option<&Formula>) -> Option<Va
     }
 }
 
+/// Give each new take the recipe its line was played with. The child runs the seed take's script,
+/// whose options and wiring may not be the report's (a hand script's MSX2 machine, a search's
+/// joystick port or NTSC C64), and a take without its own recipe is made again with the report's.
+fn own_recipes(takes: &mut Value, lines: &Map<String, Value>, report: &Value, seed: &Value) {
+    let mut made = report["recipe"].as_object().cloned().unwrap_or_default();
+    // What only says how the report's own run was wired goes, unless the seed's says so too.
+    for k in ["joystick", "plug", "controls"] {
+        made.remove(k);
+    }
+    for (k, v) in seed.as_object().into_iter().flatten() {
+        if !["inputs", "frames", "seconds", "title", "snaps", "note", "first", "cd"].contains(&k.as_str()) {
+            made.insert(k.clone(), v.clone());
+        }
+    }
+    // A formula's run names what DOS starts as a string; a recipe reads only an object.
+    if let Some(path) = seed["start"].as_str() {
+        let mut start = json!({"how": "program", "path": path});
+        for k in ["first", "cd"] {
+            if let Some(v) = seed.get(k) {
+                start[k] = v.clone();
+            }
+        }
+        made.insert("start".into(), start);
+    }
+    for take in takes.as_array_mut().into_iter().flatten() {
+        let Some(presses) = take["line"].as_str().and_then(|l| lines.get(l)) else { continue };
+        let mut recipe = made.clone();
+        recipe.insert("inputs".into(), presses.clone());
+        take["recipe"] = recipe.into();
+    }
+}
+
 /// The seed take's recipe as the script that replays it: a report's recipe says what a DOS game
 /// started as an object (verify::script reads it), a formula's run as a script's own string.
 fn find_script(recipe: &Value) -> Result<Script, String> {
@@ -1269,6 +1301,8 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
                         // (System.replayed), with the report's recipe and their own line's presses.
                         let mut lines = report["lines"].as_object().cloned().unwrap_or_default();
                         lines.extend(r["lines"].as_object().cloned().unwrap_or_default());
+                        let mut r = r;
+                        own_recipes(&mut r["takes"], &lines, &report, &seed_recipe);
                         let mut r = if sys.straight {
                             let found = json!({"ok": true, "system": opts.system, "recipe": report["recipe"], "av": report["av"],
                                                "cpu": r["cpu"], "lines": lines, "new_lines": r["lines"], "takes": r["takes"], "rejects": [],

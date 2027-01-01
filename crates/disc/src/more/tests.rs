@@ -171,3 +171,16 @@ fn test_is_end_screen_text_matches_markers() {
     assert!(is_end_screen_text("Stop tape"));
     assert!(!is_end_screen_text("SCORE 00450  LIVES 3  STAGE 1"));
 }
+
+#[test]
+fn a_new_take_is_made_again_with_the_seeds_options() {
+    let report = json!({"recipe": {"core": "bluemsx", "options": {"bluemsx_msxtype": "MSX"}, "inputs": []}});
+    let seed = json!({"options": {"bluemsx_msxtype": "MSX2"}, "inputs": [[10, "a", 6]]});
+    let lines = json!({"more1": [[10, "a", 6], [300, "left", 40]]});
+    let mut takes = json!([mk_take("snap", "more1", 900, "new11111", 1)]);
+    own_recipes(&mut takes, lines.as_object().unwrap(), &report, &seed);
+    let recipe = run::take_recipe(&report, &takes[0]).expect("a recipe");
+    assert_eq!(recipe["options"], seed["options"]);
+    assert_eq!(recipe["core"], "bluemsx");
+    assert_eq!(recipe["inputs"], lines["more1"]);
+}
