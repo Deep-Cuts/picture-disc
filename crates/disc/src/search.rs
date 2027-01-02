@@ -376,7 +376,8 @@ struct Library {
 }
 
 /// Where each dump is, by sha1, from hashes.jsonl files; paths below `under`'s first are below
-/// its second here.
+/// its second here. A dump listed at several paths (a library scanned from two mounts) is at
+/// the first that is there.
 pub fn files(lists: &[PathBuf], under: Option<&(String, String)>) -> Result<HashMap<String, String>, String> {
     let mut paths = HashMap::new();
     for list in lists {
@@ -388,7 +389,10 @@ pub fn files(lists: &[PathBuf], under: Option<&(String, String)>) -> Result<Hash
                     Some((from, to)) if path.starts_with(from.as_str()) => format!("{to}{}", &path[from.len()..]),
                     _ => path.to_string(),
                 };
-                paths.entry(sha1.to_string()).or_insert(path);
+                let at = paths.entry(sha1.to_string()).or_insert_with(|| path.clone());
+                if !Path::new(at).exists() && Path::new(&path).exists() {
+                    *at = path;
+                }
             }
         }
     }
@@ -590,6 +594,12 @@ impl Search<'_> {
             };
             let out = self.tmp.join(format!("{sha1}-{}", v.name));
             let got = self.walk(v, text.unwrap_or(v.script), &rom, &out)?;
+            // A file that isn't there is no search of the game, and a hand script that failed
+            // is something to mend: say so, not "none".
+            if got["ok"] != true && (v.name == "hand" || got["error"] == "unreadable") {
+                let why = |k: &str| got[k].as_str().unwrap_or("").to_string();
+                return Err(format!("{}: {} {}", rom.display(), why("error"), why("detail")));
+            }
             if got["ok"] == true {
                 self.keep(v, &got, &out, &stage, have, &mut refs, &mut palette, &mut found)?;
             }
@@ -871,6 +881,18 @@ pub fn apply(stage: &Path, work: &Path, system: &str) -> Result<(usize, usize), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dump_listed_twice_is_at_the_path_that_is_there() {
+        let tmp = run::temp_dir("picture-disc-test-").unwrap();
+        let (there, gone) = (tmp.join("disk.adf"), tmp.join("gone/disk.adf"));
+        std::fs::write(&there, "").unwrap();
+        let line = |p: &Path| json!({"sha1": "ab", "path": p}).to_string();
+        std::fs::write(tmp.join("hashes.jsonl"), format!("{}\n{}\n", line(&gone), line(&there))).unwrap();
+        let paths = files(&[tmp.join("hashes.jsonl")], None).unwrap();
+        assert_eq!(paths["ab"], there.display().to_string());
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
 
     #[test]
     fn a_report_an_earlier_search_added_to_applies_again() {
