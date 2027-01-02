@@ -161,20 +161,18 @@ impl Gone {
     pub fn new(lines: &[Takedown]) -> Gone {
         let mut g = Gone::default();
         for t in lines.iter().filter(|t| t.kind == "frame") {
-            let sid = if t.system.is_empty() {
-                ""
-            } else {
-                match systems::from_liner_notes(&t.system) {
-                    Some(s) => s,
-                    None => continue, // a system Picture Disc doesn't capture
-                }
-            };
-            match frame_key(&t.key) {
-                Some(FrameKey::Program(p)) => g.programs.insert((sid.into(), p.into())),
-                Some(FrameKey::Dump(d, Some(take))) => g.takes.insert((sid.into(), d.into(), take.into())),
-                Some(FrameKey::Dump(d, None)) => g.dumps.insert((sid.into(), d.into())),
-                None => false,
-            };
+            // A line on a system covers the machines masters files under it.
+            let mut sids: Vec<&str> =
+                if t.system.is_empty() { vec![""] } else { systems::from_liner_notes(&t.system).into_iter().collect() };
+            sids.extend(systems::FOLDED.iter().filter(|(_, theirs)| *theirs == t.system).map(|(ours, _)| *ours));
+            for sid in sids {
+                match frame_key(&t.key) {
+                    Some(FrameKey::Program(p)) => g.programs.insert((sid.into(), p.into())),
+                    Some(FrameKey::Dump(d, Some(take))) => g.takes.insert((sid.into(), d.into(), take.into())),
+                    Some(FrameKey::Dump(d, None)) => g.dumps.insert((sid.into(), d.into())),
+                    None => false,
+                };
+            }
         }
         g
     }
@@ -281,7 +279,7 @@ pub fn game_lines(dats: &[Vec<u8>], system: &str, game: &str, r#ref: &str, day: 
         return (Vec::new(), first_20(near));
     }
     let why = format!("every dump of the game named in {ref}");
-    let lid = systems::liner_notes_id(system);
+    let lid = systems::masters_id(system);
     let lines = sha1s
         .into_iter()
         .map(|s| Takedown { kind: "frame".into(), system: lid.into(), key: s, day: day.into(), r#ref: r#ref.into(), why: why.clone() })
@@ -337,7 +335,7 @@ pub fn program_lines(dats: &[Vec<u8>], system: &str, game: &str, r#ref: &str, da
         );
     }
     let why = format!("every dump started by a program of the game named in {ref}");
-    let lid = systems::liner_notes_id(system);
+    let lid = systems::masters_id(system);
     let lines = keys
         .into_iter()
         .map(|k| Takedown {

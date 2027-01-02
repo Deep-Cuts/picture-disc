@@ -370,6 +370,8 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 /// Returns what went in and what didn't. Err when masters, a verdict list or the takedown log
 /// can't be read, or masters lacks the fair-use framing.
 pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: Option<&Path>, day: &str) -> Result<Published, Error> {
+    // Masters files several machines as one system, written whole: publishing one publishes all.
+    let only = &family(only);
     if let Some(repo) = repo {
         if !repo.join(WITHDRAWN).is_file() {
             return Err(Error::Value(format!("{} isn't a masters checkout: it has no {WITHDRAWN}", repo.display())));
@@ -410,7 +412,9 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
         return Err(Error::Value(format!("{}: {first}", work.join("adult.tsv").display())));
     }
     let published_adults = expand_arcade_adults(work, &adult_lines).map_err(Error::Value)?;
-    let adult_dumps: std::collections::HashSet<(String, String)> = published_adults.iter().map(Adult::key).collect();
+    // A flag on any of the machines masters files together keeps the dump's PNGs out.
+    let adult_dumps: std::collections::HashSet<(String, String)> =
+        published_adults.iter().map(|a| (systems::masters_id(&a.system).to_string(), a.sha1.clone())).collect();
     let rotate_lines = rotate::read(&work.join("rotate.tsv")).map_err(Error::Value)?;
     if let Some(first) = rotate::check(&rotate_lines, None).first() {
         return Err(Error::Value(format!("{}: {first}", work.join("rotate.tsv").display())));
@@ -419,15 +423,13 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
     pub_.complete = complete_lines
         .iter()
         .filter(|c| (only.is_empty() || only.contains(&c.system)) && !excluded.contains(&c.sha1))
-        .map(|c| Complete { system: systems::liner_notes_id(&c.system).to_string(), ..c.clone() })
+        .map(|c| Complete { system: systems::masters_id(&c.system).to_string(), ..c.clone() })
         .collect();
     let rotate_map: HashMap<(String, String), u16> = rotate_lines.iter().map(|r| (r.key(), r.degrees)).collect();
     let mut marks: HashMap<(String, String, String, String), String> = HashMap::new();
     for v in &lines {
         marks.insert(v.key(), v.verdict.clone());
     }
-    let mark =
-        |sid: &str, sha1: &str, kind: &str, take: &str| marks.get(&(sid.into(), sha1.into(), kind.into(), take.into())).map(String::as_str);
     let good = |m: Option<&str>| matches!(m, Some("ok" | "best"));
     let mut pngs: BTreeMap<String, Vec<u8>> = BTreeMap::new();
 
@@ -440,12 +442,34 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             owned.insert(key, None);
         }
     }
+    // Masters gives such a machine's verdicts back under the system it is filed under.
+    for (sid, sha1) in owned.keys() {
+        let lid = systems::masters_id(sid);
+        if systems::FOLDED.iter().any(|(ours, _)| ours == sid) && !lines.iter().any(|v| v.system == *sid && v.sha1 == *sha1) {
+            let theirs: Vec<Verdict> =
+                lines.iter().filter(|v| v.system == lid && v.sha1 == *sha1).map(|v| Verdict { system: sid.clone(), ..v.clone() }).collect();
+            for v in &theirs {
+                marks.insert(v.key(), v.verdict.clone());
+            }
+            lines.extend(theirs);
+        }
+    }
+    let mark =
+        |sid: &str, sha1: &str, kind: &str, take: &str| marks.get(&(sid.into(), sha1.into(), kind.into(), take.into())).map(String::as_str);
+    let mut filed: std::collections::HashSet<(String, String)> = Default::default();
     for ((sid, sha1), r) in owned {
+        if systems::UNPRESSED.contains(&sid.as_str()) && !own {
+            continue;
+        }
         let Some(mut r) = verify::merged(work, r.as_ref(), &sid, &sha1) else { continue };
         if let Some(o) = r.as_object_mut() {
             o.entry("_day").or_insert(day.into());
         }
-        let lid = systems::liner_notes_id(&sid).to_string();
+        let lid = if own { systems::liner_notes_id(&sid) } else { systems::masters_id(&sid) }.to_string();
+        // One dump in two of the machines masters files together goes in once.
+        if filed.contains(&(lid.clone(), sha1.clone())) {
+            continue;
+        }
         let list = |k: &str| r.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
         let mut every: Vec<(String, String)> = list("takes").iter().map(|t| (s(t, "kind").to_string(), s(t, "take").to_string())).collect();
         every.extend(
@@ -493,7 +517,7 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
                 refuse(&mut pub_.refused, kind, take, "verdict");
             }
         }
-        let is_adult = !own && adult_dumps.contains(&(sid.clone(), sha1.clone()));
+        let is_adult = !own && adult_dumps.contains(&(lid.clone(), sha1.clone()));
         let mut ranks: HashMap<String, usize> = HashMap::new();
         let mut formula_takes: Vec<(String, String)> = Vec::new();
         for t in &ranked {
@@ -568,6 +592,9 @@ pub fn build(work: &Path, repo: Option<&Path>, only: &[String], own: bool, out: 
             pub_.recipes.insert(rid, made);
             formula_takes.push((kind.to_string(), take.to_string()));
         }
+        if !formula_takes.is_empty() {
+            filed.insert((lid.clone(), sha1.clone()));
+        }
         if let Some(sys) = systems::get(&sid).filter(|_| !own && !formula_takes.is_empty()) {
             if let (Some(f), _) = formula::export(sys, &sha1, std::slice::from_ref(&r), &formula_takes, day) {
                 let value = serde_json::to_value(&f).map_err(|e| Error::Value(e.to_string()))?;
@@ -641,6 +668,19 @@ fn expand_arcade_adults(work: &Path, adult_lines: &[Adult]) -> Result<Vec<Adult>
     Ok(unique.into_iter().map(|((system, sha1), day)| Adult { system, sha1, day }).collect())
 }
 
+/// The systems named, with every other that masters files with one of them. None names all.
+fn family(only: &[String]) -> Vec<String> {
+    let named: std::collections::HashSet<&str> = only.iter().map(|s| systems::masters_id(s)).collect();
+    let mut out: Vec<String> = only.to_vec();
+    out.extend(
+        systems::systems()
+            .iter()
+            .filter(|s| named.contains(systems::masters_id(s.id)) && !only.iter().any(|o| o == s.id))
+            .map(|s| s.id.to_string()),
+    );
+    out
+}
+
 // -- writing ------------------------------------------------------------------------------
 
 /// Write a file whole or not at all.
@@ -690,10 +730,9 @@ pub fn write_masters(
     let frames = root.join("frames");
     let formulas = std::mem::take(&mut pub_.formulas);
     let complete = std::mem::take(&mut pub_.complete);
-    let mut order = only.to_vec();
-    order.sort();
-    for sid in order {
-        let lid = systems::liner_notes_id(&sid).to_string();
+    let order: std::collections::BTreeSet<String> =
+        family(only).iter().filter(|s| !systems::UNPRESSED.contains(&s.as_str())).map(|s| systems::masters_id(s).to_string()).collect();
+    for lid in order {
         let folder = frames.join(&lid);
         let rows: Vec<&Row> = pub_.rows.iter().filter(|r| r.system == lid).collect();
         let want: std::collections::BTreeSet<String> = rows.iter().map(|r| format!("{lid}/{}/{}.png", r.sha1, r.take)).collect();
@@ -734,9 +773,12 @@ pub fn write_masters(
         if folder.is_dir() && std::fs::read_dir(&folder).is_ok_and(|mut e| e.next().is_none()) {
             std::fs::remove_dir(&folder)?;
         }
-        let mut mine: Vec<Verdict> =
-            lines.iter().filter(|v| v.system == sid).map(|v| Verdict { system: lid.clone(), ..v.clone() }).collect();
-        mine.sort_by_key(|v| v.key());
+        // The system's own line first, so a folded machine's own wins over what masters gave back.
+        let mut theirs: Vec<&Verdict> = lines.iter().filter(|v| systems::masters_id(&v.system) == lid).collect();
+        theirs.sort_by_key(|v| systems::liner_notes_id(&v.system) != lid);
+        let mine: BTreeMap<_, Verdict> =
+            theirs.into_iter().map(|v| Verdict { system: lid.clone(), ..v.clone() }).map(|v| (v.key(), v)).collect();
+        let mine: Vec<Verdict> = mine.into_values().collect();
         let path = root.join("verdicts").join(format!("{lid}.tsv"));
         if !mine.is_empty() {
             let text: Vec<String> = std::iter::once(verdicts::HEADER.to_string()).chain(mine.iter().map(Verdict::line)).collect();
@@ -745,9 +787,13 @@ pub fn write_masters(
             std::fs::remove_file(&path)?;
         }
         pub_.verdicts += mine.len();
-        let mut adult_mine: Vec<Adult> =
-            adult_lines.iter().filter(|a| a.system == sid).map(|a| Adult { system: lid.clone(), ..a.clone() }).collect();
-        adult_mine.sort_by_key(Adult::key);
+        let mut adult_mine: Vec<Adult> = adult_lines
+            .iter()
+            .filter(|a| systems::masters_id(&a.system) == lid)
+            .map(|a| Adult { system: lid.clone(), ..a.clone() })
+            .collect();
+        adult_mine.sort_by_key(|a| (a.key(), a.day.clone()));
+        adult_mine.dedup_by_key(|a| a.key());
         let adult_path = root.join("adult").join(format!("{lid}.tsv"));
         if !adult_mine.is_empty() {
             let text: Vec<String> = std::iter::once(adult::HEADER.to_string()).chain(adult_mine.iter().map(Adult::line)).collect();
@@ -755,9 +801,13 @@ pub fn write_masters(
         } else if adult_path.exists() {
             std::fs::remove_file(&adult_path)?;
         }
-        let mut rotate_mine: Vec<Rotate> =
-            rotate_lines.iter().filter(|r| r.system == sid).map(|r| Rotate { system: lid.clone(), ..r.clone() }).collect();
+        let mut rotate_mine: Vec<Rotate> = rotate_lines
+            .iter()
+            .filter(|r| systems::masters_id(&r.system) == lid)
+            .map(|r| Rotate { system: lid.clone(), ..r.clone() })
+            .collect();
         rotate_mine.sort_by_key(Rotate::key);
+        rotate_mine.dedup_by_key(|r| r.key());
         let rotate_path = root.join("rotate").join(format!("{lid}.tsv"));
         if !rotate_mine.is_empty() {
             let text: Vec<String> = std::iter::once(rotate::HEADER.to_string()).chain(rotate_mine.iter().map(Rotate::line)).collect();
@@ -784,6 +834,7 @@ pub fn write_masters(
         }
         let mut done: Vec<&Complete> = complete.iter().filter(|c| c.system == lid).collect();
         done.sort_by(|a, b| a.sha1.cmp(&b.sha1));
+        done.dedup_by(|a, b| a.sha1 == b.sha1);
         let done_path = root.join("complete").join(format!("{lid}.tsv"));
         if !done.is_empty() {
             let text: Vec<String> = std::iter::once(complete::HEADER.to_string()).chain(done.iter().map(|c| c.line())).collect();

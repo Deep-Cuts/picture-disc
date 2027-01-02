@@ -142,7 +142,7 @@ fn setup_dump(work: &std::path::Path, repo: &std::path::Path, system: &str, sha1
     )
     .unwrap();
 
-    let lid = systems::liner_notes_id(system);
+    let lid = systems::masters_id(system);
     let path = repo.join("verdicts").join(format!("{lid}.tsv"));
     let old = if path.is_file() { verdicts::read(&path).unwrap() } else { Vec::new() };
     let new = Verdict {
@@ -234,6 +234,47 @@ fn publish_writes_and_removes_masters_adult_and_own_adult() {
     publish::build(&work, Some(&repo), &[], true, Some(&own_none), DAY).unwrap();
     assert!(!own_none.join("adult.tsv").exists());
 
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Masters writes each system's files whole, and several machines share one: publishing one of
+// them must not drop the others' pictures.
+#[test]
+fn publish_of_a_folded_machine_keeps_the_system_it_joins() {
+    let root = tmp("folded");
+    let (work, repo) = (root.join("work"), root.join("masters"));
+    for d in ["data", "frames", "verdicts"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
+    std::fs::write(repo.join("README.md"), format!("# Masters\n\n{FAIR_USE}")).unwrap();
+    std::fs::write(repo.join("withdrawn.tsv"), WITHDRAWN_HEADER).unwrap();
+    setup_dump(&work, &repo, "msx", A, "tosec", 1);
+    setup_dump(&work, &repo, "msx2", C, "tosec", 2);
+    for only in ["msx2", "msx", "msx2"] {
+        publish::build(&work, Some(&repo), &[only.to_string()], false, None, DAY).unwrap();
+        let manifest = std::fs::read_to_string(repo.join("frames/msx.tsv")).unwrap();
+        assert!(manifest.contains(A) && manifest.contains(C), "{only}: {manifest}");
+        assert_eq!(verdicts::read(&repo.join("verdicts/msx.tsv")).unwrap().len(), 2, "{only}");
+        assert!(!repo.join("frames/msx2.tsv").exists());
+    }
+    for (ours, theirs) in [("naomi", "arcade"), ("pcecd", "pcengine"), ("bsx", "snes"), ("n64dd", "n64"), ("cdtv", "amiga")] {
+        assert_eq!(systems::masters_id(ours), theirs, "{ours}");
+    }
+    write_report(&work, "scummvm", Z, "sample");
+    let sv = Verdict {
+        system: "scummvm".into(),
+        sha1: Z.into(),
+        kind: "title".into(),
+        take: "1".repeat(16),
+        verdict: "ok".into(),
+        reason: String::new(),
+        r#ref: String::new(),
+        day: DAY.into(),
+    };
+    verdicts::write(&work.join("verdicts.tsv"), &[sv]).unwrap();
+    publish::build(&work, Some(&repo), &["scummvm".to_string()], false, None, DAY).unwrap();
+    assert!(!repo.join("frames/scummvm.tsv").exists());
+    assert!(!repo.join("verdicts/scummvm.tsv").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
 

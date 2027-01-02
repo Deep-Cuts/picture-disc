@@ -54,6 +54,36 @@ pub fn liner_notes_id(system: &str) -> &str {
     LINER_NOTES.iter().find(|(ours, _)| *ours == system).map_or(system, |(_, theirs)| theirs)
 }
 
+/// Machines Picture Disc captures by themselves that Liner Notes keeps under another (their
+/// library folders join it there): Picture Disc's id -> the system's.
+pub const FOLDED: [(&str, &str); 17] = [
+    ("msx2", "msx"),
+    ("msx2p", "msx"),
+    ("msxtr", "msx"),
+    ("aleck64", "arcade"),
+    ("atomiswave", "arcade"),
+    ("model2", "arcade"),
+    ("model3", "arcade"),
+    ("naomi", "arcade"),
+    ("naomi2", "arcade"),
+    ("systemsp", "arcade"),
+    ("triforce", "arcade"),
+    ("n64dd", "n64"),
+    ("bsx", "snes"),
+    ("sufami", "snes"),
+    ("sgx", "pcengine"),
+    ("pcecd", "pcengine"),
+    ("cdtv", "amiga"),
+];
+
+/// Systems Liner Notes doesn't take for a game system, so nothing of theirs goes into masters.
+pub const UNPRESSED: [&str; 1] = ["scummvm"];
+
+/// The system masters files this one's frames, verdicts and takedowns under.
+pub fn masters_id(system: &str) -> &str {
+    FOLDED.iter().find(|(ours, _)| *ours == system).map_or_else(|| liner_notes_id(system), |(_, theirs)| theirs)
+}
+
 /// The system Picture Disc captures that Liner Notes' id names, or None.
 pub fn from_liner_notes(system: &str) -> Option<&'static str> {
     if let Some((ours, _)) = LINER_NOTES.iter().find(|(_, theirs)| *theirs == system) {
