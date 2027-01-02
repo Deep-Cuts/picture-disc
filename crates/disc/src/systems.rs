@@ -678,7 +678,7 @@ static ALL: [System; 69] = [
         alt_buttons: &["y"],
         aspect: true,
         // Only the CPU limit: a game takes about 620 s on the desktop, 2 to 3 times that on a place.
-        search_seconds: 5400.0,
+        search_seconds: 10800.0,
         // retro_serialize refuses while the core is still initializing, before its first frame:
         // samples before the first state can't be made again (Banjo-Kazooie, 2026-12-23).
         boot_state: false,
