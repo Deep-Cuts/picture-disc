@@ -4,7 +4,7 @@
 //! presses run again from power-on up to its kept title, which takes a fifth of a capture, and
 //! the title is judged as a capture would.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,7 +62,7 @@ fn again(core: &Path, rom: &Path, screens: Option<PathBuf>, report: &Value) -> R
 
 /// The file a dump was captured from: its path from the work folder's hashes, `under` (FROM=TO)
 /// moved to where the library is here; a set of disks' playlist, copied with its paths moved.
-fn file_of(work: &Path, sha1: &str, paths: &BTreeMap<String, String>, under: Option<(&str, &str)>, tmp: &Path) -> Result<PathBuf, String> {
+fn file_of(work: &Path, sha1: &str, paths: &HashMap<String, String>, under: Option<(&str, &str)>, tmp: &Path) -> Result<PathBuf, String> {
     let moved = |p: &str| match under {
         Some((from, to)) if p.starts_with(from) => format!("{to}{}", &p[from.len()..]),
         _ => p.to_string(),
@@ -74,7 +74,7 @@ fn file_of(work: &Path, sha1: &str, paths: &BTreeMap<String, String>, under: Opt
         std::fs::write(&here, list.join("\n")).map_err(|e| e.to_string())?;
         return Ok(here);
     }
-    paths.get(sha1).map(|p| PathBuf::from(moved(p))).ok_or_else(|| "its file isn't in hashes.jsonl".into())
+    paths.get(sha1).map(PathBuf::from).ok_or_else(|| "its file isn't in hashes.jsonl".into())
 }
 
 /// The kept titles of a work folder's C64 reports, judged again, `jobs` at once: a line each on
@@ -88,13 +88,8 @@ pub fn intros(
     jobs: usize,
     out: &mut (dyn Write + Send),
 ) -> i32 {
-    let mut paths = BTreeMap::new();
-    for l in std::fs::read_to_string(work.join("hashes.jsonl")).unwrap_or_default().lines() {
-        let Ok(h) = serde_json::from_str::<Value>(l) else { continue };
-        if let (Some(s), Some(p)) = (h["sha1"].as_str(), h["path"].as_str()) {
-            paths.entry(s.to_string()).or_insert_with(|| p.to_string());
-        }
-    }
+    let moved = under.map(|(from, to)| (from.to_string(), to.to_string()));
+    let paths = crate::search::files(&[work.join("hashes.jsonl")], moved.as_ref()).unwrap_or_default();
     let mut reports: Vec<PathBuf> = Vec::new();
     for dir in std::fs::read_dir(work.join("takes/c64")).into_iter().flatten().flatten() {
         reports.extend(std::fs::read_dir(dir.path()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| {

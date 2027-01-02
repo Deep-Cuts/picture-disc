@@ -9,7 +9,7 @@
 //! (`MIN_APART`) only when still short. Every kept take stores its branch's full presses from
 //! power-on under `report["lines"]`, so `run::take_recipe` reproduces it deterministically.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -797,7 +797,7 @@ fn choose_prefix(lines: &Value) -> String {
 fn file_of(
     sets: Option<&Path>,
     sha1: &str,
-    paths: &BTreeMap<String, String>,
+    paths: &HashMap<String, String>,
     under: Option<(&str, &str)>,
     tmp: &Path,
 ) -> Result<PathBuf, String> {
@@ -814,14 +814,14 @@ fn file_of(
             return Ok(here);
         }
     }
-    paths.get(sha1).map(|p| PathBuf::from(moved(p))).ok_or_else(|| "its file isn't in hashes.jsonl".into())
+    paths.get(sha1).map(PathBuf::from).ok_or_else(|| "its file isn't in hashes.jsonl".into())
 }
 
 /// The recipe's disks (the first is the dump itself), as a playlist in `tmp`, when it has several.
 fn disk_list(
     recipe: &Value,
     sha1: &str,
-    paths: &BTreeMap<String, String>,
+    paths: &HashMap<String, String>,
     under: Option<(&str, &str)>,
     tmp: &Path,
 ) -> Result<Option<PathBuf>, String> {
@@ -1116,13 +1116,8 @@ pub fn more(opts: &Options, out: &mut (dyn Write + Send)) -> i32 {
         }
     }
     let hashes_path = opts.hashes.clone().unwrap_or_else(|| opts.work.join("hashes.jsonl"));
-    let mut paths = BTreeMap::new();
-    for l in std::fs::read_to_string(&hashes_path).unwrap_or_default().lines() {
-        let Ok(h) = serde_json::from_str::<Value>(l) else { continue };
-        if let (Some(s), Some(p)) = (h["sha1"].as_str(), h["path"].as_str()) {
-            paths.entry(s.to_string()).or_insert_with(|| p.to_string());
-        }
-    }
+    // Moved to where the library is here already, so one that is there wins.
+    let paths = crate::search::files(&[hashes_path], opts.under.as_ref()).unwrap_or_default();
     let reports = report_paths_for(&opts.work, &opts.system, &opts.only);
     let screens = Some(opts.work.join("screens").join(format!("{}.tsv", opts.system))).filter(|p| p.is_file());
     let Ok(tmp) = run::temp_dir("picture-disc-more-") else {
